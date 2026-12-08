@@ -109,5 +109,6 @@ Ring requirements (`MAX_HIT_POINT` 50, `LEADERSHIP` 50, `MAX_ENERGY_POINT` …) 
 ## 4. Go mapping (preview)
 A generic `SlotArray[T]` that reproduces recno slots, the deleted state and free-list order exactly (needed for saves and scripts), with typed views on top. Unit state: an idiomatic struct plus the `retail [0x432]byte` shadow (S12 §7).
 
-## 5. Open questions
-~~Q3.10~~ (resolved: container dimensions, S12 §3.5), Q3.13, Q4.5 (in progress: position, heading, timestamps, HP/energy, defense, action identified; level, STR/DEX, team/leader and mount/siege links still [?]; needs RT4.6).
+## 5. Open questions & M6 implementation status
+- **M6 implemented:** `internal/entities` (`SlotArray[T]` with 1-based recno, LIFO free list, `0xEEEEEEEE` poison filler, zeroed deleted slots; `Unit` with typed S06 §2 fields + `0x432` raw shadow + `UnitTypeTable`; `Equipment`/`Container` with fixed dimensions `(1,4,1)`/`(1,6,8)`/`(1,6,4)`; `Item` with class extra-size map and S06 §3.1 enhancer combine rules; `Facility`, `Nation`, `Place`, `Projectile`, `WorldEntities`), `internal/savecompat` bootstrap (record-mode primitives, `.SAV` header + 20-section splitter, full parse+marshal DTOs for sections 7, 9, 10, 13), and `internal/engine/snapshot_entities.go` live ↔ snapshot mappers.
+- **Questions:** ~~Q3.10~~ (resolved: container dimensions, S12 §3.5), ~~Q3.13~~ (resolved: LIFO free list + `0xEEEEEEEE`), Q4.5 (in progress: known S06 §2 fields typed and synced; remaining unknown bytes preserved verbatim in `Unit.Raw` shadow and grow with M7/M9/M12).
