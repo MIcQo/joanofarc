@@ -10,12 +10,18 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
 	"joanofarc/internal/engine"
 )
 
 func main() {
+	// Cocoa requires GLFW window creation and event processing on the process's
+	// main OS thread. Lock before doing startup work so the goroutine cannot
+	// migrate before platform.NewWindow's own thread lock takes effect.
+	runtime.LockOSThread()
+
 	var (
 		dataDir     = flag.String("data", "", "path to the read-only Joan of Arc install directory (overrides JOA_DATA_DIR)")
 		configPath  = flag.String("config", "", "path to joa.toml configuration file")
