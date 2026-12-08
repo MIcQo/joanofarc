@@ -1,0 +1,3 @@
+# Local copies of user-generated game files (saves, CONFIG.DAT variants) for runtime checks.
+# Never commit or redistribute.
+testdata-local/

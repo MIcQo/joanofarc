@@ -1,0 +1,58 @@
+# 05 — Gameplay Mechanics (Phase 4)
+
+> Status: **Phase 4 draft, pending review.** Confidence: [C]/[S]/[H]/[?]. Implementation-independent descriptions. The authoritative detail is in the deep dives S03 (input/camera), S06 (entities), S08 (scripting), S09 (combat/AI) and S12 (saves).
+> **Parity principle:** the Go port reproduces the *effective* behavior of the shipped executable, including its data-loading quirks (§2). Clean-ups are opt-in and off by default.
+
+## 1. Player controls [C] data / [S] behavior
+Three binding schemes from `DEFAULTK` (keyboard, joypad, keyboard + mouse). Defaults: arrows (or WASD) to move and turn, Q/mouse-1 light attack, W/mouse-2 heavy attack, E defend, S/C energy attack, Space jump, R interact, Z ranged-mode toggle, F2 Action/RTS toggle, 1–8 hero selection and commands, F3/F4 HP/EP items, F5/F6 quick save/load. Remappable; persisted in `CONFIG.DAT` [S]. Details: S03.
+
+## 2. Effective rule constants (important) [C]
+The engine reads `GAMEPLAY.RES` with integer conversion for many keys (S09 §1). Effective values that differ from the file:
+- `DEX_DAM` 1.5 → **1**; `DEF_RAT` 0.3 → **0** (the defense stat never reduces melee damage; only armour does).
+- The `{GAME}` `*_B` difficulty values are **never read**. The third difficulty set equals `*_A` (0.5 / 1 / 1.5 / 2).
+- `HATK_MP`, `COM_LIM`, `COM_TIME`, `COM_CONS` are **unused**.
+
+## 3. Movement [C] constants / [S] behavior
+Body radius 32; arrive within 15; walk if the path is shorter than 50 (horses 500), else run; blocked-path waits of 5–30 ticks; dexterity scales speed between the bounds 30–200; AI movement ratio 1.2 (float). Navigation uses `.pfd` polygons and a 64-unit lookup grid (S07 §3); terrain height comes from the `.gri`-built terrain (S07 §2). Integration details (acceleration, turn rate, slopes): Q2.11.
+
+## 4. Character states and actions [C] data
+Each character's action table (`STD.SET`, 81 tables) lists every state: idle variants, walk/run/strafe/back-step, jump/down, attacked (front/back/left/right/down), knock-down, defend (`GUARD1`), shoot (load/idle/finish), combo nodes `A`…`AAAAAB` and `B`…`BBBBB`, rush, down attack, energy attacks 1–3. Per state: animation clip, blend time, hit window (`START_TIME`/`END_TIME`), damage, energy cost, sounds and particle script. Combos marked `COMBOAVAIL=N` unlock through the hero's upgrade table (`JOANUP` …: `NEW_COMBO_*`, `DOWN_ATTACK`, `HORSE_ATTACK_*`).
+
+## 5. Combat and damage [C] structure / [S] helpers
+Summary of S09 §3 (melee):
+1. **Attack power** = `(strength × 3 + weaponValue − 0 + 100) × actionDamage / 100`, × hero upgrade %, × difficulty `_D` (0.7/1/1.5/2) **only for units hostile to the player**.
+2. **Attack** `A` = power × morale factor `(morale + 50) / 100` × combo/action factor.
+3. **Defense** `D` = defender morale factor × `armourLevel × 1` (the defense-stat term is 0, §2).
+4. **Damage** = `A / 2 + max(0, A − D) / 2`, × hit factor; player criticals ×2 and × combo factor; player-side attacker × 1.3; player-side defender × 0.7; leader bonus up to ×2; truncated to an integer.
+5. Ranged and siege: distance fall-off 800 → 2400 (to −50%), explosive vs. armour 0.5, siege vs. unit 1.5 [S].
+6. Instant-kill chance for heroes from upgrades [S]. Block: 50% × difficulty factor for AI defenders, within a 70° cone. Knock-down from accumulated falling force; stand up after 2.5 s; 6 s of protection afterwards [H semantics].
+
+## 6. Enemy behavior (native AI) [C] structure
+Per AI unit per tick: dispatch on the unit's AI type (18 types) → set the target policy (`NEAREST` by default) → switch on the current task (`ATTACK_PLACE` 1, `ATTACK_UNIT` 2, `RECRUIT_TROOP` 3, `HELP_TROOP` 4, `FLEE` 5, `DEFEND_PLACE` 6, `IDLE` 7, `TOWER_ATTACK` 8, `SCOUT` 9, `FOLLOW_UNIT` 10, `RETREAT` 11, `RTS_MOVE_TO` 12, `RTS_ATTACK_UNIT` 13, `APPROACH_PLACE` 14, `LARGE_WEAPON_PUSH` 15, `RTS_ATTACK_ITEM` 17, `DEFEND_UNIT` 18). Scripts assign tasks (`give_task` 1,183 calls in the shipped missions). Difficulty scales the AI combat parameter and block chance. Per-task decision rules: Q2.2.
+
+## 7. Interaction [S]
+`Interact` key (R) on items and facilities (`OpenWithInteract`, gates `gate_open`, letters, armory). Item pick-up and use (`ShowArmoryInterface`, consumables with `*_eaten`/`*_heal` particle effects). Drop chances per troop type (infantry 10%, archers and crossbowmen 8%, heavy infantry 12%, captains 100%). Bribery (5 gold per common unit, 10 per captain). Details of item effects: Q2.19.
+
+## 8. Progression and economy [C] data / [S] flow
+XP from kills (6 / 15 / 30 for normal / captain / general, ×3 for a critical kill [S]) and from mission end conditions (gold and XP rewards paid by the scenario object when an end-condition record completes, S08 §4). Leader and member XP sharing at 0.4. 30 levels (`LEVEL` table: XP thresholds, 5–6 attribute points and 1 skill point per level). Attribute → stat: +4 HP and +3 EP per point; STR/DEF/DEX/LDS +1. Gold: mission gold vs. persistent gold (`change_mission_gold_to_real_gold`), shop, workshop (siege engines), barracks (recruits). Heroes persist across missions in `Player.dat` (0x432-byte records, S06 §2).
+
+## 9. Mission structure [C]
+8 campaign steps on 7 maps (doc 03 §12). Each step: world + units + main script (`_tactic`) + end conditions (`_finish`) + description, objectives and objective map. Scripts drive cut-scenes, dialogue (subtitled voice-over), tasks, timers (4 × 5 countdowns + one more) and victory/defeat (`set_game_finish`, `call_gameover_msg`, `set_delay_before_win`). The calendar starts 29 April 1429. In-game time runs at about 1 game minute per 10 s of real time (RT3.1) [S].
+
+## 10. Menus and flow [S]
+Mode machine: logo movies → main menu → scenario loading → mission → credits (doc 01 §8.1). In mission: in-game menu (Esc), save/load/options (F7–F9), character details (F1), objectives (O), message log (M), armory, workshop, barracks, letters. UI flows: S11 §1–2 (Phase 4B, written); drawing and coordinates follow in Phase 5.
+
+## 11. Difficulty [C]
+Four levels (byte `nation_array + 0x42`, saved). Effects: hostile units' attack power × 0.7/1/1.5/2; AI combat parameter × 0.5/1/1.5/2; AI block chance 25/50/75/100%. No other readers of the difficulty byte outside the menus were found (`0x70ACB0`, `0x742470`, `0x742C80`, `0x743170` = UI) [C].
+
+## 12. Phase 4 coverage and gaps
+| Area | Status |
+|------|--------|
+| Effective constants, difficulty | **done** [C] |
+| Melee damage formula | **done** [C] structure, [S] helpers |
+| AI architecture, task table | **done** [C]; engage/attack/group rules done (S09 §4.1); secondary handlers open (Q4.10) |
+| Script language, grammar, driver | **done** [C]; WAIT resume semantics: RT4.4 |
+| Entities: containers, unit record core fields | partial (Q4.5) |
+| Input bindings | done [C]; camera open (Q2.6) |
+| Save sections | 13 of 20 schema-validated, 93–95% of bytes; `Player.dat` fully validated (S12) |
+| UI flows (S11), audio mixing (S10), movement integration (S07) | **Phase 4B:** S11 flows, S10 device roles + music director, projectile launch solver, items/enhancers done. Character movement integrator open (Q2.11). S11 *drawing* is Phase 5 |

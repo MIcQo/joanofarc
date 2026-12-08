@@ -1,0 +1,27 @@
+# Joan of Arc Go reimplementation: never commit proprietary game data or local captures.
+
+# Permanent local test artefacts (reference captures, RT outputs, recorded traces, copied saves)
+tests/testdata-local/
+
+# Legacy spike-local copies (kept ignored until tools/spikes is retired)
+tools/spikes/testdata-local/
+
+# Build outputs
+/bin/
+/dist/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Local media cache or scratch outputs if pointed inside the repo
+/cache/
+/scratch/
+
+# Copies of original game files that must never be staged
+*.SAV
+*.sav
+Player.dat
+CONFIG.DAT

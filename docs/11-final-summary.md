@@ -1,0 +1,96 @@
+# 11 — Final Summary of the Analysis (Phases 1–8)
+
+> Scope: everything learned about *Wars & Warriors: Joan of Arc* (`joan.exe`) that a clean-room Go reimplementation needs, condensed. Details and evidence live in docs 01–10 and the deep dives S01–S13; this file cites them rather than repeating them.
+> Confidence tags: **[C]** confirmed from code or data, **[S]** strong inference, **[H]** hypothesis.
+> Method: static analysis (Ghidra exports of `joan.exe`), data analysis of the user's install, and Go validation spikes (`src/tools/spikes`, 8 packages, all passing against the install). No original file was modified, no decompiled code was copied into the documents, and no game data was added to the repository.
+
+## 1. Architecture summary
+- **Binary** [C]: 32-bit Windows PE built with Visual C++ 6 (build 8168), incremental linking, no RTTI. Source tree `D:\ww\{ilib, elib, en2d, en3d, uti3d, interfac}` plus game modules. The engine lineage is Enlight's Seven Kingdoms library (recno arrays, `DynArrayB`, RES containers, dBase tables, and even leftover diplomacy strings) (doc 01).
+- **Platform** [C]: Direct3D 8 fullscreen at **exactly 1024×768**, no vsync; DirectInput 8; OpenAL (+ legacy DirectSound/MCI paths); Windows Media Format for `.wma`/`.wmv`; statically linked D3DX8, zlib 1.1.3, libpng 1.0.5, libjpeg; a swappable V3D math DLL; NVIDIA NVLink for vertex-shader assembly (doc 01, doc 06, S10).
+- **Runtime** [C]: one main thread plus two asset-streaming workers. Each frame runs Render → Input → Update → Present with a 30 fps limiter and a speed factor k = dt·30/1000 (≤ 5). A deferred game-mode state machine drives logo movies (14), menu (3), loading (12), mission (9) and credits (15) (doc 01 §6–8, doc 02 §3).
+- **Data-driven** [C]: 221 dBase tables in two RES containers drive units, actions, sounds, music, UI sprites and fonts. `GAMEPLAY.RES` holds the balance constants, text `Key : value` and `Create{}` files describe maps and items, and 35 mission scripts (`.sce`) are run by a 407-built-in script VM (doc 04, S04, S08).
+- **World** [C]: maps are 1024-unit scene sectors on 64-unit grids. Terrain comes from `.gri` (16 per-vertex planes; height `int16(p8:p7)`), navigation from `.pfd` polygons with A*, and occlusion from `.por` anti-portals. Lighting uses named day stages that hard-switch, with Rayleigh/Mie atmospheric scattering. Stencil shadow volumes use the z-pass method (S07, doc 06).
+- **Persistence** [C]: `.SAV` = 189-byte header + 20 marker-separated sections of record-mode data. `Player.dat` is raw-mode, and `CONFIG.DAT` must be exactly 2,821 bytes. 13 of 20 sections and 100% of `Player.dat` are schema-validated, and all samples round-trip byte-for-byte (S12).
+
+## 2. Confirmed systems (what is known well enough to implement)
+| System | Key confirmed facts | Where |
+|--------|--------------------|-------|
+| Containers and tables | RES13/RES38, dBase III, Windows-1252, case-insensitive names | doc 04 §1–4, S04 |
+| Meshes and animation | `.SMO` v500, skinned `.AM1`, skeleton `.AM3`, `.AM2` 3×4 affine keys in ms; GPU palette c(17+3b); `BLEND_TIME` cross-fades; `UPPERFILE`/`UPPERNAME` = clip references; hit scripts (`animscr.res`) | doc 04 §6, S05 |
+| Terrain, navigation, occlusion | `.gri` plane semantics (height exact vs `.PLN`), `.pfd` polygons/portals, A* with narrow-polygon rule, `.por` anti-portals; 46.1 units = 1 m; heading 0° = +X toward +Y | S07, doc 06 §2a |
+| Rendering | device and present model, pass order, NVLink fragment vocabulary and link lists, `ps.1.0` clip shaders, hard-switch light/scatter stages incl. weather overrides, z-pass stencil shadows, water levels 0/1/2 + EMBM, 512×256 save preview, texture quality search order, LH projection with row vectors | doc 06, S02 |
+| Combat | effective constants (atoi truncation: `DEF_RAT` 0, `DEX_DAM` 1; `*_B` keys never read), melee and ranged formulas with exact term order, combo level, block ±70°, energy cost, difficulty factors, enhancer effect table and combine rules | S09, S06 §3.1, 05 |
+| AI | 18 unit-type dispatch, task table, orders 1–22, engage/attack/group handlers (attack chance 50/30/90 × `_A`, combo `A`/`AA`, strafing) | S09 §4 |
+| Scripting | grammar, C-like precedence, `&&` short-circuit only inside expressions, condition-level split, `int/int → float`, per-tick driver, built-ins by name; VM state **not** saved (stage and flags live in section 4) | S08 |
+| Entities | recno slot arrays with a **LIFO** free list and `0xEEEEEEEE` filler; unit record field map (position, heading, HP/EP, XP, defense, action, …); items/facilities polymorphic writers | S01 §2, S06, S12 §3.5 |
+| Audio | OpenAL primary; stereo = 2D, mono = 3D; variant naming; `MUSIC` table and director rules (8 s fades, battle hysteresis, time-of-day ambience) | S10 |
+| UI data | screen inventory and flow, `INTERFAC.SET` sprite atlases, grid fonts vs `.fin` fonts (glyph record decoded), 800×600 tables dead | S11 |
+| Foundation | RNG (`seed·0x15A4E35 + 1`, 32-bit semantics, two instances), marker-file switches, integer-ms clocks | S01 |
+| Saves | header, 20 section owners, 13 schemas, `Player.dat` grammar (dense heroes), container dimensions, preview writer | S12 |
+
+Question register (doc 10): of 68 tracked questions, **21 resolved, 9 mostly resolved, 11 in progress, 27 open**, plus 26 resolved review entries. **No open question blocks the start of implementation**. Each is triaged in doc 10 (*Triage at the end of analysis*): **A** needs a user runtime check (8 groups), **B** is closed by code reading at its milestone, **C** is low priority (8 questions, likely irrelevant).
+
+## 3. Unknown or partially known systems
+| Area | What is missing | Plan to close |
+|------|-----------------|---------------|
+| Character movement integration | acceleration, turning, slope handling (Q2.11) | RT4.6 capture + code reading at the start of M7 |
+| UI widget model and layout | anchor/origin, blending, `#M` overlays, modal stacking (Q4.8); per-screen coordinates (Q4.9) | capture-driven work per screen in M11; the fan-patch log names the interface classes |
+| Seven opaque save sections | sections 3, 4, 11, 14, 18, 19, 20 (Q2.8) | M12 must decode their framing and loader-checked fields for fresh saves (section 4 fully) |
+| Secondary AI handlers | `RETREAT`, `FLEE`, RTS and type-specific handlers, `SHIFT` codes, range kinds (Q4.10) | M9 code reading |
+| Fixed-function texture stages | per-plane-type stage setup, terrain layer combine (Q5.4) | frame capture of the original (scratch copy) in M2 |
+| Camera details | default FOV, up-axis sign, follow tuning (Q2.13 remainder, Q2.6), mouse-look rounding (Q2.15) | RT5.4, captures with the fan patch disabled |
+| Script runtime details | `WAIT` resume semantics (Q2.1/RT4.4), `argClass` (Q4.3), `ACTION` verb resolution (Q4.4) | M8a, RT4.4 on a scratch copy |
+| `CONFIG.DAT` field map | option ↔ byte mapping (Q1.4) | RT3.4 diffs |
+| Minor/legacy | modes 1/2/11/13, 500 fps mode, TFAnimation, `.MDA/.MA/.AMT/.NOD`, `S3L1_2.PLN` stale cache, space-glyph advance [H] | at the milestones that touch them; several may prove unused |
+
+## 4. Recommended Go architecture (doc 07)
+- **Stack (ADR-001, accepted):** GLFW 3.3 + OpenGL 3.3 core (`go-gl`), `mathgl`, and a small in-repo CGO binding to OpenAL Soft. CGO is confined to `internal/platform`.
+- **Media (ADR-002, accepted):** the user runs `joa-import`, which uses their own FFmpeg to convert their own `.wma` → Ogg Vorbis and `.wmv` → MPEG-1 program streams into a per-user cache, decoded in pure Go. The game runs without them.
+- **Saves (ADR-003, accepted):** byte-exact `.SAV`, `Player.dat` and `CONFIG.DAT`, read and write. `internal/savecompat` reads and writes snapshot DTOs, and `engine` maps live state to and from them.
+- **Packages:** `engine`, `platform`, `format/*` (10 codec families), `resources`, `rendering`, `animation`, `entities`, `world`, `physics`, `gameplay` (+ `script`, `ai`), `input`, `audio`, `ui`, `savecompat`, `rules`, with an explicit import-rule table checked in CI. `rendering` never imports simulation packages.
+- **Core rules:**
+  - a fixed 30 Hz tick with k = 1 and ≤ 5 catch-up ticks;
+  - integer-ms clocks stepped 33/33/34;
+  - bit-exact RNG in two streams (`Sim`, `Cosmetic`);
+  - FMA-fenced float math;
+  - parity by default, with every deviation an opt-in rule (`FixOriginalQuirks`, `SmoothLightStages`, `SmoothRender`, `ShadowMaps`, `WidescreenUI`).
+- **Data access:** read-only VFS over the user's install (`JOA_DATA_DIR`), case-insensitive, Windows-1252 aware. Nothing is copied into the repository.
+
+## 5. Implementation order (doc 08)
+1. **M1** engine core and VFS
+2. **M4** resources and catalogues
+3. **M6** entities and the save bootstrap
+4. **M2** renderer
+5. **M5** animation
+6. **M7** world, navigation, physics and particles
+7. **M3** input and camera → **VS1 "walk the stage"**
+8. **M8a** script VM and core built-ins
+9. **M9** combat and AI → **VS2 "a fight"**
+10. **M8b** campaign built-ins
+11. **M10** audio and movies
+12. **M11** UI and credits → **VS3 "Mission 1 playable"**
+13. **M12** save compatibility → **VS4 "campaign + saves"**
+14. **M13** compatibility and parity campaign → 1.0
+
+Each milestone has deliverables, acceptance tests, the questions it must close, the spikes it retires, and a definition of done (doc 08 §3, §6). Testing follows five parity levels (L0 formats … L4 exchange with the original), five tiers (T0 public CI … T4 manual runs in the original), replays with state hashes, a save → load → continue split replay, screenshot parity, and release gates (doc 09).
+
+## 6. Major risks
+| Risk | Why it matters | Mitigation |
+|------|----------------|------------|
+| Byte-exact saves (ADR-003 c) | seven sections are still opaque; fresh Go saves must load in the original | decode framing and loader-checked fields early in M12; shadows for round-trips; manual exchange runs per mission |
+| UI scale (≈20% of the original code) | many screens with hard-coded 1024×768 layouts, unknown widget model | capture-driven per-screen work, a 1024×768 virtual canvas, interface class names from the fan-patch log |
+| Undecoded behaviour (movement, secondary AI, `WAIT` resume) | gameplay feel and mission flow | RT captures scheduled at milestone start; replay and trace tests |
+| Visual parity of the renderer | scattering, EMBM water, stencil shadows, texture-stage combines | headless captures vs reference screenshots per light stage and option level; rules fallbacks |
+| Float determinism | x87 extended precision in the original; FMA in Go | round to `float32` at documented store points; fence FMA; pinned `GOAMD64=v1` hash gates |
+| Media pipeline | no pure-Go WMA/WMV decoder | user-side FFmpeg import with a fixed profile; game runs without media |
+| CGO / GL drivers | Windows toolchain, vendor differences | MinGW-w64 setup, GL 3.3 core only, Windows-first CI |
+| Legal hygiene | proprietary assets and code | clean-room documents, user-supplied data only, `src/.gitignore`, captures outside the repo |
+
+## 7. Complexity estimate
+- **Overall: high.** A complete 3D action/RTS hybrid with a scripting VM, native AI, a large UI layer and byte-exact persistence.
+- **Effort:** about **63 ideal engineer-weeks** for one experienced Go developer, roughly **12–15 calendar months** with testing, captures and reviews. With 2–3 developers the critical path is about **7–9 months** (doc 08 §4).
+- **Hardest parts, in order:** UI (M11, ~8 weeks), renderer (M2, ~7 weeks), save compatibility (M12, ~7 weeks), combat/AI and scripting together (M8a/M9/M8b, ~13 weeks).
+- **Lowest risk:** file formats (all major grammars validated over every shipped file), combat formulas and the RNG (exact), and data access.
+
+## 8. Readiness
+The analysis documentation is complete (docs 00–11, S01–S13). ADRs 001–003 are accepted. Every format the port reads has a validated grammar, and the roadmap and test strategy are defined. **Implementation can begin with M1 once you have reviewed the final documents** (`00-plan.md` §3 rule 1). Before any production code, the remaining user-side runtime checks (RT3.3, RT3.4, RT4.1–RT4.6, RT5.1–RT5.4) can be scheduled at the start of the milestones that need them. None is required to begin M1.
