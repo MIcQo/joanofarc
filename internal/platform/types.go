@@ -1,0 +1,160 @@
+// Package platform isolates OS windowing, OpenGL 3.3 core context creation,
+// and raw input devices behind Go interfaces (docs/07-go-architecture.md §2, §3).
+//
+// This is the only package tree in the module that uses CGO (via GLFW and GL).
+// When built with CGO_ENABLED=0, NewWindow returns ErrNoCGO while HeadlessWindow
+// remains available for non-CGO tests and headless tooling.
+package platform
+
+import "errors"
+
+const (
+	// DefaultWindowTitle matches the original executable's window title (doc 01 §5).
+	DefaultWindowTitle = "Wars & Warriors: Joan of Arc"
+	// DefaultWidth and DefaultHeight match the original 1024x768 resolution.
+	DefaultWidth  = 1024
+	DefaultHeight = 768
+)
+
+// ErrNoCGO is returned by NewWindow when built without CGO support.
+var ErrNoCGO = errors.New("platform: GLFW/OpenGL window requires a CGO-enabled build (CGO_ENABLED=1)")
+
+// WindowConfig configures creation of a platform window and OpenGL 3.3 context.
+type WindowConfig struct {
+	Title      string
+	Width      int
+	Height     int
+	Fullscreen bool
+	VSync      bool
+	Resizable  bool
+}
+
+// DefaultWindowConfig returns the default 1024x768 windowed configuration.
+func DefaultWindowConfig() WindowConfig {
+	return WindowConfig{
+		Title:     DefaultWindowTitle,
+		Width:     DefaultWidth,
+		Height:    DefaultHeight,
+		VSync:     true,
+		Resizable: true,
+	}
+}
+
+// Key identifies a physical keyboard key in platform-independent form.
+type Key int
+
+const (
+	KeyUnknown Key = iota
+	KeyEscape
+	KeyEnter
+	KeySpace
+	KeyTab
+	KeyBackspace
+	KeyUp
+	KeyDown
+	KeyLeft
+	KeyRight
+	KeyLeftShift
+	KeyRightShift
+	KeyLeftControl
+	KeyRightControl
+	KeyLeftAlt
+	KeyRightAlt
+	KeyA
+	KeyB
+	KeyC
+	KeyD
+	KeyE
+	KeyF
+	KeyG
+	KeyH
+	KeyI
+	KeyJ
+	KeyK
+	KeyL
+	KeyM
+	KeyN
+	KeyO
+	KeyP
+	KeyQ
+	KeyR
+	KeyS
+	KeyT
+	KeyU
+	KeyV
+	KeyW
+	KeyX
+	KeyY
+	KeyZ
+	Key0
+	Key1
+	Key2
+	Key3
+	Key4
+	Key5
+	Key6
+	Key7
+	Key8
+	Key9
+	KeyF1
+	KeyF2
+	KeyF3
+	KeyF4
+	KeyF5
+	KeyF6
+	KeyF7
+	KeyF8
+	KeyF9
+	KeyF10
+	KeyF11
+	KeyF12
+)
+
+// MouseButton identifies a mouse button.
+type MouseButton int
+
+const (
+	MouseLeft MouseButton = iota
+	MouseRight
+	MouseMiddle
+)
+
+// InputSnapshot captures the input device state accumulated since the previous
+// PollEvents call.
+type InputSnapshot struct {
+	KeysDown       map[Key]bool
+	KeysPressed    map[Key]bool // keys newly pressed since the previous poll
+	MouseDown      map[MouseButton]bool
+	MouseX         float64
+	MouseY         float64
+	MouseDX        float64
+	MouseDY        float64
+	ScrollX        float64
+	ScrollY        float64
+	Focused        bool
+	CloseRequested bool
+}
+
+// IsKeyDown reports whether k is currently held.
+func (s InputSnapshot) IsKeyDown(k Key) bool {
+	return s.KeysDown[k]
+}
+
+// IsKeyPressed reports whether k transitioned to pressed since the last poll.
+func (s InputSnapshot) IsKeyPressed(k Key) bool {
+	return s.KeysPressed[k]
+}
+
+// Window abstracts an OS window, OpenGL 3.3 surface, and input poll source.
+type Window interface {
+	PollEvents() InputSnapshot
+	Clear(r, g, b, a float32)
+	SwapBuffers()
+	ShouldClose() bool
+	SetShouldClose(v bool)
+	FramebufferSize() (width, height int)
+	SetTitle(title string)
+	Focused() bool
+	GLVersion() string
+	Close()
+}

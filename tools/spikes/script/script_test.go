@@ -2,12 +2,12 @@ package script
 
 import (
 	"bytes"
+	"encoding/binary"
 	"path/filepath"
 	"sort"
 	"testing"
 
 	"joaspikes/internal/testdata"
-	"joaspikes/res"
 )
 
 // builtins reads the 407-entry built-in table from joan.exe (read-only):
@@ -69,20 +69,44 @@ func TestSceScripts(t *testing.T) {
 	}
 }
 
+type res38Entry struct {
+	name       string
+	start, end uint32
+}
+
+func parseRES38(t *testing.T, b []byte) []res38Entry {
+	t.Helper()
+	if len(b) < 4 {
+		t.Fatal("short RES38")
+	}
+	n := int(binary.LittleEndian.Uint32(b[:4]))
+	const stride = 38
+	if n <= 0 || 4+stride*(n+1) > len(b) {
+		t.Fatalf("bad RES38 count %d", n)
+	}
+	off := func(i int) uint32 { return binary.LittleEndian.Uint32(b[4+stride*i+34:]) }
+	out := make([]res38Entry, n)
+	for i := 0; i < n; i++ {
+		raw := b[4+stride*i : 4+stride*i+34]
+		if j := bytes.IndexByte(raw, 0); j >= 0 {
+			raw = raw[:j]
+		}
+		out[i] = res38Entry{name: string(raw), start: off(i), end: off(i + 1)}
+	}
+	return out
+}
+
 func TestUnitAIScripts(t *testing.T) {
 	b := testdata.Read(t, filepath.Join(testdata.Root(t), "script", "unit", "unitAI.res"))
-	es, err := res.Parse(b, res.RES38)
-	if err != nil {
-		t.Fatal(err)
-	}
+	es := parseRES38(t, b)
 	for _, e := range es {
-		st, err := Parse(b[e.Start:e.End])
+		st, err := Parse(b[e.start:e.end])
 		if err != nil {
-			t.Errorf("unitAI.res/%s: %v", e.Name, err)
+			t.Errorf("unitAI.res/%s: %v", e.name, err)
 			continue
 		}
 		if len(st.Calls) != 0 {
-			t.Errorf("unitAI.res/%s: expected a stub (exit only), found calls %v", e.Name, st.Calls)
+			t.Errorf("unitAI.res/%s: expected a stub (exit only), found calls %v", e.name, st.Calls)
 		}
 	}
 	t.Logf("%d unitAI scripts parsed; all are stubs", len(es))

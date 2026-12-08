@@ -1,0 +1,127 @@
+package engine
+
+import (
+	"fmt"
+	"io"
+	"os"
+
+	"joanofarc/internal/platform"
+	"joanofarc/internal/resources/vfs"
+)
+
+// BootOptions configures high-level engine startup from CLI flags or tests.
+type BootOptions struct {
+	ConfigPath string // explicit path to joa.toml; empty uses user config dir
+	DataDir    string // overrides JOA_DATA_DIR and config paths.data_dir
+	Override   string // optional override overlay directory
+	MediaCache string // optional ADR-002 media cache directory
+
+	Width      int
+	Height     int
+	Fullscreen *bool
+	VSync      *bool
+	LogLevel   string
+
+	Headless bool   // use platform.HeadlessWindow instead of GLFW/OpenGL
+	MaxTicks uint64 // stop after N simulation ticks (0 = run until closed)
+	LogOut   io.Writer
+}
+
+// Boot loads configuration, resolves optional VFS/overlays, opens the platform
+// window (or HeadlessWindow), and returns a ready-to-run Engine.
+//
+// In M1, a missing DataDir is allowed so cmd/game can boot to a blank window
+// even without a local install; when DataDir is configured, required core files
+// are checked and logged clearly (doc 07 §10).
+func Boot(opts BootOptions) (*Engine, error) {
+	userDirs, err := vfs.DefaultUserDirs()
+	if err != nil {
+		return nil, fmt.Errorf("engine: resolve user directories: %w", err)
+	}
+
+	cfgPath := opts.ConfigPath
+	if cfgPath == "" {
+		cfgPath = DefaultConfigPath(userDirs.ConfigDir)
+	}
+	cfg, err := LoadConfig(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+
+	// Precedence: CLI flags > JOA_DATA_DIR env > joa.toml > defaults.
+	if envData := os.Getenv("JOA_DATA_DIR"); envData != "" && cfg.DataDir == "" {
+		cfg.DataDir = envData
+	}
+	if opts.DataDir != "" {
+		cfg.DataDir = opts.DataDir
+	}
+	if opts.Override != "" {
+		cfg.OverrideDir = opts.Override
+	}
+	if opts.MediaCache != "" {
+		cfg.MediaCacheDir = opts.MediaCache
+	} else if cfg.MediaCacheDir == "" {
+		cfg.MediaCacheDir = userDirs.MediaCacheDir
+	}
+	if cfg.SaveDir == "" {
+		cfg.SaveDir = userDirs.SaveDir
+	}
+	if opts.Width > 0 {
+		cfg.Window.Width = opts.Width
+	}
+	if opts.Height > 0 {
+		cfg.Window.Height = opts.Height
+	}
+	if opts.Fullscreen != nil {
+		cfg.Window.Fullscreen = *opts.Fullscreen
+	}
+	if opts.VSync != nil {
+		cfg.Window.VSync = *opts.VSync
+	}
+	if opts.LogLevel != "" {
+		cfg.LogLevel = opts.LogLevel
+	}
+
+	logger := NewLogger(opts.LogOut, cfg.LogLevel)
+
+	var fsys *vfs.FS
+	if cfg.DataDir != "" {
+		fsys, err = vfs.New(vfs.Options{
+			InstallDir:    cfg.DataDir,
+			OverrideDir:   cfg.OverrideDir,
+			MediaCacheDir: cfg.MediaCacheDir,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("engine: open data dir %q: %w", cfg.DataDir, err)
+		}
+		logger.Info("mounted game data VFS", "root", fsys.Root(), "files", len(fsys.Files()))
+		if _, err := os.Stat(cfg.MediaCacheDir); err != nil {
+			logger.Info("ADR-002 media cache not found; run joa-import to enable music and movies", "media_cache", cfg.MediaCacheDir)
+		}
+	} else {
+		logger.Warn("no game data directory configured (-data or JOA_DATA_DIR); booting blank M1 window")
+	}
+
+	var win platform.Window
+	if opts.Headless {
+		win = platform.NewHeadlessWindow(cfg.Window)
+	} else {
+		win, err = platform.NewWindow(cfg.Window)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	eng, err := New(Options{
+		Config: cfg,
+		FS:     fsys,
+		Window: win,
+		Logger: logger,
+	})
+	if err != nil {
+		win.Close()
+		return nil, err
+	}
+	eng.MaxTicks = opts.MaxTicks
+	return eng, nil
+}

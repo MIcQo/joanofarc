@@ -38,5 +38,6 @@
 4. The simulation runs at a fixed 30 Hz, k = 1 per tick, with up to 5 catch-up ticks per frame and integer-ms clocks stepped 33/33/34 (doc 07 §4). Rendering is decoupled.
 5. Two RNG streams with the original algorithm (§3): gameplay (`Sim`) and cosmetic.
 
-## 6. Open questions
-Q1.1 (modes 1, 2, 11, 13), Q1.6 (500 fps mode reachability), Q1.7, Q1.9. None blocks the Go design.
+## 6. Open questions & M1 implementation status
+- **M1 implemented:** `internal/engine` (fixed 30 Hz accumulator with ≤ 5 catch-up ticks, 33/33/34 integer-ms clocks, deferred game-mode FSM, `*.SYS` devflags, TOML config, `log/slog`), `internal/engine/rng` (bit-exact Borland LCG + `Sim`/`Cosmetic` streams), `internal/rules` (parity defaults), `internal/resources/vfs` (case-insensitive, Windows-1252, read-only install + overlays + user dirs), `internal/format/{res,dbf,text}` (retiring spikes `res` and `dbf`), `internal/platform` (GLFW 3.3 + OpenGL 3.3 core under `cgo` build tag, headless window for non-CGO tests), `cmd/game`, `cmd/joa-tools validate|dump`, and `tests/arch` (doc 07 §3 import-rule check).
+- **Carried forward (non-blocking for M1):** Q1.1 (modes 1, 2, 11, 13 preserved as `Mode` constants in `internal/engine/mode.go`), Q1.6 (500 fps flag noted as `Config.HighFPSLimit`), Q1.7 (`GlobalMemoryStatus`, low priority), Q1.9 (`Active`/`Suspended`/`ForceRenderOnce` flags wired in `Engine.StepFrame` pending runtime alt-tab check).

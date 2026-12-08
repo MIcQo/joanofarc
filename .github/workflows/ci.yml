@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # Public CI stage 1 (doc 09 §8): formatting, vet, import rules, T0 tests without CGO, fuzz smoke.
+  lint-and-unit:
+    name: Lint, Import Rules & T0 Tests (CGO_ENABLED=0)
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check gofmt
+        shell: bash
+        run: |
+          unformatted=$(gofmt -l cmd internal tests)
+          if [ -n "$unformatted" ]; then
+            echo "Unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: Import-rule architecture check (doc 07 §3)
+        run: go test -v ./tests/arch/...
+
+      - name: Run T0 unit tests (no CGO)
+        run: go test -count=1 ./...
+
+      - name: Short fuzz smoke (format codecs)
+        shell: bash
+        run: |
+          go test -run=^$ -fuzz=FuzzDetect -fuzztime=5s ./internal/format/res
+          go test -run=^$ -fuzz=FuzzParse -fuzztime=5s ./internal/format/dbf
+          go test -run=^$ -fuzz=FuzzParsers -fuzztime=5s ./internal/format/text
+
+      - name: Headless cmd/game smoke test
+        run: go run ./cmd/game -headless -ticks=30
+
+  # Public CI stage 2 (doc 09 §8): CGO builds of all commands on Linux and Windows.
+  build-cgo-linux:
+    name: Build with CGO (Linux)
+    runs-on: ubuntu-latest
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install X11 and OpenGL development headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-dev libxcursor-dev libxrandr-dev libxinerama-dev libxi-dev libgl1-mesa-dev libxxf86vm-dev
+
+      - name: Build all commands (CGO)
+        run: go build ./cmd/...
+
+      - name: Run tests with CGO
+        run: go test -count=1 ./...
+
+  build-cgo-windows:
+    name: Build with CGO (Windows MinGW-w64)
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify gcc (MinGW-w64)
+        shell: pwsh
+        run: gcc --version
+
+      - name: Build all commands (CGO)
+        run: go build ./cmd/...
+
+      - name: Run tests with CGO
+        run: go test -count=1 ./...
