@@ -48,6 +48,8 @@ jobs:
           go test -run=^$ -fuzz=FuzzParse -fuzztime=5s ./internal/format/dbf
           go test -run=^$ -fuzz=FuzzParsers -fuzztime=5s ./internal/format/text
           go test -run=^$ -fuzz=FuzzDecode -fuzztime=5s ./internal/format/image
+          go test -run=^$ -fuzz=FuzzParseGRI -fuzztime=5s ./internal/format/level
+          go test -run=^$ -fuzz=FuzzParseSMO -fuzztime=5s ./internal/format/mesh
           go test -run=^$ -fuzz=FuzzParseSAV -fuzztime=5s ./internal/savecompat
 
       - name: Headless cmd/game smoke test

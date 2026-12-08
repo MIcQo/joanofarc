@@ -27,6 +27,7 @@ type WindowConfig struct {
 	Fullscreen bool
 	VSync      bool
 	Resizable  bool
+	Hidden     bool // create an invisible offscreen window for headless GPU captures
 }
 
 // DefaultWindowConfig returns the default 1024x768 windowed configuration.
@@ -156,5 +157,6 @@ type Window interface {
 	SetTitle(title string)
 	Focused() bool
 	GLVersion() string
+	RenderDevice() RenderDevice
 	Close()
 }

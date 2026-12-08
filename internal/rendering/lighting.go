@@ -1,0 +1,429 @@
+package rendering
+
+import (
+	"math"
+	"strings"
+
+	"github.com/go-gl/mathgl/mgl32"
+
+	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
+)
+
+// WeatherOverride identifies a special weather lighting stage from special.lgt/.sca
+// (doc 06 §5, Q5.1).
+type WeatherOverride int
+
+const (
+	WeatherNone WeatherOverride = iota
+	WeatherRain
+	WeatherSnow
+	WeatherLightning
+)
+
+func (w WeatherOverride) StageName() string {
+	switch w {
+	case WeatherRain:
+		return "Rain"
+	case WeatherSnow:
+		return "Snow"
+	case WeatherLightning:
+		return "Lightning"
+	default:
+		return ""
+	}
+}
+
+// ScatterUniforms holds precomputed Hoffman-Preetham atmospheric scattering
+// constants mirroring SHADER/scatter.nvo (doc 06 §4–5).
+type ScatterUniforms struct {
+	Enabled            bool
+	Beta1PlusBeta2     [3]float32
+	BetaDash1          [3]float32
+	BetaDash2          [3]float32
+	OneOverBeta        [3]float32
+	HG                 [3]float32 // (1-g^2, 1+g^2, 2g)
+	TermMultipliers    [3]float32 // (inscattering, distanceMod, extinctionScale)
+	SunColor           [3]float32
+	SunDirection       [3]float32
+	TerrainReflectance [3]float32
+}
+
+// ActiveLightState is the resolved lighting, fog, shadow tint, and scattering
+// state for a single rendered frame.
+type ActiveLightState struct {
+	StageName     string
+	SunDirection  [3]float32
+	SunColor      [3]float32
+	AmbientColor  [3]float32
+	SkyTint       [3]float32
+	FogColor      [3]float32
+	FogStart      float32
+	FogEnd        float32
+	HeightFogBase float32
+	HeightFogDens float32
+	ShadowAlpha   float32 // 0.5 default (0x80) modulated by light magnitude (doc 06 §7)
+	Scatter       ScatterUniforms
+}
+
+// LightController evaluates time-of-day light & scattering stages from .day,
+// common.lgt/.sca, and special.lgt/.sca (doc 06 §5).
+type LightController struct {
+	Schedule       *resources.DaySchedule
+	CommonLights   *resources.LightSet
+	SpecialLights  *resources.LightSet
+	CommonScatter  *resources.ScatterSet
+	SpecialScatter *resources.ScatterSet
+}
+
+// DefaultLightState returns a clean daylight fallback when no .day/.lgt files
+// are loaded.
+func DefaultLightState() ActiveLightState {
+	dir := sunDirFromAngles(45, 75)
+	return ActiveLightState{
+		StageName:     "Default_Day",
+		SunDirection:  dir,
+		SunColor:      [3]float32{0.95, 0.92, 0.85},
+		AmbientColor:  [3]float32{0.35, 0.38, 0.44},
+		SkyTint:       [3]float32{0.55, 0.72, 0.92},
+		FogColor:      [3]float32{0.68, 0.76, 0.86},
+		FogStart:      1200,
+		FogEnd:        4096,
+		HeightFogBase: -200,
+		HeightFogDens: 0.0,
+		ShadowAlpha:   0.5,
+		Scatter: ScatterUniforms{
+			Enabled:            false,
+			TerrainReflectance: [3]float32{0.8, 0.8, 0.8},
+			SunDirection:       dir,
+			SunColor:           [3]float32{0.95, 0.92, 0.85},
+		},
+	}
+}
+
+// Evaluate computes the active light state for the given in-game minute
+// (0..1440+) and weather override.
+//
+// In parity mode (!r.SmoothLightStages), stage transitions are hard switches
+// selecting the last DayStage whose StartTime <= minute (doc 06 §5, Q5.1).
+// When r.SmoothLightStages is true, adjacent stages are linearly interpolated.
+func (lc *LightController) Evaluate(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
+	if weather != WeatherNone {
+		if st, ok := lc.resolveStage(weather.StageName(), true); ok {
+			return st
+		}
+	}
+	if lc == nil || lc.Schedule == nil || len(lc.Schedule.Stages) == 0 {
+		return DefaultLightState()
+	}
+
+	stages := lc.Schedule.Stages
+	// Original 0x4A5630: pick the last schedule entry whose StartTime <= minute.
+	idx := 0
+	for i, s := range stages {
+		if s.StartTime <= minute {
+			idx = i
+		}
+	}
+
+	cur, ok := lc.resolveStage(stages[idx].Name, false)
+	if !ok {
+		cur = DefaultLightState()
+		cur.StageName = stages[idx].Name
+	}
+
+	if !r.SmoothLightStages || len(stages) < 2 {
+		return cur
+	}
+
+	nextIdx := (idx + 1) % len(stages)
+	dur := stages[idx].Duration
+	if dur <= 0 {
+		if nextIdx > idx {
+			dur = stages[nextIdx].StartTime - stages[idx].StartTime
+		} else {
+			dur = 1440 - stages[idx].StartTime + stages[nextIdx].StartTime
+		}
+	}
+	if dur <= 0 {
+		return cur
+	}
+	t := (minute - stages[idx].StartTime) / dur
+	if t <= 0 {
+		return cur
+	}
+	if t > 1 {
+		t = 1
+	}
+	nxt, ok := lc.resolveStage(stages[nextIdx].Name, false)
+	if !ok {
+		return cur
+	}
+	return lerpLightState(cur, nxt, t)
+}
+
+// EvaluateNamedStage directly resolves a named light stage (e.g. "Normal_12",
+// "Special_Night_1", "Rain") without consulting the time schedule.
+func (lc *LightController) EvaluateNamedStage(name string) (ActiveLightState, bool) {
+	if lc == nil || strings.TrimSpace(name) == "" {
+		return DefaultLightState(), false
+	}
+	if st, ok := lc.resolveStage(name, false); ok {
+		return st, true
+	}
+	return lc.resolveStage(name, true)
+}
+
+func (lc *LightController) resolveStage(name string, preferSpecial bool) (ActiveLightState, bool) {
+	var lights []resources.LightEntry
+	var foundLight bool
+	lookupLight := func(set *resources.LightSet) {
+		if foundLight || set == nil {
+			return
+		}
+		if e, ok := set.ByStage[name]; ok && len(e) > 0 {
+			lights, foundLight = e, true
+			return
+		}
+		for k, e := range set.ByStage {
+			if strings.EqualFold(k, name) && len(e) > 0 {
+				lights, foundLight = e, true
+				return
+			}
+		}
+	}
+
+	var scatter resources.ScatterStage
+	var foundScatter bool
+	lookupScatter := func(set *resources.ScatterSet) {
+		if foundScatter || set == nil {
+			return
+		}
+		if s, ok := set.ByStage[name]; ok {
+			scatter, foundScatter = s, true
+			return
+		}
+		for k, s := range set.ByStage {
+			if strings.EqualFold(k, name) {
+				scatter, foundScatter = s, true
+				return
+			}
+		}
+	}
+
+	if preferSpecial {
+		lookupLight(lc.SpecialLights)
+		lookupLight(lc.CommonLights)
+		lookupScatter(lc.SpecialScatter)
+		lookupScatter(lc.CommonScatter)
+	} else {
+		lookupLight(lc.CommonLights)
+		lookupLight(lc.SpecialLights)
+		lookupScatter(lc.CommonScatter)
+		lookupScatter(lc.SpecialScatter)
+	}
+
+	if !foundLight && !foundScatter {
+		return DefaultLightState(), false
+	}
+
+	st := DefaultLightState()
+	st.StageName = name
+
+	for _, l := range lights {
+		if !l.IsOn {
+			continue
+		}
+		c := normalizeColorRGB(l.Red, l.Green, l.Blue)
+		switch l.Type {
+		case resources.LightAmbient:
+			st.AmbientColor = c
+		case resources.LightDirectional:
+			st.SunColor = c
+			st.SunDirection = sunDirFromAngles(l.HDir, l.VDir)
+		}
+	}
+
+	// Derive shadow alpha from directional light magnitude (doc 06 §7: 0x80 base
+	// scaled by light intensity so night shadows are softer than noon shadows).
+	mag := float32(math.Sqrt(float64(
+		st.SunColor[0]*st.SunColor[0]+
+			st.SunColor[1]*st.SunColor[1]+
+			st.SunColor[2]*st.SunColor[2],
+	))) / float32(math.Sqrt(3))
+	st.ShadowAlpha = clampF32(0.25+0.35*mag, 0.15, 0.55)
+
+	if foundScatter {
+		st.Scatter = buildScatterUniforms(scatter, st.SunDirection, st.SunColor)
+		// Blend fog color gently toward atmospheric scatter sun/sky color.
+		scCol := normalizeColorRGB(scatter.Red, scatter.Green, scatter.Blue)
+		st.FogColor = [3]float32{
+			clampF32(0.45*st.AmbientColor[0]+0.55*scCol[0], 0.05, 1.0),
+			clampF32(0.45*st.AmbientColor[1]+0.55*scCol[1], 0.05, 1.0),
+			clampF32(0.45*st.AmbientColor[2]+0.55*scCol[2], 0.05, 1.0),
+		}
+		st.SkyTint = st.FogColor
+	} else {
+		st.FogColor = [3]float32{
+			clampF32(st.AmbientColor[0]*0.7+st.SunColor[0]*0.3, 0.04, 1.0),
+			clampF32(st.AmbientColor[1]*0.7+st.SunColor[1]*0.3, 0.04, 1.0),
+			clampF32(st.AmbientColor[2]*0.7+st.SunColor[2]*0.3, 0.06, 1.0),
+		}
+		st.SkyTint = st.FogColor
+	}
+
+	return st, true
+}
+
+func buildScatterUniforms(sc resources.ScatterStage, fallbackDir, fallbackCol [3]float32) ScatterUniforms {
+	// Standard Hoffman-Preetham wavelength-dependent Rayleigh and Mie coefficients
+	// scaled by the stage's Rayleigh / Mie multipliers.
+	rayleighBase := [3]float32{0.00018, 0.00034, 0.00072}
+	mieBase := [3]float32{0.00025, 0.00027, 0.00030}
+	rScale := sc.Rayleigh
+	if rScale <= 0 {
+		rScale = 0.001
+	}
+	mScale := sc.Mie
+	if mScale <= 0 {
+		mScale = 0.001
+	}
+	b1 := [3]float32{rayleighBase[0] * rScale, rayleighBase[1] * rScale, rayleighBase[2] * rScale}
+	b2 := [3]float32{mieBase[0] * mScale, mieBase[1] * mScale, mieBase[2] * mScale}
+	const inv16Pi = float32(3.0 / (16.0 * math.Pi))
+	const inv4Pi = float32(1.0 / (4.0 * math.Pi))
+
+	var bSum, oneOver, bDash1, bDash2 [3]float32
+	for i := 0; i < 3; i++ {
+		bSum[i] = b1[i] + b2[i]
+		if bSum[i] < 1e-6 {
+			bSum[i] = 1e-6
+		}
+		oneOver[i] = 1.0 / bSum[i]
+		bDash1[i] = b1[i] * inv16Pi
+		bDash2[i] = b2[i] * inv4Pi
+	}
+
+	g := clampF32(sc.G, -0.95, 0.95)
+	sunDir := fallbackDir
+	dLen := float32(math.Sqrt(float64(
+		sc.Direction[0]*sc.Direction[0] +
+			sc.Direction[1]*sc.Direction[1] +
+			sc.Direction[2]*sc.Direction[2],
+	)))
+	if dLen > 1e-4 {
+		sunDir = [3]float32{sc.Direction[0] / dLen, sc.Direction[1] / dLen, sc.Direction[2] / dLen}
+	}
+	sunCol := fallbackCol
+	if sc.Red > 0 || sc.Green > 0 || sc.Blue > 0 {
+		sunCol = normalizeColorRGB(sc.Red, sc.Green, sc.Blue)
+	}
+	distMod := sc.DistanceModifier
+	if distMod <= 0 {
+		distMod = 1.0
+	}
+	inscatter := sc.Inscattering
+	if inscatter <= 0 {
+		inscatter = 0.25
+	}
+
+	return ScatterUniforms{
+		Enabled:            true,
+		Beta1PlusBeta2:     bSum,
+		BetaDash1:          bDash1,
+		BetaDash2:          bDash2,
+		OneOverBeta:        oneOver,
+		HG:                 [3]float32{1 - g*g, 1 + g*g, 2 * g},
+		TermMultipliers:    [3]float32{inscatter, distMod * 0.0004, 1.0},
+		SunColor:           sunCol,
+		SunDirection:       sunDir,
+		TerrainReflectance: [3]float32{0.85, 0.85, 0.85},
+	}
+}
+
+// sunDirFromAngles converts .lgt HDir/VDir (degrees) to a unit vector pointing
+// FROM the surface TOWARD the sun in Z-up world space (doc 06 §5: VDir 45 at
+// 06:00 -> 90 at noon -> 135 at 18:00).
+func sunDirFromAngles(hDirDeg, vDirDeg float32) [3]float32 {
+	h := float64(hDirDeg) * math.Pi / 180.0
+	v := float64(vDirDeg) * math.Pi / 180.0
+	// At VDir=90° (noon), sin(v)=1 (sun overhead +Z), cos(v)=0.
+	// At VDir=45° (morning), sun is low in the sky along +HDir; at 135° along -HDir.
+	elev := math.Sin(v)
+	horiz := math.Cos(v)
+	vec := mgl32.Vec3{
+		float32(math.Cos(h) * horiz),
+		float32(math.Sin(h) * horiz),
+		float32(elev),
+	}
+	if vec.Len() < 1e-5 {
+		return [3]float32{0, 0, 1}
+	}
+	vec = vec.Normalize()
+	return [3]float32{vec[0], vec[1], vec[2]}
+}
+
+// normalizeColorRGB handles both [0..1] float colors and [0..255] byte-range
+// colors encountered across .lgt and .sca files.
+func normalizeColorRGB(r, g, b float32) [3]float32 {
+	if r > 1.0 || g > 1.0 || b > 1.0 {
+		r /= 255.0
+		g /= 255.0
+		b /= 255.0
+	}
+	return [3]float32{clampF32(r, 0, 1), clampF32(g, 0, 1), clampF32(b, 0, 1)}
+}
+
+func lerpLightState(a, b ActiveLightState, t float32) ActiveLightState {
+	lerp3 := func(x, y [3]float32) [3]float32 {
+		return [3]float32{
+			x[0] + (y[0]-x[0])*t,
+			x[1] + (y[1]-x[1])*t,
+			x[2] + (y[2]-x[2])*t,
+		}
+	}
+	lerp1 := func(x, y float32) float32 { return x + (y-x)*t }
+
+	sunDir := lerp3(a.SunDirection, b.SunDirection)
+	if v := mgl32.Vec3(sunDir); v.Len() > 1e-5 {
+		v = v.Normalize()
+		sunDir = [3]float32{v[0], v[1], v[2]}
+	}
+
+	out := ActiveLightState{
+		StageName:     a.StageName + "->" + b.StageName,
+		SunDirection:  sunDir,
+		SunColor:      lerp3(a.SunColor, b.SunColor),
+		AmbientColor:  lerp3(a.AmbientColor, b.AmbientColor),
+		SkyTint:       lerp3(a.SkyTint, b.SkyTint),
+		FogColor:      lerp3(a.FogColor, b.FogColor),
+		FogStart:      lerp1(a.FogStart, b.FogStart),
+		FogEnd:        lerp1(a.FogEnd, b.FogEnd),
+		HeightFogBase: lerp1(a.HeightFogBase, b.HeightFogBase),
+		HeightFogDens: lerp1(a.HeightFogDens, b.HeightFogDens),
+		ShadowAlpha:   lerp1(a.ShadowAlpha, b.ShadowAlpha),
+		Scatter: ScatterUniforms{
+			Enabled:            a.Scatter.Enabled || b.Scatter.Enabled,
+			Beta1PlusBeta2:     lerp3(a.Scatter.Beta1PlusBeta2, b.Scatter.Beta1PlusBeta2),
+			BetaDash1:          lerp3(a.Scatter.BetaDash1, b.Scatter.BetaDash1),
+			BetaDash2:          lerp3(a.Scatter.BetaDash2, b.Scatter.BetaDash2),
+			OneOverBeta:        lerp3(a.Scatter.OneOverBeta, b.Scatter.OneOverBeta),
+			HG:                 lerp3(a.Scatter.HG, b.Scatter.HG),
+			TermMultipliers:    lerp3(a.Scatter.TermMultipliers, b.Scatter.TermMultipliers),
+			SunColor:           lerp3(a.Scatter.SunColor, b.Scatter.SunColor),
+			SunDirection:       sunDir,
+			TerrainReflectance: lerp3(a.Scatter.TerrainReflectance, b.Scatter.TerrainReflectance),
+		},
+	}
+	return out
+}
+
+func clampF32(v, lo, hi float32) float32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}

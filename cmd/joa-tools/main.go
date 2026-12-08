@@ -36,6 +36,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runValidate(args[1:], stdout)
 	case "dump":
 		return runDump(args[1:], stdout)
+	case "render-pose":
+		return runRenderPose(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -51,6 +53,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  validate [-data DIR]                  Validate a Joan of Arc install directory (read-only)")
 	fmt.Fprintln(w, "  dump <format> <file> [entry]          Inspect a data file (res|dbf|gameplay|create|kv|dialogue)")
+	fmt.Fprintln(w, "  render-pose [-data DIR] -stage S1L1 -out img.png")
+	fmt.Fprintln(w, "                                        Render a static stage pose or 512x256 save preview")
 }
 
 // requiredCoreFiles are the baseline files expected in a valid install

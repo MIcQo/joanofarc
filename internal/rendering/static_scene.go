@@ -1,0 +1,469 @@
+package rendering
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"image/png"
+	"math"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+
+	"github.com/go-gl/mathgl/mgl32"
+
+	"joanofarc/internal/platform"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
+)
+
+// StaticStageOptions configures loading a self-contained static stage without
+// gameplay entities (docs/08-development-roadmap.md M2).
+type StaticStageOptions struct {
+	Stage       string // e.g. "S1L1" or "map/scenario1/S1L1"
+	LightStage  string // optional explicit light stage override (e.g. "Normal_12")
+	WaterLevel  int    // 0, 1, or 2
+	WaterEMBM   bool
+	ShadowLevel int  // 0..3
+	EnableGrass bool // generate dynamic grass from .gri terrain
+}
+
+// StaticStage holds a loaded static stage (terrain, sectors, props, sky,
+// lighting, anti-portals, and optional camera tracks) ready for live preview
+// or headless pose capture.
+type StaticStage struct {
+	Prefix       string
+	Scene        *Scene
+	GRI          *resources.GRI
+	Stage        *resources.Stage
+	CameraTracks []resources.CameraTrack
+	PropsLoaded  int
+	PropsMissing int
+}
+
+// LoadStaticStage loads a self-contained static scene for a stage directly from
+// the read-only VFS (.gri, .stg/scenarioN.res, .por, .day, common/special .lgt/.sca,
+// .cm, sky + static .SMO props, and textures).
+func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOptions) (*StaticStage, error) {
+	if fsys == nil {
+		return nil, fmt.Errorf("rendering: nil VFS")
+	}
+	if strings.TrimSpace(opts.Stage) == "" {
+		return nil, fmt.Errorf("rendering: empty stage name")
+	}
+	prefix, ok := resources.FindStagePrefix(fsys, opts.Stage)
+	if !ok {
+		return nil, fmt.Errorf("rendering: stage %q (.gri) not found in VFS", opts.Stage)
+	}
+
+	gri, err := resources.LoadGRI(fsys, prefix+".gri")
+	if err != nil {
+		return nil, fmt.Errorf("rendering: load terrain %s.gri: %w", prefix, err)
+	}
+
+	scene := NewScene(dev)
+	scene.ForcedLightStage = opts.LightStage
+	scene.Water.Level = opts.WaterLevel
+	scene.Water.BumpEMBM = opts.WaterEMBM
+	scene.Shadows.Level = opts.ShadowLevel
+
+	texLoader := resources.NewTextureLoader(fsys, resources.QualityHigh)
+	stageDir := path.Dir(prefix)
+	gpuTexCache := make(map[string]platform.TextureID)
+
+	resolveTex := func(name string, extraDirs ...string) platform.TextureID {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return 0
+		}
+		key := strings.ToLower(name)
+		if id, ok := gpuTexCache[key]; ok {
+			return id
+		}
+		decoded, _, err := texLoader.Load(name, extraDirs...)
+		if err != nil {
+			gpuTexCache[key] = 0
+			return 0
+		}
+		id := UploadTexture(dev, decoded, false, false)
+		scene.TrackTexture(id)
+		gpuTexCache[key] = id
+		return id
+	}
+
+	// 1. Lighting & atmospheric scattering (.day, common.lgt/.sca, special.lgt/.sca).
+	if day, err := resources.LoadDay(fsys, prefix+".day"); err == nil {
+		scene.Lights.Schedule = day
+	}
+	if cl, err := resources.LoadLGT(fsys, "map/common.lgt"); err == nil {
+		scene.Lights.CommonLights = cl
+	}
+	if cs, err := resources.LoadSCA(fsys, "map/common.sca"); err == nil {
+		scene.Lights.CommonScatter = cs
+	}
+	if sl, err := resources.LoadLGT(fsys, "map/special.lgt"); err == nil {
+		scene.Lights.SpecialLights = sl
+	}
+	if ss, err := resources.LoadSCA(fsys, "map/special.sca"); err == nil {
+		scene.Lights.SpecialScatter = ss
+	}
+
+	// 2. Terrain meshes from .gri.
+	scene.Terrain = BuildTerrain(dev, gri, func(name string, isSectorMap bool) platform.TextureID {
+		if isSectorMap {
+			return resolveTex(name, stageDir, "TEXTURE/TERRAIN")
+		}
+		return resolveTex(name, "TEXTURE/TERRAIN", stageDir)
+	})
+
+	// 3. Dynamic grass from terrain planes.
+	if opts.EnableGrass {
+		grassTex := resolveTex("grass", "TEXTURE/TERRAIN", "TEXTURE")
+		scene.Grass = GenerateGrassFromGRI(dev, gri, grassTex, DefaultGrassConfig())
+	}
+
+	// 4. Sky mesh + 2 scrolling cloud layers from .day.
+	if sched := scene.Lights.Schedule; sched != nil {
+		if sched.CloudTexture1 != "" {
+			scene.CloudTex1 = resolveTex(sched.CloudTexture1, "TEXTURE", "TEXTURE/SKY")
+		}
+		if sched.CloudTexture2 != "" {
+			scene.CloudTex2 = resolveTex(sched.CloudTexture2, "TEXTURE", "TEXTURE/SKY")
+		}
+		if sched.SkyMesh != "" {
+			if smo, _, err := resources.LoadSMO(fsys, sched.SkyMesh); err == nil {
+				planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), PlaneOther, resolveTex)
+				scene.SkyMeshes = append(scene.SkyMeshes, planes...)
+			}
+		}
+	}
+
+	// 5. Anti-portals (.por).
+	if por, err := resources.LoadPOR(fsys, prefix+".por"); err == nil {
+		scene.AntiPortals = por
+	}
+
+	// 6. Camera tracks (.cm).
+	var tracks []resources.CameraTrack
+	if cm, err := resources.LoadCM(fsys, prefix+".cm"); err == nil {
+		tracks = cm
+	}
+
+	// 7. Stage sectors and static .SMO props (.stg or scenarioN.res fallback).
+	ss := &StaticStage{
+		Prefix:       prefix,
+		Scene:        scene,
+		GRI:          gri,
+		CameraTracks: tracks,
+	}
+
+	stg, err := resources.LoadSTG(fsys, prefix)
+	if err == nil && stg != nil {
+		ss.Stage = stg
+		for _, sec := range stg.Sectors {
+			z1, z2 := sec.Z1, sec.Z2
+			if z1 == 0 && z2 == 0 {
+				z1, z2 = -1024, 4096
+			}
+			scene.Sectors = append(scene.Sectors, &Sector{
+				Name:   sec.Name,
+				IndexX: sec.IndexX,
+				IndexY: sec.IndexY,
+				Min:    [3]float32{sec.X1, sec.Y1, z1},
+				Max:    [3]float32{sec.X2, sec.Y2, z2},
+			})
+		}
+
+		// Ensure at least one fallback sector exists if .stg had no CreateSceneSector blocks.
+		if len(scene.Sectors) == 0 {
+			scene.Sectors = append(scene.Sectors, &Sector{
+				Name: "default_sector",
+				Min:  scene.Terrain.Min,
+				Max:  scene.Terrain.Max,
+			})
+		}
+
+		// Cache uploaded SMO submeshes by normalized filename so repeated props share GPU VBOs.
+		type cachedSMO struct {
+			planes []RenderPlane
+			radius float32
+		}
+		smoCache := make(map[string]*cachedSMO)
+
+		for _, prop := range stg.Props {
+			fileRef := prop.ObjectFile
+			if fileRef == "" {
+				fileRef = prop.ObjectName
+			}
+			if fileRef == "" {
+				continue
+			}
+			// Skip skeletal models (.am1/.am2/.am3) and scripts in M2 static captures.
+			ext := strings.ToLower(path.Ext(fileRef))
+			if ext != "" && ext != ".smo" {
+				continue
+			}
+
+			cacheKey := strings.ToLower(strings.TrimSpace(fileRef))
+			entry, cached := smoCache[cacheKey]
+			if !cached {
+				smo, _, err := resources.LoadSMO(fsys, fileRef, prop.Path, stageDir)
+				if err != nil {
+					smoCache[cacheKey] = nil
+					ss.PropsMissing++
+					continue
+				}
+				pt := classifyPropType(prop.Kind, fileRef)
+				planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), pt, resolveTex)
+				entry = &cachedSMO{planes: planes, radius: smo.Sphere[3]}
+				smoCache[cacheKey] = entry
+			}
+			if entry == nil || len(entry.planes) == 0 {
+				continue
+			}
+
+			model := propModelMatrix(prop)
+			sec := findSectorForPoint(scene.Sectors, prop.X, prop.Y)
+			rad := entry.radius * maxF32(prop.Scale, 1.0)
+			if rad <= 0 {
+				rad = 64
+			}
+			for _, tpl := range entry.planes {
+				inst := tpl
+				inst.Name = prop.ObjectName
+				inst.Model = model
+				inst.HasBounds = true
+				inst.Min = [3]float32{prop.X - rad, prop.Y - rad, prop.Z - rad}
+				inst.Max = [3]float32{prop.X + rad, prop.Y + rad, prop.Z + rad}
+				sec.Planes = append(sec.Planes, inst)
+				expandAABB(&sec.Min, &sec.Max, inst.Min)
+				expandAABB(&sec.Min, &sec.Max, inst.Max)
+			}
+			ss.PropsLoaded++
+		}
+	}
+
+	return ss, nil
+}
+
+// DefaultPose returns a sensible starting camera pose for the stage: the first
+// keyframe of the first .cm camera track if present, otherwise an elevated
+// overview centered on the terrain grid.
+func (ss *StaticStage) DefaultPose() Pose {
+	for _, tr := range ss.CameraTracks {
+		if len(tr.Keyframes) > 0 {
+			return PoseFromKeyframe(tr.Keyframes[0])
+		}
+	}
+	cx := float32(ss.GRI.W) * resources.GridCellSize * 0.5
+	cy := float32(ss.GRI.H) * resources.GridCellSize * 0.5
+	cz := float32(ss.GRI.Height(ss.GRI.W/2, ss.GRI.H/2))
+	return Pose{
+		PivotX:   cx,
+		PivotY:   cy,
+		PivotZ:   cz + 40,
+		HDirDeg:  45,
+		VDirDeg:  30,
+		RollDeg:  0,
+		Distance: 700,
+	}
+}
+
+// KeyframePose selects a specific camera track and keyframe index from the
+// stage's .cm file. If trackName is empty, the first track is used.
+func (ss *StaticStage) KeyframePose(trackName string, keyIndex int) (Pose, error) {
+	if len(ss.CameraTracks) == 0 {
+		return Pose{}, fmt.Errorf("rendering: stage %s has no .cm camera tracks", ss.Prefix)
+	}
+	var track *resources.CameraTrack
+	if trackName == "" {
+		track = &ss.CameraTracks[0]
+	} else {
+		for i := range ss.CameraTracks {
+			if strings.EqualFold(ss.CameraTracks[i].TrackName, trackName) {
+				track = &ss.CameraTracks[i]
+				break
+			}
+		}
+	}
+	if track == nil {
+		return Pose{}, fmt.Errorf("rendering: camera track %q not found", trackName)
+	}
+	if keyIndex < 0 || keyIndex >= len(track.Keyframes) {
+		return Pose{}, fmt.Errorf("rendering: keyframe %d out of range [0,%d) in track %q", keyIndex, len(track.Keyframes), track.TrackName)
+	}
+	return PoseFromKeyframe(track.Keyframes[keyIndex]), nil
+}
+
+// Close releases GPU resources associated with the static stage.
+func (ss *StaticStage) Close() {
+	if ss != nil && ss.Scene != nil {
+		ss.Scene.Close()
+	}
+}
+
+// EncodePNG encodes top-down RGBA8 bytes into a PNG byte slice.
+func EncodePNG(width, height int, rgba []byte) ([]byte, error) {
+	if len(rgba) < width*height*4 {
+		return nil, fmt.Errorf("rendering: RGBA buffer too small (%d < %d)", len(rgba), width*height*4)
+	}
+	img := &image.NRGBA{
+		Pix:    rgba[:width*height*4],
+		Stride: width * 4,
+		Rect:   image.Rect(0, 0, width, height),
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// WriteCaptureFile writes top-down RGBA8 pixels to outPath as PNG or 24-bit BMP
+// (selected by file extension, defaulting to PNG).
+func WriteCaptureFile(outPath string, width, height int, rgba []byte) error {
+	if dir := filepath.Dir(outPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	var data []byte
+	var err error
+	if strings.EqualFold(filepath.Ext(outPath), ".bmp") {
+		data, err = resources.MarshalBMP24(width, height, rgba)
+	} else {
+		data, err = EncodePNG(width, height, rgba)
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(outPath, data, 0o644)
+}
+
+func uploadSMOPlanes(
+	dev platform.RenderDevice,
+	scene *Scene,
+	smo *resources.SMO,
+	model mgl32.Mat4,
+	planeType PlaneType,
+	resolveTex func(name string, extraDirs ...string) platform.TextureID,
+) []RenderPlane {
+	// Resolve SMO texture table (preferring embedded images when present).
+	texIDs := make([]platform.TextureID, len(smo.Textures))
+	for i, t := range smo.Textures {
+		if len(t.Embedded) > 0 {
+			if dec, err := resources.DecodeImageBytes(t.Embedded); err == nil {
+				id := UploadTexture(dev, dec, false, false)
+				scene.TrackTexture(id)
+				texIDs[i] = id
+				continue
+			}
+		}
+		if t.Name != "" && resolveTex != nil {
+			texIDs[i] = resolveTex(t.Name, "TEXTURE", "TEXTURE/OBJECT", "model", "Object")
+		}
+	}
+
+	planes := make([]RenderPlane, 0, len(smo.Objects))
+	for _, obj := range smo.Objects {
+		if len(obj.Vertices) == 0 || len(obj.Triangles) == 0 {
+			continue
+		}
+		verts := make([]float32, 0, len(obj.Vertices)*12)
+		for _, v := range obj.Vertices {
+			verts = append(verts,
+				v.Position[0], v.Position[1], v.Position[2],
+				v.Normal[0], v.Normal[1], v.Normal[2],
+				v.UV[0], v.UV[1],
+				1, 1, 1, 1,
+			)
+		}
+		indices := make([]uint32, len(obj.Triangles))
+		for i, idx := range obj.Triangles {
+			indices[i] = uint32(idx)
+		}
+		meshID := dev.CreateMesh(floatsToBytes(verts), StandardVertexLayout, indices, false)
+		scene.TrackMesh(meshID)
+
+		var tex0 platform.TextureID
+		if obj.TextureIndex >= 0 && int(obj.TextureIndex) < len(texIDs) {
+			tex0 = texIDs[obj.TextureIndex]
+		}
+		diff := obj.Colors[0]
+		if diff[0] == 0 && diff[1] == 0 && diff[2] == 0 && diff[3] == 0 {
+			diff = [4]float32{1, 1, 1, 1}
+		}
+		if diff[3] <= 0 {
+			diff[3] = 1
+		}
+		planes = append(planes, RenderPlane{
+			Type:        planeType,
+			Mesh:        meshID,
+			Model:       model,
+			Diffuse:     diff,
+			Tex0:        tex0,
+			Transparent: diff[3] < 0.99 || planeType == PlaneWater,
+			AlphaTest:   planeType == PlaneBillboard || planeType == PlaneParticles,
+			DoubleSided: planeType == PlaneWall || planeType == PlaneBillboard || planeType == PlaneWater,
+			Fog:         FogLinear,
+		})
+	}
+	return planes
+}
+
+func classifyPropType(kind, file string) PlaneType {
+	l := strings.ToLower(kind + " " + file)
+	switch {
+	case strings.Contains(l, "water") || strings.Contains(l, "lake") || strings.Contains(l, "river"):
+		return PlaneWater
+	case strings.Contains(l, "wall") || strings.Contains(l, "gate") || strings.Contains(l, "tower") || strings.Contains(l, "castle"):
+		return PlaneWall
+	case strings.Contains(l, "road") || strings.Contains(l, "bridge"):
+		return PlaneRoad
+	case strings.Contains(l, "billboard") || strings.Contains(l, "tree") || strings.Contains(l, "bush"):
+		return PlaneBillboard
+	default:
+		return PlaneOther
+	}
+}
+
+func propModelMatrix(p resources.StageProp) mgl32.Mat4 {
+	scale := p.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+	t := mgl32.Translate3D(p.X, p.Y, p.Z)
+	rz := mgl32.HomogRotate3DZ(float32(float64(p.HD) * math.Pi / 180.0))
+	ry := mgl32.HomogRotate3DY(float32(float64(p.VD) * math.Pi / 180.0))
+	s := mgl32.Scale3D(scale, scale, scale)
+	return t.Mul4(rz).Mul4(ry).Mul4(s)
+}
+
+func findSectorForPoint(sectors []*Sector, x, y float32) *Sector {
+	for _, sec := range sectors {
+		if x >= sec.Min[0] && x <= sec.Max[0] && y >= sec.Min[1] && y <= sec.Max[1] {
+			return sec
+		}
+	}
+	// Fallback to nearest sector center.
+	best := sectors[0]
+	bestDist := float32(math.MaxFloat32)
+	for _, sec := range sectors {
+		cx := (sec.Min[0] + sec.Max[0]) * 0.5
+		cy := (sec.Min[1] + sec.Max[1]) * 0.5
+		d := (x-cx)*(x-cx) + (y-cy)*(y-cy)
+		if d < bestDist {
+			bestDist = d
+			best = sec
+		}
+	}
+	return best
+}
+
+func maxF32(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
+}

@@ -1,0 +1,171 @@
+package platform
+
+// NullRenderDevice is an in-memory, CGO-free RenderDevice used by unit tests
+// and headless runs without a GPU. It tracks resource handles, draw calls, and
+// state transitions deterministically.
+type NullRenderDevice struct {
+	nextID       uint32
+	ActiveProg   ProgramID
+	ActiveFBO    FramebufferID
+	BoundTex     [8]TextureID
+	DrawCalls    int
+	ClearCalls   int
+	LastClear    [4]float32
+	StateChanges int
+	LastStencil  StencilState
+	LastBlend    bool
+	LastCull     CullMode
+	LastDepthTst bool
+	LastDepthWrt bool
+	Programs     map[ProgramID][2]string
+	Meshes       map[MeshID]int // mesh -> index count
+	Textures     map[TextureID]TextureUpload
+}
+
+// NewNullRenderDevice constructs a NullRenderDevice.
+func NewNullRenderDevice() *NullRenderDevice {
+	return &NullRenderDevice{
+		Programs: make(map[ProgramID][2]string),
+		Meshes:   make(map[MeshID]int),
+		Textures: make(map[TextureID]TextureUpload),
+	}
+}
+
+func (n *NullRenderDevice) allocID() uint32 {
+	n.nextID++
+	return n.nextID
+}
+
+func (n *NullRenderDevice) CreateProgram(vertSrc, fragSrc string) (ProgramID, error) {
+	id := ProgramID(n.allocID())
+	n.Programs[id] = [2]string{vertSrc, fragSrc}
+	return id, nil
+}
+
+func (n *NullRenderDevice) DeleteProgram(id ProgramID) {
+	delete(n.Programs, id)
+}
+
+func (n *NullRenderDevice) UseProgram(id ProgramID) {
+	n.ActiveProg = id
+	n.StateChanges++
+}
+
+func (n *NullRenderDevice) SetUniformInt(ProgramID, string, int32)               {}
+func (n *NullRenderDevice) SetUniformFloat(ProgramID, string, float32)           {}
+func (n *NullRenderDevice) SetUniformVec2(ProgramID, string, [2]float32)         {}
+func (n *NullRenderDevice) SetUniformVec3(ProgramID, string, [3]float32)         {}
+func (n *NullRenderDevice) SetUniformVec4(ProgramID, string, [4]float32)         {}
+func (n *NullRenderDevice) SetUniformMat4(ProgramID, string, [16]float32)        {}
+func (n *NullRenderDevice) SetUniformMat4Array(ProgramID, string, [][16]float32) {}
+
+func (n *NullRenderDevice) CreateMesh(_ []byte, _ VertexLayout, indices []uint32, _ bool) MeshID {
+	id := MeshID(n.allocID())
+	n.Meshes[id] = len(indices)
+	return id
+}
+
+func (n *NullRenderDevice) UpdateMesh(id MeshID, _ []byte, indices []uint32) {
+	n.Meshes[id] = len(indices)
+}
+
+func (n *NullRenderDevice) DrawMesh(id MeshID) {
+	if n.Meshes[id] > 0 {
+		n.DrawCalls++
+	}
+}
+
+func (n *NullRenderDevice) DrawMeshRange(_ MeshID, _, indexCount int) {
+	if indexCount > 0 {
+		n.DrawCalls++
+	}
+}
+
+func (n *NullRenderDevice) DeleteMesh(id MeshID) {
+	delete(n.Meshes, id)
+}
+
+func (n *NullRenderDevice) CreateTexture2D(up TextureUpload) TextureID {
+	id := TextureID(n.allocID())
+	n.Textures[id] = up
+	return id
+}
+
+func (n *NullRenderDevice) BindTexture(unit int, id TextureID) {
+	if unit >= 0 && unit < len(n.BoundTex) {
+		n.BoundTex[unit] = id
+		n.StateChanges++
+	}
+}
+
+func (n *NullRenderDevice) DeleteTexture(id TextureID) {
+	delete(n.Textures, id)
+}
+
+func (n *NullRenderDevice) CreateRenderTarget(width, height int, _ bool) (RenderTarget, error) {
+	return RenderTarget{
+		FBO:    FramebufferID(n.allocID()),
+		Color:  TextureID(n.allocID()),
+		Width:  width,
+		Height: height,
+	}, nil
+}
+
+func (n *NullRenderDevice) BindFramebuffer(id FramebufferID) {
+	n.ActiveFBO = id
+	n.StateChanges++
+}
+
+func (n *NullRenderDevice) DeleteRenderTarget(RenderTarget) {}
+
+func (n *NullRenderDevice) ReadPixelsRGBA(_, _, width, height int) []byte {
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	out := make([]byte, width*height*4)
+	r := byte(n.LastClear[0] * 255)
+	g := byte(n.LastClear[1] * 255)
+	b := byte(n.LastClear[2] * 255)
+	a := byte(n.LastClear[3] * 255)
+	for i := 0; i < width*height; i++ {
+		out[i*4] = r
+		out[i*4+1] = g
+		out[i*4+2] = b
+		out[i*4+3] = a
+	}
+	return out
+}
+
+func (n *NullRenderDevice) SetViewport(_, _, _, _ int) {}
+
+func (n *NullRenderDevice) Clear(color, _, _ bool, rgba [4]float32) {
+	n.ClearCalls++
+	if color {
+		n.LastClear = rgba
+	}
+}
+
+func (n *NullRenderDevice) SetDepthState(test, write bool, _ CompareFunc) {
+	n.LastDepthTst = test
+	n.LastDepthWrt = write
+	n.StateChanges++
+}
+
+func (n *NullRenderDevice) SetBlendState(enabled bool, _, _ BlendFactor) {
+	n.LastBlend = enabled
+	n.StateChanges++
+}
+
+func (n *NullRenderDevice) SetCullState(mode CullMode) {
+	n.LastCull = mode
+	n.StateChanges++
+}
+
+func (n *NullRenderDevice) SetColorMask(_, _, _, _ bool) {
+	n.StateChanges++
+}
+
+func (n *NullRenderDevice) SetStencilState(st StencilState) {
+	n.LastStencil = st
+	n.StateChanges++
+}

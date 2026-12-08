@@ -52,7 +52,7 @@ var allowedInternal = map[string][]string{
 		"internal/savecompat",
 	},
 	"cmd/game":       {"internal/engine"},
-	"cmd/joa-tools":  {"internal/format", "internal/resources", "internal/savecompat"},
+	"cmd/joa-tools":  {"internal/format", "internal/resources", "internal/savecompat", "internal/rendering", "internal/platform", "internal/rules"},
 	"cmd/joa-import": {"internal/format", "internal/resources", "internal/savecompat"},
 }
 

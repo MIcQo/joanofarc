@@ -1,0 +1,211 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+
+	"joanofarc/internal/platform"
+	"joanofarc/internal/rendering"
+)
+
+// stagePreview holds the M2 interactive static-stage renderer and orbit camera
+// state attached to Engine when -stage is passed on the command line.
+type stagePreview struct {
+	stage   *rendering.StaticStage
+	pose    rendering.Pose
+	minute  float32
+	weather rendering.WeatherOverride
+}
+
+func (e *Engine) attachStagePreview(opts BootOptions) error {
+	if opts.Stage == "" {
+		return nil
+	}
+	if e.FS == nil {
+		return fmt.Errorf("engine: -stage %q requires a mounted game data directory (-data or JOA_DATA_DIR)", opts.Stage)
+	}
+
+	ss, err := rendering.LoadStaticStage(e.Window.RenderDevice(), e.FS, rendering.StaticStageOptions{
+		Stage:       opts.Stage,
+		LightStage:  opts.LightStage,
+		WaterLevel:  opts.WaterLevel,
+		WaterEMBM:   opts.WaterEMBM,
+		ShadowLevel: opts.ShadowLevel,
+		EnableGrass: true,
+	})
+	if err != nil {
+		return err
+	}
+
+	pose := ss.DefaultPose()
+	if opts.Pose != "" {
+		pose, err = rendering.ParsePoseString(opts.Pose)
+		if err != nil {
+			ss.Close()
+			return err
+		}
+	}
+
+	minute := opts.Minute
+	if minute <= 0 {
+		minute = 720 // noon
+	}
+	pv := &stagePreview{
+		stage:   ss,
+		pose:    pose,
+		minute:  minute,
+		weather: rendering.WeatherNone,
+	}
+	e.preview = pv
+
+	e.Logger.Info("loaded M2 static stage preview",
+		"stage", ss.Prefix,
+		"terrain_batches", len(ss.Scene.Terrain.Batches),
+		"props", ss.PropsLoaded,
+		"props_missing", ss.PropsMissing,
+		"anti_portals", len(ss.Scene.AntiPortals),
+		"pose", pose.Format(),
+	)
+
+	// One-shot frame capture mode (-capture out.png|out.bmp).
+	if opts.CaptureOut != "" {
+		w, h := e.Window.FramebufferSize()
+		cam := rendering.NewCamera(pv.pose, w, h)
+		rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.minute, pv.weather, e.Rules)
+		if err != nil {
+			return fmt.Errorf("engine: capture %s: %w", opts.CaptureOut, err)
+		}
+		if err := rendering.WriteCaptureFile(opts.CaptureOut, w, h, rgba); err != nil {
+			return fmt.Errorf("engine: write capture %s: %w", opts.CaptureOut, err)
+		}
+		e.Logger.Info("captured stage frame",
+			"out", opts.CaptureOut,
+			"size", fmt.Sprintf("%dx%d", w, h),
+			"light", stats.ActiveLightStage,
+			"opaque_draws", stats.OpaqueDraws,
+			"grass_draws", stats.GrassDraws,
+		)
+		e.QuitRequested = true
+		e.Window.SetShouldClose(true)
+		return nil
+	}
+
+	// Interactive 3D stage preview mode on ModeMainMenu.
+	e.Modes.Register(ModeMainMenu, ModeFuncs{
+		OnEnter: func(_ Mode) {
+			e.Logger.Info("interactive M2 stage preview active (WASD/Arrows move, Q/E rotate, R/F pitch, Z/X or wheel zoom, RMB drag orbit, 1-4 time-of-day, F12 save 512x256 BMP, Esc quit)")
+		},
+		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
+			pv.updateCamera(float32(dtMS)/1000.0, in, e)
+		},
+		OnRender: func(w platform.Window) {
+			fbW, fbH := w.FramebufferSize()
+			cam := rendering.NewCamera(pv.pose, fbW, fbH)
+			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, 1.0/30.0, pv.minute, pv.weather, e.Rules); err != nil {
+				e.Logger.Error("stage render error", "err", err)
+			}
+		},
+	})
+	e.Modes.Request(ModeMainMenu)
+	return nil
+}
+
+func (pv *stagePreview) updateCamera(dt float32, in platform.InputSnapshot, e *Engine) {
+	if dt <= 0 {
+		return
+	}
+	speed := float32(360.0)
+	if in.IsKeyDown(platform.KeyLeftShift) || in.IsKeyDown(platform.KeyRightShift) {
+		speed *= 3.0
+	}
+
+	// Heading 0° = +X, 90° = +Y.
+	rad := float64(pv.pose.HDirDeg) * math.Pi / 180.0
+	fx, fy := float32(math.Cos(rad)), float32(math.Sin(rad))
+	rx, ry := fy, -fx
+
+	if in.IsKeyDown(platform.KeyW) || in.IsKeyDown(platform.KeyUp) {
+		pv.pose.PivotX += fx * speed * dt
+		pv.pose.PivotY += fy * speed * dt
+	}
+	if in.IsKeyDown(platform.KeyS) || in.IsKeyDown(platform.KeyDown) {
+		pv.pose.PivotX -= fx * speed * dt
+		pv.pose.PivotY -= fy * speed * dt
+	}
+	if in.IsKeyDown(platform.KeyD) || in.IsKeyDown(platform.KeyRight) {
+		pv.pose.PivotX += rx * speed * dt
+		pv.pose.PivotY += ry * speed * dt
+	}
+	if in.IsKeyDown(platform.KeyA) || in.IsKeyDown(platform.KeyLeft) {
+		pv.pose.PivotX -= rx * speed * dt
+		pv.pose.PivotY -= ry * speed * dt
+	}
+
+	rotSpeed := float32(90.0)
+	if in.IsKeyDown(platform.KeyQ) {
+		pv.pose.HDirDeg += rotSpeed * dt
+	}
+	if in.IsKeyDown(platform.KeyE) {
+		pv.pose.HDirDeg -= rotSpeed * dt
+	}
+	if in.IsKeyDown(platform.KeyR) {
+		pv.pose.VDirDeg += rotSpeed * 0.6 * dt
+	}
+	if in.IsKeyDown(platform.KeyF) {
+		pv.pose.VDirDeg -= rotSpeed * 0.6 * dt
+	}
+	if in.MouseDown[platform.MouseRight] {
+		pv.pose.HDirDeg -= float32(in.MouseDX) * 0.25
+		pv.pose.VDirDeg += float32(in.MouseDY) * 0.25
+	}
+	if pv.pose.VDirDeg < -80 {
+		pv.pose.VDirDeg = -80
+	}
+	if pv.pose.VDirDeg > 85 {
+		pv.pose.VDirDeg = 85
+	}
+
+	if in.IsKeyDown(platform.KeyZ) {
+		pv.pose.Distance -= speed * dt
+	}
+	if in.IsKeyDown(platform.KeyX) {
+		pv.pose.Distance += speed * dt
+	}
+	if in.ScrollY != 0 {
+		pv.pose.Distance -= float32(in.ScrollY) * 60.0
+	}
+	if pv.pose.Distance < 50 {
+		pv.pose.Distance = 50
+	}
+	if pv.pose.Distance > 3500 {
+		pv.pose.Distance = 3500
+	}
+
+	// Quick time-of-day hotkeys (1=dawn, 2=noon, 3=dusk, 4=night).
+	switch {
+	case in.IsKeyPressed(platform.Key1):
+		pv.minute = 360
+		pv.stage.Scene.ForcedLightStage = ""
+	case in.IsKeyPressed(platform.Key2):
+		pv.minute = 720
+		pv.stage.Scene.ForcedLightStage = ""
+	case in.IsKeyPressed(platform.Key3):
+		pv.minute = 1080
+		pv.stage.Scene.ForcedLightStage = ""
+	case in.IsKeyPressed(platform.Key4):
+		pv.minute = 1400
+		pv.stage.Scene.ForcedLightStage = ""
+	case in.IsKeyPressed(platform.KeyF12):
+		cam := rendering.NewCamera(pv.pose, rendering.SavePreviewWidth, rendering.SavePreviewHeight)
+		bmp, err := pv.stage.Scene.RenderSavePreviewBMP(cam, pv.minute, pv.weather, e.Rules)
+		if err == nil {
+			out := filepath.Join(e.Config.SaveDir, "preview.bmp")
+			_ = os.MkdirAll(e.Config.SaveDir, 0o755)
+			if err := os.WriteFile(out, bmp, 0o644); err == nil {
+				e.Logger.Info("saved 512x256 preview BMP", "path", out, "bytes", len(bmp))
+			}
+		}
+	}
+}

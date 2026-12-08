@@ -30,14 +30,12 @@
 ## 3. Marker files (behaviour switches by file presence) [C]
 `MIXEDVP.SYS`, `SOFTVP.SYS`, `SOFTBONE.SYS` (rendering), alongside the Phase 1 ones (`fastflip.sys`, …). The Go port can map them to config flags for parity testing; they are not needed for normal play.
 
-## 4. Go plan (M2)
-- Package names follow doc 07 §3 (`internal/rendering`). `rendering` never imports simulation packages; it takes draw data from `engine`.
-- `internal/rendering/device`: GLFW window + GL 3.3 core context (ADR-001); resolution independent; vsync optional.
-- `internal/rendering/scene`: sectors, anti-portal culling, pass order (doc 06 §3), RenderOrder queue.
-- `internal/rendering/shader`: GLSL permutations mirroring the NVLink fragment set (doc 06 §4) + the two pixel programs.
-- `internal/rendering/lighting`: `.day`/`.lgt`/`.sca` loaders. Stages **hard-switch** like the original; interpolation only behind the opt-in `Rules.SmoothLightStages`.
-- `internal/rendering/shadow`: stencil shadow volumes.
-- Validation: screenshot parity at fixed camera poses (`.cm` dump format, S03 §5), per light stage.
+## 4. Go implementation (M2 — implemented)
+- Package boundaries follow doc 07 §3 (`internal/platform` holds the sole CGO GLFW/OpenGL 3.3 `RenderDevice`; `internal/rendering` is 100% CGO-free and imports only `internal/platform`, `internal/resources`, and `internal/rules`).
+- `internal/platform`: GLFW/GL 3.3 `RenderDevice` (`render_device.go`, `render_gl_cgo.go`, `render_null.go`), `Hidden` window support for headless GPU captures.
+- `internal/format/light`, `internal/format/level`, `internal/format/mesh`: `.day`/`.lgt`/`.sca`/`.pso`/`.nvo`, `.gri`/`.pln`/`.por`/`.stg`/`.cm`, and `.SMO` codecs (retiring `tools/spikes/render`).
+- `internal/rendering`: `StateCache` (`state.go`), Z-up `Camera`/`Pose`/`Frustum` (`camera.go`), GLSL 330 core permutations from the NVLink vocabulary (`shaders.go`), `LightController` with hard-switch parity and opt-in `Rules.SmoothLightStages` (`lighting.go`), `.gri` terrain + dynamic grass (`terrain.go`), `Scene` with sectors, `.por` anti-portal culling, doc 06 §3 pass order, Water levels 0/1/2 + EMBM, z-pass stencil shadows, and 512×256 save preview BMP (`scene.go`), 1024×768 virtual canvas `Batch2D` (`batch2d.go`), and self-contained static stage loader + PNG/BMP capture (`static_scene.go`).
+- Capture & live preview CLI: `cmd/joa-tools render-pose --stage … --pose … --out …` and `cmd/game -stage S1L1 [-pose …] [-capture out.png]`.
 
 ## 5. Open questions
 ~~Q1.10~~ (save preview), ~~Q5.1~~ (hard switch), ~~Q5.2~~ (water options), ~~Q5.3~~ (z-pass), ~~Q5.5~~ (link lists), ~~Q5.6~~ (bone palette); open: Q1.11, Q5.4, Q2.13 (FOV and up-axis, RT5.4), Q4.8.

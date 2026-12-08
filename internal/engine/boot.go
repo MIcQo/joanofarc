@@ -25,6 +25,16 @@ type BootOptions struct {
 	Headless bool   // use platform.HeadlessWindow instead of GLFW/OpenGL
 	MaxTicks uint64 // stop after N simulation ticks (0 = run until closed)
 	LogOut   io.Writer
+
+	// M2 static stage preview & one-shot frame capture options.
+	Stage       string
+	Pose        string
+	LightStage  string
+	CaptureOut  string
+	Minute      float32
+	WaterLevel  int
+	WaterEMBM   bool
+	ShadowLevel int
 }
 
 // Boot loads configuration, resolves optional VFS/overlays, opens the platform
@@ -102,6 +112,10 @@ func Boot(opts BootOptions) (*Engine, error) {
 		logger.Warn("no game data directory configured (-data or JOA_DATA_DIR); booting blank M1 window")
 	}
 
+	if opts.CaptureOut != "" {
+		cfg.Window.Hidden = true
+	}
+
 	var win platform.Window
 	if opts.Headless {
 		win = platform.NewHeadlessWindow(cfg.Window)
@@ -123,5 +137,12 @@ func Boot(opts BootOptions) (*Engine, error) {
 		return nil, err
 	}
 	eng.MaxTicks = opts.MaxTicks
+
+	if opts.Stage != "" {
+		if err := eng.attachStagePreview(opts); err != nil {
+			eng.Close()
+			return nil, err
+		}
+	}
 	return eng, nil
 }

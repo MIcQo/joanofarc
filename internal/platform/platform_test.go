@@ -32,6 +32,25 @@ func TestHeadlessWindow(t *testing.T) {
 		t.Fatalf("unexpected call counts: poll=%d clear=%d swap=%d", w.PollCalls, w.ClearCalls, w.SwapCalls)
 	}
 
+	dev := w.RenderDevice()
+	if dev == nil {
+		t.Fatalf("HeadlessWindow.RenderDevice() returned nil")
+	}
+	prog, err := dev.CreateProgram("vert", "frag")
+	if err != nil || prog == 0 {
+		t.Fatalf("CreateProgram failed: id=%d err=%v", prog, err)
+	}
+	mesh := dev.CreateMesh(make([]byte, 32), VertexLayout{Stride: 32}, []uint32{0, 1, 2}, false)
+	dev.UseProgram(prog)
+	dev.DrawMesh(mesh)
+	if w.NullDevice().DrawCalls != 1 {
+		t.Fatalf("DrawCalls = %d, want 1", w.NullDevice().DrawCalls)
+	}
+	px := dev.ReadPixelsRGBA(0, 0, 4, 2)
+	if len(px) != 4*2*4 {
+		t.Fatalf("ReadPixelsRGBA len = %d, want 32", len(px))
+	}
+
 	w.Close()
 	if !w.Closed() || !w.ShouldClose() {
 		t.Fatalf("expected Closed() and ShouldClose() after Close()")

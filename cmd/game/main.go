@@ -1,6 +1,7 @@
 // Command game is the Wars & Warriors: Joan of Arc reimplementation executable.
-// At milestone M1 it boots configuration, VFS/devflags, the fixed 30 Hz engine
-// core, and a blank OpenGL 3.3 core window (press Escape or close to exit).
+// At milestone M2 it boots configuration, VFS/devflags, the fixed 30 Hz engine
+// core, and either the OpenGL 3.3 window or an interactive/captured static
+// stage preview (-stage S1L1 [-pose ...] [-capture out.png]).
 package main
 
 import (
@@ -16,30 +17,46 @@ import (
 
 func main() {
 	var (
-		dataDir    = flag.String("data", "", "path to the read-only Joan of Arc install directory (overrides JOA_DATA_DIR)")
-		configPath = flag.String("config", "", "path to joa.toml configuration file")
-		override   = flag.String("override", "", "optional override overlay directory")
-		mediaCache = flag.String("media-cache", "", "optional ADR-002 media cache directory")
-		width      = flag.Int("width", 0, "window width in pixels (default 1024)")
-		height     = flag.Int("height", 0, "window height in pixels (default 768)")
-		fullscreen = flag.Bool("fullscreen", false, "start in fullscreen mode")
-		noVSync    = flag.Bool("no-vsync", false, "disable vertical sync")
-		logLevel   = flag.String("log-level", "", "log level: debug, info, warn, error")
-		headless   = flag.Bool("headless", false, "run without opening a GUI window (smoke test mode)")
-		maxTicks   = flag.Uint64("ticks", 0, "stop automatically after N simulation ticks (0 = unlimited)")
+		dataDir     = flag.String("data", "", "path to the read-only Joan of Arc install directory (overrides JOA_DATA_DIR)")
+		configPath  = flag.String("config", "", "path to joa.toml configuration file")
+		override    = flag.String("override", "", "optional override overlay directory")
+		mediaCache  = flag.String("media-cache", "", "optional ADR-002 media cache directory")
+		width       = flag.Int("width", 0, "window width in pixels (default 1024)")
+		height      = flag.Int("height", 0, "window height in pixels (default 768)")
+		fullscreen  = flag.Bool("fullscreen", false, "start in fullscreen mode")
+		noVSync     = flag.Bool("no-vsync", false, "disable vertical sync")
+		logLevel    = flag.String("log-level", "", "log level: debug, info, warn, error")
+		headless    = flag.Bool("headless", false, "run without opening a GUI window (smoke test mode)")
+		maxTicks    = flag.Uint64("ticks", 0, "stop automatically after N simulation ticks (0 = unlimited)")
+		stage       = flag.String("stage", "", "load static M2 stage preview (e.g. S1L1 or map/scenario1/S1L1)")
+		pose        = flag.String("pose", "", "initial camera pose x,y,z,hdir,vdir[,roll],dist for -stage")
+		lightStage  = flag.String("light-stage", "", "named light stage override for -stage (e.g. Normal_12)")
+		captureOut  = flag.String("capture", "", "render one frame of -stage to PNG/BMP and exit")
+		minute      = flag.Float64("minute", 720, "in-game time of day in minutes (0..1440) for -stage")
+		waterLevel  = flag.Int("water", 0, "water reflection level (0|1|2) for -stage")
+		waterEMBM   = flag.Bool("embm", false, "enable EMBM bump-mapped water for -stage")
+		shadowLevel = flag.Int("shadows", 2, "shadow level (0..3) for -stage")
 	)
 	flag.Parse()
 
 	opts := engine.BootOptions{
-		ConfigPath: *configPath,
-		DataDir:    *dataDir,
-		Override:   *override,
-		MediaCache: *mediaCache,
-		Width:      *width,
-		Height:     *height,
-		LogLevel:   *logLevel,
-		Headless:   *headless,
-		MaxTicks:   *maxTicks,
+		ConfigPath:  *configPath,
+		DataDir:     *dataDir,
+		Override:    *override,
+		MediaCache:  *mediaCache,
+		Width:       *width,
+		Height:      *height,
+		LogLevel:    *logLevel,
+		Headless:    *headless,
+		MaxTicks:    *maxTicks,
+		Stage:       *stage,
+		Pose:        *pose,
+		LightStage:  *lightStage,
+		CaptureOut:  *captureOut,
+		Minute:      float32(*minute),
+		WaterLevel:  *waterLevel,
+		WaterEMBM:   *waterEMBM,
+		ShadowLevel: *shadowLevel,
 	}
 
 	// Only override config booleans when explicitly supplied on the command line.
@@ -59,7 +76,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "joa: %v\n", err)
 		os.Exit(1)
 	}
-	defer eng.Window.Close()
+	defer eng.Close()
+
+	if eng.QuitRequested {
+		return
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

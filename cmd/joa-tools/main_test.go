@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"joanofarc/internal/format/dbf"
+	"joanofarc/internal/format/level"
 	"joanofarc/internal/format/res"
 )
 
@@ -123,5 +125,71 @@ func TestDumpSubcommands(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "{UNIT} [DEF_RAT] = 0.3") {
 		t.Fatalf("unexpected dump gameplay output:\n%s", out.String())
+	}
+}
+
+func TestRenderPoseHeadless(t *testing.T) {
+	root := t.TempDir()
+	stageDir := filepath.Join(root, "map", "scenario1")
+	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Build a minimal 2x2 .gri file.
+	var buf bytes.Buffer
+	_ = binary.Write(&buf, binary.LittleEndian, int32(2))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(2))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(0))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(0))
+	_ = binary.Write(&buf, binary.LittleEndian, int32(0))
+	for p := 0; p < 16; p++ {
+		plane := make([]byte, 9)
+		if p == 0 {
+			plane[0], plane[1], plane[3], plane[4] = 1, 1, 1, 1
+		}
+		buf.Write(level.EncodeRLE(plane))
+	}
+	if err := os.WriteFile(filepath.Join(stageDir, "S1L1.gri"), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	outPNG := filepath.Join(t.TempDir(), "pose.png")
+	var out, errOut bytes.Buffer
+	err := run([]string{
+		"render-pose",
+		"-data", root,
+		"-stage", "S1L1",
+		"-pose", "64,64,0,45,30,300",
+		"-width", "64",
+		"-height", "48",
+		"-headless",
+		"-out", outPNG,
+	}, &out, &errOut)
+	if err != nil {
+		t.Fatalf("render-pose png failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "captured ") {
+		t.Fatalf("unexpected output: %s", out.String())
+	}
+	if st, err := os.Stat(outPNG); err != nil || st.Size() == 0 {
+		t.Fatalf("expected non-empty PNG at %s: stat=%v err=%v", outPNG, st, err)
+	}
+
+	outBMP := filepath.Join(t.TempDir(), "preview.bmp")
+	out.Reset()
+	err = run([]string{
+		"render-pose",
+		"-data", root,
+		"-stage", "S1L1",
+		"-save-preview",
+		"-headless",
+		"-out", outBMP,
+	}, &out, &errOut)
+	if err != nil {
+		t.Fatalf("render-pose save-preview failed: %v", err)
+	}
+	st, err := os.Stat(outBMP)
+	if err != nil || st.Size() != 393270 {
+		t.Fatalf("save-preview BMP size = %d (err=%v), want 393270", st.Size(), err)
 	}
 }

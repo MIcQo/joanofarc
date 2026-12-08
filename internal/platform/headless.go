@@ -9,6 +9,7 @@ type HeadlessWindow struct {
 	focused     bool
 	shouldClose bool
 	closed      bool
+	device      *NullRenderDevice
 
 	queue []InputSnapshot
 
@@ -38,6 +39,7 @@ func NewHeadlessWindow(cfg WindowConfig) *HeadlessWindow {
 		width:   w,
 		height:  h,
 		focused: true,
+		device:  NewNullRenderDevice(),
 	}
 }
 
@@ -102,6 +104,15 @@ func (h *HeadlessWindow) Focused() bool {
 
 func (h *HeadlessWindow) GLVersion() string {
 	return "headless"
+}
+
+func (h *HeadlessWindow) RenderDevice() RenderDevice {
+	return h.device
+}
+
+// NullDevice returns the concrete *NullRenderDevice for test inspection.
+func (h *HeadlessWindow) NullDevice() *NullRenderDevice {
+	return h.device
 }
 
 func (h *HeadlessWindow) Close() {

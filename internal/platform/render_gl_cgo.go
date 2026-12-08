@@ -1,0 +1,550 @@
+//go:build cgo
+
+package platform
+
+import (
+	"fmt"
+	"strings"
+	"unsafe"
+
+	"github.com/go-gl/gl/v3.3-core/gl"
+)
+
+// OpenGL S3TC compressed texture format constants (GL_EXT_texture_compression_s3tc).
+const (
+	glCompressedRGBAS3TCDXT1 uint32 = 0x83F1
+	glCompressedRGBAS3TCDXT3 uint32 = 0x83F2
+	glCompressedRGBAS3TCDXT5 uint32 = 0x83F3
+)
+
+type glMesh struct {
+	vao        uint32
+	vbo        uint32
+	ebo        uint32
+	indexCount int32
+	dynamic    bool
+}
+
+type glRenderTarget struct {
+	fbo   uint32
+	color uint32
+	rbo   uint32
+}
+
+type glDevice struct {
+	hasS3TC  bool
+	meshes   map[MeshID]*glMesh
+	targets  map[FramebufferID]*glRenderTarget
+	uniforms map[ProgramID]map[string]int32
+}
+
+func newGLDevice() *glDevice {
+	d := &glDevice{
+		meshes:   make(map[MeshID]*glMesh),
+		targets:  make(map[FramebufferID]*glRenderTarget),
+		uniforms: make(map[ProgramID]map[string]int32),
+	}
+	var numExt int32
+	gl.GetIntegerv(gl.NUM_EXTENSIONS, &numExt)
+	for i := int32(0); i < numExt; i++ {
+		ext := gl.GoStr(gl.GetStringi(gl.EXTENSIONS, uint32(i)))
+		if strings.Contains(ext, "texture_compression_s3tc") {
+			d.hasS3TC = true
+			break
+		}
+	}
+	return d
+}
+
+func compileGLShader(src string, shaderType uint32) (uint32, error) {
+	sh := gl.CreateShader(shaderType)
+	csrc, free := gl.Strs(src + "\x00")
+	gl.ShaderSource(sh, 1, csrc, nil)
+	free()
+	gl.CompileShader(sh)
+
+	var status int32
+	gl.GetShaderiv(sh, gl.COMPILE_STATUS, &status)
+	if status == gl.FALSE {
+		var logLen int32
+		gl.GetShaderiv(sh, gl.INFO_LOG_LENGTH, &logLen)
+		msg := strings.Repeat("\x00", int(logLen+1))
+		gl.GetShaderInfoLog(sh, logLen, nil, gl.Str(msg))
+		gl.DeleteShader(sh)
+		return 0, fmt.Errorf("platform/gl: compile shader: %s", strings.TrimRight(msg, "\x00"))
+	}
+	return sh, nil
+}
+
+func (d *glDevice) CreateProgram(vertSrc, fragSrc string) (ProgramID, error) {
+	vs, err := compileGLShader(vertSrc, gl.VERTEX_SHADER)
+	if err != nil {
+		return 0, err
+	}
+	defer gl.DeleteShader(vs)
+
+	fs, err := compileGLShader(fragSrc, gl.FRAGMENT_SHADER)
+	if err != nil {
+		return 0, err
+	}
+	defer gl.DeleteShader(fs)
+
+	prog := gl.CreateProgram()
+	gl.AttachShader(prog, vs)
+	gl.AttachShader(prog, fs)
+	gl.LinkProgram(prog)
+
+	var status int32
+	gl.GetProgramiv(prog, gl.LINK_STATUS, &status)
+	if status == gl.FALSE {
+		var logLen int32
+		gl.GetProgramiv(prog, gl.INFO_LOG_LENGTH, &logLen)
+		msg := strings.Repeat("\x00", int(logLen+1))
+		gl.GetProgramInfoLog(prog, logLen, nil, gl.Str(msg))
+		gl.DeleteProgram(prog)
+		return 0, fmt.Errorf("platform/gl: link program: %s", strings.TrimRight(msg, "\x00"))
+	}
+	id := ProgramID(prog)
+	d.uniforms[id] = make(map[string]int32)
+	return id, nil
+}
+
+func (d *glDevice) DeleteProgram(id ProgramID) {
+	if id == 0 {
+		return
+	}
+	delete(d.uniforms, id)
+	gl.DeleteProgram(uint32(id))
+}
+
+func (d *glDevice) UseProgram(id ProgramID) {
+	gl.UseProgram(uint32(id))
+}
+
+func (d *glDevice) uniformLoc(prog ProgramID, name string) int32 {
+	m := d.uniforms[prog]
+	if m == nil {
+		m = make(map[string]int32)
+		d.uniforms[prog] = m
+	}
+	if loc, ok := m[name]; ok {
+		return loc
+	}
+	loc := gl.GetUniformLocation(uint32(prog), gl.Str(name+"\x00"))
+	m[name] = loc
+	return loc
+}
+
+func (d *glDevice) SetUniformInt(prog ProgramID, name string, v int32) {
+	if loc := d.uniformLoc(prog, name); loc >= 0 {
+		gl.Uniform1i(loc, v)
+	}
+}
+
+func (d *glDevice) SetUniformFloat(prog ProgramID, name string, v float32) {
+	if loc := d.uniformLoc(prog, name); loc >= 0 {
+		gl.Uniform1f(loc, v)
+	}
+}
+
+func (d *glDevice) SetUniformVec2(prog ProgramID, name string, v [2]float32) {
+	if loc := d.uniformLoc(prog, name); loc >= 0 {
+		gl.Uniform2f(loc, v[0], v[1])
+	}
+}
+
+func (d *glDevice) SetUniformVec3(prog ProgramID, name string, v [3]float32) {
+	if loc := d.uniformLoc(prog, name); loc >= 0 {
+		gl.Uniform3f(loc, v[0], v[1], v[2])
+	}
+}
+
+func (d *glDevice) SetUniformVec4(prog ProgramID, name string, v [4]float32) {
+	if loc := d.uniformLoc(prog, name); loc >= 0 {
+		gl.Uniform4f(loc, v[0], v[1], v[2], v[3])
+	}
+}
+
+func (d *glDevice) SetUniformMat4(prog ProgramID, name string, m [16]float32) {
+	if loc := d.uniformLoc(prog, name); loc >= 0 {
+		gl.UniformMatrix4fv(loc, 1, false, &m[0])
+	}
+}
+
+func (d *glDevice) SetUniformMat4Array(prog ProgramID, name string, mats [][16]float32) {
+	if len(mats) == 0 {
+		return
+	}
+	if loc := d.uniformLoc(prog, name); loc >= 0 {
+		gl.UniformMatrix4fv(loc, int32(len(mats)), false, &mats[0][0])
+	}
+}
+
+func (d *glDevice) CreateMesh(verts []byte, layout VertexLayout, indices []uint32, dynamic bool) MeshID {
+	var vao, vbo, ebo uint32
+	gl.GenVertexArrays(1, &vao)
+	gl.GenBuffers(1, &vbo)
+	gl.GenBuffers(1, &ebo)
+
+	usage := uint32(gl.STATIC_DRAW)
+	if dynamic {
+		usage = gl.DYNAMIC_DRAW
+	}
+
+	gl.BindVertexArray(vao)
+	gl.BindBuffer(gl.ARRAY_BUFFER, vbo)
+	if len(verts) > 0 {
+		gl.BufferData(gl.ARRAY_BUFFER, len(verts), gl.Ptr(verts), usage)
+	} else {
+		gl.BufferData(gl.ARRAY_BUFFER, 0, nil, usage)
+	}
+
+	gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo)
+	if len(indices) > 0 {
+		gl.BufferData(gl.ELEMENT_ARRAY_BUFFER, len(indices)*4, gl.Ptr(indices), usage)
+	} else {
+		gl.BufferData(gl.ELEMENT_ARRAY_BUFFER, 0, nil, usage)
+	}
+
+	for _, attr := range layout.Attrs {
+		gl.EnableVertexAttribArray(attr.Location)
+		gl.VertexAttribPointerWithOffset(attr.Location, attr.Components, gl.FLOAT, false, int32(layout.Stride), uintptr(attr.Offset))
+	}
+	gl.BindVertexArray(0)
+
+	id := MeshID(vao)
+	d.meshes[id] = &glMesh{
+		vao:        vao,
+		vbo:        vbo,
+		ebo:        ebo,
+		indexCount: int32(len(indices)),
+		dynamic:    dynamic,
+	}
+	return id
+}
+
+func (d *glDevice) UpdateMesh(id MeshID, verts []byte, indices []uint32) {
+	m := d.meshes[id]
+	if m == nil {
+		return
+	}
+	usage := uint32(gl.STATIC_DRAW)
+	if m.dynamic {
+		usage = gl.DYNAMIC_DRAW
+	}
+	gl.BindVertexArray(m.vao)
+	gl.BindBuffer(gl.ARRAY_BUFFER, m.vbo)
+	if len(verts) > 0 {
+		gl.BufferData(gl.ARRAY_BUFFER, len(verts), gl.Ptr(verts), usage)
+	}
+	gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ebo)
+	if len(indices) > 0 {
+		gl.BufferData(gl.ELEMENT_ARRAY_BUFFER, len(indices)*4, gl.Ptr(indices), usage)
+	}
+	m.indexCount = int32(len(indices))
+	gl.BindVertexArray(0)
+}
+
+func (d *glDevice) DrawMesh(id MeshID) {
+	m := d.meshes[id]
+	if m == nil || m.indexCount == 0 {
+		return
+	}
+	gl.BindVertexArray(m.vao)
+	gl.DrawElements(gl.TRIANGLES, m.indexCount, gl.UNSIGNED_INT, nil)
+	gl.BindVertexArray(0)
+}
+
+func (d *glDevice) DrawMeshRange(id MeshID, firstIndex, indexCount int) {
+	m := d.meshes[id]
+	if m == nil || indexCount <= 0 {
+		return
+	}
+	gl.BindVertexArray(m.vao)
+	gl.DrawElementsWithOffset(gl.TRIANGLES, int32(indexCount), gl.UNSIGNED_INT, uintptr(firstIndex*4))
+	gl.BindVertexArray(0)
+}
+
+func (d *glDevice) DeleteMesh(id MeshID) {
+	m := d.meshes[id]
+	if m == nil {
+		return
+	}
+	delete(d.meshes, id)
+	gl.DeleteBuffers(1, &m.ebo)
+	gl.DeleteBuffers(1, &m.vbo)
+	gl.DeleteVertexArrays(1, &m.vao)
+}
+
+func (d *glDevice) CreateTexture2D(up TextureUpload) TextureID {
+	var tex uint32
+	gl.GenTextures(1, &tex)
+	gl.BindTexture(gl.TEXTURE_2D, tex)
+
+	wrap := int32(gl.REPEAT)
+	if up.ClampToEdge {
+		wrap = gl.CLAMP_TO_EDGE
+	}
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap)
+
+	useMips := len(up.Mips) > 1
+	if up.Nearest {
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+	} else if useMips {
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	} else {
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	}
+
+	var s3tcFmt uint32
+	switch up.Format {
+	case TexDXT1:
+		s3tcFmt = glCompressedRGBAS3TCDXT1
+	case TexDXT3:
+		s3tcFmt = glCompressedRGBAS3TCDXT3
+	case TexDXT5:
+		s3tcFmt = glCompressedRGBAS3TCDXT5
+	}
+
+	if s3tcFmt != 0 && d.hasS3TC && len(up.Mips) > 0 {
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, int32(len(up.Mips)-1))
+		for lvl, mip := range up.Mips {
+			if len(mip.Data) == 0 {
+				continue
+			}
+			gl.CompressedTexImage2D(gl.TEXTURE_2D, int32(lvl), s3tcFmt, int32(mip.Width), int32(mip.Height), 0, int32(len(mip.Data)), gl.Ptr(mip.Data))
+		}
+	} else if s3tcFmt != 0 && len(up.FallbackRGBA) > 0 {
+		gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, int32(up.Width), int32(up.Height), 0, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(up.FallbackRGBA))
+		gl.GenerateMipmap(gl.TEXTURE_2D)
+	} else if len(up.Mips) > 0 {
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, int32(len(up.Mips)-1))
+		for lvl, mip := range up.Mips {
+			if len(mip.Data) == 0 {
+				continue
+			}
+			gl.TexImage2D(gl.TEXTURE_2D, int32(lvl), gl.RGBA8, int32(mip.Width), int32(mip.Height), 0, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(mip.Data))
+		}
+	}
+
+	gl.BindTexture(gl.TEXTURE_2D, 0)
+	return TextureID(tex)
+}
+
+func (d *glDevice) BindTexture(unit int, id TextureID) {
+	gl.ActiveTexture(gl.TEXTURE0 + uint32(unit))
+	gl.BindTexture(gl.TEXTURE_2D, uint32(id))
+}
+
+func (d *glDevice) DeleteTexture(id TextureID) {
+	if id == 0 {
+		return
+	}
+	u := uint32(id)
+	gl.DeleteTextures(1, &u)
+}
+
+func (d *glDevice) CreateRenderTarget(width, height int, withDepthStencil bool) (RenderTarget, error) {
+	var fbo, colorTex, rbo uint32
+	gl.GenFramebuffers(1, &fbo)
+	gl.BindFramebuffer(gl.FRAMEBUFFER, fbo)
+
+	gl.GenTextures(1, &colorTex)
+	gl.BindTexture(gl.TEXTURE_2D, colorTex)
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, int32(width), int32(height), 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colorTex, 0)
+
+	if withDepthStencil {
+		gl.GenRenderbuffers(1, &rbo)
+		gl.BindRenderbuffer(gl.RENDERBUFFER, rbo)
+		gl.RenderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, int32(width), int32(height))
+		gl.FramebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, rbo)
+	}
+
+	status := gl.CheckFramebufferStatus(gl.FRAMEBUFFER)
+	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
+	if status != gl.FRAMEBUFFER_COMPLETE {
+		gl.DeleteFramebuffers(1, &fbo)
+		gl.DeleteTextures(1, &colorTex)
+		if rbo != 0 {
+			gl.DeleteRenderbuffers(1, &rbo)
+		}
+		return RenderTarget{}, fmt.Errorf("platform/gl: framebuffer incomplete (status=0x%X)", status)
+	}
+
+	id := FramebufferID(fbo)
+	d.targets[id] = &glRenderTarget{fbo: fbo, color: colorTex, rbo: rbo}
+	return RenderTarget{
+		FBO:    id,
+		Color:  TextureID(colorTex),
+		Width:  width,
+		Height: height,
+	}, nil
+}
+
+func (d *glDevice) BindFramebuffer(id FramebufferID) {
+	gl.BindFramebuffer(gl.FRAMEBUFFER, uint32(id))
+}
+
+func (d *glDevice) DeleteRenderTarget(rt RenderTarget) {
+	t := d.targets[rt.FBO]
+	if t == nil {
+		return
+	}
+	delete(d.targets, rt.FBO)
+	if t.rbo != 0 {
+		gl.DeleteRenderbuffers(1, &t.rbo)
+	}
+	gl.DeleteTextures(1, &t.color)
+	gl.DeleteFramebuffers(1, &t.fbo)
+}
+
+func (d *glDevice) ReadPixelsRGBA(x, y, width, height int) []byte {
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	raw := make([]byte, width*height*4)
+	gl.PixelStorei(gl.PACK_ALIGNMENT, 1)
+	gl.ReadPixels(int32(x), int32(y), int32(width), int32(height), gl.RGBA, gl.UNSIGNED_BYTE, unsafe.Pointer(&raw[0]))
+
+	// Flip OpenGL bottom-up rows to standard top-left RGBA8.
+	stride := width * 4
+	out := make([]byte, len(raw))
+	for row := 0; row < height; row++ {
+		src := (height - 1 - row) * stride
+		dst := row * stride
+		copy(out[dst:dst+stride], raw[src:src+stride])
+	}
+	return out
+}
+
+func (d *glDevice) SetViewport(x, y, width, height int) {
+	gl.Viewport(int32(x), int32(y), int32(width), int32(height))
+}
+
+func (d *glDevice) Clear(color, depth, stencil bool, rgba [4]float32) {
+	var mask uint32
+	if color {
+		gl.ClearColor(rgba[0], rgba[1], rgba[2], rgba[3])
+		mask |= gl.COLOR_BUFFER_BIT
+	}
+	if depth {
+		mask |= gl.DEPTH_BUFFER_BIT
+	}
+	if stencil {
+		mask |= gl.STENCIL_BUFFER_BIT
+	}
+	if mask != 0 {
+		gl.Clear(mask)
+	}
+}
+
+func glCompare(fn CompareFunc) uint32 {
+	switch fn {
+	case CompareLess:
+		return gl.LESS
+	case CompareLessEqual:
+		return gl.LEQUAL
+	case CompareEqual:
+		return gl.EQUAL
+	case CompareGreater:
+		return gl.GREATER
+	case CompareGreaterEqual:
+		return gl.GEQUAL
+	case CompareNotEqual:
+		return gl.NOTEQUAL
+	default:
+		return gl.ALWAYS
+	}
+}
+
+func glBlend(f BlendFactor) uint32 {
+	switch f {
+	case BlendZero:
+		return gl.ZERO
+	case BlendSrcAlpha:
+		return gl.SRC_ALPHA
+	case BlendOneMinusSrcAlpha:
+		return gl.ONE_MINUS_SRC_ALPHA
+	case BlendDstAlpha:
+		return gl.DST_ALPHA
+	case BlendOneMinusDstAlpha:
+		return gl.ONE_MINUS_DST_ALPHA
+	default:
+		return gl.ONE
+	}
+}
+
+func glStencilOp(op StencilOp) uint32 {
+	switch op {
+	case StencilZero:
+		return gl.ZERO
+	case StencilReplace:
+		return gl.REPLACE
+	case StencilIncr:
+		return gl.INCR
+	case StencilDecr:
+		return gl.DECR
+	case StencilIncrWrap:
+		return gl.INCR_WRAP
+	case StencilDecrWrap:
+		return gl.DECR_WRAP
+	default:
+		return gl.KEEP
+	}
+}
+
+func (d *glDevice) SetDepthState(test, write bool, fn CompareFunc) {
+	if test {
+		gl.Enable(gl.DEPTH_TEST)
+		gl.DepthFunc(glCompare(fn))
+	} else {
+		gl.Disable(gl.DEPTH_TEST)
+	}
+	gl.DepthMask(write)
+}
+
+func (d *glDevice) SetBlendState(enabled bool, src, dst BlendFactor) {
+	if enabled {
+		gl.Enable(gl.BLEND)
+		gl.BlendFunc(glBlend(src), glBlend(dst))
+	} else {
+		gl.Disable(gl.BLEND)
+	}
+}
+
+func (d *glDevice) SetCullState(mode CullMode) {
+	switch mode {
+	case CullNone:
+		gl.Disable(gl.CULL_FACE)
+	case CullBack:
+		gl.Enable(gl.CULL_FACE)
+		gl.CullFace(gl.BACK)
+	case CullFront:
+		gl.Enable(gl.CULL_FACE)
+		gl.CullFace(gl.FRONT)
+	}
+}
+
+func (d *glDevice) SetColorMask(r, g, b, a bool) {
+	gl.ColorMask(r, g, b, a)
+}
+
+func (d *glDevice) SetStencilState(st StencilState) {
+	if !st.Enabled {
+		gl.Disable(gl.STENCIL_TEST)
+		return
+	}
+	gl.Enable(gl.STENCIL_TEST)
+	gl.StencilFunc(glCompare(st.Func), st.Ref, st.FuncMask)
+	gl.StencilMask(st.WriteMask)
+	gl.StencilOp(glStencilOp(st.SFail), glStencilOp(st.DPFail), glStencilOp(st.DPPass))
+}

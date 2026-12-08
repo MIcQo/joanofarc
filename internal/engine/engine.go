@@ -56,6 +56,7 @@ type Engine struct {
 	MaxTicks uint64
 
 	ClearColor [4]float32
+	preview    *stagePreview
 }
 
 // New constructs an Engine from opts. If SimSeed/CosmeticSeed are both 0,
@@ -107,6 +108,11 @@ func New(opts Options) (*Engine, error) {
 		},
 	})
 	e.Modes.Register(ModeMainMenu, ModeFuncs{
+		OnEnter: func(_ Mode) {
+			if e.FS != nil && e.preview == nil {
+				e.Logger.Info("mode 1 (main menu): UI lands in M9; pass -stage S1L1 to preview Mission 1 in the M2 3D renderer")
+			}
+		},
 		OnRender: func(w platform.Window) {
 			w.Clear(e.ClearColor[0], e.ClearColor[1], e.ClearColor[2], e.ClearColor[3])
 		},
@@ -114,6 +120,20 @@ func New(opts Options) (*Engine, error) {
 
 	e.Modes.Request(initMode)
 	return e, nil
+}
+
+// Close releases renderer resources (if any) and closes the platform window.
+func (e *Engine) Close() {
+	if e == nil {
+		return
+	}
+	if e.preview != nil && e.preview.stage != nil {
+		e.preview.stage.Close()
+		e.preview = nil
+	}
+	if e.Window != nil {
+		e.Window.Close()
+	}
 }
 
 // StepFrame executes a single engine frame using elapsed wall duration dt.

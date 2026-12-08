@@ -1,0 +1,601 @@
+package rendering
+
+import (
+	"fmt"
+	"strings"
+
+	"joanofarc/internal/platform"
+)
+
+// FogMode selects the fog equation matching SHADER/fog.nvo (doc 06 §4).
+type FogMode uint8
+
+const (
+	FogNone FogMode = iota
+	FogLinear
+	FogHeight
+)
+
+// ShaderKind selects the high-level rendering shader family.
+type ShaderKind uint8
+
+const (
+	ShaderStandard ShaderKind = iota
+	ShaderTerrain
+	ShaderSky
+	ShaderWater
+	ShaderShadowVolume
+	ShaderShadowQuad
+	ShaderUI2D
+)
+
+// ShaderKey uniquely identifies a GLSL 330 core program permutation assembled
+// from the NVLink fragment vocabulary (doc 06 §4, §9).
+type ShaderKey struct {
+	Kind        ShaderKind
+	Skinned     bool
+	Fog         FogMode
+	Scatter     bool
+	ClipPlane   bool
+	AlphaTest   bool
+	VertexColor bool
+	WaterLevel  uint8 // 0 = static, 1 = env-map, 2 = planar reflection
+	WaterEMBM   bool
+}
+
+// MaxSkinBones is the bone palette capacity in skinned shaders (enough for all
+// shipped skeletal meshes; doc 06 §4, S05 §3b).
+const MaxSkinBones = 140
+
+// GenerateGLSL synthesizes the vertex and fragment GLSL 330 core shader sources
+// for key from the NVLink fragment vocabulary (doc 06 §4).
+func GenerateGLSL(key ShaderKey) (vertSrc, fragSrc string) {
+	switch key.Kind {
+	case ShaderUI2D:
+		return genUI2DShaders()
+	case ShaderShadowVolume:
+		return genShadowVolumeShaders(key.Skinned)
+	case ShaderShadowQuad:
+		return genShadowQuadShaders()
+	case ShaderSky:
+		return genSkyShaders(key.ClipPlane)
+	case ShaderWater:
+		return genWaterShaders(key)
+	case ShaderTerrain:
+		return genTerrainShaders(key)
+	default:
+		return genStandardShaders(key)
+	}
+}
+
+func glslFogFunc(mode FogMode) string {
+	switch mode {
+	case FogLinear:
+		return `
+float calcFogFactor(vec3 worldPos, float eyeDist) {
+    float f = (uFogParams.y - eyeDist) / max(uFogParams.y - uFogParams.x, 1.0);
+    return clamp(f, 0.0, 1.0);
+}
+`
+	case FogHeight:
+		return `
+float calcFogFactor(vec3 worldPos, float eyeDist) {
+    float lin = clamp((uFogParams.y - eyeDist) / max(uFogParams.y - uFogParams.x, 1.0), 0.0, 1.0);
+    float hDelta = max(uFogParams.z - worldPos.z, 0.0);
+    float hf = exp(-hDelta * max(uFogParams.w, 0.0));
+    return clamp(lin * hf, 0.0, 1.0);
+}
+`
+	default:
+		return `
+float calcFogFactor(vec3 worldPos, float eyeDist) {
+    return 1.0;
+}
+`
+	}
+}
+
+func glslScatterFunc(enabled bool) string {
+	if !enabled {
+		return `
+vec3 applyScattering(vec3 baseColor, vec3 worldPos, vec3 eyePos) {
+    return baseColor;
+}
+`
+	}
+	return `
+// Hoffman-Preetham atmospheric scattering mirroring SHADER/scatter.nvo (doc 06 §4-5).
+vec3 applyScattering(vec3 baseColor, vec3 worldPos, vec3 eyePos) {
+    vec3 toVert = worldPos - eyePos;
+    float s = length(toVert) * uScatterTerm.y;
+    vec3 viewDir = toVert / max(length(toVert), 1e-4);
+    float cosTheta = clamp(dot(viewDir, normalize(uSunDir)), -1.0, 1.0);
+
+    vec3 fex = exp(-uBeta1PlusBeta2 * s);
+    float rayPhase = 1.0 + cosTheta * cosTheta;
+    float mieDenom = max(uHG.y - uHG.z * cosTheta, 1e-3);
+    float miePhase = uHG.x * pow(mieDenom, -1.5);
+
+    vec3 brTheta = uBetaDash1 * rayPhase;
+    vec3 bmTheta = uBetaDash2 * miePhase;
+    vec3 lin = (brTheta + bmTheta) * uOneOverBeta * (vec3(1.0) - fex) * uScatterSunColor * uScatterTerm.x;
+    return clamp(baseColor * fex * uTerrainReflectance + lin, 0.0, 1.0);
+}
+`
+}
+
+func genStandardShaders(key ShaderKey) (string, string) {
+	var vb strings.Builder
+	vb.WriteString("#version 330 core\n")
+	vb.WriteString("layout(location = 0) in vec3 aPos;\n")
+	vb.WriteString("layout(location = 1) in vec3 aNormal;\n")
+	vb.WriteString("layout(location = 2) in vec2 aUV0;\n")
+	vb.WriteString("layout(location = 3) in vec4 aColor;\n")
+	if key.Skinned {
+		vb.WriteString("layout(location = 5) in vec4 aBoneIdx;\n")
+		vb.WriteString("layout(location = 6) in vec4 aBoneWgt;\n")
+		fmt.Fprintf(&vb, "uniform mat4 uBones[%d];\n", MaxSkinBones)
+	}
+	vb.WriteString(`
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform vec4 uClipPlane;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec2 vUV0;
+out vec4 vColor;
+out float vClipDist;
+
+void main() {
+    vec4 localPos = vec4(aPos, 1.0);
+    vec3 localNorm = aNormal;
+`)
+	if key.Skinned {
+		// Doc 06 §2a: upload D3DMATRIX unchanged into column-major GL mat4
+		// and multiply uBones[b] * vec4(p, 1.0) without extra transpose.
+		vb.WriteString(`
+    ivec4 bi = ivec4(aBoneIdx);
+    mat4 skin = uBones[bi.x] * aBoneWgt.x
+              + uBones[bi.y] * aBoneWgt.y
+              + uBones[bi.z] * aBoneWgt.z
+              + uBones[bi.w] * aBoneWgt.w;
+    localPos = skin * localPos;
+    localNorm = mat3(skin) * localNorm;
+`)
+	}
+	vb.WriteString(`
+    vec4 world = uModel * localPos;
+    vWorldPos = world.xyz;
+    vWorldNormal = normalize(mat3(uModel) * localNorm);
+    vUV0 = aUV0;
+    vColor = aColor;
+    vClipDist = dot(world, uClipPlane);
+    gl_Position = uViewProj * world;
+}
+`)
+
+	var fb strings.Builder
+	fb.WriteString("#version 330 core\n")
+	fb.WriteString(`
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec2 vUV0;
+in vec4 vColor;
+in float vClipDist;
+
+uniform sampler2D uTex0;
+uniform vec4 uMatDiffuse;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uAmbientColor;
+uniform vec3 uEyePos;
+uniform vec3 uFogColor;
+uniform vec4 uFogParams;
+uniform float uAlphaRef;
+uniform int uPointCount;
+uniform vec3 uPointPos[4];
+uniform vec3 uPointColor[4];
+uniform float uPointRadius[4];
+uniform vec3 uBeta1PlusBeta2;
+uniform vec3 uBetaDash1;
+uniform vec3 uBetaDash2;
+uniform vec3 uOneOverBeta;
+uniform vec3 uHG;
+uniform vec3 uScatterTerm;
+uniform vec3 uScatterSunColor;
+uniform vec3 uTerrainReflectance;
+
+out vec4 FragColor;
+`)
+	fb.WriteString(glslFogFunc(key.Fog))
+	fb.WriteString(glslScatterFunc(key.Scatter))
+	fb.WriteString("\nvoid main() {\n")
+	if key.ClipPlane {
+		fb.WriteString("    if (vClipDist < 0.0) discard;\n")
+	}
+	fb.WriteString("    vec4 tex = texture(uTex0, vUV0);\n")
+	if key.AlphaTest {
+		fb.WriteString("    if (tex.a < uAlphaRef) discard;\n")
+	}
+	fb.WriteString(`
+    vec3 n = normalize(vWorldNormal);
+    float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+    vec3 lit = uAmbientColor + uSunColor * ndl;
+    for (int i = 0; i < uPointCount && i < 4; i++) {
+        vec3 d = uPointPos[i] - vWorldPos;
+        float dist = length(d);
+        float att = clamp(1.0 - dist / max(uPointRadius[i], 1.0), 0.0, 1.0);
+        lit += uPointColor[i] * max(dot(n, d / max(dist, 1e-4)), 0.0) * (att * att);
+    }
+    vec4 matCol = uMatDiffuse;
+`)
+	if key.VertexColor {
+		fb.WriteString("    matCol *= vColor;\n")
+	}
+	fb.WriteString(`
+    vec3 rgb = tex.rgb * matCol.rgb * lit;
+    rgb = applyScattering(rgb, vWorldPos, uEyePos);
+    float eyeDist = length(vWorldPos - uEyePos);
+    float fog = calcFogFactor(vWorldPos, eyeDist);
+    rgb = mix(uFogColor, rgb, fog);
+    FragColor = vec4(rgb, tex.a * matCol.a);
+}
+`)
+	return vb.String(), fb.String()
+}
+
+func genTerrainShaders(key ShaderKey) (string, string) {
+	vert := `#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV0;
+layout(location = 3) in vec4 aColor;
+layout(location = 4) in vec2 aUV1;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform vec4 uClipPlane;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec2 vUV0;
+out vec2 vUV1;
+out vec4 vColor;
+out float vClipDist;
+
+void main() {
+    vec4 world = uModel * vec4(aPos, 1.0);
+    vWorldPos = world.xyz;
+    vWorldNormal = normalize(mat3(uModel) * aNormal);
+    vUV0 = aUV0;
+    vUV1 = aUV1;
+    vColor = aColor;
+    vClipDist = dot(world, uClipPlane);
+    gl_Position = uViewProj * world;
+}
+`
+	var fb strings.Builder
+	fb.WriteString(`#version 330 core
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec2 vUV0;
+in vec2 vUV1;
+in vec4 vColor;
+in float vClipDist;
+
+uniform sampler2D uTex0; // base terrain texture (plane 11)
+uniform sampler2D uTex1; // second terrain texture (plane 13)
+uniform sampler2D uTex2; // sector colour map (SnL1_scene_sector_N.dds)
+uniform int uHasLayer2;
+uniform int uHasSectorMap;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uAmbientColor;
+uniform vec3 uEyePos;
+uniform vec3 uFogColor;
+uniform vec4 uFogParams;
+uniform vec3 uBeta1PlusBeta2;
+uniform vec3 uBetaDash1;
+uniform vec3 uBetaDash2;
+uniform vec3 uOneOverBeta;
+uniform vec3 uHG;
+uniform vec3 uScatterTerm;
+uniform vec3 uScatterSunColor;
+uniform vec3 uTerrainReflectance;
+
+out vec4 FragColor;
+`)
+	fb.WriteString(glslFogFunc(key.Fog))
+	fb.WriteString(glslScatterFunc(key.Scatter))
+	fb.WriteString("\nvoid main() {\n")
+	if key.ClipPlane {
+		fb.WriteString("    if (vClipDist < 0.0) discard;\n")
+	}
+	fb.WriteString(`
+    vec3 baseCol = texture(uTex0, vUV0).rgb;
+    if (uHasLayer2 != 0) {
+        vec3 layer2 = texture(uTex1, vUV0).rgb;
+        baseCol = mix(baseCol, layer2, clamp(vColor.a, 0.0, 1.0));
+    }
+    if (uHasSectorMap != 0) {
+        baseCol *= texture(uTex2, vUV1).rgb * 1.4;
+    }
+    vec3 vtxRGB = mix(vec3(1.0), vColor.rgb, 0.65);
+    vec3 n = normalize(vWorldNormal);
+    float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+    vec3 lit = uAmbientColor + uSunColor * ndl;
+    vec3 rgb = baseCol * vtxRGB * lit;
+    rgb = applyScattering(rgb, vWorldPos, uEyePos);
+    float eyeDist = length(vWorldPos - uEyePos);
+    float fog = calcFogFactor(vWorldPos, eyeDist);
+    rgb = mix(uFogColor, rgb, fog);
+    FragColor = vec4(rgb, 1.0);
+}
+`)
+	return vert, fb.String()
+}
+
+func genSkyShaders(clipPlane bool) (string, string) {
+	vert := `#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV0;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+uniform vec4 uClipPlane;
+
+out vec2 vUV0;
+out vec3 vLocalPos;
+out float vClipDist;
+
+void main() {
+    vec4 world = uModel * vec4(aPos, 1.0);
+    vUV0 = aUV0;
+    vLocalPos = aPos;
+    vClipDist = dot(world, uClipPlane);
+    gl_Position = uViewProj * world;
+}
+`
+	var fb strings.Builder
+	fb.WriteString(`#version 330 core
+in vec2 vUV0;
+in vec3 vLocalPos;
+in float vClipDist;
+
+uniform sampler2D uTex0; // sky dome texture
+uniform sampler2D uTex1; // cloud layer 1
+uniform sampler2D uTex2; // cloud layer 2
+uniform int uHasClouds;
+uniform vec2 uCloudOffset1;
+uniform vec2 uCloudOffset2;
+uniform vec3 uSkyTint;
+
+out vec4 FragColor;
+
+void main() {
+`)
+	if clipPlane {
+		fb.WriteString("    if (vClipDist < 0.0) discard;\n")
+	}
+	fb.WriteString(`
+    vec3 sky = texture(uTex0, vUV0).rgb * uSkyTint;
+    if (uHasClouds != 0) {
+        vec4 c1 = texture(uTex1, vUV0 + uCloudOffset1);
+        vec4 c2 = texture(uTex2, vUV0 * 1.3 + uCloudOffset2);
+        sky = mix(sky, c1.rgb, c1.a * 0.45);
+        sky = mix(sky, c2.rgb, c2.a * 0.35);
+    }
+    FragColor = vec4(sky, 1.0);
+}
+`)
+	return vert, fb.String()
+}
+
+func genWaterShaders(key ShaderKey) (string, string) {
+	vert := `#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUV0;
+
+uniform mat4 uModel;
+uniform mat4 uViewProj;
+
+out vec3 vWorldPos;
+out vec3 vWorldNormal;
+out vec2 vUV0;
+out vec4 vClipPos;
+
+void main() {
+    vec4 world = uModel * vec4(aPos, 1.0);
+    vWorldPos = world.xyz;
+    vWorldNormal = normalize(mat3(uModel) * aNormal);
+    vUV0 = aUV0;
+    vClipPos = uViewProj * world;
+    gl_Position = vClipPos;
+}
+`
+	var fb strings.Builder
+	fb.WriteString(`#version 330 core
+in vec3 vWorldPos;
+in vec3 vWorldNormal;
+in vec2 vUV0;
+in vec4 vClipPos;
+
+uniform sampler2D uTex0; // waterpool / base texture
+uniform sampler2D uTex1; // level 1 env-map OR level 2 planar reflection FBO
+uniform sampler2D uTex2; // optional EMBM bump/du-dv texture
+uniform float uWaterTime;
+uniform vec3 uEyePos;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uAmbientColor;
+uniform vec3 uFogColor;
+uniform vec4 uFogParams;
+uniform vec4 uMatDiffuse;
+
+out vec4 FragColor;
+`)
+	fb.WriteString(glslFogFunc(key.Fog))
+	fb.WriteString(`
+void main() {
+    vec2 flowUV = vUV0 + vec2(uWaterTime * 0.02, uWaterTime * 0.015);
+    vec2 bumpOffset = vec2(0.0);
+`)
+	if key.WaterEMBM {
+		fb.WriteString(`
+    vec2 embm = texture(uTex2, flowUV * 2.0).rg * 2.0 - 1.0;
+    bumpOffset = embm * 0.035;
+`)
+	}
+	fb.WriteString(`
+    vec4 base = texture(uTex0, flowUV + bumpOffset);
+    vec3 rgb = base.rgb * uMatDiffuse.rgb * (uAmbientColor + uSunColor * 0.65);
+`)
+	switch key.WaterLevel {
+	case 1:
+		fb.WriteString(`
+    vec3 viewDir = normalize(vWorldPos - uEyePos);
+    vec3 refl = reflect(viewDir, normalize(vWorldNormal));
+    vec2 envUV = refl.xy * 0.5 + 0.5 + bumpOffset;
+    vec3 envCol = texture(uTex1, envUV).rgb;
+    rgb = mix(rgb, envCol, 0.45);
+`)
+	case 2:
+		fb.WriteString(`
+    vec2 projUV = (vClipPos.xy / max(vClipPos.w, 1e-4)) * 0.5 + 0.5;
+    projUV.y = 1.0 - projUV.y;
+    vec3 reflCol = texture(uTex1, clamp(projUV + bumpOffset, 0.002, 0.998)).rgb;
+    rgb = mix(rgb, reflCol, 0.55);
+`)
+	}
+	fb.WriteString(`
+    float eyeDist = length(vWorldPos - uEyePos);
+    float fog = calcFogFactor(vWorldPos, eyeDist);
+    rgb = mix(uFogColor, rgb, fog);
+    FragColor = vec4(rgb, clamp(uMatDiffuse.a, 0.55, 0.92));
+}
+`)
+	return vert, fb.String()
+}
+
+func genShadowVolumeShaders(skinned bool) (string, string) {
+	var vb strings.Builder
+	vb.WriteString("#version 330 core\n")
+	vb.WriteString("layout(location = 0) in vec3 aPos;\n")
+	if skinned {
+		vb.WriteString("layout(location = 5) in vec4 aBoneIdx;\n")
+		vb.WriteString("layout(location = 6) in vec4 aBoneWgt;\n")
+		fmt.Fprintf(&vb, "uniform mat4 uBones[%d];\n", MaxSkinBones)
+	}
+	vb.WriteString("uniform mat4 uModel;\nuniform mat4 uViewProj;\nvoid main() {\n")
+	vb.WriteString("    vec4 p = vec4(aPos, 1.0);\n")
+	if skinned {
+		vb.WriteString(`
+    ivec4 bi = ivec4(aBoneIdx);
+    mat4 skin = uBones[bi.x] * aBoneWgt.x + uBones[bi.y] * aBoneWgt.y + uBones[bi.z] * aBoneWgt.z + uBones[bi.w] * aBoneWgt.w;
+    p = skin * p;
+`)
+	}
+	vb.WriteString("    gl_Position = uViewProj * (uModel * p);\n}\n")
+
+	frag := `#version 330 core
+out vec4 FragColor;
+void main() {
+    FragColor = vec4(0.0);
+}
+`
+	return vb.String(), frag
+}
+
+func genShadowQuadShaders() (string, string) {
+	vert := `#version 330 core
+layout(location = 0) in vec2 aPos;
+void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`
+	frag := `#version 330 core
+uniform vec4 uShadowColor;
+out vec4 FragColor;
+void main() {
+    FragColor = uShadowColor;
+}
+`
+	return vert, frag
+}
+
+func genUI2DShaders() (string, string) {
+	vert := `#version 330 core
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUV;
+layout(location = 2) in vec4 aColor;
+
+uniform vec2 uCanvasSize;
+
+out vec2 vUV;
+out vec4 vColor;
+
+void main() {
+    vec2 ndc = (aPos / uCanvasSize) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    vUV = aUV;
+    vColor = aColor;
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}
+`
+	frag := `#version 330 core
+in vec2 vUV;
+in vec4 vColor;
+
+uniform sampler2D uTex0;
+out vec4 FragColor;
+
+void main() {
+    FragColor = texture(uTex0, vUV) * vColor;
+}
+`
+	return vert, frag
+}
+
+// ShaderCache lazily compiles and caches GLSL programs keyed by ShaderKey.
+type ShaderCache struct {
+	dev   platform.RenderDevice
+	progs map[ShaderKey]platform.ProgramID
+}
+
+// NewShaderCache constructs a ShaderCache backed by dev.
+func NewShaderCache(dev platform.RenderDevice) *ShaderCache {
+	return &ShaderCache{
+		dev:   dev,
+		progs: make(map[ShaderKey]platform.ProgramID),
+	}
+}
+
+// Get returns the compiled ProgramID for key, compiling it on first use.
+func (c *ShaderCache) Get(key ShaderKey) (platform.ProgramID, error) {
+	if id, ok := c.progs[key]; ok {
+		return id, nil
+	}
+	vs, fs := GenerateGLSL(key)
+	id, err := c.dev.CreateProgram(vs, fs)
+	if err != nil {
+		return 0, fmt.Errorf("rendering: compile shader %+v: %w", key, err)
+	}
+	c.progs[key] = id
+	return id, nil
+}
+
+// Count returns the number of cached shader permutations.
+func (c *ShaderCache) Count() int {
+	return len(c.progs)
+}
+
+// Close deletes all compiled GPU programs.
+func (c *ShaderCache) Close() {
+	for k, id := range c.progs {
+		c.dev.DeleteProgram(id)
+		delete(c.progs, k)
+	}
+}

@@ -9,3 +9,5 @@ require (
 	github.com/jfreymuth/oggvorbis v1.0.6
 	golang.org/x/text v0.34.0
 )
+
+require github.com/go-gl/mathgl v1.2.0

@@ -13,6 +13,7 @@ import (
 type glfwWindow struct {
 	win       *glfw.Window
 	glVersion string
+	glDev     *glDevice
 	closed    bool
 
 	keysDown    map[Key]bool
@@ -60,9 +61,14 @@ func NewWindow(cfg WindowConfig) (Window, error) {
 	} else {
 		glfw.WindowHint(glfw.Resizable, glfw.False)
 	}
+	if cfg.Hidden {
+		glfw.WindowHint(glfw.Visible, glfw.False)
+	} else {
+		glfw.WindowHint(glfw.Visible, glfw.True)
+	}
 
 	var monitor *glfw.Monitor
-	if cfg.Fullscreen {
+	if cfg.Fullscreen && !cfg.Hidden {
 		monitor = glfw.GetPrimaryMonitor()
 	}
 
@@ -93,6 +99,7 @@ func NewWindow(cfg WindowConfig) (Window, error) {
 	gw := &glfwWindow{
 		win:         win,
 		glVersion:   gl.GoStr(gl.GetString(gl.VERSION)),
+		glDev:       newGLDevice(),
 		keysDown:    make(map[Key]bool),
 		keysPressed: make(map[Key]bool),
 		mouseDown:   make(map[MouseButton]bool),
@@ -215,6 +222,10 @@ func (g *glfwWindow) Focused() bool {
 
 func (g *glfwWindow) GLVersion() string {
 	return g.glVersion
+}
+
+func (g *glfwWindow) RenderDevice() RenderDevice {
+	return g.glDev
 }
 
 func (g *glfwWindow) Close() {

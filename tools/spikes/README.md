@@ -7,12 +7,12 @@ They are **not** engine code (`src/docs/00-plan.md` §3 rule 1, §3.1). They ope
 |---------|-----------|-----------------------------------------------|
 | `res` *(retired in M1)* | RES13 / RES38 index containers (all `.res`/`.set`) | Promoted to `internal/format/res` (3 RES13 + 31 RES38 invariants carried over) |
 | `dbf` *(retired in M1)* | dBase III tables in `STD.SET` (140) and `INTERFAC.SET` (81), `CURSOR.RES`; truncation safety | Promoted to `internal/format/dbf` (all tables + 2,590 non-display ASCII invariants carried over) |
-| `mesh`  | `.SMO` (1,228), `.AM1` (588), `.AM3` (944), `.AM2` (357) + semantic invariants | all exact (1 stray byte in `grass03.SMO`); unit normals, weight sums, index ranges; `.AM2` trailer deviations in 6 known files |
-| `level` | `.PLN` (3 files / 354 sectors), `.gri` (32), `.pfd` (38); Phase 4B semantics: `.gri` height = `int16(p8<<8\|p7)` column-major vs `.PLN` z, plane-0 border | all exact; heights match all 125,513 grid vertices of `S1L1`/`S3L1_1` (`S3L1_2.PLN` = known exception, Q3.18) |
+| `mesh` *(partial M2)* | `.SMO` (1,228), `.AM1` (588), `.AM3` (944), `.AM2` (357) + semantic invariants | `.SMO` promoted to `internal/format/mesh` (M2); spike remains for `.AM1`/`.AM2`/`.AM3` until M5 |
+| `level` *(partial M2)* | `.PLN` (3 files / 354 sectors), `.gri` (32), `.pfd` (38); Phase 4B semantics: `.gri` height = `int16(p8<<8\|p7)` column-major vs `.PLN` z, plane-0 border | `.gri`/`.PLN`/`.por`/`.stg`/`.cm` promoted to `internal/format/level` (M2); spike remains for `.pfd` until M7 |
 | `font`  | `.fin` (19); Phase 5 glyph-record rule vs DDS atlases | all exact; 4,238 glyphs follow `{yOff,x1,y1,x2,y2,w,h}` (1 outside its atlas) |
 | `sav` *(partial M6)* | `.SAV` header + 20-section split + 6 fixed-schema sections + array sections 6, 7 (nations), 8, 9 (facilities), 10 (items), 12, 13 (units); `Player.dat` prefix; `CONFIG.DAT` size | Framing + entity sections 7/9/10/13 promoted with full DTO marshal into `internal/savecompat` (M6); spike remains for remaining sections + `Player.dat`/`CONFIG.DAT` until M12 |
 | `script` | `.sce` scenario scripts (35) and `unitAI.res` scripts (18); `FUNC`/`DIALOG` names checked against the 407-entry built-in table read from `joan.exe` | all parse; all names resolve |
-| `render` | `SHADER\*.pso` (ps.1.0 bytecode), `SHADER\*.nvo` (NVLink fragment names), `.day` / `common.lgt` / `common.sca` (stage cross-references) | both pixel shaders decode; 47 fragments; all 9 `.day` schedules resolve against 18 light and 18 scatter stages; `special.lgt`/`.sca` = Rain, Snow, Lightning |
+| `render` *(retired in M2)* | `SHADER\*.pso`, `SHADER\*.nvo`, `.day` / `common.lgt` / `common.sca` / `special.*` | Promoted to `internal/format/light` (all `.day`/`.lgt`/`.sca`/`.pso`/`.nvo` invariants carried over) |
 
 ## Running
 

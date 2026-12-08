@@ -1,0 +1,1131 @@
+package rendering
+
+import (
+	"fmt"
+	"math"
+	"sort"
+
+	"github.com/go-gl/mathgl/mgl32"
+
+	"joanofarc/internal/platform"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
+)
+
+const (
+	// CloudScrollSpeed matches CL_SPD = 0.01 (doc 06 §3, §5).
+	CloudScrollSpeed float32 = 0.01
+
+	// WaterReflectionSize is the Water Level 2 real-time reflection FBO size
+	// (doc 06 §2, §6: 1024x1024).
+	WaterReflectionSize = 1024
+
+	// SavePreviewWidth and SavePreviewHeight match the original 512x256
+	// save-game preview render target (doc 06 §2, §7; S12 §3.2a).
+	SavePreviewWidth  = 512
+	SavePreviewHeight = 256
+)
+
+// PlaneType classifies a renderable mesh batch into the original engine's
+// plane types (doc 06 §3: wall | road | water | 2D | actor | billboard | particles | others).
+type PlaneType uint8
+
+const (
+	PlaneWall PlaneType = iota
+	PlaneRoad
+	PlaneWater
+	Plane2D
+	PlaneActor
+	PlaneBillboard
+	PlaneParticles
+	PlaneOther
+)
+
+// RenderPlane is one draw batch (en3d\plane.cpp equivalent, doc 06 §3).
+type RenderPlane struct {
+	Name        string
+	Type        PlaneType
+	Mesh        platform.MeshID
+	ShadowMesh  platform.MeshID // optional closed shadow-volume mesh for z-pass stencil shadows
+	Model       mgl32.Mat4
+	Diffuse     [4]float32
+	Tex0        platform.TextureID
+	Tex1        platform.TextureID
+	Tex2        platform.TextureID
+	Transparent bool
+	AlphaTest   bool
+	AlphaRef    float32
+	DoubleSided bool
+	Billboard   bool // orient quad/mesh toward camera (billboard/particle planes)
+	Fog         FogMode
+	Scatter     bool
+	Bones       [][16]float32 // optional GPU skinning palette (M5)
+	OrderKey    int32         // sorting key for late RenderOrder queue
+	Min, Max    [3]float32
+	HasBounds   bool
+}
+
+// Sector groups static and dynamic RenderPlanes within a 1024-unit map sector
+// (CreateSceneSector in .stg, doc 06 §3).
+type Sector struct {
+	Name      string
+	IndexX    int
+	IndexY    int
+	Min, Max  [3]float32
+	Planes    []RenderPlane
+	distSq    float32
+	occluded  bool
+	inFrustum bool
+}
+
+// WaterOptions configures water rendering levels 0/1/2 and EMBM bump mapping
+// (config bytes 0xA58055 and 0xA58056, doc 06 §2, §6).
+type WaterOptions struct {
+	Level    int     // 0 = static, 1 = env-map, 2 = 1024x1024 planar reflection
+	BumpEMBM bool    // enable EMBM UV perturbation
+	WaterZ   float32 // horizontal reflection plane height for Level 2
+	EnvTex   platform.TextureID
+	BumpTex  platform.TextureID
+}
+
+// ShadowOptions configures actor shadow rendering (config byte 0xA58054, doc 06 §2, §7).
+type ShadowOptions struct {
+	Level int // 0 = off, 1 = blob/simple, 2-3 = z-pass stencil shadow volumes
+}
+
+// PointLight is a dynamic point light submitted for the current frame.
+type PointLight struct {
+	Position [3]float32
+	Color    [3]float32
+	Radius   float32
+}
+
+// FrameStats summarizes one RenderFrame execution for diagnostics and tests.
+type FrameStats struct {
+	PassOrder         []string
+	ActiveLightStage  string
+	VisibleSectors    int
+	FrustumCulled     int
+	AntiPortalCulled  int
+	OpaqueDraws       int
+	TransparentDraws  int
+	GrassDraws        int
+	ShadowVolumeDraws int
+	OrderedDraws      int
+	UI2DDraws         int
+	WaterReflected    bool
+}
+
+// Scene owns the complete 3D/2D rendering state for a stage (doc 06 §3).
+type Scene struct {
+	State   *StateCache
+	Shaders *ShaderCache
+	Lights  *LightController
+	UI2D    *Batch2D
+
+	// Optional forced light stage name (e.g. CLI --light-stage override).
+	ForcedLightStage string
+
+	// Skybox meshes + scrolling cloud textures (.day).
+	SkyMeshes   []RenderPlane
+	CloudTex1   platform.TextureID
+	CloudTex2   platform.TextureID
+	CloudScroll float32
+	WaterTime   float32
+
+	// World geometry & visibility.
+	Terrain     *Terrain
+	Grass       *GrassSystem
+	Sectors     []*Sector
+	AntiPortals []resources.AntiPortal
+	Ordered     []RenderPlane
+	PointLights []PointLight
+
+	// Graphics options.
+	Water   WaterOptions
+	Shadows ShadowOptions
+	FogMode FogMode
+
+	// Internal resources lazily created on demand.
+	whiteTex       platform.TextureID
+	shadowQuadMesh platform.MeshID
+	waterReflRT    platform.RenderTarget
+	hasWaterRefl   bool
+	savePreviewRT  platform.RenderTarget
+	hasSavePreview bool
+	ownedMeshes    []platform.MeshID
+	ownedTextures  []platform.TextureID
+}
+
+// NewScene creates an empty Scene bound to dev.
+func NewScene(dev platform.RenderDevice) *Scene {
+	sc := &Scene{
+		State:   NewStateCache(dev),
+		Shaders: NewShaderCache(dev),
+		Lights:  &LightController{},
+		UI2D:    NewBatch2D(dev),
+		FogMode: FogLinear,
+		Shadows: ShadowOptions{Level: 2},
+		Water:   WaterOptions{Level: 0},
+	}
+	sc.whiteTex = CreateSolidTexture(dev, 255, 255, 255, 255)
+	sc.shadowQuadMesh = createFullscreenQuad(dev)
+	return sc
+}
+
+// TrackMesh registers a GPU mesh to be freed by Scene.Close.
+func (s *Scene) TrackMesh(id platform.MeshID) {
+	if id != 0 {
+		s.ownedMeshes = append(s.ownedMeshes, id)
+	}
+}
+
+// TrackTexture registers a GPU texture to be freed by Scene.Close.
+func (s *Scene) TrackTexture(id platform.TextureID) {
+	if id != 0 {
+		s.ownedTextures = append(s.ownedTextures, id)
+	}
+}
+
+// WhiteTexture returns the Scene's built-in 1x1 white RGBA8 fallback texture.
+func (s *Scene) WhiteTexture() platform.TextureID {
+	return s.whiteTex
+}
+
+// AddOrdered queues a late transparent plane into the key-sorted RenderOrder
+// queue (doc 06 §3). Cleared automatically after RenderFrame.
+func (s *Scene) AddOrdered(p RenderPlane) {
+	s.Ordered = append(s.Ordered, p)
+}
+
+// RenderFrame renders one complete frame following the exact pass order from
+// docs/06-rendering-pipeline.md §3.
+func (s *Scene) RenderFrame(cam Camera, winW, winH int, dt, minute float32, weather WeatherOverride, r rules.Rules) (FrameStats, error) {
+	return s.renderToTarget(0, cam, winW, winH, dt, minute, weather, r, true)
+}
+
+func (s *Scene) renderToTarget(
+	fbo platform.FramebufferID,
+	cam Camera,
+	winW, winH int,
+	dt, minute float32,
+	weather WeatherOverride,
+	r rules.Rules,
+	includeUI bool,
+) (FrameStats, error) {
+	var stats FrameStats
+	if winW <= 0 {
+		winW = platform.DefaultWidth
+	}
+	if winH <= 0 {
+		winH = platform.DefaultHeight
+	}
+	cam.Aspect = float32(winW) / float32(winH)
+
+	s.CloudScroll += dt * CloudScrollSpeed
+	s.WaterTime += dt
+
+	dev := s.State.Device()
+	s.State.Reset()
+
+	// Pass 2 (resolved early so sky and clear color match active stage): Light stage.
+	light := s.resolveActiveLight(minute, weather, r)
+	stats.ActiveLightStage = light.StageName
+
+	// Optional Water Level 2 real-time planar reflection pass (1024x1024 FBO with clip plane).
+	hasWater := s.hasWaterPlanes()
+	if s.Water.Level >= 2 && hasWater {
+		if err := s.renderWaterReflection(cam, light); err != nil {
+			return stats, err
+		}
+		stats.WaterReflected = true
+	}
+
+	// Bind target framebuffer and clear color/depth/stencil.
+	s.State.BindFramebuffer(fbo)
+	s.State.SetViewport(0, 0, winW, winH)
+	s.State.SetColorMask(true, true, true, true)
+	s.State.SetDepthState(true, true, platform.CompareLessEqual)
+	s.State.SetStencilState(platform.StencilState{Enabled: false})
+	dev.Clear(true, true, true, [4]float32{light.SkyTint[0], light.SkyTint[1], light.SkyTint[2], 1.0})
+
+	vp := cam.ViewProj()
+	eye := cam.EyePosition()
+	clipOff := [4]float32{0, 0, 0, 1}
+
+	// Pass 1: Skybox + 2 scrolling cloud layers (CL_SPD = 0.01).
+	stats.PassOrder = append(stats.PassOrder, "skybox")
+	if err := s.renderSkybox(cam, light, false, clipOff); err != nil {
+		return stats, err
+	}
+
+	// Pass 2: Light stage marker (exact doc 06 §3 order).
+	stats.PassOrder = append(stats.PassOrder, "lights")
+
+	// Pass 3: Sort sectors & anti-portal cull (.por).
+	stats.PassOrder = append(stats.PassOrder, "sort_cull_sectors")
+	visibleSectors := s.cullAndSortSectors(cam, &stats)
+
+	// Pass 4: Render opaque sectors front-to-back (terrain + grouped static planes).
+	stats.PassOrder = append(stats.PassOrder, "opaque_front_to_back")
+	if err := s.renderTerrain(vp, eye, light, false, clipOff, &stats.OpaqueDraws); err != nil {
+		return stats, err
+	}
+	var transparents []RenderPlane
+	var shadowCasters []RenderPlane
+	for _, sec := range visibleSectors {
+		// Group opaque planes in doc 06 §3 PlaneType order:
+		// Wall, Road, Water, Plane2D, Actor, Billboard, Particles, Other.
+		for pt := PlaneWall; pt <= PlaneOther; pt++ {
+			for i := range sec.Planes {
+				p := sec.Planes[i]
+				if p.Type != pt {
+					continue
+				}
+				if p.ShadowMesh != 0 {
+					shadowCasters = append(shadowCasters, p)
+				}
+				if p.Transparent && p.Type != PlaneWater {
+					transparents = append(transparents, p)
+					continue
+				}
+				if p.Type == PlaneWater {
+					if err := s.renderWaterPlane(p, vp, eye, light); err != nil {
+						return stats, err
+					}
+					stats.OpaqueDraws++
+					continue
+				}
+				if err := s.renderStandardPlane(p, cam, vp, eye, light, false, clipOff); err != nil {
+					return stats, err
+				}
+				stats.OpaqueDraws++
+			}
+		}
+	}
+
+	// Pass 5: Render transparent geometry back-to-front + dynamic grass with distance alpha.
+	stats.PassOrder = append(stats.PassOrder, "transparent_back_to_front")
+	if len(transparents) > 1 {
+		sort.SliceStable(transparents, func(i, j int) bool {
+			di := planeCenter(transparents[i]).Sub(eye).LenSqr()
+			dj := planeCenter(transparents[j]).Sub(eye).LenSqr()
+			return di > dj
+		})
+	}
+	for _, p := range transparents {
+		if err := s.renderStandardPlane(p, cam, vp, eye, light, false, clipOff); err != nil {
+			return stats, err
+		}
+		stats.TransparentDraws++
+	}
+	if err := s.renderGrass(vp, eye, light, &stats.GrassDraws); err != nil {
+		return stats, err
+	}
+
+	// Pass 6: Z-pass stencil shadow volumes (doc 06 §7, Q5.3).
+	stats.PassOrder = append(stats.PassOrder, "stencil_shadows")
+	if s.Shadows.Level >= 2 && !r.ShadowMaps && len(shadowCasters) > 0 {
+		draws, err := s.renderStencilShadows(shadowCasters, vp, light)
+		if err != nil {
+			return stats, err
+		}
+		stats.ShadowVolumeDraws = draws
+	}
+
+	// Pass 7: Key-sorted late RenderOrder queue (doc 06 §3).
+	stats.PassOrder = append(stats.PassOrder, "render_order")
+	if len(s.Ordered) > 0 {
+		sort.SliceStable(s.Ordered, func(i, j int) bool {
+			return s.Ordered[i].OrderKey < s.Ordered[j].OrderKey
+		})
+		for _, p := range s.Ordered {
+			if err := s.renderStandardPlane(p, cam, vp, eye, light, false, clipOff); err != nil {
+				return stats, err
+			}
+			stats.OrderedDraws++
+		}
+		s.Ordered = s.Ordered[:0]
+	}
+
+	// Pass 8: 2D UI batcher on 1024x768 virtual canvas (doc 06 §3, §8).
+	stats.PassOrder = append(stats.PassOrder, "ui_2d")
+	if includeUI && s.UI2D != nil {
+		n, err := s.UI2D.Flush(s.State, s.Shaders, winW, winH, r.WidescreenUI)
+		if err != nil {
+			return stats, err
+		}
+		stats.UI2DDraws = n
+	}
+
+	return stats, nil
+}
+
+func (s *Scene) resolveActiveLight(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
+	if s.ForcedLightStage != "" && s.Lights != nil {
+		if st, ok := s.Lights.EvaluateNamedStage(s.ForcedLightStage); ok {
+			return st
+		}
+	}
+	if s.Lights != nil {
+		return s.Lights.Evaluate(minute, weather, r)
+	}
+	return DefaultLightState()
+}
+
+func (s *Scene) renderSkybox(cam Camera, light ActiveLightState, clip bool, clipPlane [4]float32) error {
+	if len(s.SkyMeshes) == 0 {
+		return nil
+	}
+	prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderSky, ClipPlane: clip})
+	if err != nil {
+		return err
+	}
+	dev := s.State.Device()
+	eye := cam.EyePosition()
+	vp := cam.ViewProj()
+
+	s.State.SetDepthState(false, false, platform.CompareAlways)
+	s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
+	s.State.SetCullState(platform.CullNone)
+	s.State.UseProgram(prog)
+	dev.SetUniformMat4(prog, "uViewProj", vp)
+	dev.SetUniformVec4(prog, "uClipPlane", clipPlane)
+	dev.SetUniformVec3(prog, "uSkyTint", light.SkyTint)
+	dev.SetUniformInt(prog, "uTex0", 0)
+	dev.SetUniformInt(prog, "uTex1", 1)
+	dev.SetUniformInt(prog, "uTex2", 2)
+	hasClouds := int32(0)
+	if s.CloudTex1 != 0 || s.CloudTex2 != 0 {
+		hasClouds = 1
+		c1 := s.CloudTex1
+		if c1 == 0 {
+			c1 = s.whiteTex
+		}
+		c2 := s.CloudTex2
+		if c2 == 0 {
+			c2 = c1
+		}
+		s.State.BindTexture(1, c1)
+		s.State.BindTexture(2, c2)
+	}
+	dev.SetUniformInt(prog, "uHasClouds", hasClouds)
+	dev.SetUniformVec2(prog, "uCloudOffset1", [2]float32{s.CloudScroll, s.CloudScroll * 0.5})
+	dev.SetUniformVec2(prog, "uCloudOffset2", [2]float32{-s.CloudScroll * 0.7, s.CloudScroll * 0.3})
+
+	// Center sky dome on the camera eye so it surrounds the viewer.
+	skyModel := mgl32.Translate3D(eye[0], eye[1], eye[2])
+	for _, sm := range s.SkyMeshes {
+		model := skyModel.Mul4(sm.Model)
+		dev.SetUniformMat4(prog, "uModel", model)
+		tex := sm.Tex0
+		if tex == 0 {
+			tex = s.whiteTex
+		}
+		s.State.BindTexture(0, tex)
+		dev.DrawMesh(sm.Mesh)
+	}
+	return nil
+}
+
+func (s *Scene) renderTerrain(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightState, clip bool, clipPlane [4]float32, drawCount *int) error {
+	if s.Terrain == nil || len(s.Terrain.Batches) == 0 {
+		return nil
+	}
+	key := ShaderKey{
+		Kind:      ShaderTerrain,
+		Fog:       s.FogMode,
+		Scatter:   light.Scatter.Enabled,
+		ClipPlane: clip,
+	}
+	prog, err := s.Shaders.Get(key)
+	if err != nil {
+		return err
+	}
+	dev := s.State.Device()
+	s.State.SetDepthState(true, true, platform.CompareLessEqual)
+	s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
+	s.State.SetCullState(platform.CullNone)
+	s.State.UseProgram(prog)
+
+	dev.SetUniformMat4(prog, "uModel", mgl32.Ident4())
+	dev.SetUniformMat4(prog, "uViewProj", vp)
+	dev.SetUniformVec4(prog, "uClipPlane", clipPlane)
+	s.uploadLightUniforms(prog, eye, light)
+	dev.SetUniformInt(prog, "uTex0", 0)
+	dev.SetUniformInt(prog, "uTex1", 1)
+	dev.SetUniformInt(prog, "uTex2", 2)
+
+	frustum := ExtractFrustum(vp)
+	for _, b := range s.Terrain.Batches {
+		if !frustum.IntersectsAABB(b.Min, b.Max) {
+			continue
+		}
+		t0 := b.BaseTexID
+		if t0 == 0 {
+			t0 = s.whiteTex
+		}
+		s.State.BindTexture(0, t0)
+
+		if b.SecTexID != 0 {
+			s.State.BindTexture(1, b.SecTexID)
+			dev.SetUniformInt(prog, "uHasLayer2", 1)
+		} else {
+			s.State.BindTexture(1, s.whiteTex)
+			dev.SetUniformInt(prog, "uHasLayer2", 0)
+		}
+
+		if b.SectorMap != 0 {
+			s.State.BindTexture(2, b.SectorMap)
+			dev.SetUniformInt(prog, "uHasSectorMap", 1)
+		} else {
+			s.State.BindTexture(2, s.whiteTex)
+			dev.SetUniformInt(prog, "uHasSectorMap", 0)
+		}
+
+		dev.DrawMesh(b.Mesh)
+		*drawCount++
+	}
+	return nil
+}
+
+func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightState, clip bool, clipPlane [4]float32) error {
+	fog := p.Fog
+	if fog == FogNone {
+		fog = s.FogMode
+	}
+	key := ShaderKey{
+		Kind:        ShaderStandard,
+		Skinned:     len(p.Bones) > 0,
+		Fog:         fog,
+		Scatter:     p.Scatter && light.Scatter.Enabled,
+		ClipPlane:   clip,
+		AlphaTest:   p.AlphaTest,
+		VertexColor: p.Type == PlaneBillboard || p.Type == PlaneParticles,
+	}
+	prog, err := s.Shaders.Get(key)
+	if err != nil {
+		return err
+	}
+	dev := s.State.Device()
+
+	if p.Transparent {
+		s.State.SetDepthState(true, false, platform.CompareLessEqual)
+		s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
+	} else {
+		s.State.SetDepthState(true, true, platform.CompareLessEqual)
+		s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
+	}
+	if p.DoubleSided || p.Billboard || p.Type == PlaneBillboard || p.Type == PlaneParticles {
+		s.State.SetCullState(platform.CullNone)
+	} else {
+		s.State.SetCullState(platform.CullBack)
+	}
+
+	s.State.UseProgram(prog)
+	model := p.Model
+	if p.Billboard || p.Type == PlaneBillboard || p.Type == PlaneParticles {
+		model = billboardMatrix(p.Model, eye, cam.Up())
+	}
+	dev.SetUniformMat4(prog, "uModel", model)
+	dev.SetUniformMat4(prog, "uViewProj", vp)
+	dev.SetUniformVec4(prog, "uClipPlane", clipPlane)
+	diff := p.Diffuse
+	if diff == ([4]float32{}) {
+		diff = [4]float32{1, 1, 1, 1}
+	}
+	dev.SetUniformVec4(prog, "uMatDiffuse", diff)
+	alphaRef := p.AlphaRef
+	if alphaRef <= 0 {
+		alphaRef = 0.5
+	}
+	dev.SetUniformFloat(prog, "uAlphaRef", alphaRef)
+	if len(p.Bones) > 0 {
+		bones := p.Bones
+		if len(bones) > MaxSkinBones {
+			bones = bones[:MaxSkinBones]
+		}
+		dev.SetUniformMat4Array(prog, "uBones", bones)
+	}
+	s.uploadLightUniforms(prog, eye, light)
+	dev.SetUniformInt(prog, "uTex0", 0)
+	tex := p.Tex0
+	if tex == 0 {
+		tex = s.whiteTex
+	}
+	s.State.BindTexture(0, tex)
+	dev.DrawMesh(p.Mesh)
+	return nil
+}
+
+func (s *Scene) renderWaterPlane(p RenderPlane, vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightState) error {
+	level := s.Water.Level
+	if level < 0 {
+		level = 0
+	}
+	if level > 2 {
+		level = 2
+	}
+	if level == 2 && !s.hasWaterRefl {
+		level = 1
+	}
+	key := ShaderKey{
+		Kind:       ShaderWater,
+		Fog:        s.FogMode,
+		WaterLevel: uint8(level),
+		WaterEMBM:  s.Water.BumpEMBM && s.Water.BumpTex != 0,
+	}
+	prog, err := s.Shaders.Get(key)
+	if err != nil {
+		return err
+	}
+	dev := s.State.Device()
+	s.State.SetDepthState(true, false, platform.CompareLessEqual)
+	s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
+	s.State.SetCullState(platform.CullNone)
+	s.State.UseProgram(prog)
+
+	dev.SetUniformMat4(prog, "uModel", p.Model)
+	dev.SetUniformMat4(prog, "uViewProj", vp)
+	dev.SetUniformFloat(prog, "uWaterTime", s.WaterTime)
+	diff := p.Diffuse
+	if diff == ([4]float32{}) {
+		diff = [4]float32{0.6, 0.75, 0.85, 0.78}
+	}
+	dev.SetUniformVec4(prog, "uMatDiffuse", diff)
+	s.uploadLightUniforms(prog, eye, light)
+
+	dev.SetUniformInt(prog, "uTex0", 0)
+	dev.SetUniformInt(prog, "uTex1", 1)
+	dev.SetUniformInt(prog, "uTex2", 2)
+	t0 := p.Tex0
+	if t0 == 0 {
+		t0 = s.whiteTex
+	}
+	s.State.BindTexture(0, t0)
+	switch level {
+	case 2:
+		s.State.BindTexture(1, s.waterReflRT.Color)
+	case 1:
+		t1 := p.Tex1
+		if t1 == 0 {
+			t1 = s.Water.EnvTex
+		}
+		if t1 == 0 {
+			t1 = s.whiteTex
+		}
+		s.State.BindTexture(1, t1)
+	default:
+		s.State.BindTexture(1, s.whiteTex)
+	}
+	if s.Water.BumpEMBM && s.Water.BumpTex != 0 {
+		s.State.BindTexture(2, s.Water.BumpTex)
+	} else {
+		s.State.BindTexture(2, s.whiteTex)
+	}
+	dev.DrawMesh(p.Mesh)
+	return nil
+}
+
+func (s *Scene) renderWaterReflection(cam Camera, light ActiveLightState) error {
+	dev := s.State.Device()
+	if !s.hasWaterRefl {
+		rt, err := dev.CreateRenderTarget(WaterReflectionSize, WaterReflectionSize, true)
+		if err != nil {
+			return fmt.Errorf("rendering: create water reflection RT: %w", err)
+		}
+		s.waterReflRT = rt
+		s.hasWaterRefl = true
+	}
+
+	reflCam := cam.ReflectAcrossZ(s.Water.WaterZ)
+	reflCam.Aspect = 1.0
+	reflVP := reflCam.ViewProj()
+	reflEye := reflCam.EyePosition()
+	// Clip geometry below the water plane: z - WaterZ >= 0 (clip_plane.nvo + clip_am/at.pso).
+	clipPlane := [4]float32{0, 0, 1, -s.Water.WaterZ}
+
+	s.State.BindFramebuffer(s.waterReflRT.FBO)
+	s.State.SetViewport(0, 0, s.waterReflRT.Width, s.waterReflRT.Height)
+	s.State.SetColorMask(true, true, true, true)
+	s.State.SetDepthState(true, true, platform.CompareLessEqual)
+	dev.Clear(true, true, false, [4]float32{light.SkyTint[0], light.SkyTint[1], light.SkyTint[2], 1.0})
+
+	if err := s.renderSkybox(reflCam, light, true, clipPlane); err != nil {
+		return err
+	}
+	var reflDraws int
+	if err := s.renderTerrain(reflVP, reflEye, light, true, clipPlane, &reflDraws); err != nil {
+		return err
+	}
+	for _, sec := range s.Sectors {
+		for _, p := range sec.Planes {
+			if p.Type == PlaneWater || p.Transparent {
+				continue
+			}
+			if err := s.renderStandardPlane(p, reflCam, reflVP, reflEye, light, true, clipPlane); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Scene) renderGrass(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightState, drawCount *int) error {
+	if s.Grass == nil || len(s.Grass.Patches) == 0 {
+		return nil
+	}
+	s.Grass.UpdateAlpha(eye)
+	prog, err := s.Shaders.Get(ShaderKey{
+		Kind:        ShaderStandard,
+		Fog:         s.FogMode,
+		AlphaTest:   true,
+		VertexColor: true,
+	})
+	if err != nil {
+		return err
+	}
+	dev := s.State.Device()
+	s.State.SetDepthState(true, false, platform.CompareLessEqual)
+	s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
+	s.State.SetCullState(platform.CullNone)
+	s.State.UseProgram(prog)
+	dev.SetUniformMat4(prog, "uModel", mgl32.Ident4())
+	dev.SetUniformMat4(prog, "uViewProj", vp)
+	dev.SetUniformVec4(prog, "uClipPlane", [4]float32{0, 0, 0, 1})
+	dev.SetUniformFloat(prog, "uAlphaRef", 0.15)
+	s.uploadLightUniforms(prog, eye, light)
+	dev.SetUniformInt(prog, "uTex0", 0)
+	tex := s.Grass.Texture
+	if tex == 0 {
+		tex = s.whiteTex
+	}
+	s.State.BindTexture(0, tex)
+
+	for _, patch := range s.Grass.Patches {
+		if patch.Alpha <= 0.01 {
+			continue
+		}
+		dev.SetUniformVec4(prog, "uMatDiffuse", [4]float32{1, 1, 1, patch.Alpha})
+		dev.DrawMesh(patch.Mesh)
+		*drawCount++
+	}
+	return nil
+}
+
+// renderStencilShadows executes the z-pass stencil shadow volume algorithm
+// (doc 06 §7, Q5.3: 0x5EE1D0, 0x5F1CC0):
+//  1. Color writes off, depth write off, stencil enabled.
+//  2. Per caster: draw front faces (CullBack) with StencilIncr, then back faces
+//     (CullFront) with StencilDecr.
+//  3. Color writes back on, draw fullscreen dark quad (alpha = light.ShadowAlpha)
+//     where stencil > 0, resetting stencil to 0.
+func (s *Scene) renderStencilShadows(casters []RenderPlane, vp mgl32.Mat4, light ActiveLightState) (int, error) {
+	dev := s.State.Device()
+	s.State.SetColorMask(false, false, false, false)
+	s.State.SetDepthState(true, false, platform.CompareLess)
+	s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
+
+	draws := 0
+	for _, c := range casters {
+		if c.ShadowMesh == 0 {
+			continue
+		}
+		prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowVolume, Skinned: len(c.Bones) > 0})
+		if err != nil {
+			return draws, err
+		}
+		s.State.UseProgram(prog)
+		dev.SetUniformMat4(prog, "uModel", c.Model)
+		dev.SetUniformMat4(prog, "uViewProj", vp)
+		if len(c.Bones) > 0 {
+			bones := c.Bones
+			if len(bones) > MaxSkinBones {
+				bones = bones[:MaxSkinBones]
+			}
+			dev.SetUniformMat4Array(prog, "uBones", bones)
+		}
+
+		// Front faces: increment-saturate stencil on depth pass.
+		s.State.SetCullState(platform.CullBack)
+		s.State.SetStencilState(platform.StencilState{
+			Enabled:   true,
+			Func:      platform.CompareAlways,
+			Ref:       1,
+			FuncMask:  0xFF,
+			WriteMask: 0xFF,
+			SFail:     platform.StencilKeep,
+			DPFail:    platform.StencilKeep,
+			DPPass:    platform.StencilIncr,
+		})
+		dev.DrawMesh(c.ShadowMesh)
+		draws++
+
+		// Back faces: decrement-saturate stencil on depth pass.
+		s.State.SetCullState(platform.CullFront)
+		s.State.SetStencilState(platform.StencilState{
+			Enabled:   true,
+			Func:      platform.CompareAlways,
+			Ref:       1,
+			FuncMask:  0xFF,
+			WriteMask: 0xFF,
+			SFail:     platform.StencilKeep,
+			DPFail:    platform.StencilKeep,
+			DPPass:    platform.StencilDecr,
+		})
+		dev.DrawMesh(c.ShadowMesh)
+		draws++
+	}
+
+	// Fullscreen shadow tint quad where stencil != 0 (i.e., > 0), resetting stencil.
+	quadProg, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowQuad})
+	if err != nil {
+		return draws, err
+	}
+	s.State.SetColorMask(true, true, true, true)
+	s.State.SetDepthState(false, false, platform.CompareAlways)
+	s.State.SetCullState(platform.CullNone)
+	s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
+	s.State.SetStencilState(platform.StencilState{
+		Enabled:   true,
+		Func:      platform.CompareLess, // Ref (0) < Stencil -> Stencil > 0
+		Ref:       0,
+		FuncMask:  0xFF,
+		WriteMask: 0xFF,
+		SFail:     platform.StencilKeep,
+		DPFail:    platform.StencilKeep,
+		DPPass:    platform.StencilZero,
+	})
+	s.State.UseProgram(quadProg)
+	dev.SetUniformVec4(quadProg, "uShadowColor", [4]float32{0, 0, 0, light.ShadowAlpha})
+	dev.DrawMesh(s.shadowQuadMesh)
+	draws++
+
+	s.State.SetStencilState(platform.StencilState{Enabled: false})
+	return draws, nil
+}
+
+func (s *Scene) uploadLightUniforms(prog platform.ProgramID, eye mgl32.Vec3, light ActiveLightState) {
+	dev := s.State.Device()
+	dev.SetUniformVec3(prog, "uSunDir", light.SunDirection)
+	dev.SetUniformVec3(prog, "uSunColor", light.SunColor)
+	dev.SetUniformVec3(prog, "uAmbientColor", light.AmbientColor)
+	dev.SetUniformVec3(prog, "uEyePos", [3]float32{eye[0], eye[1], eye[2]})
+	dev.SetUniformVec3(prog, "uFogColor", light.FogColor)
+	dev.SetUniformVec4(prog, "uFogParams", [4]float32{
+		light.FogStart,
+		light.FogEnd,
+		light.HeightFogBase,
+		light.HeightFogDens,
+	})
+
+	ptCount := len(s.PointLights)
+	if ptCount > 4 {
+		ptCount = 4
+	}
+	dev.SetUniformInt(prog, "uPointCount", int32(ptCount))
+	for i := 0; i < ptCount; i++ {
+		pl := s.PointLights[i]
+		dev.SetUniformVec3(prog, fmt.Sprintf("uPointPos[%d]", i), pl.Position)
+		dev.SetUniformVec3(prog, fmt.Sprintf("uPointColor[%d]", i), pl.Color)
+		dev.SetUniformFloat(prog, fmt.Sprintf("uPointRadius[%d]", i), pl.Radius)
+	}
+
+	sc := light.Scatter
+	dev.SetUniformVec3(prog, "uBeta1PlusBeta2", sc.Beta1PlusBeta2)
+	dev.SetUniformVec3(prog, "uBetaDash1", sc.BetaDash1)
+	dev.SetUniformVec3(prog, "uBetaDash2", sc.BetaDash2)
+	dev.SetUniformVec3(prog, "uOneOverBeta", sc.OneOverBeta)
+	dev.SetUniformVec3(prog, "uHG", sc.HG)
+	dev.SetUniformVec3(prog, "uScatterTerm", sc.TermMultipliers)
+	dev.SetUniformVec3(prog, "uScatterSunColor", sc.SunColor)
+	dev.SetUniformVec3(prog, "uTerrainReflectance", sc.TerrainReflectance)
+}
+
+func (s *Scene) cullAndSortSectors(cam Camera, stats *FrameStats) []*Sector {
+	frustum := ExtractFrustum(cam.ViewProj())
+	eye := cam.EyePosition()
+
+	volumes := make([]antiPortalVolume, 0, len(s.AntiPortals))
+	for _, ap := range s.AntiPortals {
+		if vol, ok := buildAntiPortalVolume(ap, eye); ok {
+			volumes = append(volumes, vol)
+		}
+	}
+
+	vis := make([]*Sector, 0, len(s.Sectors))
+	for _, sec := range s.Sectors {
+		sec.inFrustum = frustum.IntersectsAABB(sec.Min, sec.Max)
+		if !sec.inFrustum {
+			stats.FrustumCulled++
+			continue
+		}
+		sec.occluded = false
+		for _, v := range volumes {
+			if v.occludesAABB(sec.Min, sec.Max) {
+				sec.occluded = true
+				break
+			}
+		}
+		if sec.occluded {
+			stats.AntiPortalCulled++
+			continue
+		}
+		center := mgl32.Vec3{
+			(sec.Min[0] + sec.Max[0]) * 0.5,
+			(sec.Min[1] + sec.Max[1]) * 0.5,
+			(sec.Min[2] + sec.Max[2]) * 0.5,
+		}
+		sec.distSq = center.Sub(eye).LenSqr()
+		vis = append(vis, sec)
+	}
+	sort.Slice(vis, func(i, j int) bool {
+		return vis[i].distSq < vis[j].distSq
+	})
+	stats.VisibleSectors = len(vis)
+	return vis
+}
+
+func (s *Scene) hasWaterPlanes() bool {
+	for _, sec := range s.Sectors {
+		for _, p := range sec.Planes {
+			if p.Type == PlaneWater {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RenderSavePreviewBMP renders the current 3D view into the 512x256 save-preview
+// FBO and encodes a 24-bit bottom-up BGR .BMP (393,270 bytes; doc 06 §7, S12 §3.2a).
+func (s *Scene) RenderSavePreviewBMP(cam Camera, minute float32, weather WeatherOverride, r rules.Rules) ([]byte, error) {
+	dev := s.State.Device()
+	if !s.hasSavePreview {
+		rt, err := dev.CreateRenderTarget(SavePreviewWidth, SavePreviewHeight, true)
+		if err != nil {
+			return nil, fmt.Errorf("rendering: create 512x256 save preview RT: %w", err)
+		}
+		s.savePreviewRT = rt
+		s.hasSavePreview = true
+	}
+	if _, err := s.renderToTarget(s.savePreviewRT.FBO, cam, SavePreviewWidth, SavePreviewHeight, 0, minute, weather, r, false); err != nil {
+		return nil, err
+	}
+	rgba := dev.ReadPixelsRGBA(0, 0, SavePreviewWidth, SavePreviewHeight)
+	s.State.BindFramebuffer(0)
+	return resources.MarshalBMP24(SavePreviewWidth, SavePreviewHeight, rgba)
+}
+
+// CaptureRGBA renders the scene into an offscreen FBO of (width, height) and
+// returns top-down RGBA8 pixels (width*height*4 bytes).
+func (s *Scene) CaptureRGBA(cam Camera, width, height int, minute float32, weather WeatherOverride, r rules.Rules) ([]byte, FrameStats, error) {
+	if width <= 0 {
+		width = platform.DefaultWidth
+	}
+	if height <= 0 {
+		height = platform.DefaultHeight
+	}
+	dev := s.State.Device()
+	rt, err := dev.CreateRenderTarget(width, height, true)
+	if err != nil {
+		return nil, FrameStats{}, fmt.Errorf("rendering: create capture RT %dx%d: %w", width, height, err)
+	}
+	defer func() {
+		s.State.BindFramebuffer(0)
+		dev.DeleteRenderTarget(rt)
+	}()
+
+	stats, err := s.renderToTarget(rt.FBO, cam, width, height, 0, minute, weather, r, false)
+	if err != nil {
+		return nil, stats, err
+	}
+	rgba := dev.ReadPixelsRGBA(0, 0, width, height)
+	return rgba, stats, nil
+}
+
+// Close releases all GPU resources owned by the Scene.
+func (s *Scene) Close() {
+	dev := s.State.Device()
+	if s.Terrain != nil {
+		s.Terrain.Destroy(dev)
+	}
+	if s.Grass != nil {
+		s.Grass.Destroy(dev)
+	}
+	if s.UI2D != nil {
+		s.UI2D.Destroy(dev)
+	}
+	if s.Shaders != nil {
+		s.Shaders.Close()
+	}
+	if s.hasWaterRefl {
+		dev.DeleteRenderTarget(s.waterReflRT)
+		s.hasWaterRefl = false
+	}
+	if s.hasSavePreview {
+		dev.DeleteRenderTarget(s.savePreviewRT)
+		s.hasSavePreview = false
+	}
+	if s.shadowQuadMesh != 0 {
+		dev.DeleteMesh(s.shadowQuadMesh)
+		s.shadowQuadMesh = 0
+	}
+	if s.whiteTex != 0 {
+		dev.DeleteTexture(s.whiteTex)
+		s.whiteTex = 0
+	}
+	for _, m := range s.ownedMeshes {
+		dev.DeleteMesh(m)
+	}
+	s.ownedMeshes = nil
+	for _, t := range s.ownedTextures {
+		dev.DeleteTexture(t)
+	}
+	s.ownedTextures = nil
+}
+
+// antiPortalVolume is a 5-plane occlusion frustum built from a .por quad and eye.
+type antiPortalVolume struct {
+	planes [5]mgl32.Vec4 // plane[0] = quad plane pointing away from eye; planes[1..4] = side planes pointing inward
+}
+
+func buildAntiPortalVolume(ap resources.AntiPortal, eye mgl32.Vec3) (antiPortalVolume, bool) {
+	c := [4]mgl32.Vec3{
+		ap.Corners[0],
+		ap.Corners[1],
+		ap.Corners[2],
+		ap.Corners[3],
+	}
+	e1 := c[1].Sub(c[0])
+	e2 := c[2].Sub(c[0])
+	n := e1.Cross(e2)
+	if n.Len() < 1e-4 {
+		return antiPortalVolume{}, false
+	}
+	n = n.Normalize()
+
+	// Ensure normal points away from eye (into the occluded shadow volume behind the quad).
+	toEye := eye.Sub(c[0])
+	if math.Abs(float64(toEye.Dot(n))) < 1e-3 {
+		// Eye lies on the occluder plane -> zero projected area.
+		return antiPortalVolume{}, false
+	}
+	if toEye.Dot(n) > 0 {
+		n = n.Mul(-1)
+		// Reverse quad winding so side-plane normals stay consistent.
+		c[1], c[3] = c[3], c[1]
+	}
+
+	var vol antiPortalVolume
+	vol.planes[0] = mgl32.Vec4{n[0], n[1], n[2], -n.Dot(c[0])}
+
+	quadCenter := c[0].Add(c[1]).Add(c[2]).Add(c[3]).Mul(0.25)
+	for i := 0; i < 4; i++ {
+		a := c[i]
+		b := c[(i+1)%4]
+		sn := a.Sub(eye).Cross(b.Sub(eye))
+		if sn.Len() < 1e-5 {
+			return antiPortalVolume{}, false
+		}
+		sn = sn.Normalize()
+		// Orient side plane normal to point inward toward the quad center.
+		if sn.Dot(quadCenter.Sub(eye)) < 0 {
+			sn = sn.Mul(-1)
+		}
+		vol.planes[i+1] = mgl32.Vec4{sn[0], sn[1], sn[2], -sn.Dot(eye)}
+	}
+	return vol, true
+}
+
+// occludesAABB returns true iff all 8 corners of [min, max] lie strictly inside
+// the anti-portal's shadow volume behind the quad.
+func (v antiPortalVolume) occludesAABB(min, max [3]float32) bool {
+	corners := [8][3]float32{
+		{min[0], min[1], min[2]},
+		{max[0], min[1], min[2]},
+		{min[0], max[1], min[2]},
+		{max[0], max[1], min[2]},
+		{min[0], min[1], max[2]},
+		{max[0], min[1], max[2]},
+		{min[0], max[1], max[2]},
+		{max[0], max[1], max[2]},
+	}
+	for _, p := range v.planes {
+		for _, c := range corners {
+			if p[0]*c[0]+p[1]*c[1]+p[2]*c[2]+p[3] < 0 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// IsOccludedByAntiPortal tests whether an AABB is fully hidden behind ap when
+// viewed from eye (exported for unit tests and scene debugging).
+func IsOccludedByAntiPortal(ap resources.AntiPortal, eye mgl32.Vec3, min, max [3]float32) bool {
+	vol, ok := buildAntiPortalVolume(ap, eye)
+	if !ok {
+		return false
+	}
+	return vol.occludesAABB(min, max)
+}
+
+func planeCenter(p RenderPlane) mgl32.Vec3 {
+	if p.HasBounds {
+		return mgl32.Vec3{
+			(p.Min[0] + p.Max[0]) * 0.5,
+			(p.Min[1] + p.Max[1]) * 0.5,
+			(p.Min[2] + p.Max[2]) * 0.5,
+		}
+	}
+	return mgl32.Vec3{p.Model[12], p.Model[13], p.Model[14]}
+}
+
+func billboardMatrix(model mgl32.Mat4, eye, camUp mgl32.Vec3) mgl32.Mat4 {
+	pos := mgl32.Vec3{model[12], model[13], model[14]}
+	scaleX := mgl32.Vec3{model[0], model[1], model[2]}.Len()
+	scaleY := mgl32.Vec3{model[4], model[5], model[6]}.Len()
+	scaleZ := mgl32.Vec3{model[8], model[9], model[10]}.Len()
+	if scaleX < 1e-5 {
+		scaleX = 1
+	}
+	if scaleY < 1e-5 {
+		scaleY = 1
+	}
+	if scaleZ < 1e-5 {
+		scaleZ = 1
+	}
+	toEye := eye.Sub(pos)
+	if toEye.Len() < 1e-5 {
+		return model
+	}
+	fwd := toEye.Normalize()
+	right := camUp.Cross(fwd)
+	if right.Len() < 1e-5 {
+		right = mgl32.Vec3{1, 0, 0}
+	} else {
+		right = right.Normalize()
+	}
+	up := fwd.Cross(right).Normalize()
+	return mgl32.Mat4{
+		right[0] * scaleX, right[1] * scaleX, right[2] * scaleX, 0,
+		up[0] * scaleY, up[1] * scaleY, up[2] * scaleY, 0,
+		fwd[0] * scaleZ, fwd[1] * scaleZ, fwd[2] * scaleZ, 0,
+		pos[0], pos[1], pos[2], 1,
+	}
+}
+
+func createFullscreenQuad(dev platform.RenderDevice) platform.MeshID {
+	verts := []float32{
+		-1, -1,
+		1, -1,
+		1, 1,
+		-1, 1,
+	}
+	layout := platform.VertexLayout{
+		Stride: 8,
+		Attrs:  []platform.VertexAttr{{Location: 0, Components: 2, Offset: 0}},
+	}
+	return dev.CreateMesh(floatsToBytes(verts), layout, []uint32{0, 1, 2, 0, 2, 3}, false)
+}
