@@ -96,5 +96,6 @@ Per hero: `JOANUP`, `JEANUP`, `LAHIREUP`, `ALENUP`, `ORLEANUP`, `ARTHURUP`, `CHA
 | Text tokenizers accept every shipped `Create…`/`Key : value`/pscript/dialogue file | Phase 4 (S07/S08) |
 | Every `SOUND.WAVE_FILE` and every action-table `UPPERFILE`/`SCRIPT` resolves to an existing entry/file | Phase 4 (cross-reference spike) |
 
-## 9. Open questions
-Q3.1 (texture search order L/H), Q3.7 (case-sensitivity of entry names), Q1.2 (TFAnimation), Q1.8 (lineage). See doc 10.
+## 9. Open questions & M4 implementation status
+- **M4 implemented:** `internal/format/image` (DDS DXT1/3/5 + cube maps + mipmaps + uncompressed A8R8G8B8/A4R4G4B4, TGA Type 2/10, BMP 8/24/32-bit + 24-bit writer, stdlib PNG/JPEG), `internal/resources` (typed catalogues for `STD.SET` 140 tables including both action-table column variants, `INTERFAC.SET` 81 tables, `GAMEPLAY.RES` with exact S09 §1 per-key `atoi`/`atof` typing and `_B` parity quirk, `item.res`, `unit.res`, `animscr.res`, `.scr` steps, `TextureLoader` with doc 06 §6 quality search order and `#M` masks, thread-safe `Cache` + 2-worker `Streamer` with tick-boundary `PollReady()`, ADR-002 `MediaManifest`), and `cmd/joa-import` (ADR-002 FFmpeg conversion + pure-Go `oggvorbis`/`mpeg` verification).
+- **Questions:** ~~Q3.1~~ (resolved, implemented in `TextureQuality.SearchDirs()`), Q3.7 (both exact `Entry` and case-insensitive `EntryFold` supported in `format/res`; catalogues index codes case-insensitively), Q1.2 (TFAnimation, low priority), Q1.8 (lineage, low priority). See doc 10.

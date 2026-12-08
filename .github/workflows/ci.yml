@@ -47,6 +47,7 @@ jobs:
           go test -run=^$ -fuzz=FuzzDetect -fuzztime=5s ./internal/format/res
           go test -run=^$ -fuzz=FuzzParse -fuzztime=5s ./internal/format/dbf
           go test -run=^$ -fuzz=FuzzParsers -fuzztime=5s ./internal/format/text
+          go test -run=^$ -fuzz=FuzzDecode -fuzztime=5s ./internal/format/image
 
       - name: Headless cmd/game smoke test
         run: go run ./cmd/game -headless -ticks=30
