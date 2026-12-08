@@ -16,6 +16,7 @@ func TestFFmpegADR002Profiles(t *testing.T) {
 		"-hide_banner", "-loglevel", "error", "-y",
 		"-i", "in.wma",
 		"-vn",
+		"-f", "ogg",
 		"-c:a", "libvorbis",
 		"-q:a", "6",
 		"out.ogg",

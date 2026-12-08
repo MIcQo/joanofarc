@@ -37,6 +37,7 @@ func ffmpegAudioArgs(inPath, outPath string) []string {
 		"-hide_banner", "-loglevel", "error", "-y",
 		"-i", inPath,
 		"-vn",
+		"-f", "ogg",
 		"-c:a", "libvorbis",
 		"-q:a", "6",
 		outPath,
