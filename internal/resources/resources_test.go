@@ -2,6 +2,7 @@ package resources
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"joanofarc/internal/format/dbf"
@@ -308,5 +309,47 @@ func TestLoadAllCataloguesFromInstall(t *testing.T) {
 	}
 	if _, err := LoadScenarioStep(fsys, "scenario/scenario_01.scr"); err != nil {
 		t.Errorf("LoadScenarioStep(scenario_01.scr): %v", err)
+	}
+}
+
+func TestAsciiFoldLessAndWaveKey(t *testing.T) {
+	// '_' (0x5F) sorts after digits and before letters once folded to lower case.
+	if !asciiFoldLess("HIT_MACE", "HIT_MACE10") || !asciiFoldLess("HIT_MACE10", "HIT_MACE2") || !asciiFoldLess("hit_mace9", "HIT_MACEa") {
+		t.Fatal("comparator order wrong")
+	}
+	if got := (SoundRow{WaveFile: "HitMaceMan5"}).WaveKey(); got != "HITMACEMAN5" {
+		t.Fatalf("WaveKey = %q", got)
+	}
+}
+
+func TestSoundVariantFromInstall(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	fsys, err := vfs.OpenDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	std, err := LoadSTDSet(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, ok := std.SoundByCode("HIT_MACE")
+	if !ok || base.ID != 98 || base.WFRandMax != 12 {
+		t.Fatalf("HIT_MACE = %+v", base)
+	}
+	want := []string{"HIT_MACE", "HIT_MACE10", "HIT_MACE11", "HIT_MACE12", "HIT_MACE2", "HIT_MACE3", "HIT_MACE4", "HIT_MACE5", "HIT_MACE6", "HIT_MACE7", "HIT_MACE8", "HIT_MACE9"}
+	for u, code := range want {
+		v, ok := std.SoundVariant(base.ID, int16(u))
+		if !ok || !strings.EqualFold(v.SoundCode, code) {
+			t.Errorf("unit %d: got %q want %s", u, v.SoundCode, code)
+		}
+	}
+	if v, _ := std.SoundVariant(base.ID, 13); !strings.EqualFold(v.SoundCode, "HIT_MACE10") {
+		t.Errorf("unit 13 wraps to %q", v.SoundCode)
+	}
+	if h, _ := std.SoundByCode("HIT_H"); h.ID != 89 || h.WFRandMax != 5 {
+		t.Errorf("HIT_H = %+v", h)
 	}
 }

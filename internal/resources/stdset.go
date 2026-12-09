@@ -6,6 +6,7 @@ package resources
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -126,6 +127,7 @@ type LevelRow struct {
 
 // SoundRow is one row from SOUND (505 sound definitions, S04 §4.4, S10).
 type SoundRow struct {
+	ID        int // 1-based position after sorting by SOUND_CODE (loader 0x4D0DE0)
 	SoundCode string
 	WaveFile  string
 	WFRandMax int
@@ -438,8 +440,25 @@ func ParseSTDSet(b []byte) (*STDSet, error) {
 				DelayEnd:  cellInt(r, "DELAY_END"),
 				MainChar:  cellInt(r, "MAIN_CHAR"),
 			}
-			s.soundByCode[strings.ToUpper(row.SoundCode)] = len(s.Sound)
+			// WF_RANDMAX is stored as a signed byte, minimum 1.
+			if row.WFRandMax < 1 {
+				row.WFRandMax = 1
+			} else if row.WFRandMax > 127 {
+				row.WFRandMax = 127
+			}
 			s.Sound = append(s.Sound, row)
+		}
+		// The engine sorts SOUND by SOUND_CODE (ASCII case-insensitive,
+		// comparator 0x4D1400) and ids are the 1-based sorted positions.
+		sort.SliceStable(s.Sound, func(i, j int) bool {
+			return asciiFoldLess(s.Sound[i].SoundCode, s.Sound[j].SoundCode)
+		})
+		for i := range s.Sound {
+			s.Sound[i].ID = i + 1
+			key := strings.ToUpper(s.Sound[i].SoundCode)
+			if _, dup := s.soundByCode[key]; !dup {
+				s.soundByCode[key] = i
+			}
 		}
 	}
 	if tb, ok := s.RawTables["MUSIC"]; ok {
@@ -602,6 +621,60 @@ func (s *STDSet) SoundByCode(code string) (SoundRow, bool) {
 		return SoundRow{}, false
 	}
 	return s.Sound[idx], true
+}
+
+// asciiFoldLess compares a and b byte-wise with A-Z folded to a-z (FUN_007C07B0).
+func asciiFoldLess(a, b string) bool {
+	for i := 0; i < len(a) && i < len(b); i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return ca < cb
+		}
+	}
+	return len(a) < len(b)
+}
+
+// SoundByID returns the SOUND row with the given 1-based sorted id.
+func (s *STDSet) SoundByID(id int) (SoundRow, bool) {
+	if id < 1 || id > len(s.Sound) {
+		return SoundRow{}, false
+	}
+	return s.Sound[id-1], true
+}
+
+// SoundVariant picks the row actually played for base row id on behalf of the
+// actor unitID (FUN_0050DB80): id + unitID % WF_RANDMAX when WF_RANDMAX > 1.
+// Variants are the next consecutive rows of the sorted SOUND table, not
+// derived from WAVE_FILE names. Deterministic per unit.
+func (s *STDSet) SoundVariant(id int, unitID int16) (SoundRow, bool) {
+	base, ok := s.SoundByID(id)
+	if !ok {
+		return SoundRow{}, false
+	}
+	if base.WFRandMax > 1 {
+		id += int(unitID) % base.WFRandMax // C remainder: sign follows the dividend
+	}
+	return s.SoundByID(id)
+}
+
+// WaveKey is the WAVE.RES key for a SOUND row: the engine upper-cases
+// WAVE_FILE (C-locale _strupr) and does an exact strcmp lookup.
+func (r SoundRow) WaveKey() string { return asciiUpper(r.WaveFile) }
+
+func asciiUpper(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'a' && c <= 'z' {
+			b[i] = c - 32
+		}
+	}
+	return string(b)
 }
 
 // MusicByCode looks up a MUSIC row by code (case-insensitive).

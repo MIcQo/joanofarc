@@ -26,12 +26,27 @@ type AM2Key struct {
 	M      [3][4]float32
 }
 
-// AM2Effect is one decoded record of the optional effect trailer (Q3.3: the
-// meaning of the numeric fields is unknown).
+// AM2ColourKey is one per-material colour key (16 bytes: time ms + RGB).
+type AM2ColourKey struct{ T, R, G, B float32 }
+
+// AM2AlphaKey is one per-material alpha key (8 bytes: time ms + alpha 0..1).
+type AM2AlphaKey struct{ T, A float32 }
+
+// AM2Material holds the colour and alpha key lists of one model material
+// (trailer tag 1, joan.exe FUN_005B5350).
+type AM2Material struct {
+	Colour []AM2ColourKey
+	Alpha  []AM2AlphaKey
+}
+
+// AM2Effect is one 59-byte effect record: a particle script fired when the
+// clip time passes Time (ms). Ref is stored as in the file (-1 becomes -999 in
+// memory in the original). Fired once at clip start by the consumer 0x5ABE30
+// (docs/ghidra/h6-saves-assets.md Q3.19); see animation.EffectsForClip (EffectDef).
 type AM2Effect struct {
-	A      int32
+	Time   float32
+	Ref    int32
 	Script string // particle script name, e.g. "weapon_heal.txt" (script\pscript\)
-	B      int32
 	Flag   uint8
 }
 
@@ -40,9 +55,9 @@ type AM2TrailerKind uint8
 
 const (
 	AM2TrailerNone    AM2TrailerKind = iota // file ends after the tracks
-	AM2TrailerZero                          // a single i32 0
-	AM2TrailerTrack                         // i32 1 + effect track (decoded into Entries/Effects)
-	AM2TrailerDeviant                       // does not follow the documented grammar (6 shipped files, Q3.3)
+	AM2TrailerZero                          // a single i32 0 (tag 0 only)
+	AM2TrailerTrack                         // tag 1 block(s), with or without a final tag 0
+	AM2TrailerDeviant                       // does not parse with the exact grammar
 )
 
 // AM2 is a decoded animation clip library (doc 04 §6.4).
@@ -54,9 +69,12 @@ type AM2 struct {
 	Tracks [][]AM2Key
 
 	TrailerKind AM2TrailerKind
-	Trailer     []byte     // raw trailer bytes (exact output)
-	Entries     [][2]int32 // effect-track entries {flag, x}
-	Effects     []AM2Effect
+	Trailer     []byte // raw trailer bytes (exact output)
+	// Materials is the per-material colour/alpha key table (N = material count).
+	Materials []AM2Material
+	Effects   []AM2Effect
+	// Terminated reports a final tag 0 after a tag 1 block.
+	Terminated bool
 }
 
 // ParseAM2 decodes a .AM2 clip library. Key times must be non-decreasing and
@@ -119,46 +137,96 @@ func ParseAM2(b []byte) (*AM2, error) {
 	return a, nil
 }
 
+// decodeTrailer parses the exact grammar (joan.exe FUN_005B5350): a loop of
+// i32 tags; 0 or EOF ends it, 1 introduces materials + effects, any other tag
+// is skipped. Any structural failure or leftover bytes marks it deviant.
 func (a *AM2) decodeTrailer() {
 	t := a.Trailer
-	a.Entries, a.Effects = nil, nil
-	switch {
-	case len(t) == 0:
+	a.Materials, a.Effects, a.Terminated = nil, nil, false
+	if len(t) == 0 {
 		a.TrailerKind = AM2TrailerNone
-		return
-	case len(t) == 4 && binary.LittleEndian.Uint32(t) == 0:
-		a.TrailerKind = AM2TrailerZero
 		return
 	}
 	a.TrailerKind = AM2TrailerDeviant
 	r := &reader{b: t}
-	tag, _ := r.i32()
-	k, err := r.i32()
-	if tag != 1 || err != nil || k < 0 || r.need(8*(int(k)+1)) != nil {
-		return
+	var mats []AM2Material
+	var fx []AM2Effect
+	sawTrack := false
+	count := func(elem int) (int, bool) {
+		n, err := r.i32()
+		if err != nil || n < 0 || int64(n)*int64(elem) > int64(len(t)-r.p) {
+			return 0, false
+		}
+		return int(n), true
 	}
-	entries := make([][2]int32, k+1)
-	fx := 0
-	for i := range entries {
-		entries[i][0], _ = r.i32()
-		entries[i][1], _ = r.i32()
-		if entries[i][0] == 1 {
-			fx++
+	for r.p < len(t) {
+		tag, err := r.i32()
+		if err != nil {
+			return
+		}
+		if tag == 0 {
+			if r.p != len(t) {
+				return
+			}
+			a.Terminated = true
+			break
+		}
+		if tag != 1 {
+			continue
+		}
+		sawTrack = true
+		n, ok := count(8)
+		if !ok {
+			return
+		}
+		for i := 0; i < n; i++ {
+			var m AM2Material
+			nc, ok := count(16)
+			if !ok {
+				return
+			}
+			m.Colour = make([]AM2ColourKey, nc)
+			for k := range m.Colour {
+				c := &m.Colour[k]
+				c.T, _ = r.f32()
+				c.R, _ = r.f32()
+				c.G, _ = r.f32()
+				c.B, _ = r.f32()
+			}
+			na, ok := count(8)
+			if !ok {
+				return
+			}
+			m.Alpha = make([]AM2AlphaKey, na)
+			for k := range m.Alpha {
+				m.Alpha[k].T, _ = r.f32()
+				m.Alpha[k].A, _ = r.f32()
+			}
+			mats = append(mats, m)
+		}
+		ne, ok := count(59)
+		if !ok {
+			return
+		}
+		for i := 0; i < ne; i++ {
+			var e AM2Effect
+			e.Time, _ = r.f32()
+			e.Ref, _ = r.i32()
+			raw, _ := r.bytes(50)
+			e.Script = cString(raw)
+			e.Flag = r.b[r.p]
+			r.p++
+			fx = append(fx, e)
 		}
 	}
-	if len(t)-r.p != 59*fx {
+	if sawTrack {
+		a.TrailerKind = AM2TrailerTrack
+	} else if len(t) == 4 && a.Terminated {
+		a.TrailerKind = AM2TrailerZero
+	} else {
 		return
 	}
-	effects := make([]AM2Effect, fx)
-	for i := range effects {
-		effects[i].A, _ = r.i32()
-		raw, _ := r.bytes(50)
-		effects[i].Script = cString(raw)
-		effects[i].B, _ = r.i32()
-		effects[i].Flag = r.b[r.p]
-		r.p++
-	}
-	a.TrailerKind, a.Entries, a.Effects = AM2TrailerTrack, entries, effects
+	a.Materials, a.Effects = mats, fx
 }
 
 // MarshalAM2 encodes a as a .AM2 file; the raw Trailer is written verbatim.

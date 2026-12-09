@@ -20,6 +20,7 @@ type (
 	AM2Clip      = meshfmt.AM2Clip
 	AM2Key       = meshfmt.AM2Key
 	AM2Effect    = meshfmt.AM2Effect
+	AM2Material  = meshfmt.AM2Material
 	AM3          = meshfmt.AM3
 	AM3Bone      = meshfmt.AM3Bone
 )

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGRIRoundTripAndSemantics(t *testing.T) {
@@ -249,6 +250,28 @@ func TestGRIPlane0BorderShipped(t *testing.T) {
 					t.Fatalf("%s: plane 0 at border (%d,%d) = %d", filepath.Base(p), x, y, g.Planes[0][g.Index(x, y)])
 				}
 			}
+		}
+	}
+}
+
+func TestUsePLN(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-time.Hour)
+	cases := []struct {
+		gri, plnEx, ok bool
+		pln, griM      time.Time
+		want           bool
+	}{
+		{true, true, true, now, old, true},
+		{true, true, true, old, now, false},
+		{true, true, true, now, now, false},
+		{true, true, false, now, old, false},
+		{true, false, true, now, old, false},
+		{false, true, true, now, old, false},
+	}
+	for i, c := range cases {
+		if got := UsePLN(c.gri, c.pln, c.griM, c.plnEx, c.ok); got != c.want {
+			t.Errorf("case %d: got %v", i, got)
 		}
 	}
 }

@@ -59,13 +59,13 @@ func buildSyntheticSAV(t *testing.T) (*SAVFile, ParseOptions) {
 	t.Helper()
 	sf := &SAVFile{}
 	sf.Header.Magic = [4]byte{'R', 'S', 'a', 'v'}
-	sf.Header.FileType = [4]byte{0, 'S', 'A', 'V'}
+	sf.Header.PathPrefix = [3]byte{'S', 'A', 'V'}
 	sf.Header.SaveTimeUTC = 133000000000000000
 	sf.Header.SaveTimeLocal = 133000036000000000
-	sf.Header.ModeByte1 = 9
-	sf.Header.ModeByte2 = 12
-	sf.Header.BuildStamp = 0x00223A26
-	sf.Header.InGameTimeMin = 900.5
+	sf.Header.GameMode = 9
+	sf.Header.SysByte3B = 12
+	sf.Header.DayNumber = 0x00223A26
+	sf.Header.TimeOfDayMin = 900.5
 	sf.Header.SetSaveName("Mission1-Synthetic")
 	sf.Header.MissionNumber = 1
 
@@ -220,6 +220,17 @@ func buildSyntheticSAV(t *testing.T) (*SAVFile, ParseOptions) {
 		FreeList: []FreeEntry{{Recno: 2, Poison: FreeListPoison}},
 	}
 
+	sf.Sections[5].News = &NewsSnapshot{}
+	sf.Sections[7].Places = &PlaceArraySnapshot{}
+	sf.Sections[11].Throws = &ThrowItemArraySnapshot{}
+	sf.Sections[2].World = &WorldArraySnapshot{Hdr0: 1, Hdr1: 1, Slots: []WorldSlot{{Live: true, Elem: NewWorldElem(false, 0)}}}
+	var bs BattleSnapshot
+	sf.Sections[3].Battle = &bs
+	sf.Sections[10].Modify = &ModifyArraySnapshot{Slots: []ModifySlot{{Live: true, ID: 1}}}
+	sf.Sections[13].Profiles = &ProfileArraySnapshot{Hdr: 1}
+	sf.Sections[17].Territory = &TerritorySnapshot{}
+	sf.Sections[18].Triggers = &TriggerSnapshot{}
+	sf.Sections[19].Messages = &MessageLogSnapshot{}
 	return sf, ParseOptions{FacilityWriters: facWriters}
 }
 
@@ -310,10 +321,12 @@ func TestRetailSAVEntityRoundTrip(t *testing.T) {
 			continue
 		}
 		// Force MarshalSAV to serialize sections 7, 9, 10, 13 from DTOs, never Raw.
-		sf.Sections[6].Raw = nil
-		sf.Sections[8].Raw = nil
-		sf.Sections[9].Raw = nil
-		sf.Sections[12].Raw = nil
+		for i := range sf.Sections {
+			// sections 6, 8, 12 remain opaque spans (not in g6 scope)
+			if sf.Sections[i].Raw != nil && FixedSectionRecSizes[i+1] == nil && i != 5 && i != 7 && i != 11 {
+				sf.Sections[i].Raw = nil // typed sections re-encode from DTOs only
+			}
+		}
 
 		out, err := MarshalSAV(sf)
 		if err != nil {

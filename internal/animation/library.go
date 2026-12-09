@@ -76,7 +76,11 @@ type Library struct {
 	TotalMs  float32
 	// Effects are the decoded effect-trailer records (particle scripts; Q3.3).
 	Effects []resources.AM2Effect
-	byClip  map[string]int
+	// Materials are the per-material colour/alpha key tracks (Q3.3); playback
+	// is only needed for watersplash and Joan_AAAA.
+	// TODO(ghidra g9 Q3.3): consumer of the effect list and alpha scaling unresolved.
+	Materials []resources.AM2Material
+	byClip    map[string]int
 }
 
 // NewLibrary builds a Library from a loaded clip library.
@@ -85,11 +89,12 @@ func NewLibrary(name string, cl *resources.ClipLibrary) (*Library, error) {
 		return nil, fmt.Errorf("animation: library %s: %d tracks for %d bones", name, len(cl.Lib.Tracks), len(cl.Skeleton.Bones))
 	}
 	lib := &Library{
-		Name:     name,
-		Skeleton: NewSkeleton(cl.Skeleton),
-		Tracks:   make([]Track, len(cl.Lib.Tracks)),
-		TotalMs:  cl.Lib.TotalMs,
-		Effects:  cl.Lib.Effects,
+		Name:      name,
+		Skeleton:  NewSkeleton(cl.Skeleton),
+		Tracks:    make([]Track, len(cl.Lib.Tracks)),
+		TotalMs:   cl.Lib.TotalMs,
+		Effects:   cl.Lib.Effects,
+		Materials: cl.Lib.Materials,
 	}
 	for b, keys := range cl.Lib.Tracks {
 		tr := Track{Times: make([]float32, len(keys)), Keys: make([]Affine, len(keys))}

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sort"
+	"time"
 )
 
 // PLNVertexStride maps the .PLN vertex-format code to bytes per vertex (doc 04 §7).
@@ -202,4 +203,12 @@ func parsePLNSector(b []byte, p int) (PLNSector, int, error) {
 		return s, p, err
 	}
 	return s, p, nil
+}
+
+// UsePLN reports whether the stage loader takes terrain from the .PLN cache
+// instead of building from the .GRI (joan.exe FUN_004F2F80; flag 0xA0B6AC is a
+// constant 1): the .GRI must exist, the .PLN must be strictly newer than it
+// (FUN_00590E20 > 0) and must parse (plnOK).
+func UsePLN(griExists bool, plnMod, griMod time.Time, plnExists, plnOK bool) bool {
+	return griExists && plnExists && plnMod.After(griMod) && plnOK
 }

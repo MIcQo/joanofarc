@@ -18,7 +18,7 @@ import (
 type DayStage struct {
 	Name      string
 	StartTime float32 // in-game minutes from midnight (0..1440+)
-	Duration  float32 // minutes
+	Duration  float32 // minutes: linear transition time from the previous stage (0x4B21A0, ghidra h7 1.4)
 }
 
 // DaySchedule represents a parsed map\<step>.day file (doc 04 §10a, doc 06 §5).

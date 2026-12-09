@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"time"
 )
 
 // MarkerValue is the 32-bit section separator written as a 4-byte framed record
@@ -32,34 +33,81 @@ var FixedSectionRecSizes = map[int][]int{
 	17: {1, 1, 4, 4, 0x28, 0x28, 2, 0x50, 0xA0},
 }
 
-// SAVHeader holds the 11 framed header records of a .SAV file (S12 §3).
+// SAVHeader holds the 11 framed header records of a .SAV file. It is the
+// save-slot descriptor object serialized by 0x478CC0 (g6 Q3.9). The loader
+// only checks Magic; every other field is display info (Flags bit 0x80 makes
+// 0x477D80 reject the save).
 type SAVHeader struct {
-	Magic         [4]byte   // "RSav"
-	FileType      [4]byte   // "\x00SAV"
-	SaveTimeUTC   uint64    // Windows FILETIME (UTC)
-	SaveTimeLocal uint64    // Windows FILETIME (local)
-	ModeByte1     byte      // 9 in observed samples
-	ModeByte2     byte      // 12 in observed samples
-	BuildStamp    uint32    // 0x00223A26 in observed samples
-	InGameTimeMin float32   // in-game time of day in minutes
-	SaveNameRaw   [128]byte // fixed-width NUL-padded save name (may omit NUL if full)
-	MissionNumber uint32
-	TrailingFlag  byte
+	Magic         [4]byte   // "RSav" (0x76615352), the only loader check
+	Flags         byte      // slot+2; written 0
+	PathPrefix    [3]byte   // slot+3..5 = first 3 chars of the path ("SAV" of "SAVE\...")
+	SaveTimeUTC   uint64    // slot+0x108, Windows FILETIME (UTC)
+	SaveTimeLocal uint64    // slot+0x110, FILETIME (local)
+	GameMode      byte      // slot+0x118 = sys+0x3A (9 = in-mission play)
+	SysByte3B     byte      // slot+0x119 = sys+0x3B (0x0C in all samples, no consumer)
+	DayNumber     uint32    // slot+0x19F = game-date object +8 (0x00223A26 = 1429-04-29)
+	TimeOfDayMin  float32   // slot+0x1A3 = game-date object +0xC
+	SaveNameRaw   [128]byte // slot+0x11A, NUL-padded Windows-1252
+	MissionNumber uint32    // slot+0x19A
+	AutoSaveFlag  byte      // slot+0x19E (see names.go)
 }
 
-// SaveName returns the trimmed save display name from SaveNameRaw.
+// SaveName returns the trimmed save display name decoded from Windows-1252.
 func (h *SAVHeader) SaveName() string {
 	raw := h.SaveNameRaw[:]
 	if i := bytes.IndexByte(raw, 0); i >= 0 {
 		raw = raw[:i]
 	}
-	return string(raw)
+	return DecodeCP1252(raw)
 }
 
-// SetSaveName copies name into SaveNameRaw (zero-filling any remaining bytes).
+// SetSaveName encodes name as Windows-1252 into SaveNameRaw (zero-filling the
+// rest; truncated to 127 bytes so a NUL always terminates it).
 func (h *SAVHeader) SetSaveName(name string) {
 	clear(h.SaveNameRaw[:])
-	copy(h.SaveNameRaw[:], name)
+	enc := EncodeCP1252(name)
+	if len(enc) > len(h.SaveNameRaw)-1 {
+		enc = enc[:len(h.SaveNameRaw)-1]
+	}
+	copy(h.SaveNameRaw[:], enc)
+}
+
+// NewHeader builds a deterministic header for a fresh save: magic, flags 0,
+// path prefix "SAV", game mode 9, sys+0x3B = 0x0C, save time from now.
+func NewHeader(now time.Time, local *time.Location, name string, mission uint32, autoFlag byte) SAVHeader {
+	h := SAVHeader{
+		Magic:         [4]byte{'R', 'S', 'a', 'v'},
+		PathPrefix:    [3]byte{'S', 'A', 'V'},
+		GameMode:      9,
+		SysByte3B:     0x0C,
+		MissionNumber: mission,
+		AutoSaveFlag:  autoFlag,
+	}
+	h.SaveTimeUTC = FileTimeFromTime(now.UTC())
+	if local == nil {
+		local = time.Local
+	}
+	_, off := now.In(local).Zone()
+	h.SaveTimeLocal = FileTimeFromTime(now.UTC().Add(time.Duration(off) * time.Second))
+	h.SetSaveName(name)
+	return h
+}
+
+// SyncFromDate fills DayNumber and TimeOfDayMin from section 1's 0x50 date
+// record (+8 and +0xC) so header and body agree.
+func (h *SAVHeader) SyncFromDate(sec1 []byte) {
+	if len(sec1) >= 0x10 {
+		h.DayNumber = le32(sec1, 8)
+		h.TimeOfDayMin = math.Float32frombits(le32(sec1, 0xC))
+	}
+}
+
+// filetimeEpochDelta is the 100 ns tick count between 1601-01-01 and 1970-01-01.
+const filetimeEpochDelta = 116444736000000000
+
+// FileTimeFromTime converts t to a Windows FILETIME.
+func FileTimeFromTime(t time.Time) uint64 {
+	return uint64(t.UnixNano()/100) + filetimeEpochDelta
 }
 
 // ParseOptions customizes entity-section parsing without peeking heuristics
@@ -87,6 +135,17 @@ type Section struct {
 	Facilities *FacilityArraySnapshot // section 9
 	Items      *ItemArraySnapshot     // section 10
 	Units      *UnitArraySnapshot     // section 13
+
+	News      *NewsSnapshot           // section 6
+	Places    *PlaceArraySnapshot     // section 8
+	Throws    *ThrowItemArraySnapshot // section 12
+	World     *WorldArraySnapshot     // section 3
+	Battle    *BattleSnapshot         // section 4
+	Modify    *ModifyArraySnapshot    // section 11
+	Profiles  *ProfileArraySnapshot   // section 14
+	Territory *TerritorySnapshot      // section 18
+	Triggers  *TriggerSnapshot        // section 19
+	Messages  *MessageLogSnapshot     // section 20
 }
 
 // SAVFile is a parsed .SAV container with its 11-record header and 20 sections.
@@ -113,16 +172,17 @@ func ParseSAV(b []byte, opts ParseOptions) (*SAVFile, error) {
 	if string(hdr.Magic[:]) != "RSav" {
 		return nil, fmt.Errorf("savecompat: bad magic %q (want \"RSav\")", hdr.Magic[:])
 	}
-	copy(hdr.FileType[:], recs[1])
+	hdr.Flags = recs[1][0]
+	copy(hdr.PathPrefix[:], recs[1][1:])
 	hdr.SaveTimeUTC = binary.LittleEndian.Uint64(recs[2])
 	hdr.SaveTimeLocal = binary.LittleEndian.Uint64(recs[3])
-	hdr.ModeByte1 = recs[4][0]
-	hdr.ModeByte2 = recs[5][0]
-	hdr.BuildStamp = binary.LittleEndian.Uint32(recs[6])
-	hdr.InGameTimeMin = math.Float32frombits(binary.LittleEndian.Uint32(recs[7]))
+	hdr.GameMode = recs[4][0]
+	hdr.SysByte3B = recs[5][0]
+	hdr.DayNumber = binary.LittleEndian.Uint32(recs[6])
+	hdr.TimeOfDayMin = math.Float32frombits(binary.LittleEndian.Uint32(recs[7]))
 	copy(hdr.SaveNameRaw[:], recs[8])
 	hdr.MissionNumber = binary.LittleEndian.Uint32(recs[9])
-	hdr.TrailingFlag = recs[10][0]
+	hdr.AutoSaveFlag = recs[10][0]
 
 	bodyStart := r.Offset()
 	var starts []int
@@ -163,6 +223,66 @@ func ParseSAV(b []byte, opts ParseOptions) (*SAVFile, error) {
 		}
 
 		switch secNum {
+		case 3:
+			v, err := ParseWorldSection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 3 (world): %w", err)
+			}
+			sec.World = v
+		case 4:
+			v, err := ParseBattleSection(rawCopy, opts.UnitKLookup)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 4 (battle): %w", err)
+			}
+			sec.Battle = v
+		case 6:
+			v, err := ParseNewsSection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 6 (news): %w", err)
+			}
+			sec.News = v
+		case 8:
+			v, err := ParsePlaceSection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 8 (places): %w", err)
+			}
+			sec.Places = v
+		case 12:
+			v, err := ParseThrowItemSection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 12 (throw items): %w", err)
+			}
+			sec.Throws = v
+		case 11:
+			v, err := ParseModifySection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 11 (modify items): %w", err)
+			}
+			sec.Modify = v
+		case 14:
+			v, err := ParseProfileSection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 14 (profiles): %w", err)
+			}
+			sec.Profiles = v
+		case 18:
+			v, err := ParseTerritorySection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 18 (territories): %w", err)
+			}
+			sec.Territory = v
+		case 19:
+			v, err := ParseTriggerSection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 19 (triggers): %w", err)
+			}
+			sec.Triggers = v
+		case 20:
+			v, err := ParseMessageSection(rawCopy)
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: section 20 (messages): %w", err)
+			}
+			sec.Messages = v
 		case 7:
 			ns, err := ParseNationSection(rawCopy)
 			if err != nil {
@@ -203,27 +323,58 @@ func MarshalSAV(sf *SAVFile) ([]byte, error) {
 
 	// 11 framed header records (0xBD bytes total).
 	w.WriteRec(sf.Header.Magic[:])
-	w.WriteRec(sf.Header.FileType[:])
+	w.WriteRec(append([]byte{sf.Header.Flags}, sf.Header.PathPrefix[:]...))
 	var u64 [8]byte
 	binary.LittleEndian.PutUint64(u64[:], sf.Header.SaveTimeUTC)
 	w.WriteRec(u64[:])
 	binary.LittleEndian.PutUint64(u64[:], sf.Header.SaveTimeLocal)
 	w.WriteRec(u64[:])
-	w.WriteRec([]byte{sf.Header.ModeByte1})
-	w.WriteRec([]byte{sf.Header.ModeByte2})
+	w.WriteRec([]byte{sf.Header.GameMode})
+	w.WriteRec([]byte{sf.Header.SysByte3B})
 	var u32 [4]byte
-	binary.LittleEndian.PutUint32(u32[:], sf.Header.BuildStamp)
+	binary.LittleEndian.PutUint32(u32[:], sf.Header.DayNumber)
 	w.WriteRec(u32[:])
-	binary.LittleEndian.PutUint32(u32[:], math.Float32bits(sf.Header.InGameTimeMin))
+	binary.LittleEndian.PutUint32(u32[:], math.Float32bits(sf.Header.TimeOfDayMin))
 	w.WriteRec(u32[:])
 	w.WriteRec(sf.Header.SaveNameRaw[:])
 	binary.LittleEndian.PutUint32(u32[:], sf.Header.MissionNumber)
 	w.WriteRec(u32[:])
-	w.WriteRec([]byte{sf.Header.TrailingFlag})
+	w.WriteRec([]byte{sf.Header.AutoSaveFlag})
 
 	for i := 0; i < SAVSectionCount; i++ {
 		w.WriteRaw(MarkerBytes)
 		sec := sf.Sections[i]
+		var typed func() ([]byte, error)
+		switch {
+		case sec.World != nil:
+			typed = func() ([]byte, error) { return MarshalWorldSection(sec.World) }
+		case sec.Battle != nil:
+			typed = func() ([]byte, error) { return MarshalBattleSection(sec.Battle) }
+		case sec.News != nil:
+			typed = func() ([]byte, error) { return MarshalNewsSection(sec.News) }
+		case sec.Places != nil:
+			typed = func() ([]byte, error) { return MarshalPlaceSection(sec.Places) }
+		case sec.Throws != nil:
+			typed = func() ([]byte, error) { return MarshalThrowItemSection(sec.Throws) }
+		case sec.Modify != nil:
+			typed = func() ([]byte, error) { return MarshalModifySection(sec.Modify) }
+		case sec.Profiles != nil:
+			typed = func() ([]byte, error) { return MarshalProfileSection(sec.Profiles) }
+		case sec.Territory != nil:
+			typed = func() ([]byte, error) { return MarshalTerritorySection(sec.Territory) }
+		case sec.Triggers != nil:
+			typed = func() ([]byte, error) { return MarshalTriggerSection(sec.Triggers) }
+		case sec.Messages != nil:
+			typed = func() ([]byte, error) { return MarshalMessageSection(sec.Messages) }
+		}
+		if typed != nil {
+			b, err := typed()
+			if err != nil {
+				return nil, fmt.Errorf("savecompat: marshal section %d: %w", i+1, err)
+			}
+			w.WriteRaw(b)
+			continue
+		}
 		switch {
 		case sec.Nations != nil:
 			b, err := MarshalNationSection(sec.Nations)

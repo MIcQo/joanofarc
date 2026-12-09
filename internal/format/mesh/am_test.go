@@ -160,18 +160,30 @@ func testAM2(trailer []byte) *AM2 {
 func TestAM2RoundTripAndTrailer(t *testing.T) {
 	var tr []byte
 	le := func(v int32) { tr = binary.LittleEndian.AppendUint32(tr, uint32(v)) }
+	lf := func(v float32) { le(int32(math.Float32bits(v))) }
 	le(1)
-	le(1) // k = 1 -> 2 entries
-	le(0) // entry 0: flag 0
-	le(0) //
-	le(1) // entry 1: flag 1
-	le(0) //
-	le(0) // effect A
+	le(2) // N = 2 materials
+	le(1) // material 0: 1 colour key
+	lf(0)
+	lf(1)
+	lf(0.5)
+	lf(0.25)
+	le(0) // 0 alpha keys
+	le(0) // material 1: 0 colour keys
+	le(2) // 2 alpha keys
+	lf(0)
+	lf(0)
+	lf(466.67)
+	lf(1)
+	le(1) // one effect
+	lf(366.67)
+	le(3)
 	var name [50]byte
 	copy(name[:], "weapon_heal.txt")
 	tr = append(tr, name[:]...)
-	le(1)              // effect B
 	tr = append(tr, 0) // effect flag
+	noTerm := append([]byte(nil), tr...)
+	tr = binary.LittleEndian.AppendUint32(tr, 0) // tag 0 terminator
 
 	cases := []struct {
 		name    string
@@ -181,7 +193,8 @@ func TestAM2RoundTripAndTrailer(t *testing.T) {
 		{"none", nil, AM2TrailerNone},
 		{"zero", []byte{0, 0, 0, 0}, AM2TrailerZero},
 		{"track", tr, AM2TrailerTrack},
-		{"deviant", tr[:len(tr)-1], AM2TrailerDeviant},
+		{"track-unterminated", noTerm, AM2TrailerTrack},
+		{"deviant", tr[:len(tr)-3], AM2TrailerDeviant},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -193,7 +206,8 @@ func TestAM2RoundTripAndTrailer(t *testing.T) {
 			if a.TrailerKind != c.kind || len(a.Tracks) != 2 || a.Clips[1].Name != "F_ATKA" || a.Tracks[0][3].M[0][3] != 5 {
 				t.Fatalf("got kind=%v %+v", a.TrailerKind, a.Clips)
 			}
-			if c.kind == AM2TrailerTrack && (len(a.Effects) != 1 || a.Effects[0].Script != "weapon_heal.txt" || a.Effects[0].B != 1) {
+			if c.kind == AM2TrailerTrack && (len(a.Effects) != 1 || a.Effects[0].Script != "weapon_heal.txt" || a.Effects[0].Ref != 3 || a.Effects[0].Time != 366.67 ||
+				len(a.Materials) != 2 || len(a.Materials[0].Colour) != 1 || a.Materials[0].Colour[0].G != 0.5 || len(a.Materials[1].Alpha) != 2 || a.Materials[1].Alpha[1].A != 1) {
 				t.Fatalf("effects = %+v", a.Effects)
 			}
 			again, _ := MarshalAM2(a)
@@ -343,14 +357,6 @@ func TestAllShippedAM3(t *testing.T) {
 	}
 }
 
-// Six files carry an effect trailer outside the documented grammar (Q3.3).
-// LC_g3_door, nd_door and paris_watergate also ship a well-formed copy under
-// the same name with a lower-case extension.
-var am2TrailerDeviants = map[string]bool{
-	"joan_aaaa.am2": true, "watersplash.am2": true, "lc_g3_door.am2": true,
-	"nd_door.am2": true, "paris_watergate.am2": true, "bur_heavy_inf_capt#2.am2": true,
-}
-
 func TestAllShippedAM2(t *testing.T) {
 	kinds := map[AM2TrailerKind]int{}
 	keys := 0
@@ -362,8 +368,8 @@ func TestAllShippedAM2(t *testing.T) {
 			return
 		}
 		kinds[a.TrailerKind]++
-		if a.TrailerKind == AM2TrailerDeviant && !am2TrailerDeviants[base] {
-			t.Errorf("%s: trailer kind %d", base, a.TrailerKind)
+		if a.TrailerKind == AM2TrailerDeviant {
+			t.Errorf("%s: trailer does not parse with the exact grammar", base)
 		}
 		if out, _ := MarshalAM2(a); !bytes.Equal(out, b) {
 			t.Errorf("%s: re-marshal is not byte-exact", base)
@@ -388,9 +394,8 @@ func TestAllShippedAM2(t *testing.T) {
 		}
 	})
 	t.Logf("%d .AM2 files, %d keys, trailer kinds %v", n, keys, kinds)
-	// 2,134,315 keys in all files; the spike's 2,132,313 left out the 2,002
-	// keys of the six files with deviant trailers.
-	if n != 357 || keys != 2134315 || kinds[AM2TrailerDeviant] != len(am2TrailerDeviants) {
-		t.Errorf("spike invariants changed (want 357 files, 2,134,315 keys, %d deviant trailers)", len(am2TrailerDeviants))
+	// Ghidra g9 Q3.3: all files parse with zero leftover bytes.
+	if n != 357 || keys != 2134315 || kinds[AM2TrailerDeviant] != 0 {
+		t.Errorf("invariants changed (want 357 files, 2,134,315 keys, 0 deviant trailers)")
 	}
 }

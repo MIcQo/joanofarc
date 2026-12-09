@@ -191,3 +191,19 @@ func TestAllContainers(t *testing.T) {
 		t.Errorf("expected 3 RES13 files (STD.SET, INTERFAC.SET, GAMEPLAY.RES), got %d", n13)
 	}
 }
+
+func TestLookupUpperAndASCIIFold(t *testing.T) {
+	c := newContainer(RES13, []Entry{{Name: "HITMACEMAN5"}, {Name: "ÉA"}})
+	if _, ok := c.LookupUpper("HitMaceMan5"); !ok {
+		t.Fatal("upper-cased key must match")
+	}
+	if _, ok := c.Lookup("HitMaceMan5"); ok {
+		t.Fatal("exact lookup must be case-sensitive")
+	}
+	if _, ok := c.LookupFold("éa"); ok {
+		t.Fatal("Unicode folding must not apply")
+	}
+	if _, ok := c.LookupFold("hitmaceman5"); !ok {
+		t.Fatal("ASCII fold failed")
+	}
+}

@@ -19,7 +19,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"strings"
 )
 
 const docSection = "doc 04 §2"
@@ -237,7 +236,7 @@ func newContainer(k Kind, entries []Entry) *Container {
 		if _, exists := byExact[e.Name]; !exists {
 			byExact[e.Name] = i
 		}
-		low := strings.ToLower(e.Name)
+		low := asciiLower(e.Name)
 		if _, exists := byFold[low]; !exists {
 			byFold[low] = i
 		}
@@ -261,7 +260,7 @@ func (c *Container) Lookup(name string) (Entry, bool) {
 
 // LookupFold finds an entry by ASCII case-insensitive name.
 func (c *Container) LookupFold(name string) (Entry, bool) {
-	idx, ok := c.byFold[strings.ToLower(name)]
+	idx, ok := c.byFold[asciiLower(name)]
 	if !ok {
 		return Entry{}, false
 	}
@@ -387,4 +386,32 @@ func Marshal(k Kind, entries []RawEntry) ([]byte, error) {
 	binary.LittleEndian.PutUint32(out[sentOff+ns:], cur)
 
 	return out, nil
+}
+
+// asciiLower folds only A-Z (C locale), never Unicode, like the engine's _strupr/_stricmp.
+func asciiLower(s string) string {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			b := []byte(s)
+			for j := i; j < len(b); j++ {
+				if b[j] >= 'A' && b[j] <= 'Z' {
+					b[j] += 32
+				}
+			}
+			return string(b)
+		}
+	}
+	return s
+}
+
+// LookupUpper mimics the engine's resource lookup: the caller upper-cases the
+// key (ASCII only) and the container compares it exactly (strcmp).
+func (c *Container) LookupUpper(name string) (Entry, bool) {
+	b := []byte(name)
+	for i, ch := range b {
+		if ch >= 'a' && ch <= 'z' {
+			b[i] = ch - 32
+		}
+	}
+	return c.Lookup(string(b))
 }
