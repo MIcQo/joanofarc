@@ -125,7 +125,7 @@ f32 sphere[4]                 ; bounding sphere centre xyz, radius
 object[nObjects]:
   i32 nTri                    ; triangles in the strip
   i32 nVert
-  f32 colourA[4], colourB[4], colourC[4], colourD[4]   ; RGBA material blocks (ambient/diffuse/specular/emissive [H])
+  f32 colourA[4], colourB[4], colourC[4], colourD[4]   ; colour blocks stored alpha-first (A,R,G,B) [C]; order ambient/diffuse/specular/emissive [S] (S05 §5)
   f32 sphere[4]               ; per-object bounding sphere
   i32 textureIndex
   if nTri > 0: u16 strip[2 + nTri]   ; D3DPT_TRIANGLESTRIP: nTri is the primitive count = len(indices) − 2,
@@ -175,9 +175,9 @@ track[nBones] {                                   ; one per skeleton bone, in .A
 optional effect trailer (to EOF):
   (nothing) | i32 0 | i32 1, i32 k, entry[k+1]{ i32 flag; i32 x }, effect[#entries with flag==1]{ i32; char script[50]; i32; u8 }
 ```
-Validated **[C]**: key times never decrease (2,132,313 keys) and all values are finite. **Keys are general affine transforms, not pure rotations:** 99.2% are orthonormal, 0.46% are uniformly scaled, and 0.35% have non-uniform scale or shear (flags, carts, breaking walls, `Flavy`, `lordscales`). Playback must therefore interpolate full matrices (or decompose into TRS with shear), not just quaternions.
+Validated **[C]**: key times never decrease (2,134,315 keys in all files; 2,132,313 outside the six deviant-trailer files) and all values are finite. **Keys are model-space bone transforms** applied to column vectors (p' = R·p + t, t = M[:,3]); no hierarchy composition (S05 §3a, M5). **Keys are general affine transforms, not pure rotations:** 99.2% are orthonormal, 0.46% are uniformly scaled, and 0.35% have non-uniform scale or shear (flags, carts, breaking walls, `Flavy`, `lordscales`). Playback must therefore interpolate full matrices (or decompose into TRS with shear), not just quaternions.
 Effect scripts referenced: `weapon_heal.txt`, `exparrowfire.txt`, … (13 distinct, `script\pscript\`). Six files deviate from the trailer grammar (`Joan_AAAA`, `watersplash` carry timed float pairs; `LC_g3_door`, `nd_door`, `paris_watergate`, `bur_heavy_inf_capt#2` are shorter): Q3.3 (trailer only).
-Clip names map to the action tables' `UPPERNAME` columns (`F_IDLE`, `f_run`, `h_engatk`, …) [S].
+Clip names map to the action tables' `UPPERNAME` columns, case-insensitively (`F_IDLE`, `f_run`, `h_engatk`, …) [C, M5]. `LC_g3_door`, `nd_door` and `paris_watergate` also ship a well-formed copy with a lower-case `.am2` extension; the truncated copies are the `.AM2` ones.
 
 ### 6.5 Morph, node and texture-animation formats **[?]** (headers only, S05)
 | Ext | Files | First fields (observed) | Interpretation |
@@ -240,7 +240,7 @@ Clip names map to the action tables' `UPPERNAME` columns (`F_IDLE`, `f_run`, `h_
 ## 10b. Animation hit scripts (Phase 5; S05 §3c) **[C]**
 | Format | Grammar |
 |--------|---------|
-| `Resource\animscr.res` (RES38, 347 entries) | `VERSION 1.0`, `Key : value` lines, `END`: `Code`, `StartTime`, `EndTime` (ms hit window), `Range`, `StartForceTime` (ms), `StartVerticalAngle`, `EndVerticalAngle`, `StartHorizontalAngle`, `EndHorizontalAngle` (degrees, hit cone), `SoundScriptName`, `EmitterFlag`. Referenced by action-table `SCRIPT` |
+| `Resource\animscr.res` (RES38, 347 entries) | `VERSION 1.0`, `Key : value` lines, `END`: `Code`, `StartTime`, `EndTime` (ms hit window), `Range`, `StartForceTime` (ms), `StartVerticalAngle`, `EndVerticalAngle`, `StartHorizontalAngle`, `EndHorizontalAngle` (degrees, hit cone), `SoundScriptName`, `AttackForce`, `VerticalAttackForce`, `EmitterFlag`, `TerrainEmitterFlag`, then repeated emitter blocks starting at each `EmitterFileName` (`EmitterStartTime`, `EmitterEndTime`, `EmitterMinSeparateDist`, `EmitterX/Y/Z`, `EmitterLockType`, `EmitterWeaponType`). Referenced by action-table `SCRIPT` |
 
 ## 11. Status matrix
 

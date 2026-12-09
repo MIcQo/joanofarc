@@ -20,6 +20,16 @@ type NullRenderDevice struct {
 	Programs     map[ProgramID][2]string
 	Meshes       map[MeshID]int // mesh -> index count
 	Textures     map[TextureID]TextureUpload
+	// UniformBuffers holds the latest contents of each uniform buffer, and
+	// BlockBindings the buffer bound to each (program, block) pair.
+	UniformBuffers map[UniformBufferID][]byte
+	BlockBindings  map[NullBlockKey]UniformBufferID
+}
+
+// NullBlockKey identifies a program's uniform block in NullRenderDevice.
+type NullBlockKey struct {
+	Prog  ProgramID
+	Block string
 }
 
 // NewNullRenderDevice constructs a NullRenderDevice.
@@ -28,6 +38,9 @@ func NewNullRenderDevice() *NullRenderDevice {
 		Programs: make(map[ProgramID][2]string),
 		Meshes:   make(map[MeshID]int),
 		Textures: make(map[TextureID]TextureUpload),
+
+		UniformBuffers: make(map[UniformBufferID][]byte),
+		BlockBindings:  make(map[NullBlockKey]UniformBufferID),
 	}
 }
 
@@ -58,6 +71,26 @@ func (n *NullRenderDevice) SetUniformVec3(ProgramID, string, [3]float32)        
 func (n *NullRenderDevice) SetUniformVec4(ProgramID, string, [4]float32)         {}
 func (n *NullRenderDevice) SetUniformMat4(ProgramID, string, [16]float32)        {}
 func (n *NullRenderDevice) SetUniformMat4Array(ProgramID, string, [][16]float32) {}
+
+func (n *NullRenderDevice) CreateUniformBuffer(size int) UniformBufferID {
+	id := UniformBufferID(n.allocID())
+	n.UniformBuffers[id] = make([]byte, size)
+	return id
+}
+
+func (n *NullRenderDevice) UpdateUniformBuffer(id UniformBufferID, data []byte) {
+	if buf, ok := n.UniformBuffers[id]; ok {
+		copy(buf, data)
+	}
+}
+
+func (n *NullRenderDevice) BindUniformBlock(prog ProgramID, block string, _ uint32, id UniformBufferID) {
+	n.BlockBindings[NullBlockKey{Prog: prog, Block: block}] = id
+}
+
+func (n *NullRenderDevice) DeleteUniformBuffer(id UniformBufferID) {
+	delete(n.UniformBuffers, id)
+}
 
 func (n *NullRenderDevice) CreateMesh(_ []byte, _ VertexLayout, indices []uint32, _ bool) MeshID {
 	id := MeshID(n.allocID())

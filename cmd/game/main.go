@@ -36,6 +36,11 @@ func main() {
 		waterLevel  = flag.Int("water", 0, "water reflection level (0|1|2) for -stage")
 		waterEMBM   = flag.Bool("embm", false, "enable EMBM bump-mapped water for -stage")
 		shadowLevel = flag.Int("shadows", 2, "shadow level (0..3) for -stage")
+		actor       = flag.String("actor", "", "unit.res code of a character to animate at the -stage camera pivot (e.g. JOAN_OF_ARC)")
+		actorModel  = flag.String("actor-model", "", "optional .AM1 override for -actor (e.g. Joan_of_Arc.am1)")
+		action      = flag.String("action", "IDLE", "action chain for -actor: MOVEMENT[/COMBO] items, comma-separated (e.g. ATTACK/A,ATTACK/AA)")
+		animMs      = flag.Int("anim-ms", 0, "advance the -actor animation by N ms before the first frame or -capture")
+		heading     = flag.Float64("actor-heading", 0, "heading of -actor in degrees (0 = +X)")
 	)
 	flag.Parse()
 
@@ -57,6 +62,12 @@ func main() {
 		WaterLevel:  *waterLevel,
 		WaterEMBM:   *waterEMBM,
 		ShadowLevel: *shadowLevel,
+
+		Actor:        *actor,
+		ActorModel:   *actorModel,
+		Action:       *action,
+		AnimMs:       *animMs,
+		ActorHeading: float32(*heading),
 	}
 
 	// Only override config booleans when explicitly supplied on the command line.

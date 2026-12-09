@@ -161,3 +161,17 @@ func FuzzParsers(f *testing.F) {
 		_, _ = ParseTXR(data)
 	})
 }
+
+func TestParseKeyValueLenient(t *testing.T) {
+	in := []byte("VERSION 1.0\r\nCode : ENGLISH_SPY\r\nCFileName\t: \r\nNone\r\nName : Spy\r\nEND\r\n")
+	if _, err := ParseKeyValue(in); err == nil {
+		t.Fatal("strict parser accepted a line without a colon")
+	}
+	doc, err := ParseKeyValueLenient(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := doc.Get("CFileName"); v != "" || len(doc.Pairs) != 3 || len(doc.Skipped) != 1 || doc.Skipped[0].Value != "None" || doc.Skipped[0].Line != 4 {
+		t.Fatalf("doc = %+v", doc)
+	}
+}

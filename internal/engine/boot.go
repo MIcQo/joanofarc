@@ -35,6 +35,15 @@ type BootOptions struct {
 	WaterLevel  int
 	WaterEMBM   bool
 	ShadowLevel int
+
+	// M5 actor preview inside -stage: a unit.res character at the camera
+	// pivot playing Action, a comma-separated chain of "MOVEMENT[/COMBO]" or
+	// "POSITION/MOVEMENT/COMBO" items (default STAND/IDLE).
+	Actor        string
+	ActorModel   string  // optional .AM1 override (e.g. a ModelName level)
+	Action       string  // e.g. "ATTACK/A,ATTACK/AA,ATTACK/AAA"
+	AnimMs       int     // advance the animation by this many ms before the first frame / capture
+	ActorHeading float32 // actor heading in degrees (0 = +X)
 }
 
 // Boot loads configuration, resolves optional VFS/overlays, opens the platform

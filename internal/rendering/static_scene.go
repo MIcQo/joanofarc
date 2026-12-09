@@ -40,6 +40,9 @@ type StaticStage struct {
 	CameraTracks []resources.CameraTrack
 	PropsLoaded  int
 	PropsMissing int
+	// ResolveTexture loads (once) and uploads a texture by name, searching
+	// extraDirs; the scene owns the result. 0 when not found.
+	ResolveTexture func(name string, extraDirs ...string) platform.TextureID
 }
 
 // LoadStaticStage loads a self-contained static scene for a stage directly from
@@ -152,10 +155,11 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 
 	// 7. Stage sectors and static .SMO props (.stg or scenarioN.res fallback).
 	ss := &StaticStage{
-		Prefix:       prefix,
-		Scene:        scene,
-		GRI:          gri,
-		CameraTracks: tracks,
+		Prefix:         prefix,
+		Scene:          scene,
+		GRI:            gri,
+		CameraTracks:   tracks,
+		ResolveTexture: resolveTex,
 	}
 
 	stg, err := resources.LoadSTG(fsys, prefix)
@@ -361,7 +365,7 @@ func uploadSMOPlanes(
 			}
 		}
 		if t.Name != "" && resolveTex != nil {
-			texIDs[i] = resolveTex(t.Name, "TEXTURE", "TEXTURE/OBJECT", "model", "Object")
+			texIDs[i] = resolveTex(t.Name, "TEXTURE", "TEXTURE/OBJECT", "model", "Object", "TEXTURE/ITEM", "TEXTURE/UNIT")
 		}
 	}
 
@@ -390,13 +394,7 @@ func uploadSMOPlanes(
 		if obj.TextureIndex >= 0 && int(obj.TextureIndex) < len(texIDs) {
 			tex0 = texIDs[obj.TextureIndex]
 		}
-		diff := obj.Colors[0]
-		if diff[0] == 0 && diff[1] == 0 && diff[2] == 0 && diff[3] == 0 {
-			diff = [4]float32{1, 1, 1, 1}
-		}
-		if diff[3] <= 0 {
-			diff[3] = 1
-		}
+		diff := MaterialDiffuse(obj.Colors[1]) // blocks are ARGB: ambient, diffuse, specular, emissive
 		planes = append(planes, RenderPlane{
 			Type:        planeType,
 			Mesh:        meshID,

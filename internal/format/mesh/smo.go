@@ -32,7 +32,8 @@ type SMOObject struct {
 // SMOTexture is one texture reference (or embedded image) in a .SMO file.
 type SMOTexture struct {
 	Name     string
-	Embedded []byte // non-empty when embedded image size > 0
+	RawName  [20]byte // the name field as stored (bytes after the NUL are kept for exact output)
+	Embedded []byte   // non-empty when embedded image size > 0
 }
 
 // SMO is a decoded v500 rigid mesh (doc 04 §6.1).
@@ -229,25 +230,9 @@ func ParseSMO(b []byte) (*SMO, error) {
 	}
 
 	for t := 0; t < int(nTex); t++ {
-		rawName, err := r.bytes(20)
+		tex, err := parseMeshTexture(r)
 		if err != nil {
-			return nil, fmt.Errorf("mesh/smo tex %d name: %w", t, err)
-		}
-		if j := bytes.IndexByte(rawName, 0); j >= 0 {
-			rawName = rawName[:j]
-		}
-		sz, err := r.i32()
-		if err != nil {
-			return nil, fmt.Errorf("mesh/smo tex %d size: %w", t, err)
-		}
-		tex := SMOTexture{Name: string(rawName)}
-		if sz > 0 {
-			emb, err := r.bytes(int(sz))
-			if err != nil {
-				return nil, fmt.Errorf("mesh/smo tex %d embedded (%d bytes): %w", t, sz, err)
-			}
-			tex.Embedded = make([]byte, len(emb))
-			copy(tex.Embedded, emb)
+			return nil, fmt.Errorf("mesh/smo tex %d: %w", t, err)
 		}
 		smo.Textures[t] = tex
 	}
@@ -319,8 +304,7 @@ func MarshalSMO(s *SMO) ([]byte, error) {
 		}
 	}
 	for _, tex := range s.Textures {
-		var nm [20]byte
-		copy(nm[:], tex.Name)
+		nm := nameField20(tex.RawName, tex.Name)
 		buf.Write(nm[:])
 		_ = binary.Write(&buf, binary.LittleEndian, int32(len(tex.Embedded)))
 		buf.Write(tex.Embedded)

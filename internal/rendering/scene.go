@@ -1,6 +1,7 @@
 package rendering
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"sort"
@@ -108,6 +109,7 @@ type FrameStats struct {
 	FrustumCulled     int
 	AntiPortalCulled  int
 	OpaqueDraws       int
+	ActorDraws        int
 	TransparentDraws  int
 	GrassDraws        int
 	ShadowVolumeDraws int
@@ -141,6 +143,11 @@ type Scene struct {
 	Ordered     []RenderPlane
 	PointLights []PointLight
 
+	// Actors are the skinned/dynamic actor planes of the current frame (doc
+	// 06 §3: "render actors → update bones / update skins"), drawn after the
+	// opaque sectors. The caller replaces the slice every frame.
+	Actors []RenderPlane
+
 	// Graphics options.
 	Water   WaterOptions
 	Shadows ShadowOptions
@@ -155,6 +162,31 @@ type Scene struct {
 	hasSavePreview bool
 	ownedMeshes    []platform.MeshID
 	ownedTextures  []platform.TextureID
+	boneUBO        platform.UniformBufferID
+	boneBytes      []byte
+}
+
+// bindBones uploads a skinning palette into the shared bone uniform buffer
+// and binds it to prog's BoneBlock (palettes longer than MaxSkinBones are
+// truncated).
+func (s *Scene) bindBones(prog platform.ProgramID, bones [][16]float32) {
+	dev := s.State.Device()
+	if s.boneUBO == 0 {
+		s.boneUBO = dev.CreateUniformBuffer(BoneBlockSize)
+		s.boneBytes = make([]byte, BoneBlockSize)
+	}
+	if len(bones) > MaxSkinBones {
+		bones = bones[:MaxSkinBones]
+	}
+	n := 0
+	for _, m := range bones {
+		for _, f := range m {
+			binary.LittleEndian.PutUint32(s.boneBytes[n:], math.Float32bits(f))
+			n += 4
+		}
+	}
+	dev.UpdateUniformBuffer(s.boneUBO, s.boneBytes[:n])
+	dev.BindUniformBlock(prog, BoneBlockName, BoneBlockBinding, s.boneUBO)
 }
 
 // NewScene creates an empty Scene bound to dev.
@@ -302,6 +334,24 @@ func (s *Scene) renderToTarget(
 				stats.OpaqueDraws++
 			}
 		}
+	}
+
+	// Pass 4b: Actors (doc 06 §3: update bones / update skins, then draw).
+	// Bones are evaluated by the caller (engine ← animation) into each
+	// plane's palette before the frame.
+	stats.PassOrder = append(stats.PassOrder, "actors")
+	for _, p := range s.Actors {
+		if p.ShadowMesh != 0 {
+			shadowCasters = append(shadowCasters, p)
+		}
+		if p.Transparent {
+			transparents = append(transparents, p)
+			continue
+		}
+		if err := s.renderStandardPlane(p, cam, vp, eye, light, false, clipOff); err != nil {
+			return stats, err
+		}
+		stats.ActorDraws++
 	}
 
 	// Pass 5: Render transparent geometry back-to-front + dynamic grass with distance alpha.
@@ -541,11 +591,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 	}
 	dev.SetUniformFloat(prog, "uAlphaRef", alphaRef)
 	if len(p.Bones) > 0 {
-		bones := p.Bones
-		if len(bones) > MaxSkinBones {
-			bones = bones[:MaxSkinBones]
-		}
-		dev.SetUniformMat4Array(prog, "uBones", bones)
+		s.bindBones(prog, p.Bones)
 	}
 	s.uploadLightUniforms(prog, eye, light)
 	dev.SetUniformInt(prog, "uTex0", 0)
@@ -739,11 +785,7 @@ func (s *Scene) renderStencilShadows(casters []RenderPlane, vp mgl32.Mat4, light
 		dev.SetUniformMat4(prog, "uModel", c.Model)
 		dev.SetUniformMat4(prog, "uViewProj", vp)
 		if len(c.Bones) > 0 {
-			bones := c.Bones
-			if len(bones) > MaxSkinBones {
-				bones = bones[:MaxSkinBones]
-			}
-			dev.SetUniformMat4Array(prog, "uBones", bones)
+			s.bindBones(prog, c.Bones)
 		}
 
 		// Front faces: increment-saturate stencil on depth pass.
@@ -974,6 +1016,10 @@ func (s *Scene) Close() {
 	if s.whiteTex != 0 {
 		dev.DeleteTexture(s.whiteTex)
 		s.whiteTex = 0
+	}
+	if s.boneUBO != 0 {
+		dev.DeleteUniformBuffer(s.boneUBO)
+		s.boneUBO = 0
 	}
 	for _, m := range s.ownedMeshes {
 		dev.DeleteMesh(m)

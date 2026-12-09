@@ -36,6 +36,7 @@ type glDevice struct {
 	meshes   map[MeshID]*glMesh
 	targets  map[FramebufferID]*glRenderTarget
 	uniforms map[ProgramID]map[string]int32
+	blocks   map[ProgramID]map[string]uint32 // uniform block index, or gl.INVALID_INDEX
 }
 
 func newGLDevice() *glDevice {
@@ -43,6 +44,7 @@ func newGLDevice() *glDevice {
 		meshes:   make(map[MeshID]*glMesh),
 		targets:  make(map[FramebufferID]*glRenderTarget),
 		uniforms: make(map[ProgramID]map[string]int32),
+		blocks:   make(map[ProgramID]map[string]uint32),
 	}
 	var numExt int32
 	gl.GetIntegerv(gl.NUM_EXTENSIONS, &numExt)
@@ -114,6 +116,7 @@ func (d *glDevice) DeleteProgram(id ProgramID) {
 		return
 	}
 	delete(d.uniforms, id)
+	delete(d.blocks, id)
 	gl.DeleteProgram(uint32(id))
 }
 
@@ -178,6 +181,52 @@ func (d *glDevice) SetUniformMat4Array(prog ProgramID, name string, mats [][16]f
 	if loc := d.uniformLoc(prog, name); loc >= 0 {
 		gl.UniformMatrix4fv(loc, int32(len(mats)), false, &mats[0][0])
 	}
+}
+
+func (d *glDevice) CreateUniformBuffer(size int) UniformBufferID {
+	var ubo uint32
+	gl.GenBuffers(1, &ubo)
+	gl.BindBuffer(gl.UNIFORM_BUFFER, ubo)
+	gl.BufferData(gl.UNIFORM_BUFFER, size, nil, gl.DYNAMIC_DRAW)
+	gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
+	return UniformBufferID(ubo)
+}
+
+func (d *glDevice) UpdateUniformBuffer(id UniformBufferID, data []byte) {
+	if id == 0 || len(data) == 0 {
+		return
+	}
+	gl.BindBuffer(gl.UNIFORM_BUFFER, uint32(id))
+	gl.BufferSubData(gl.UNIFORM_BUFFER, 0, len(data), gl.Ptr(data))
+	gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
+}
+
+func (d *glDevice) BindUniformBlock(prog ProgramID, block string, binding uint32, id UniformBufferID) {
+	m := d.blocks[prog]
+	if m == nil {
+		m = make(map[string]uint32)
+		d.blocks[prog] = m
+	}
+	idx, ok := m[block]
+	if !ok {
+		idx = gl.GetUniformBlockIndex(uint32(prog), gl.Str(block+"\x00"))
+		if idx != gl.INVALID_INDEX {
+			gl.UniformBlockBinding(uint32(prog), idx, binding)
+		}
+		m[block] = idx
+	}
+	if idx == gl.INVALID_INDEX {
+		return
+	}
+	gl.BindBufferBase(gl.UNIFORM_BUFFER, binding, uint32(id))
+}
+
+func (d *glDevice) DeleteUniformBuffer(id UniformBufferID) {
+	if id == 0 {
+		return
+	}
+	ubo := uint32(id)
+	gl.DeleteBuffers(1, &ubo)
 }
 
 func (d *glDevice) CreateMesh(verts []byte, layout VertexLayout, indices []uint32, dynamic bool) MeshID {

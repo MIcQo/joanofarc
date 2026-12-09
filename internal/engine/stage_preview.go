@@ -10,6 +10,9 @@ import (
 	"joanofarc/internal/rendering"
 )
 
+// actorPivotHeight lifts the camera pivot above the -actor's feet.
+const actorPivotHeight = 40
+
 // stagePreview holds the M2 interactive static-stage renderer and orbit camera
 // state attached to Engine when -stage is passed on the command line.
 type stagePreview struct {
@@ -17,6 +20,7 @@ type stagePreview struct {
 	pose    rendering.Pose
 	minute  float32
 	weather rendering.WeatherOverride
+	actor   *actorPreview // M5: optional animated character (-actor)
 }
 
 func (e *Engine) attachStagePreview(opts BootOptions) error {
@@ -60,6 +64,16 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 	}
 	e.preview = pv
 
+	if opts.Actor != "" {
+		ap, err := e.loadActorPreview(ss, opts, pose)
+		if err != nil {
+			return err
+		}
+		pv.actor = ap
+		// The camera orbits the actor: pivot at its chest height.
+		pv.pose.PivotZ = ap.groundZ + actorPivotHeight
+	}
+
 	e.Logger.Info("loaded M2 static stage preview",
 		"stage", ss.Prefix,
 		"terrain_batches", len(ss.Scene.Terrain.Batches),
@@ -85,6 +99,7 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			"size", fmt.Sprintf("%dx%d", w, h),
 			"light", stats.ActiveLightStage,
 			"opaque_draws", stats.OpaqueDraws,
+			"actor_draws", stats.ActorDraws,
 			"grass_draws", stats.GrassDraws,
 		)
 		e.QuitRequested = true
@@ -99,8 +114,14 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		},
 		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
 			pv.updateCamera(float32(dtMS)/1000.0, in, e)
+			if pv.actor != nil {
+				pv.actor.advance(int(dtMS))
+			}
 		},
 		OnRender: func(w platform.Window) {
+			if pv.actor != nil {
+				pv.actor.refresh(pv.stage.Scene)
+			}
 			fbW, fbH := w.FramebufferSize()
 			cam := rendering.NewCamera(pv.pose, fbW, fbH)
 			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, 1.0/30.0, pv.minute, pv.weather, e.Rules); err != nil {

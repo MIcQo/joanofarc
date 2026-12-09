@@ -6,6 +6,9 @@ type (
 	MeshID        uint32
 	TextureID     uint32
 	FramebufferID uint32
+	// UniformBufferID names a uniform buffer object (std140 blocks such as
+	// the skinning bone palette, S05 §3b).
+	UniformBufferID uint32
 )
 
 // TextureFormat identifies pixel storage for CreateTexture2D.
@@ -130,6 +133,14 @@ type RenderDevice interface {
 	SetUniformVec4(prog ProgramID, name string, v [4]float32)
 	SetUniformMat4(prog ProgramID, name string, m [16]float32)
 	SetUniformMat4Array(prog ProgramID, name string, mats [][16]float32)
+
+	// Uniform buffers (GL 3.3 core UBOs; at least 16 KiB per block).
+	CreateUniformBuffer(size int) UniformBufferID
+	UpdateUniformBuffer(id UniformBufferID, data []byte)
+	// BindUniformBlock attaches the program's uniform block to binding point
+	// and binds buffer id there. A program without that block is ignored.
+	BindUniformBlock(prog ProgramID, block string, binding uint32, id UniformBufferID)
+	DeleteUniformBuffer(id UniformBufferID)
 
 	// Meshes
 	CreateMesh(verts []byte, layout VertexLayout, indices []uint32, dynamic bool) MeshID

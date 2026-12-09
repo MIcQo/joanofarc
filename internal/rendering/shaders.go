@@ -44,8 +44,64 @@ type ShaderKey struct {
 }
 
 // MaxSkinBones is the bone palette capacity in skinned shaders (enough for all
-// shipped skeletal meshes; doc 06 §4, S05 §3b).
+// shipped skeletal meshes, up to 133 bones; doc 06 §4, S05 §3b).
 const MaxSkinBones = 140
+
+// Skinning palette uniform block: std140 "BoneBlock { mat4 uBones[140]; }",
+// 140 × 64 = 8,960 bytes (GL 3.3 guarantees 16 KiB per block; a plain
+// uniform array of that size exceeds the guaranteed 1,024 vertex components).
+const (
+	BoneBlockName    = "BoneBlock"
+	BoneBlockBinding = 0
+	BoneBlockSize    = MaxSkinBones * 64
+)
+
+// MaxGPUInfluences is the number of bone influences a skinned GPU vertex
+// carries. Shipped vertices have up to 7; the 63 with more than 4 keep their
+// 4 heaviest, renormalised (animation.SkinCPU is the exact reference).
+const MaxGPUInfluences = 4
+
+// skinAttribDecl declares the skinned vertex inputs: influence 0 uses aPos /
+// aNormal, influences 1-3 their own bone-space position (and normal). Each
+// influence carries the vertex in its bone's space (S05 §3), so the skinned
+// position is Σ wᵢ·(Mᵢ·pᵢ), not (Σ wᵢ·Mᵢ)·p.
+func skinAttribDecl(withNormals bool) string {
+	var b strings.Builder
+	b.WriteString("layout(location = 5) in vec4 aBoneIdx;\n")
+	b.WriteString("layout(location = 6) in vec4 aBoneWgt;\n")
+	for i := 1; i < MaxGPUInfluences; i++ {
+		fmt.Fprintf(&b, "layout(location = %d) in vec3 aSkinPos%d;\n", 6+i, i)
+	}
+	if withNormals {
+		for i := 1; i < MaxGPUInfluences; i++ {
+			fmt.Fprintf(&b, "layout(location = %d) in vec3 aSkinNrm%d;\n", 9+i, i)
+		}
+	}
+	fmt.Fprintf(&b, "layout(std140) uniform %s { mat4 uBones[%d]; };\n", BoneBlockName, MaxSkinBones)
+	return b.String()
+}
+
+// skinBody computes localPos (and localNorm) from the skinned attributes.
+// Doc 06 §2a: the palette holds each D3DMATRIX unchanged, read as a
+// column-major mat4, so uBones[b] * vec4(p, 1.0) needs no extra transpose.
+func skinBody(withNormals bool) string {
+	var b strings.Builder
+	b.WriteString("    ivec4 bi = ivec4(aBoneIdx + 0.5);\n")
+	b.WriteString("    vec3 skinP = aBoneWgt.x * (uBones[bi.x] * vec4(aPos, 1.0)).xyz;\n")
+	comp := "xyzw"
+	for i := 1; i < MaxGPUInfluences; i++ {
+		fmt.Fprintf(&b, "    skinP += aBoneWgt.%c * (uBones[bi.%c] * vec4(aSkinPos%d, 1.0)).xyz;\n", comp[i], comp[i], i)
+	}
+	if withNormals {
+		b.WriteString("    vec3 skinN = aBoneWgt.x * (mat3(uBones[bi.x]) * aNormal);\n")
+		for i := 1; i < MaxGPUInfluences; i++ {
+			fmt.Fprintf(&b, "    skinN += aBoneWgt.%c * (mat3(uBones[bi.%c]) * aSkinNrm%d);\n", comp[i], comp[i], i)
+		}
+		b.WriteString("    localNorm = skinN;\n")
+	}
+	b.WriteString("    localPos = vec4(skinP, 1.0);\n")
+	return b.String()
+}
 
 // GenerateGLSL synthesizes the vertex and fragment GLSL 330 core shader sources
 // for key from the NVLink fragment vocabulary (doc 06 §4).
@@ -132,9 +188,7 @@ func genStandardShaders(key ShaderKey) (string, string) {
 	vb.WriteString("layout(location = 2) in vec2 aUV0;\n")
 	vb.WriteString("layout(location = 3) in vec4 aColor;\n")
 	if key.Skinned {
-		vb.WriteString("layout(location = 5) in vec4 aBoneIdx;\n")
-		vb.WriteString("layout(location = 6) in vec4 aBoneWgt;\n")
-		fmt.Fprintf(&vb, "uniform mat4 uBones[%d];\n", MaxSkinBones)
+		vb.WriteString(skinAttribDecl(true))
 	}
 	vb.WriteString(`
 uniform mat4 uModel;
@@ -152,17 +206,7 @@ void main() {
     vec3 localNorm = aNormal;
 `)
 	if key.Skinned {
-		// Doc 06 §2a: upload D3DMATRIX unchanged into column-major GL mat4
-		// and multiply uBones[b] * vec4(p, 1.0) without extra transpose.
-		vb.WriteString(`
-    ivec4 bi = ivec4(aBoneIdx);
-    mat4 skin = uBones[bi.x] * aBoneWgt.x
-              + uBones[bi.y] * aBoneWgt.y
-              + uBones[bi.z] * aBoneWgt.z
-              + uBones[bi.w] * aBoneWgt.w;
-    localPos = skin * localPos;
-    localNorm = mat3(skin) * localNorm;
-`)
+		vb.WriteString(skinBody(true))
 	}
 	vb.WriteString(`
     vec4 world = uModel * localPos;
@@ -485,20 +529,14 @@ func genShadowVolumeShaders(skinned bool) (string, string) {
 	vb.WriteString("#version 330 core\n")
 	vb.WriteString("layout(location = 0) in vec3 aPos;\n")
 	if skinned {
-		vb.WriteString("layout(location = 5) in vec4 aBoneIdx;\n")
-		vb.WriteString("layout(location = 6) in vec4 aBoneWgt;\n")
-		fmt.Fprintf(&vb, "uniform mat4 uBones[%d];\n", MaxSkinBones)
+		vb.WriteString(skinAttribDecl(false))
 	}
 	vb.WriteString("uniform mat4 uModel;\nuniform mat4 uViewProj;\nvoid main() {\n")
-	vb.WriteString("    vec4 p = vec4(aPos, 1.0);\n")
+	vb.WriteString("    vec4 localPos = vec4(aPos, 1.0);\n")
 	if skinned {
-		vb.WriteString(`
-    ivec4 bi = ivec4(aBoneIdx);
-    mat4 skin = uBones[bi.x] * aBoneWgt.x + uBones[bi.y] * aBoneWgt.y + uBones[bi.z] * aBoneWgt.z + uBones[bi.w] * aBoneWgt.w;
-    p = skin * p;
-`)
+		vb.WriteString(skinBody(false))
 	}
-	vb.WriteString("    gl_Position = uViewProj * (uModel * p);\n}\n")
+	vb.WriteString("    gl_Position = uViewProj * (uModel * localPos);\n}\n")
 
 	frag := `#version 330 core
 out vec4 FragColor;

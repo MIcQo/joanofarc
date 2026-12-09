@@ -18,6 +18,9 @@ type KeyValueDoc struct {
 	Version string // e.g. "1.0" from "VERSION 1.0" header line, if present
 	Pairs   []KeyValuePair
 	HasEnd  bool
+	// Skipped lists lines without a colon that ParseKeyValueLenient ignored
+	// (Value holds the line text).
+	Skipped []KeyValuePair
 }
 
 // Get returns the first value for key (case-insensitive).
@@ -42,7 +45,15 @@ func (d *KeyValueDoc) GetAll(key string) []string {
 }
 
 // ParseKeyValue parses a colon-separated Key : value file (doc 04 §4.3).
-func ParseKeyValue(b []byte) (*KeyValueDoc, error) {
+func ParseKeyValue(b []byte) (*KeyValueDoc, error) { return parseKeyValue(b, false) }
+
+// ParseKeyValueLenient is ParseKeyValue except that lines without a colon
+// are recorded in Skipped instead of failing. unit.res needs it: its
+// ENGLISH_SPY entry wraps an empty CFileName value onto a line of its own
+// (a "CFileName : " line followed by a "None" line).
+func ParseKeyValueLenient(b []byte) (*KeyValueDoc, error) { return parseKeyValue(b, true) }
+
+func parseKeyValue(b []byte, lenient bool) (*KeyValueDoc, error) {
 	lines := SplitLines(DecodeWin1252(b))
 	doc := &KeyValueDoc{}
 
@@ -61,6 +72,10 @@ func ParseKeyValue(b []byte) (*KeyValueDoc, error) {
 			fields := strings.Fields(s)
 			if len(fields) >= 2 && strings.EqualFold(fields[0], "VERSION") && doc.Version == "" && len(doc.Pairs) == 0 {
 				doc.Version = strings.Join(fields[1:], " ")
+				continue
+			}
+			if lenient {
+				doc.Skipped = append(doc.Skipped, KeyValuePair{Value: s, Line: lineNo})
 				continue
 			}
 			return nil, formatErr(keyValueDocSection, lineNo, "expected 'Key : value', got %q", s)

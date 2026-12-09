@@ -102,7 +102,7 @@ func TestShaderPermutationsGLSL(t *testing.T) {
 		{
 			name:     "skinned_height_fog_scatter_clip_alpha",
 			key:      ShaderKey{Kind: ShaderStandard, Skinned: true, Fog: FogHeight, Scatter: true, ClipPlane: true, AlphaTest: true},
-			wantVert: "uniform mat4 uBones[140];",
+			wantVert: "layout(std140) uniform BoneBlock { mat4 uBones[140]; };",
 			wantFrag: "uBeta1PlusBeta2",
 		},
 		{
@@ -126,7 +126,7 @@ func TestShaderPermutationsGLSL(t *testing.T) {
 		{
 			name:     "shadow_volume_skinned",
 			key:      ShaderKey{Kind: ShaderShadowVolume, Skinned: true},
-			wantVert: "uBones[140]",
+			wantVert: "aSkinPos3",
 			wantFrag: "FragColor = vec4(0.0)",
 		},
 		{
@@ -381,6 +381,7 @@ func TestScenePassOrderWaterStencilAndSavePreview(t *testing.T) {
 		"lights",
 		"sort_cull_sectors",
 		"opaque_front_to_back",
+		"actors",
 		"transparent_back_to_front",
 		"stencil_shadows",
 		"render_order",

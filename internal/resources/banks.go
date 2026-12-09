@@ -175,9 +175,22 @@ type UnitDef struct {
 	ShiftBackSpeed  float32
 	PowerJump       float32
 	CylinderRadius  float32
-	Model           string
-	ActionTable     string
-	Raw             map[string]string
+	Height          float32
+	Model           string // skinned mesh file, e.g. joan_armorC.am1
+	ShadowModel     string
+	// ActionTable is the unit's "Animation" value: an ANIMATE code (or an
+	// action DBF table name) resolved by STDSet.ActionTableByCode.
+	ActionTable string
+	// ModelLevels lists the "ModelName"/"AnimationName" pairs in file order
+	// (equipment levels switch the body mesh, S05 §2).
+	ModelLevels []UnitModelLevel
+	Raw         map[string]string
+}
+
+// UnitModelLevel is one ModelName/AnimationName pair of a unit definition.
+type UnitModelLevel struct {
+	Model     string
+	Animation string
 }
 
 // UnitCatalogue indexes unit definitions by code (case-insensitive) and 1-based ID.
@@ -210,7 +223,7 @@ func ParseUnits(b []byte) (*UnitCatalogue, error) {
 		if err != nil {
 			return nil, fmt.Errorf("resources: unit.res/%s payload: %w", e.Name, err)
 		}
-		doc, err := text.ParseKeyValue(pl)
+		doc, err := text.ParseKeyValueLenient(pl)
 		if err != nil {
 			return nil, fmt.Errorf("resources: unit.res/%s: %w", e.Name, err)
 		}
@@ -227,9 +240,19 @@ func ParseUnits(b []byte) (*UnitCatalogue, error) {
 			ShiftBackSpeed:  kvFloat32(doc, "ShiftBackSpeed"),
 			PowerJump:       kvFloat32(doc, "PowerJump"),
 			CylinderRadius:  kvFloat32(doc, "CylinderRadius"),
+			Height:          kvFloat32(doc, "Height"),
 			Model:           kvStr(doc, "Model"),
-			ActionTable:     kvStr(doc, "AnimateCode"),
+			ShadowModel:     kvStr(doc, "ShadowModel"),
+			ActionTable:     kvStr(doc, "Animation"),
 			Raw:             kvMap(doc),
+		}
+		for _, p := range doc.Pairs {
+			switch {
+			case strings.EqualFold(p.Key, "ModelName"):
+				def.ModelLevels = append(def.ModelLevels, UnitModelLevel{Model: p.Value})
+			case strings.EqualFold(p.Key, "AnimationName") && len(def.ModelLevels) > 0:
+				def.ModelLevels[len(def.ModelLevels)-1].Animation = p.Value
+			}
 		}
 		cat.byCode[strings.ToUpper(def.Code)] = len(cat.Units)
 		cat.byCode[strings.ToUpper(e.Name)] = len(cat.Units)
@@ -269,8 +292,66 @@ type AnimScript struct {
 	StartHorizontalAngle float32 // degrees
 	EndHorizontalAngle   float32 // degrees
 	SoundScriptName      string
+	AttackForce          float32
+	VerticalAttackForce  float32
 	EmitterFlag          int
-	Raw                  map[string]string
+	TerrainEmitterFlag   int
+	// Emitters are the repeated Emitter* blocks in file order; each block
+	// starts at an EmitterFileName line ("none" = unused slot).
+	Emitters []AnimEmitter
+	Raw      map[string]string
+}
+
+// AnimEmitter is one particle emitter block of a hit script: a pscript
+// system spawned during [StartTime, EndTime] ms of the action at offset X/Y/Z
+// (actor space) with a lock mode.
+type AnimEmitter struct {
+	FileName        string
+	StartTime       int
+	EndTime         int
+	MinSeparateDist float32
+	X, Y, Z         float32
+	LockType        int
+	WeaponType      int
+}
+
+// Used reports whether the emitter slot names a particle system.
+func (e AnimEmitter) Used() bool {
+	return e.FileName != "" && !strings.EqualFold(e.FileName, "none")
+}
+
+func parseAnimEmitters(doc *text.KeyValueDoc) []AnimEmitter {
+	var out []AnimEmitter
+	for _, p := range doc.Pairs {
+		key := strings.ToLower(p.Key)
+		if key == "emitterfilename" {
+			out = append(out, AnimEmitter{FileName: p.Value})
+			continue
+		}
+		if len(out) == 0 || !strings.HasPrefix(key, "emitter") {
+			continue
+		}
+		e := &out[len(out)-1]
+		switch key {
+		case "emitterstarttime":
+			e.StartTime = cAtoi(p.Value)
+		case "emitterendtime":
+			e.EndTime = cAtoi(p.Value)
+		case "emitterminseparatedist":
+			e.MinSeparateDist = cAtof32(p.Value)
+		case "emitterx":
+			e.X = cAtof32(p.Value)
+		case "emittery":
+			e.Y = cAtof32(p.Value)
+		case "emitterz":
+			e.Z = cAtof32(p.Value)
+		case "emitterlocktype":
+			e.LockType = cAtoi(p.Value)
+		case "emitterweapontype":
+			e.WeaponType = cAtoi(p.Value)
+		}
+	}
+	return out
 }
 
 // AnimScriptCatalogue indexes Resource\animscr.res entries by code.
@@ -322,7 +403,11 @@ func ParseAnimScripts(b []byte) (*AnimScriptCatalogue, error) {
 			StartHorizontalAngle: kvFloat32(doc, "StartHorizontalAngle"),
 			EndHorizontalAngle:   kvFloat32(doc, "EndHorizontalAngle"),
 			SoundScriptName:      kvStr(doc, "SoundScriptName"),
+			AttackForce:          kvFloat32(doc, "AttackForce"),
+			VerticalAttackForce:  kvFloat32(doc, "VerticalAttackForce"),
 			EmitterFlag:          kvInt(doc, "EmitterFlag"),
+			TerrainEmitterFlag:   kvInt(doc, "TerrainEmitterFlag"),
+			Emitters:             parseAnimEmitters(doc),
 			Raw:                  kvMap(doc),
 		}
 		cat.byCode[strings.ToUpper(sc.Code)] = len(cat.Scripts)
@@ -330,6 +415,16 @@ func ParseAnimScripts(b []byte) (*AnimScriptCatalogue, error) {
 		cat.Scripts = append(cat.Scripts, sc)
 	}
 	return cat, nil
+}
+
+// NewAnimScriptCatalogue indexes already decoded scripts by code (tests and
+// tools; the game loads Resourcenimscr.res with LoadAnimScripts).
+func NewAnimScriptCatalogue(scripts []AnimScript) *AnimScriptCatalogue {
+	cat := &AnimScriptCatalogue{Scripts: append([]AnimScript(nil), scripts...), byCode: make(map[string]int, len(scripts))}
+	for i, sc := range cat.Scripts {
+		cat.byCode[strings.ToUpper(sc.Code)] = i
+	}
+	return cat
 }
 
 // ByCode looks up an AnimScript by code (case-insensitive).
