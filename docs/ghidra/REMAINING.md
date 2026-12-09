@@ -11,7 +11,7 @@ Wave 2 settled: the controller (Q2.20, Q2.15, Q2.30), arrow/ground/turn/footprin
 ## A. Go-side work (highest impact now; specs exist)
 1. **M8b scenario integration.** The unit and world registries and engine hosts exist. See [S08 §9](../subsystems/S08-scenario-scripting.md#9-go-status) for the provisional behavior inventory, remaining handlers and test scope.
 2. **Pause and live consumers.** `SetPaused` and the default variable-step loop are implemented. World handlers need to honor pause. Script-side gate, wall, inventory, territory and barracks state needs gameplay consumers.
-3. **Combat and unit search.** See Q4.15–Q4.23 for relation integration, combo scaling, knock-back, AI chance and the extended target search adapter.
+3. **Combat and unit search.** See Q4.16–Q4.23 for combo scaling, knock-back, AI chance and the extended target search adapter.
 4. **Engine wiring.** Mounted paths, jump state, pad polling, RTS exit animation, remaining effects and terrain integration.
 5. **Audio and UI.** M10 and M11 have separate subsystem and roadmap entries.
 

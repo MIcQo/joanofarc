@@ -62,6 +62,7 @@ type ScreenUnit struct {
 	Radius   float32 // pick radius in pixels
 	Depth    float32 // distance to the camera (nearer wins)
 	Friendly bool    // controllable by the player
+	Neutral  bool    // diplomacy protects units outside the player's control
 	Pos      [3]float32
 	// Squad lists the member recnos pulled in when this unit, as a squad
 	// leader, is selected (h4 sec 3.1); empty for non-leaders.
@@ -339,7 +340,7 @@ func (r *RTS) Order(p Pick, ctrl bool) (OrderRequest, bool) {
 		move = TaskRTSMoveToCtrl
 	}
 	switch {
-	case p.Unit != nil && !p.Unit.Friendly:
+	case p.Unit != nil && !p.Unit.Friendly && !p.Unit.Neutral:
 		return OrderRequest{Task: TaskRTSAttackUnit, Units: sel, Point: p.Unit.Pos, Target: p.Unit.Recno}, true
 	case p.Item != nil && p.Item.Interactive:
 		return OrderRequest{Task: TaskLargeWeaponPush, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true

@@ -230,6 +230,29 @@ func (ps *playSession) heroNation() int16 {
 	return u.NationID
 }
 
+func (ps *playSession) scriptHost() *missionScript {
+	if ps != nil && ps.mp != nil {
+		return ps.mp.script
+	}
+	return nil
+}
+
+func (ps *playSession) unitNation(rec int32, fallback int16) int16 {
+	if host := ps.scriptHost(); host != nil {
+		if unit, ok := host.ents.Units.Get(rec); ok {
+			return unit.NationID
+		}
+	}
+	return fallback
+}
+
+func (ps *playSession) nationsHostile(a, b int16) bool {
+	if host := ps.scriptHost(); host != nil {
+		return host.Hostile(int(a), int(b))
+	}
+	return a != b
+}
+
 // ResetRTS is the hard RTS exit without animation (mission teardown / load).
 func (ps *playSession) ResetRTS() {
 	ps.rts.Reset()
@@ -586,19 +609,21 @@ func (ps *playSession) screenPick(f *input.Frame) ([]input.ScreenUnit, input.Pic
 	vp := cam.ViewProj()
 	eye := cam.EyePosition()
 	var units []input.ScreenUnit
-	add := func(rec int32, pos [3]float32, friendly bool) {
+	add := func(rec int32, pos [3]float32, friendly, neutral bool) {
 		center := mgl32.Vec3{pos[0], pos[1], pos[2] + 40}
 		x, y, ok := project(vp, center, w, h)
 		if !ok {
 			return
 		}
 		d := center.Sub(eye).Len()
-		units = append(units, input.ScreenUnit{Recno: rec, X: x, Y: y, Radius: float32(h) * 40 / d, Depth: d, Friendly: friendly, Pos: pos})
+		units = append(units, input.ScreenUnit{Recno: rec, X: x, Y: y, Radius: float32(h) * 40 / d, Depth: d, Friendly: friendly, Neutral: neutral, Pos: pos})
 	}
-	add(ps.recno, ps.pos, true)
+	add(ps.recno, ps.pos, true, false)
 	nation := ps.heroNation()
 	for _, a := range ps.mp.actors {
-		add(a.recno, a.pos, a.nation == nation)
+		other := ps.unitNation(a.recno, a.nation)
+		friendly := other == nation
+		add(a.recno, a.pos, friendly, !friendly && !ps.nationsHostile(nation, other))
 	}
 	ground, onMap := ps.groundUnder(cam, float32(f.CursorX), float32(f.CursorY), w, h)
 	return units, input.PickAt(float32(f.CursorX), float32(f.CursorY), units, nil, ground, onMap)

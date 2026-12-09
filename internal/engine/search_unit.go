@@ -223,8 +223,7 @@ func (p aiSearchPop) Target(u int) int      { return p.rt.get(u).target }
 func (p aiSearchPop) Leader(u int) int      { return p.rt.Leader(u) }
 func (p aiSearchPop) Hostile(a, b int) bool { return p.rt.hostile(p.rt.get(a), p.rt.get(b)) }
 func (p aiSearchPop) Friend(a, b int) bool {
-	ea, eb := p.rt.get(a), p.rt.get(b)
-	return ea.nation == eb.nation
+	return p.rt.nation(p.rt.get(a)) == p.rt.nation(p.rt.get(b))
 }
 func (p aiSearchPop) Main(u int) bool           { return u == p.rt.hero }
 func (p aiSearchPop) IsObject(u int) bool       { return false }

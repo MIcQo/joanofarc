@@ -264,22 +264,16 @@ func (cb *combatSim) dead(rec int) bool {
 
 func (cb *combatSim) alive(cu *cunit) bool { return !rules.IsDead(int32(cu.hp), cu.flag) }
 
-// hostileNations is 0x4B6860: the same nation is never hostile, nation 0 is
-// hostile to everyone, otherwise the relation byte. i4 unresolved: which of
-// set_relation_status / set_nation_friendship feeds that byte, so "different
-// non-zero nations" stays (wrong for allied MERCEN missions).
-func hostileNations(n1, n2 int16) bool {
-	if n1 == n2 {
-		return false
-	}
-	return true
+func (cb *combatSim) nation(u *cunit) int16 {
+	return cb.ps.unitNation(int32(u.rec), u.nation)
 }
 
 // hostile is 0x5094D0(a, b): b's nation is non-zero and hostileNations. Used
 // for AI targeting, arrow hits (hostile(victim, shooter): nation-0 shooters
 // cannot shoot) and the hostile-to-player difficulty factor.
 func (cb *combatSim) hostile(a, b *cunit) bool {
-	return b.nation != 0 && hostileNations(a.nation, b.nation)
+	nation := cb.nation(b)
+	return nation != 0 && cb.ps.nationsHostile(cb.nation(a), nation)
 }
 
 // busy: the unit is in a hit/knock/stand-up/die action owned by combat.
@@ -400,7 +394,7 @@ func (cb *combatSim) fighter(cu *cunit, actionDmg int) rules.Fighter {
 	return rules.Fighter{
 		Strength: cu.str, Dexterity: cu.dex, Defense: cu.def, Morale: cu.morale, Armour: cu.armour,
 		WeaponValue: cu.weapon, RangedValue: cu.ranged, ActionDamage: actionDmg,
-		OnPlayerNation:  cu.nation == cb.units[cb.hero].nation,
+		OnPlayerNation:  cb.nation(cu) == cb.nation(cb.units[cb.hero]),
 		HostileToPlayer: cb.hostile(cu, cb.units[cb.hero]),
 		IsMain:          cu.hero, Combo: 1, LeaderLeadership: -1,
 		ClassSiege: cu.class == rules.ClassSiege,
@@ -780,9 +774,10 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 		}
 		sw.fired = true
 	}
+	attackerNation := cb.nation(a)
 	for _, rec := range cb.order { // victims ascending
 		v := cb.units[rec]
-		if v == a || (windowed && sw.done[rec]) || !cb.alive(v) || !hostileNations(a.nation, v.nation) {
+		if v == a || (windowed && sw.done[rec]) || !cb.alive(v) || !cb.ps.nationsHostile(attackerNation, cb.nation(v)) {
 			continue
 		}
 		if !hs.InSwingVolume(cb.pos(a), cb.heading(a), cb.pos(v), a.wrange) {

@@ -237,7 +237,12 @@ func (rt *aiRuntime) Target(u int) int        { return rt.get(u).target }
 func (rt *aiRuntime) SetTarget(u, t int)      { rt.get(u).target = t }
 
 func (rt *aiRuntime) hostile(a, b *aiEnt) bool {
-	return a.nation != 0 && b.nation != 0 && a.nation != b.nation
+	na, nb := rt.nation(a), rt.nation(b)
+	return na != 0 && nb != 0 && rt.ps.nationsHostile(na, nb)
+}
+
+func (rt *aiRuntime) nation(unit *aiEnt) int16 {
+	return rt.ps.unitNation(int32(unit.rec), unit.nation)
 }
 
 // Search implements the filters the handlers use that need only positions and
@@ -247,8 +252,10 @@ func (rt *aiRuntime) Search(u int, filter string, r int) int {
 	me := rt.get(u)
 	switch filter {
 	case ai.FilterTarget:
-		if t := me.target; t != 0 && !rt.get(t).dead && rt.ents[t] != nil {
-			return t
+		if t := rt.ents[me.target]; t != nil && !t.dead {
+			if rt.ps.scriptHost() == nil || rt.hostile(me, t) {
+				return t.rec
+			}
 		}
 	case ai.FilterEnemy:
 		best, bestD := 0, float32(math.MaxFloat32)

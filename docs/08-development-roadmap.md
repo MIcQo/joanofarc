@@ -103,7 +103,7 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Ghidra update (g1):** Q2.1, Q4.3, Q4.4, Q4.7 and Q2.7 are already **resolved by decompilation**; RT4.4 is optional. Build to the spec in S08 §2.1/§2.3/§3: persistent cursors with run codes 1/0/2/-1, `WAIT` poll-only-after-first-entry (11 blocking FUNC ids + `give_order`), global `pause_script` deadline, `init{}` re-run after load, `ResultType` instead of `argClass`, ACTION names resolved at parse time (`SPECIALn` = 100+n), operator −0x2E = pow (no `%`), training mode unreachable.
 
 ### M9 — Combat and AI (S09) · ~5 weeks → **VS2**
-- **Status:** play mode runs AI, combat and combo chains. See [the question register](10-unresolved-questions.md#phase-4--gameplay) for remaining relation, combat and AI details.
+- **Status:** play mode runs AI, combat and combo chains. In authored missions, scripted changes to alliances and unit nations reach hit checks, AI enemy searches and RTS attack orders. See [the question register](10-unresolved-questions.md#phase-4--gameplay) for remaining combat and AI details.
 - **Depends on:** M8a, M5, M7.
 - **Inputs:** S09, S06 §3.1 (enhancers), 05.
 - **Deliverables:** melee and ranged damage (exact term order, `k1`/`k2`/combo level), block (±70°, chance × `_A`), knock-down and invincibility, energy attacks (`EGATK_MP`), XP and **command points** (state at controller `+0x08`, refill to `MAX_COM` at mission init, 1:1 gain with the main character's XP, cap; S03 §4), difficulty factors, enhancer combine rules; native AI: unit-type dispatch, engage/attack/group handlers, orders 1–22, then the secondary handlers.

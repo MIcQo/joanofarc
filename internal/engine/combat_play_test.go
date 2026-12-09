@@ -346,7 +346,7 @@ func TestHostilityAndTier(t *testing.T) {
 	if cb.hostile(a, a) || !cb.hostile(a, v) {
 		t.Fatal("same nation never hostile")
 	}
-	if !hostileNations(0, 1) || !hostileNations(1, 0) || hostileNations(0, 0) {
+	if !cb.ps.nationsHostile(0, 1) || !cb.ps.nationsHostile(1, 0) || cb.ps.nationsHostile(0, 0) {
 		t.Fatal("nation 0 is hostile to every other nation for hits")
 	}
 	if cb.hostile(a, n0) { // 0x5094D0 needs B.nation != 0: a nation-0 shooter cannot hurt
