@@ -1,6 +1,28 @@
 package platform
 
-import "testing"
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestPlayPCMPreflight(t *testing.T) {
+	ctx := context.Background()
+	if err := PlayPCM(ctx, nil, 1, 8000); err != nil {
+		t.Fatalf("empty clip: %v", err)
+	}
+	if err := PlayPCM(ctx, []int16{0}, 2, 8000); err == nil {
+		t.Fatal("accepted an incomplete stereo frame")
+	}
+	if err := PlayPCM(ctx, []int16{0}, 1, 0); err == nil {
+		t.Fatal("accepted a zero sample rate")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := PlayPCM(ctx, []int16{0}, 1, 8000); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled playback returned %v", err)
+	}
+}
 
 func TestFramebufferCursor(t *testing.T) {
 	x, y := framebufferCursor(32.5, 48, 640, 480, 1280, 720)

@@ -87,10 +87,13 @@
 
 The music-player strings `MusicCookingContest*`, `MusicRestaurant%d` (`0x4A9D40`) belong to an unrelated title on the same engine and are dead in this game [S].
 
-## 4. Go mapping (preview)
-**Go status:** `internal/resources/stdset.go` already sorts `SOUND` by `SOUND_CODE` (case-insensitive) and exposes `SoundRow.ID` (1-based sorted position) and `WFRandMax`. **TODO (audio not implemented):** `variantRow = baseRow + unitID % max(WFRandMax,1)` when `WFRandMax > 1` (unit action path only; honour `MAIN_CHAR`), bank lookup with ASCII-upper-cased `WAVE_FILE`; remove any trailing-number/gap-logging logic from plans.
+## 4. Go mapping
 
-WAV PCM decoding in pure Go (trivial). OpenAL Soft (ADR-001) with the per-sound distance model taken from the `SOUND` table. Music and video through the ADR-002 conversion cache.
+`internal/format/wave` decodes 8-bit and 16-bit mono or stereo PCM. `joa-tools dump wave <file> [entry]` reports clip metadata. `joa-tools play-wave <file.wav>` plays a standalone clip on macOS with CGO enabled. The platform backend uses the system OpenAL framework and releases the source, buffer, context and device when playback finishes or the caller cancels it.
+
+`internal/resources/stdset.go` sorts `SOUND` by `SOUND_CODE` (case-insensitive) and exposes `SoundRow.ID` and `WFRandMax`. Connecting those rows, bank lookup, action events and spatial parameters to playback remains open.
+
+OpenAL Soft (ADR-001) is the planned game backend, with per-sound distance settings from the `SOUND` table. Music and video use the ADR-002 conversion cache.
 
 ## 5. Open questions
 ~~Q1.14~~ (resolved, §3.2; confirm the `0xA57FF8` option via RT3.4), ~~Q3.2~~ (resolved, §3.1: `baseIdx + unitId % WF_RANDMAX` over sorted `SOUND_CODE` rows), ~~Q3.15~~ (resolved, §3.1).
