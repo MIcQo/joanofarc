@@ -9,6 +9,7 @@ import (
 	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/ui"
 	"joanofarc/internal/world"
 )
@@ -206,6 +207,11 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		}
 	}
 	if opts.Play {
+		if !opts.Headless && opts.CaptureOut == "" && e.Audio == nil {
+			if std, err := resources.LoadSTDSet(e.FS); err == nil {
+				e.initAudio(std)
+			}
+		}
 		ps, err := e.startPlay(pv, opts)
 		if err != nil {
 			return err
@@ -265,8 +271,11 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			return fmt.Errorf("engine: initialize dialog captions: %w", err)
 		}
 		pv.caption = caption
-		if !opts.Headless {
-			pv.voice = &dialogVoice{read: e.FS.ReadFile, play: platform.PlayPCM, log: e.Logger}
+		if e.Audio != nil {
+			pv.voice = newDialogVoice(e.Audio, e.FS.ReadFile, e.Logger)
+			if vb, err := resources.OpenVoiceBank(e.FS, resources.ScriptBaseName(opts.MissionScript)); err == nil {
+				e.Audio.Voice = vb
+			}
 		}
 	}
 

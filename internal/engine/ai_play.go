@@ -459,6 +459,7 @@ func clipFor(a *missionActor, k animation.ActionKey) *animation.Action {
 func (rt *aiRuntime) playClip(en *aiEnt, act *animation.Action, loop bool) {
 	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, BlendMs: act.BlendMs()})
 	en.Effects = effectsOf(act)
+	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)
 }
 
 // effectsOf lists the AM2 effects a clip schedules when it starts

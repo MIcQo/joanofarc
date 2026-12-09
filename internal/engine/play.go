@@ -62,6 +62,8 @@ type playSession struct {
 	ai *aiRuntime
 	// cb resolves combat (M9): hits, HP, knock-down, death, arrows.
 	cb *combatSim
+	// audio is the M10 sound runtime (nil = silent).
+	audio *AudioRuntime
 	// body is the hero's vertical state (physics.Body, metres) over the nav
 	// ground height.
 	body physics.Body
@@ -176,6 +178,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		return nil, err
 	}
 	ps.cb = cb
+	ps.attachAudio(e, opts)
 	if !opts.NoAI {
 		ps.ai = e.newAIRuntime(ps)
 		if sc := ps.mp.script; sc != nil {
@@ -273,6 +276,7 @@ func (ps *playSession) setAnim(a *animation.Action, loop bool) {
 	ps.current = a
 	ps.ClipEffects = effectsOf(a)
 	ps.hero.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, BlendMs: a.BlendMs()})
+	ps.audio.actionSounds(int(ps.recno), ps.pos, a, false) // action change only (0x5124B0)
 }
 
 func (ps *playSession) placeHero() {
@@ -379,6 +383,7 @@ func (ps *playSession) tick(dtMs int) {
 	ps.cb.tick(dtMs)
 	ps.syncPose()
 	ps.updateCapture()
+	ps.updateAudio(dtMs)
 }
 
 // maxComboLen is the combo string capacity (+0x227.., i4 section 6).

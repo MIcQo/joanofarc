@@ -315,6 +315,7 @@ func (cb *combatSim) play(cu *cunit, movement string, loop bool) *animation.Acti
 		return nil
 	}
 	cu.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, BlendMs: a.BlendMs()})
+	cb.ps.audio.actionSounds(cu.rec, cb.pos(cu), a, false) // SOUND columns at action start
 	if cu.hero {
 		cb.ps.current, cb.ps.oneShot = nil, false
 	}
@@ -487,6 +488,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 	if cb.dc.Blocked(v.action, rel) {
 		// i4: the original also re-triggers the victim's GUARD2 (0x2D) action.
 		cb.Blocks++
+		cb.blockSound(v)
 		return
 	}
 	rolled := 0
@@ -535,6 +537,18 @@ func (cb *combatSim) melee(a, v *cunit) {
 	cb.knockBack(v, cb.pos(a), float32(f), float32(vf), rules.KnockScale(v.action))
 }
 
+// blockSound plays the victim's GUARDR (action 0x2D) row sounds (DEFEND_R).
+// The original re-triggers that action on a block (i4); this port only
+// reproduces its sound, leaving the victim's action state unchanged [H].
+func (cb *combatSim) blockSound(v *cunit) {
+	if v.char == nil || v.char.Actions == nil {
+		return
+	}
+	if a, ok := v.char.Actions.Find(animation.ActionKey{Movement: "GUARDR"}); ok {
+		cb.ps.audio.actionSounds(v.rec, cb.pos(v), a, false)
+	}
+}
+
 // afterDamage handles death; returns true when the victim died.
 func (cb *combatSim) afterDamage(v, a *cunit) bool {
 	if cb.alive(v) {
@@ -581,6 +595,7 @@ func (cb *combatSim) shoot(shooter, target int) bool {
 	l := physics.ArrowLaunch(cb.arw, from, to)
 	cb.shots = append(cb.shots, &shot{pr: physics.NewProjectile("ARW", cb.arw, from, l), shooter: shooter, origin: cb.pos(s)})
 	cb.Shots++
+	cb.ps.audio.playCodeAt("ARROW", from) // family 0 plays the sound "ARROW" at launch (0x5133E0)
 	return true
 }
 
@@ -658,6 +673,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	rel := cb.relAngle(v, a)
 	if cb.dc.Blocked(v.action, rel) { // "GUARDARR": no damage, arrow consumed
 		cb.Blocks++
+		cb.blockSound(v)
 		return
 	}
 	p := cb.pos(v)

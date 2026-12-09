@@ -43,6 +43,9 @@ type Engine struct {
 	Window   platform.Window
 	Logger   *slog.Logger
 
+	// Audio is the M10 sound runtime; nil is silent (headless, no device).
+	Audio *AudioRuntime
+
 	Clock *Clock
 	Modes *ModeFSM
 	RNG   *rng.Streams
@@ -237,6 +240,10 @@ func (e *Engine) Close() {
 			e.preview.stage.Close()
 		}
 		e.preview = nil
+	}
+	if e.Audio != nil {
+		e.Audio.Close()
+		e.Audio = nil
 	}
 	if e.Window != nil {
 		e.Window.Close()

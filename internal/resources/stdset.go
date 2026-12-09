@@ -434,11 +434,11 @@ func ParseSTDSet(b []byte) (*STDSet, error) {
 				MaxDist:   cellFloat32(r, "MAX_DIST"),
 				Rolloff:   cellFloat32(r, "ROLLOFF"),
 				SoundTime: cellInt(r, "SOUNDTIME"),
-				LoopFlag:  cellInt(r, "LOOP_FLAG"),
-				SpeedInde: cellInt(r, "SPEED_INDE"),
+				LoopFlag:  cellYes(r, "LOOP_FLAG", false),
+				SpeedInde: cellYes(r, "SPEED_INDE", false),
 				DelayBeg:  cellInt(r, "DELAY_BEG"),
 				DelayEnd:  cellInt(r, "DELAY_END"),
-				MainChar:  cellInt(r, "MAIN_CHAR"),
+				MainChar:  cellYes(r, "MAIN_CHAR", true),
 			}
 			// WF_RANDMAX is stored as a signed byte, minimum 1.
 			if row.WFRandMax < 1 {
@@ -724,6 +724,20 @@ func cellInt(r dbf.Row, names ...string) int {
 		return 0
 	}
 	return cAtoi(v)
+}
+
+// cellYes is the SOUND flag test of loader 0x4D0DE0: the first character is
+// 'Y' (MAIN_CHAR also accepts 'y') -> 1, anything else -> 0.
+func cellYes(r dbf.Row, name string, anyCase bool) int {
+	v, _ := r.ByName(name)
+	v = strings.TrimLeft(v, " ")
+	if v == "" {
+		return 0
+	}
+	if v[0] == 'Y' || (anyCase && v[0] == 'y') {
+		return 1
+	}
+	return 0
 }
 
 func cellFloat32(r dbf.Row, names ...string) float32 {

@@ -2,11 +2,11 @@ package engine
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/input"
 	"joanofarc/internal/platform"
@@ -137,19 +137,9 @@ func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
 	}
 	dev := eng.Window.(*platform.HeadlessWindow).NullDevice()
 	initialTextures := len(dev.Textures)
-	played := make(chan error, 1)
-	eng.preview.voice = &dialogVoice{
-		read: eng.FS.ReadFile,
-		play: func(_ context.Context, samples []int16, channels int, rate uint32) error {
-			var err error
-			if len(samples) != 1 || samples[0] != 0x1234 || channels != 1 || rate != 8000 {
-				err = fmt.Errorf("unexpected clip samples %v, %d channels at %d Hz", samples, channels, rate)
-			}
-			played <- err
-			return err
-		},
-		log: eng.Logger,
-	}
+	fake := platform.NewFakeDevice()
+	rt := newAudioRuntime(platform.NewMixer(fake, true), voiceTable{}, nil, nil, nil, rng.New(1), eng.Logger)
+	eng.preview.voice = newDialogVoice(rt, eng.FS.ReadFile, eng.Logger)
 	if err := eng.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -164,16 +154,9 @@ func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
 	if len(dev.Textures) != initialTextures {
 		t.Fatal("caption texture retained after the dialogue timed out")
 	}
-	if worker := eng.preview.voice.done; worker != nil {
-		<-worker
-	}
-	select {
-	case err := <-played:
-		if err != nil {
-			t.Fatal(err)
-		}
-	default:
-		t.Fatal("mission dialog did not play its authored clip")
+	starts := fake.StartsOf(0)
+	if len(starts) != 1 || len(fake.Clips) != 1 || len(fake.Clips[0].Samples) != 1 || fake.Clips[0].Samples[0] != 0x1234 {
+		t.Fatalf("mission dialog did not play its authored clip: starts=%v clips=%v", starts, fake.Clips)
 	}
 	if ps.recno != 1 || m.ents.Units.LiveCount() != 1 || len(ps.mp.actors) != 0 {
 		t.Fatalf("hero slot = %d, units = %d, extra actors = %d", ps.recno, m.ents.Units.LiveCount(), len(ps.mp.actors))
