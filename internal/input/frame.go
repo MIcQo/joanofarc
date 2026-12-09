@@ -16,6 +16,9 @@ type Frame struct {
 	// LookDeg is the accumulated horizontal mouse look in degrees (FPS scheme;
 	// positive turns left, i.e. counter-clockwise seen from above).
 	LookDeg float32
+	// LookPitchDeg is the whole-degree aim-mode mouse pitch (positive looks
+	// down, before the invert option).
+	LookPitchDeg float32
 	// Cursor is the mouse position at the end of the tick (window pixels).
 	CursorX, CursorY float64
 	// Click / RightClick report a mouse button pressed during the tick
@@ -23,6 +26,10 @@ type Frame struct {
 	Click, RightClick bool
 	// Shift is held (RTS additive selection).
 	Shift bool
+	// Ctrl and Alt are held (RTS group assign / recall).
+	Ctrl, Alt bool
+	// Digit is the digit key 1..9 pressed during the tick (0 = none).
+	Digit int
 	// Zoom is the accumulated mouse-wheel movement.
 	Zoom float64
 	// MouseDX/MouseDY are the raw mouse motion (pixels) during the tick, and
@@ -42,22 +49,49 @@ func (f *Frame) IsPressed(a Action) bool { return a > 0 && a < actionCount && f.
 type Sampler struct {
 	Bindings *Bindings
 	Scheme   Scheme
-	// MouseDegPerPixel converts mouse motion to look degrees [H: 0.25].
-	MouseDegPerPixel float32
-	// RoundLook rounds each tick's look to whole degrees (Q2.15 [H]: reported
-	// only by a third-party patch; off by default).
+	// Sens is the mouse sensitivity option (float at options+0x6F / ctl+0xE1,
+	// range [-1,1], default 0.0 [C: h1 §3.4, h5 Q1.17]). On-foot look scale
+	// k = ((Sens+1)*0.7 + 0.2) * 0.2 degrees per count [C: FUN_00431790 re-
+	// decompiled; _DAT_009cfbb4 = 0x3e4ccccd = 0.2f, _DAT_009cfbb8 = 0x3ecccccd
+	// = 0.4f, _DAT_009cf784 = 1.0, _DAT_009cfa00 = 0.7, _DAT_009cf9f0 = 0.2,
+	// FUN_004322d0 returns ctl+0xE1]. h5's "*0.08" is the RANGE-mode look
+	// (FUN_0042bcd0, _DAT_009cf9e8 = 0.08), not this one.
+	Sens float32
+	// Scoped is the original's MOUNTED flag (ctl+0xC4, not a scope): k uses 0.4
+	// instead of 0.2.
+	Scoped bool
+	// StateClamp applies the +-45 degree per-frame yaw clamp of hero state 0x1c.
+	StateClamp bool
+	// InvertPitch flips the vertical look (DAT_00a5802b).
+	InvertPitch bool
+	// RoundLook truncates each tick's look to whole degrees (yaw = ftol(dx*k)).
+	// DEVIATION: the original truncates per rendered frame and discards the
+	// remainder; at 30 Hz that would swallow slow mouse motion, so the
+	// sub-degree remainder is carried to the next tick. On by default.
 	RoundLook bool
 
-	cur     Frame
-	keys    map[platform.Key]bool
-	buttons map[platform.MouseButton]bool
-	lookAcc float64
+	cur               Frame
+	keys              map[platform.Key]bool
+	lookAcc, pitchAcc float64
+	buttons           map[platform.MouseButton]bool
+}
+
+// MaxLookYawDeg is the per-frame yaw clamp in action states 0x1c/0x1d.
+const MaxLookYawDeg = 45
+
+// LookScale returns k = ((Sens+1)*0.7 + 0.2) * 0.2 (0.4 when scoped) in degrees
+// per pixel [C, FUN_00431790].
+func (sp *Sampler) LookScale() float64 {
+	k := ((float64(sp.Sens)+1)*0.7 + 0.2) * 0.2
+	if sp.Scoped {
+		k = ((float64(sp.Sens)+1)*0.7 + 0.2) * 0.4
+	}
+	return k
 }
 
 // NewSampler creates a sampler for bindings b and scheme s.
 func NewSampler(b *Bindings, s Scheme) *Sampler {
-	return &Sampler{Bindings: b, Scheme: s, MouseDegPerPixel: 0.25,
-		keys: map[platform.Key]bool{}, buttons: map[platform.MouseButton]bool{}}
+	return &Sampler{Bindings: b, Scheme: s, Sens: 0, RoundLook: true, keys: map[platform.Key]bool{}, buttons: map[platform.MouseButton]bool{}}
 }
 
 // Feed adds one platform poll. Snapshots carry the full held state, so the
@@ -71,6 +105,9 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 	}
 	for k := range in.KeysPressed {
 		sp.keys[k] = true
+		if k >= platform.Key1 && k <= platform.Key9 {
+			sp.cur.Digit = int(k-platform.Key1) + 1
+		}
 		if sc, ok := ScancodeOf(k); ok {
 			if a, ok := sp.Bindings.ActionFor(sp.Scheme, Binding{DeviceKeyboard, int(sc)}); ok {
 				sp.cur.Pressed[a] = true
@@ -98,7 +135,15 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 		}
 	}
 	if sp.Scheme == SchemeFPS {
-		sp.lookAcc += -in.MouseDX * float64(sp.MouseDegPerPixel)
+		// Mouse look accumulates fractional degrees across polls; Tick truncates
+		// the sum to whole degrees and carries the remainder (see RoundLook).
+		k := sp.LookScale()
+		sp.lookAcc += -in.MouseDX * k
+		p := in.MouseDY * k
+		if sp.InvertPitch {
+			p = -p
+		}
+		sp.pitchAcc += p
 	}
 	sp.cur.MouseDX += float32(in.MouseDX)
 	sp.cur.MouseDY += float32(in.MouseDY)
@@ -139,55 +184,163 @@ func (sp *Sampler) Tick() Frame {
 		}
 	}
 	f.Shift = sp.keys[platform.KeyLeftShift] || sp.keys[platform.KeyRightShift]
+	f.Ctrl = sp.keys[platform.KeyLeftControl] || sp.keys[platform.KeyRightControl]
+	f.Alt = sp.keys[platform.KeyLeftAlt] || sp.keys[platform.KeyRightAlt]
 	f.RightDown = sp.buttons[platform.MouseRight]
-	look := sp.lookAcc
-	if sp.RoundLook {
-		look = math.Trunc(look)
+	look, pitch := sp.lookAcc, sp.pitchAcc
+	if sp.RoundLook { // whole degrees, remainder carried (documented deviation)
+		look, pitch = math.Trunc(look), math.Trunc(pitch)
+	}
+	if sp.StateClamp {
+		look = math.Max(-MaxLookYawDeg, math.Min(MaxLookYawDeg, look))
 	}
 	sp.lookAcc -= look
-	f.LookDeg = float32(look)
+	sp.pitchAcc -= pitch
+	f.LookDeg, f.LookPitchDeg = float32(look), float32(pitch)
 	sp.cur = Frame{CursorX: f.CursorX, CursorY: f.CursorY}
 	return f
 }
 
 // Intent is the hero's movement request for one tick.
 type Intent struct {
-	Forward int     // +1 forward, −1 back, 0 none
-	Strafe  int     // +1 right, −1 left
-	TurnDeg float32 // heading change this tick (positive = counter-clockwise)
+	Forward int     // +1 forward, -1 back, 0 none
+	Strafe  int     // +1 right, -1 left
+	TurnDeg float32 // whole-degree mouse yaw this tick (positive = counter-clockwise)
 	Walk    bool    // walk instead of run
+	// MoveAngle is the screen angle a of FUN_00431570 (90 forward, 180 left,
+	// 270 back, 360 right; -1 none).
+	MoveAngle float32
+	// FaceCamera: set the hero heading to CamHeadingFor(camera, MoveAngle)
+	// before moving (FUN_0042fe30 via FUN_004352f0).
+	FaceCamera bool
+	// Drift: apply the camera yaw drift for MoveAngle (K/J only).
+	Drift bool
 }
 
-// KeyTurnDeg is the keyboard turn rate in degrees per tick for the K scheme's
-// turn keys [H: not decoded; GAMEPLAY.RES TURN_ANG (6) is the horse limit].
-const KeyTurnDeg = 6
+// ScreenAngle is FUN_00431570: the movement angle in degrees (CCW from screen
+// right, forward = 90) of the held direction keys, -1 for none. Left and right
+// together cancel each other.
+func ScreenAngle(fwd, back, left, right bool) float32 {
+	if left && right {
+		left, right = false, false
+	}
+	switch {
+	case fwd && left:
+		return 135
+	case fwd && right:
+		return 45
+	case fwd:
+		return 90
+	case back && left:
+		return 225
+	case back && right:
+		return 315
+	case left:
+		return 180
+	case right:
+		return 360
+	case back:
+		return 270
+	}
+	return -1
+}
 
-// MoveIntent derives the movement intent from a frame: the K scheme turns with
-// the left/right keys, the FPS scheme strafes with A/D and turns with the
-// mouse.
+// CamHeadingFor is FUN_0042fe30: the hero heading (integer degrees) for
+// screen angle a given the camera yaw in degrees. Forward gives the camera
+// heading, left camera+90, right camera-90, back camera+180.
+func CamHeadingFor(camHDeg, a float32) float32 {
+	hd := camHDeg
+	for hd < 0 {
+		hd += 360
+	}
+	r := int(hd + a - 90) // ftol truncates toward zero
+	r %= 360
+	for r < 0 {
+		r += 360
+	}
+	return float32(r)
+}
+
+// MouseTurnHeading is the heading update of FUN_00431790: ftol(heading+yaw)
+// wrapped into [0,360).
+func MouseTurnHeading(heading, yawDeg float32) float32 {
+	h := int(heading + yawDeg)
+	h %= 360
+	if h < 0 {
+		h += 360
+	}
+	return float32(h)
+}
+
+// strafeTask is FUN_00438110: the strafe/back/diagonal task table. Forward
+// alone is the walk task; fwd+back and three-key combinations issue nothing.
+func strafeTask(in *Intent, fwd, back, left, right bool) {
+	switch {
+	case fwd && !back && !left && !right:
+		in.Forward, in.Walk = 1, true
+	case back && !fwd && !left && !right:
+		in.Forward = -1
+	case left && !fwd && !back && !right:
+		in.Strafe = -1
+	case right && !fwd && !back && !left:
+		in.Strafe = 1
+	case fwd && left && !back && !right:
+		in.Forward, in.Strafe = 1, -1
+	case fwd && right && !back && !left:
+		in.Forward, in.Strafe = 1, 1
+	case back && left && !fwd && !right:
+		in.Forward, in.Strafe = -1, -1
+	case back && right && !fwd && !left:
+		in.Forward, in.Strafe = -1, 1
+	}
+}
+
+// MoveIntent derives the movement intent from a frame, following the original
+// controllers [C: docs/ghidra/h1-controller.md §2.1, §2.2].
+//
+// FPS (FUN_00430480): A/D/S and diagonals issue strafe tasks and never turn
+// the hero or camera; W alone faces the camera heading and runs (Shift walks);
+// the mouse yaw turns hero and camera together. A+D together does nothing
+// (not even mouse look).
+//
+// K/J (FUN_004343E0): the arrows are camera-relative runs (heading from the
+// camera, camera drifts for left/right); Shift+arrows are strafe tasks.
+// TODO(ghidra h1 §2.4): the J stick (angle/magnitude classes) is not ported;
+// J uses the K logic with the keyboard column.
 func MoveIntent(f *Frame, s Scheme) Intent {
-	var in Intent
-	if f.IsDown(ActMoveForward) {
-		in.Forward++
-	}
-	if f.IsDown(ActMoveBack) {
-		in.Forward--
-	}
-	if f.IsDown(ActStrafeRight) {
-		in.Strafe++
-	}
-	if f.IsDown(ActStrafeLeft) {
-		in.Strafe--
-	}
-	if f.IsDown(ActTurnLeft) {
-		in.TurnDeg += KeyTurnDeg
-	}
-	if f.IsDown(ActTurnRight) {
-		in.TurnDeg -= KeyTurnDeg
-	}
+	in := Intent{MoveAngle: -1}
+	fwd, back := f.IsDown(ActMoveForward), f.IsDown(ActMoveBack)
 	if s == SchemeFPS {
-		in.TurnDeg += f.LookDeg
+		left, right := f.IsDown(ActStrafeLeft), f.IsDown(ActStrafeRight)
+		switch {
+		case left && right:
+			return in
+		case left || right:
+			strafeTask(&in, fwd, back, left, right)
+		case back:
+			strafeTask(&in, false, true, false, false)
+		case fwd:
+			in.MoveAngle, in.FaceCamera = 90, true
+			in.Forward, in.Walk = 1, f.IsDown(ActWalk)
+		}
+		in.TurnDeg = f.LookDeg
+		return in
 	}
-	in.Walk = f.IsDown(ActWalk)
+	left, right := f.IsDown(ActTurnLeft), f.IsDown(ActTurnRight)
+	shift := f.IsDown(ActCenterCamera)
+	moving := fwd || back || left || right
+	if !moving {
+		return in
+	}
+	if shift {
+		// TODO(ghidra h1 §4): Shift-centre eases the camera towards the hero
+		// heading (0x4384E0); here Camera snaps on the press.
+		strafeTask(&in, fwd, back, left, right)
+		return in
+	}
+	in.MoveAngle = ScreenAngle(fwd, back, left, right)
+	in.FaceCamera = in.MoveAngle >= 0
+	in.Drift = in.MoveAngle >= 0
+	in.Forward = 1 // task 0x0B for every direction (Down runs towards the camera)
 	return in
 }

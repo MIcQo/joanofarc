@@ -25,37 +25,81 @@ const (
 	CameraTrack                    // .cm cut-scene track
 )
 
-// FollowTuning holds the follow-camera parameters [H: Q2.6, the original's
-// follow distance, height, damping and limits are not decoded; these values
-// are chosen to frame a 78-unit character like the shipped .cm track (cam_dist 200)].
+// Follow-camera constants, all [C] from joan.exe (docs/ghidra/g4-camera-input.md
+// Q2.6) unless noted.
+const (
+	// FollowPitchDeg / FollowMountedPitchDeg: v_dir DAT_00a0bbe8 = 0.191986 rad
+	// (0x3e449809) and DAT_00a0bbec = 0.261799 rad (0x3e860a92, hero +0x1e2 != 0,
+	// FUN_00430190) set per frame in FUN_00563a20.
+	FollowPitchDeg        float32 = 11
+	FollowMountedPitchDeg float32 = 15
+	// FollowPivotHeight: pivot z = hero z + 50.0 (_DAT_009cfc18 = 0x42480000).
+	FollowPivotHeight float32 = 50
+	// FollowInitDist: DAT_00a0bbf0 initial 187.5 (0x433b8000).
+	FollowInitDist float32 = 187.5
+	// FollowMinDist / FollowMaxDist: _DAT_009cfc38 = 0x42a00000, _DAT_009cfc1c
+	// = 0x43af0000, applied by snapping (FUN_00438720).
+	FollowMinDist float32 = 80
+	FollowMaxDist float32 = 350
+	// FollowZoomPerMs: dist -/+= dt * 0.6 (_DAT_009cfc40) per frame.
+	FollowZoomPerMs = 0.6
+	// FollowStrafeYawPerMs is the yaw drift (rad per ms per degree of delta),
+	// _DAT_009cfc24 = 0x381268a9 = (pi/180)/500 (FUN_004352f0).
+	FollowStrafeYawPerMs = 3.4906585e-5
+	// FollowCollisionPad is added to dist for the pivot-to-eye ray
+	// (_DAT_009cf878 = 5.0, FUN_00424010).
+	FollowCollisionPad float32 = 5
+	// Pitch limits of the aim-mode mouse look (_DAT_009cfbac, 0.61086524 rad).
+	AimPitchMinDeg float32 = -20
+	AimPitchMaxDeg float32 = 35
+)
+
+// FollowTuning holds the follow-camera parameters [C: Q2.6, FUN_00563a20].
 type FollowTuning struct {
 	Dist, MinDist, MaxDist float32
 	Pitch                  float32 // degrees down
+	MountedPitch           float32 // pitch while the hero is mounted (+0x1e2 != 0)
 	PivotHeight            float32 // pivot above the hero's feet
-	ZoomStep               float32 // units per tick while zoom is held
-	RotateStep             float32 // degrees per tick while rotate is held
-	// Lag is the fraction of the remaining yaw/pivot error closed per tick
-	// (1 = rigid).
+	// ZoomPerMs is the distance change per millisecond of frame time while a
+	// zoom action is held (dt * 0.6). [C value; the unit of the original's dt
+	// DAT_00a500b6 is unconfirmed, TODO(ghidra g4 Q2.6): assumed ms.]
+	ZoomPerMs float32
+	// ZoomStep is the distance per mouse-wheel notch [H: the original zooms only
+	// through action codes 0x30/0x31, TODO(ghidra g4 Q2.6)].
+	ZoomStep float32
+	// RotateStep is the manual rotate speed in degrees per tick at hold class 3;
+	// classes 1 and 2 are 1 and 2 degrees (FUN_0042bcd0).
+	RotateStep float32
+	// Lag is the fraction of the pivot/yaw error closed per tick. The original
+	// installs the pose with the default instant blend (mode 1): 1 = rigid [C].
 	Lag float32
 }
 
-// DefaultFollowTuning returns the [H] defaults.
+// DefaultFollowTuning returns the original's follow-camera values.
 func DefaultFollowTuning() FollowTuning {
-	return FollowTuning{Dist: 260, MinDist: 120, MaxDist: 900, Pitch: 22, PivotHeight: 60,
-		ZoomStep: 12, RotateStep: 3, Lag: 0.25}
+	return FollowTuning{Dist: FollowInitDist, MinDist: FollowMinDist, MaxDist: FollowMaxDist,
+		Pitch: FollowPitchDeg, MountedPitch: FollowMountedPitchDeg, PivotHeight: FollowPivotHeight,
+		ZoomPerMs: FollowZoomPerMs, ZoomStep: 20, RotateStep: 3, Lag: 1}
 }
 
-// RTSTuning holds the RTS overview parameters [H].
+// RTSTuning holds the RTS camera parameters [C: h4 sec 2.2].
 type RTSTuning struct {
-	Dist, MinDist, MaxDist float32
-	Pitch                  float32
-	PanStep                float32 // units per tick
-	ZoomStep, RotateStep   float32
+	// Dist is the remembered RTS distance (this+0xED). TODO(ghidra h4 sec 4):
+	// its initial value before the first RTS entry is unknown; 700 (the end of
+	// rts_init) is assumed.
+	Dist           float32
+	MaxDist        float32
+	Pitch          float32 // degrees, forced each frame
+	PanPerMs       float32
+	ZoomPerMs      float32
+	RotateDegPerMs float32
+	EdgeMargin     float32
 }
 
-// DefaultRTSTuning returns the [H] defaults.
+// DefaultRTSTuning returns the original's RTS camera values.
 func DefaultRTSTuning() RTSTuning {
-	return RTSTuning{Dist: 1400, MinDist: 500, MaxDist: 3000, Pitch: 55, PanStep: 40, ZoomStep: 40, RotateStep: 3}
+	return RTSTuning{Dist: 700, MaxDist: RTSZoomMax, Pitch: RTSPitchDeg, PanPerMs: RTSPanPerMs,
+		ZoomPerMs: RTSZoomPerMs, RotateDegPerMs: RTSRotateDegPerMs, EdgeMargin: RTSEdgeMargin}
 }
 
 // Camera drives the view from action frames. Follow mode trails the hero and
@@ -69,8 +113,45 @@ type Camera struct {
 	RTS    RTSTuning
 	// YawOffset is the follow camera's yaw relative to the hero heading.
 	YawOffset float32
-	track     *TrackPlayer
-	inited    bool
+	// Mounted selects the 15 deg follow pitch (hero flag +0x1e2).
+	Mounted bool
+	// StrafeDrift enables the FUN_004352f0 yaw drift for MoveAngle this tick
+	// (K/J arrows only; FPS never drifts: its calls have delta 0). The caller
+	// sets both every tick and must leave it off while the hero cannot act or
+	// the Shift-centre lock is active.
+	StrafeDrift bool
+	// MoveAngle is the screen angle a (FUN_00431570) for the drift, -1 none.
+	MoveAngle float32
+	// ForcePitch re-installs the base follow pitch every frame (K/J); false
+	// keeps the mouse-controlled pitch (FPS, FUN_00563a20 checks scheme 3).
+	ForcePitch bool
+	// Collide, when set, casts the pivot-to-eye ray (start, end, length =
+	// dist+5) against the world and reports the hit fraction in (0,1]; the
+	// follow distance is scaled by it (FUN_00424010) [C].
+	Collide func(pivot, eye [3]float32, length float32) (frac float32, hit bool)
+	// pitchAdj is the aim-mode mouse pitch added to the base follow pitch.
+	pitchAdj float32
+	track    *TrackPlayer
+	inited   bool
+	// ScreenW/ScreenH are the viewport size in pixels for RTS edge scrolling
+	// (0 disables it).
+	ScreenW, ScreenH float32
+	// Valid, when set, is the original's validity probe FUN_00453930: a
+	// candidate RTS pose is applied only if all four screen corners see
+	// playable ground. Nil accepts every pose.
+	Valid func(Pose) bool
+	// RTSInit / RTSDeinit are the rts.cm entry/exit templates; without them
+	// mode switches are instant.
+	RTSInit, RTSDeinit *resources.CameraTrack
+	rtsPhase           int // 0 none, 1 entry track playing, 2 exit track playing
+	edgeSpeed          int
+}
+
+func (c *Camera) basePitch() float32 {
+	if c.Mounted {
+		return c.Follow.MountedPitch
+	}
+	return c.Follow.Pitch
 }
 
 // NewCamera creates a follow camera.
@@ -95,13 +176,21 @@ func wrapDiff(a, b float32) float32 {
 
 // SetMode switches controller; entering RTS keeps the current pivot.
 func (c *Camera) SetMode(m CameraMode) {
+	if m == CameraRTS && c.Mode == CameraFollow && c.RTSInit != nil {
+		c.startRTSTransition(true)
+		return
+	}
+	if m == CameraFollow && c.Mode == CameraRTS && c.RTSDeinit != nil {
+		c.startRTSTransition(false)
+		return
+	}
 	if m == CameraRTS && c.Mode != CameraRTS {
-		c.Pose.Dist = c.RTS.Dist
+		c.Pose.Dist = c.rtsStartDist()
 		c.Pose.VDir = c.RTS.Pitch
 	}
 	if m == CameraFollow && c.Mode != CameraFollow {
 		c.Pose.Dist = c.Follow.Dist
-		c.Pose.VDir = c.Follow.Pitch
+		c.Pose.VDir = c.basePitch()
 		c.inited = false
 	}
 	c.Mode = m
@@ -124,43 +213,100 @@ func (c *Camera) Update(f *Frame, hero [3]float32, heading float32, dtMs int) {
 		if c.track != nil {
 			c.track.Advance(dtMs)
 			c.Pose = c.track.Pose()
+			if c.rtsPhase != 0 && c.track.Done() {
+				c.finishRTSTransition()
+			}
 		}
 	case CameraRTS:
-		c.updateRTS(f)
+		c.updateRTS(f, dtMs)
 	default:
-		c.updateFollow(f, hero, heading)
+		c.updateFollow(f, hero, heading, dtMs)
 	}
 }
 
-func (c *Camera) updateFollow(f *Frame, hero [3]float32, heading float32) {
+// strafeDrift returns the yaw delta term of FUN_004352f0 for the movement
+// direction a (degrees; 90 = forward, 270 = back, 0 = right, 180 = left):
+// a < 180 gives a-90, else 270-a. Forward/back give 0.
+func strafeDrift(a float32) float32 {
+	if a < 180 {
+		return a - 90
+	}
+	return 270 - a
+}
+
+func wrap180(a float32) float32 {
+	return float32(math.Mod(float64(a)+540, 360) - 180)
+}
+
+func (c *Camera) updateFollow(f *Frame, hero [3]float32, heading float32, dtMs int) {
 	t := c.Follow
+	d := t.Dist
+	// Zoom (FUN_00438720): the wheel's direction (magnitude ignored) is
+	// overridden by the zoom keys (out wins); dist -/+= dt*0.6, snapped to the
+	// limits. The ,/. rotate keys are not read by the action-mode controllers
+	// [C: h1 §4], so there is no manual rotation here.
+	step := t.ZoomPerMs * float32(dtMs)
+	zoom := 0
+	if f.Zoom > 0 {
+		zoom = 1
+	} else if f.Zoom < 0 {
+		zoom = 2
+	}
 	if f.IsDown(ActZoomIn) {
-		c.Follow.Dist -= t.ZoomStep
+		zoom = 1
 	}
 	if f.IsDown(ActZoomOut) {
-		c.Follow.Dist += t.ZoomStep
+		zoom = 2
 	}
-	if f.Zoom != 0 {
-		c.Follow.Dist -= float32(f.Zoom) * t.ZoomStep * 4
+	switch zoom {
+	case 1:
+		d -= step
+	case 2:
+		d += step
 	}
-	c.Follow.Dist = clamp(c.Follow.Dist, t.MinDist, t.MaxDist)
-	if f.IsDown(ActRotateCW) {
-		c.YawOffset -= t.RotateStep
+	c.Follow.Dist = clamp(d, t.MinDist, t.MaxDist)
+
+	// Yaw drift (FUN_004352f0): K/J only, see StrafeDrift.
+	if c.StrafeDrift && c.MoveAngle >= 0 && dtMs > 0 {
+		c.YawOffset += strafeDrift(c.MoveAngle) * FollowStrafeYawPerMs * float32(dtMs) * 180 / math.Pi
 	}
-	if f.IsDown(ActRotateCCW) {
-		c.YawOffset += t.RotateStep
-	}
+	c.YawOffset = wrap180(c.YawOffset)
 	if f.IsPressed(ActCenterCamera) {
 		c.YawOffset = 0
 	}
-	wantYaw := heading + c.YawOffset
-	want := Pose{X: hero[0], Y: hero[1], Z: hero[2] + t.PivotHeight, HDir: wantYaw, VDir: t.Pitch, Dist: c.Follow.Dist}
-	if !c.inited || f.IsPressed(ActCenterCamera) {
+
+	// FPS mouse pitch (FUN_00431790), kept within [-20, +35] deg; it persists
+	// only in the FPS scheme, K/J reinstall 11/15 deg every frame.
+	// TODO(ghidra h1 §3.3): the terrain ray test that reverts a downward pitch
+	// when the eye would sink below the ground; initial FPS pitch at mission
+	// start (unresolved, 11 deg used).
+	if c.ForcePitch {
+		c.pitchAdj = 0
+	}
+	if f.LookPitchDeg != 0 {
+		base := c.basePitch()
+		c.pitchAdj = clamp(base+c.pitchAdj+f.LookPitchDeg, AimPitchMinDeg, AimPitchMaxDeg) - base
+	}
+	pitch := c.basePitch() + c.pitchAdj
+
+	want := Pose{X: hero[0], Y: hero[1], Z: hero[2] + t.PivotHeight, HDir: heading + c.YawOffset, VDir: pitch, Dist: c.Follow.Dist}
+	if c.Collide != nil {
+		pr := float64(want.VDir) * math.Pi / 180
+		hr := float64(want.HDir) * math.Pi / 180
+		cv := float32(math.Cos(pr))
+		eye := [3]float32{want.X - want.Dist*cv*float32(math.Cos(hr)), want.Y - want.Dist*cv*float32(math.Sin(hr)),
+			want.Z + want.Dist*float32(math.Sin(pr))}
+		length := want.Dist + FollowCollisionPad
+		if frac, hit := c.Collide([3]float32{want.X, want.Y, want.Z}, eye, length); hit {
+			want.Dist *= clamp(frac, 0, 1)
+		}
+	}
+	k := clamp(t.Lag, 0, 1)
+	if !c.inited || k >= 1 {
 		c.Pose = want
 		c.inited = true
 		return
 	}
-	k := clamp(t.Lag, 0, 1)
 	c.Pose.X += (want.X - c.Pose.X) * k
 	c.Pose.Y += (want.Y - c.Pose.Y) * k
 	c.Pose.Z += (want.Z - c.Pose.Z) * k
@@ -168,41 +314,158 @@ func (c *Camera) updateFollow(f *Frame, hero [3]float32, heading float32) {
 	c.Pose.VDir, c.Pose.Dist, c.Pose.Roll = want.VDir, want.Dist, 0
 }
 
-func (c *Camera) updateRTS(f *Frame) {
+// rtsStartDist is the entry distance: the remembered RTS distance walked down
+// by 200 until the validity probe accepts it, floored at the follow distance.
+func (c *Camera) rtsStartDist() float32 {
+	d := c.RTS.Dist
+	if c.Valid != nil {
+		p := c.Pose
+		p.VDir = c.RTS.Pitch
+		for d > c.Follow.Dist {
+			p.Dist = d
+			if c.Valid(p) {
+				break
+			}
+			d -= RTSEntryStepDist
+		}
+	}
+	return max(d, c.Follow.Dist)
+}
+
+// startRTSTransition builds the rts_play track from the rts_init (entering)
+// or rts_deinit template around the current pivot (0x43fc90 / 0x442ef0) and
+// plays it through the track machinery.
+func (c *Camera) startRTSTransition(entering bool) {
+	tmpl, final, finalPitch := c.RTSInit, float32(0), c.RTS.Pitch
+	if entering {
+		final = c.rtsStartDist()
+	} else {
+		tmpl, final, finalPitch = c.RTSDeinit, c.Follow.Dist, c.basePitch()
+	}
+	cur := c.Pose
+	keys := make([]resources.CameraKeyframe, len(tmpl.Keyframes))
+	for i, k := range tmpl.Keyframes {
+		keys[i] = resources.CameraKeyframe{FrameTimeMS: k.FrameTimeMS, X: cur.X, Y: cur.Y, Z: cur.Z + k.Z,
+			HDir: cur.HDir, VDir: k.VDir, RotA: cur.Roll, CamDist: min(final, k.CamDist)}
+		if !entering {
+			keys[i].CamDist = k.CamDist
+		}
+	}
+	if n := len(keys); n > 0 {
+		keys[0].VDir, keys[0].CamDist = cur.VDir, cur.Dist
+		keys[n-1].CamDist = final
+		if !entering {
+			keys[n-1].VDir = finalPitch
+		}
+	}
+	c.track = NewTrackPlayer(resources.CameraTrack{MapName: tmpl.MapName, TrackName: "rts_play", Keyframes: keys})
+	c.rtsPhase = 2
+	if entering {
+		c.rtsPhase = 1
+	}
+	c.Mode = CameraTrack
+}
+
+func (c *Camera) finishRTSTransition() {
+	entering := c.rtsPhase == 1
+	c.rtsPhase, c.track = 0, nil
+	c.edgeSpeed = 0
+	if entering {
+		c.Mode = CameraRTS
+		return
+	}
+	c.Mode = CameraTrack // not RTS: skip the exit-transition branch of SetMode
+	c.SetMode(CameraFollow)
+}
+
+// updateRTS is the RTS camera (h4 sec 2.2): pitch locked, constant-rate
+// rotate/zoom/pan in ms, edge scroll, validity-probed apply.
+func (c *Camera) updateRTS(f *Frame, dtMs int) {
 	t := c.RTS
-	rad := float64(c.Pose.HDir) * math.Pi / 180
+	dt := float32(dtMs)
+	p := c.Pose
+	p.VDir = t.Pitch
+
+	// Rotate: action keys, or right-drag mouse dx.
+	dirRot := 0
+	if f.IsDown(ActRotateCCW) || (f.RightDown && f.MouseDX < 0) {
+		dirRot++
+	}
+	if f.IsDown(ActRotateCW) || (f.RightDown && f.MouseDX > 0) {
+		dirRot--
+	}
+	p.HDir += float32(dirRot) * dt * t.RotateDegPerMs
+
+	// Zoom: dist -/+= 2*dt, clamped to [follow distance, 2500].
+	switch {
+	case f.IsDown(ActZoomIn) || f.Zoom > 0:
+		p.Dist -= t.ZoomPerMs * dt
+	case f.IsDown(ActZoomOut) || f.Zoom < 0:
+		p.Dist += t.ZoomPerMs * dt
+	}
+	p.Dist = clamp(p.Dist, c.Follow.Dist, t.MaxDist)
+
+	// Key pan, else edge scroll (pos += dt*v/10, v = 5*dir for keys).
+	rad := float64(p.HDir) * math.Pi / 180
 	fx, fy := float32(math.Cos(rad)), float32(math.Sin(rad))
 	rx, ry := fy, -fx
-	move := func(dx, dy float32) { c.Pose.X += dx * t.PanStep; c.Pose.Y += dy * t.PanStep }
+	var vx, vy float32
+	pan := false
+	add := func(dx, dy float32) { vx += dx; vy += dy; pan = true }
 	if f.IsDown(ActMoveForward) {
-		move(fx, fy)
+		add(fx, fy)
 	}
 	if f.IsDown(ActMoveBack) {
-		move(-fx, -fy)
+		add(-fx, -fy)
 	}
 	if f.IsDown(ActTurnRight) || f.IsDown(ActStrafeRight) {
-		move(rx, ry)
+		add(rx, ry)
 	}
 	if f.IsDown(ActTurnLeft) || f.IsDown(ActStrafeLeft) {
-		move(-rx, -ry)
+		add(-rx, -ry)
 	}
-	if f.IsDown(ActZoomIn) {
-		c.Pose.Dist -= t.ZoomStep
+	if pan {
+		k := t.PanPerMs * dt
+		p.X += vx * k
+		p.Y += vy * k
+	} else if dx, dy, ok := c.edgeDir(f); ok {
+		if c.edgeSpeed == 0 && (f.MouseDX != 0 || f.MouseDY != 0) {
+			c.edgeSpeed = int(p.Dist/t.MaxDist*RTSEdgeSpeedScale + RTSEdgeSpeedBase)
+		}
+		k := float32(c.edgeSpeed) * dt / RTSStepDivisor
+		p.X += (dx*fx + dy*rx) * k
+		p.Y += (dx*fy + dy*ry) * k
+	} else {
+		c.edgeSpeed = 0
 	}
-	if f.IsDown(ActZoomOut) {
-		c.Pose.Dist += t.ZoomStep
-	}
-	if f.Zoom != 0 {
-		c.Pose.Dist -= float32(f.Zoom) * t.ZoomStep * 4
-	}
-	c.Pose.Dist = clamp(c.Pose.Dist, t.MinDist, t.MaxDist)
-	if f.IsDown(ActRotateCW) {
-		c.Pose.HDir -= t.RotateStep
-	}
-	if f.IsDown(ActRotateCCW) {
-		c.Pose.HDir += t.RotateStep
+
+	if c.Valid == nil || c.Valid(p) {
+		c.Pose = p
 	}
 	c.Pose.VDir = t.Pitch
+	c.RTS.Dist = c.Pose.Dist
+}
+
+// edgeDir returns the (forward, right) screen-space direction toward the edge
+// the cursor sits on (10 px margin), ok = false inside the dead zone.
+// TODO(ghidra h4 sec 2.2/4): the original's edge angle formula (the *3.0 and
+// per-edge constant K) is not proven; this pans straight toward the cursor
+// side, normalised from the screen centre.
+func (c *Camera) edgeDir(f *Frame) (fwd, right float32, ok bool) {
+	w, h, m := c.ScreenW, c.ScreenH, c.RTS.EdgeMargin
+	if w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	x, y := float32(f.CursorX), float32(f.CursorY)
+	if x >= m && y >= m && x <= w-m && y <= h-m {
+		return 0, 0, false
+	}
+	vx, vy := x-w/2, h/2-y
+	n := float32(math.Hypot(float64(vx), float64(vy)))
+	if n == 0 {
+		return 0, 0, false
+	}
+	return vy / n, vx / n, true
 }
 
 // TrackPlayer plays one .cm CreateCameraAnimatedTrack. Every pose field is

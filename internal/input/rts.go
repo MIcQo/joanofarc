@@ -5,12 +5,26 @@ import (
 	"sort"
 )
 
-// RTS task ids (S09 §4).
+// RTS task ids (S09 sec 4, h4 sec 3.4).
 const (
-	TaskRTSMoveTo     = 12
-	TaskRTSAttackUnit = 13
-	TaskRTSAttackItem = 17
+	TaskRTSMoveTo         = 12
+	TaskRTSAttackUnit     = 13
+	TaskRTSAttackItem     = 17
+	TaskRTSMoveToCtrl     = 19 // ctrl-held "move" variant (internal task 0x535e30)
+	TaskFollowUnit        = 10
+	TaskLargeWeaponPush   = 15
+	MaxSelection          = 100 // selection and group capacity
+	MaxGroups             = 9
+	formationBlockSpacing = 400
+	formationUnitSpacing  = 80
+	formationLargeSpacing = 200
 )
+
+// UnitDest is one unit's own destination of a formation move.
+type UnitDest struct {
+	Unit  int32
+	Point [3]float32
+}
 
 // OrderRequest is an RTS order for the selected units.
 type OrderRequest struct {
@@ -18,7 +32,15 @@ type OrderRequest struct {
 	Units  []int32    // unit slot numbers (recno), ascending
 	Point  [3]float32 // world target point (move) or the target's position
 	Target int32      // target unit or item recno (attack orders)
+	// Dests holds the per-unit formation slots of a group move (nil for a
+	// single unit or when no roster is available: everyone goes to Point).
+	Dests []UnitDest
+	// Deadline is how long the order lasts: 180 s [C, 0x44cfb0].
+	DeadlineMs int
 }
+
+// OrderDeadlineMs is the order lifetime of a move order (now + 180000).
+const OrderDeadlineMs = 180000
 
 // OrderSink receives RTS orders; gameplay implements it (M9) and may refuse
 // an order (e.g. not enough command points).
@@ -40,6 +62,11 @@ type ScreenUnit struct {
 	Depth    float32 // distance to the camera (nearer wins)
 	Friendly bool    // controllable by the player
 	Pos      [3]float32
+	// Squad lists the member recnos pulled in when this unit, as a squad
+	// leader, is selected (h4 sec 3.1); empty for non-leaders.
+	Squad []int32
+	// Leader marks a squad leader (follow-unit order target).
+	Leader bool
 }
 
 // ScreenItem is a targetable item (siege engines, gates, …) on screen.
@@ -49,6 +76,9 @@ type ScreenItem struct {
 	Radius float32
 	Depth  float32
 	Pos    [3]float32
+	// Interactive marks a pushable/usable large weapon (kind 10 -> task 15)
+	// rather than an attackable prop (kind 2 -> task 17).
+	Interactive bool
 }
 
 // Pick describes what lies under the cursor: the nearest unit or item whose
@@ -85,16 +115,31 @@ func hit(x, y, cx, cy, r float32) bool {
 	return dx*dx+dy*dy <= r*r
 }
 
+// UnitInfo is what the formation needs to know about a selected unit.
+type UnitInfo struct {
+	TypeID int  // unit+0x31, buckets are sorted ascending by it
+	Large  bool // type class +2 == 8 (siege/large units): 200 spacing
+	Pos    [3]float32
+}
+
 // RTS is the action/RTS mode state with the current selection.
 type RTS struct {
 	Active   bool
 	Selected map[int32]bool
-	// Heroes maps hero hotkeys (ActHero1 … ActHero8) to unit recnos present
+	// Heroes maps hero hotkeys (ActHero1 ... ActHero8) to unit recnos present
 	// in the mission.
 	Heroes map[Action]int32
-	// dragStart is the box-selection anchor while the button is held.
+	// Groups are the Ctrl+digit stored selections 1..9 (index 0 unused);
+	// ActiveGroup is the recalled group (0 = free selection).
+	Groups      [MaxGroups + 1][]int32
+	ActiveGroup int
+	// Lookup resolves a selected unit for formation moves; nil disables
+	// formations (every unit goes to the click point).
+	Lookup func(int32) (UnitInfo, bool)
+
 	dragging     bool
 	dragX, dragY float32
+	base         map[int32]bool // selection before the current drag (shift keeps it)
 }
 
 // NewRTS creates an inactive RTS state.
@@ -120,42 +165,94 @@ func (r *RTS) Selection() []int32 {
 	return out
 }
 
-// Click selects the friendly unit under the cursor (Shift adds or removes it);
-// a click on empty ground clears the selection unless Shift is held.
-func (r *RTS) Click(p Pick, shift bool) {
-	if p.Unit != nil && p.Unit.Friendly {
-		if shift {
-			r.Selected[p.Unit.Recno] = !r.Selected[p.Unit.Recno]
-			return
+// add selects a unit (cap 100) and, for a squad leader, its members.
+func (r *RTS) add(u *ScreenUnit) {
+	put := func(id int32) {
+		if len(r.Selected) < MaxSelection {
+			r.Selected[id] = true
 		}
-		r.Selected = map[int32]bool{p.Unit.Recno: true}
-		return
 	}
-	if !shift {
-		r.Selected = map[int32]bool{}
+	put(u.Recno)
+	for _, m := range u.Squad {
+		put(m)
 	}
 }
 
-// BoxSelect selects every friendly unit whose screen position lies in the
-// rectangle (x0,y0)–(x1,y1); Shift adds to the selection.
+func (r *RTS) clear() {
+	r.Selected = map[int32]bool{}
+	r.ActiveGroup = 0
+}
+
+// Click selects on press (h4 sec 3.1): the friendly unit under the cursor
+// replaces the selection, shift only adds (never toggles/removes); a squad
+// leader brings its squad. Empty ground or an enemy clears unless shift.
+func (r *RTS) Click(p Pick, shift bool) {
+	if shift {
+		r.ActiveGroup = 0 // a stored group is flattened into the free selection
+	} else {
+		r.clear()
+	}
+	if p.Unit != nil && p.Unit.Friendly {
+		r.add(p.Unit)
+	}
+}
+
+// BoxSelect (re)evaluates a live box selection: with shift the selection held
+// before the drag is kept, otherwise it starts empty; every friendly unit whose
+// screen position is inside the rectangle is added (cap 100, squads follow
+// their leader). There is no drag threshold (h4 sec 3.2).
 func (r *RTS) BoxSelect(x0, y0, x1, y1 float32, units []ScreenUnit, shift bool) {
+	r.boxFrom(r.base, x0, y0, x1, y1, units, shift)
+}
+
+func (r *RTS) boxFrom(base map[int32]bool, x0, y0, x1, y1 float32, units []ScreenUnit, shift bool) {
 	if x0 > x1 {
 		x0, x1 = x1, x0
 	}
 	if y0 > y1 {
 		y0, y1 = y1, y0
 	}
-	if !shift {
-		r.Selected = map[int32]bool{}
+	r.Selected = map[int32]bool{}
+	if shift {
+		r.ActiveGroup = 0
+		for k := range base {
+			r.Selected[k] = true
+		}
+	} else {
+		r.ActiveGroup = 0
 	}
-	for _, u := range units {
+	for i := range units {
+		u := &units[i]
 		if u.Friendly && u.X >= x0 && u.X <= x1 && u.Y >= y0 && u.Y <= y1 {
-			r.Selected[u.Recno] = true
+			r.add(u)
 		}
 	}
 }
 
-// HeroHotkey handles the 1–8 keys: in RTS mode the hero becomes the
+// AssignGroup copies the free selection into group n (Ctrl+digit); empty
+// selections are ignored.
+func (r *RTS) AssignGroup(n int) bool {
+	if n < 1 || n > MaxGroups || len(r.Selected) == 0 {
+		return false
+	}
+	r.Groups[n] = r.Selection()
+	return true
+}
+
+// RecallGroup selects group n (Alt+digit); empty groups do nothing.
+func (r *RTS) RecallGroup(n int) bool {
+	if n < 1 || n > MaxGroups || len(r.Groups[n]) == 0 {
+		return false
+	}
+	r.Selected = map[int32]bool{}
+	for _, id := range r.Groups[n] {
+		r.Selected[id] = true
+	}
+	r.ActiveGroup = n
+	return true
+}
+
+// HeroHotkey handles the 1-8 keys: in RTS mode the hero becomes the
 // selection; the caller switches control in action mode.
 func (r *RTS) HeroHotkey(a Action) (int32, bool) {
 	rec, ok := r.Heroes[a]
@@ -163,51 +260,140 @@ func (r *RTS) HeroHotkey(a Action) (int32, bool) {
 		return 0, false
 	}
 	if r.Active {
-		r.Selected = map[int32]bool{rec: true}
+		r.clear()
+		r.Selected[rec] = true
 	}
 	return rec, true
 }
 
-// Order turns a right-click into an order request for the selection:
-// an enemy unit → RTS_ATTACK_UNIT (13), an item → RTS_ATTACK_ITEM (17), the
-// ground → RTS_MOVE_TO (12). A friendly unit counts as ground at its feet.
-// ok is false without a selection or a valid target.
-func (r *RTS) Order(p Pick) (OrderRequest, bool) {
+// Order turns a right-click into an order request for the selection (h4 sec
+// 3.4): hostile unit -> 13, attackable item -> 17, interactive weapon -> 15,
+// friendly squad leader -> 10 (follow), else ground / friend -> 12 (19 with
+// ctrl) with a formation for several units. ok is false without a selection
+// or a valid target.
+// TODO(ghidra h4 sec 3.4): kinds 6/7/8 (squad reassignment onto a leader) and
+// 9/0xB (controlled hero) are not modelled; a friendly leader gets a follow
+// order and any other friend a move to its feet.
+func (r *RTS) Order(p Pick, ctrl bool) (OrderRequest, bool) {
 	sel := r.Selection()
 	if len(sel) == 0 {
 		return OrderRequest{}, false
 	}
+	move := TaskRTSMoveTo
+	if ctrl {
+		move = TaskRTSMoveToCtrl
+	}
 	switch {
 	case p.Unit != nil && !p.Unit.Friendly:
 		return OrderRequest{Task: TaskRTSAttackUnit, Units: sel, Point: p.Unit.Pos, Target: p.Unit.Recno}, true
+	case p.Item != nil && p.Item.Interactive:
+		return OrderRequest{Task: TaskLargeWeaponPush, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true
 	case p.Item != nil:
 		return OrderRequest{Task: TaskRTSAttackItem, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true
+	case p.Unit != nil && p.Unit.Leader && !r.Selected[p.Unit.Recno]:
+		return OrderRequest{Task: TaskFollowUnit, Units: sel, Point: p.Unit.Pos, Target: p.Unit.Recno}, true
 	case p.Unit != nil:
-		return OrderRequest{Task: TaskRTSMoveTo, Units: sel, Point: p.Unit.Pos}, true
+		return r.moveOrder(move, sel, p.Unit.Pos), true
 	case p.OnMap:
-		return OrderRequest{Task: TaskRTSMoveTo, Units: sel, Point: p.Ground}, true
+		return r.moveOrder(move, sel, p.Ground), true
 	}
 	return OrderRequest{}, false
 }
 
-// Update processes one tick in RTS mode: left click / drag selects, right
-// click orders through sink. units and items are this frame's screen
-// projections and pick is what lies under the cursor. It returns the issued
-// order, if any.
+func (r *RTS) moveOrder(task int, sel []int32, pt [3]float32) OrderRequest {
+	o := OrderRequest{Task: task, Units: sel, Point: pt, DeadlineMs: OrderDeadlineMs}
+	if len(sel) > 1 && r.Lookup != nil {
+		o.Dests = r.formation(sel, pt)
+	}
+	return o
+}
+
+// formationCols is the column count for n items.
+// TODO(ghidra h4 sec 3.5/4): the original uses ftol(sqrt(n)) via the hidden
+// FUN_00590740; whether that truncates or rounds up is unproven (differs for
+// n = 2, 5..8). Truncation is the documented fallback; always at least 1.
+func formationCols(n int) int {
+	return max(1, int(math.Sqrt(float64(n))))
+}
+
+// formation lays the selection out as in 0x44cfb0: units bucketed by type id
+// (ascending), buckets in a block grid (spacing 400), units in a grid inside
+// each bucket (80, or 200 for large units), the pattern rotated toward the
+// click from the selection centroid.
+func (r *RTS) formation(sel []int32, click [3]float32) []UnitDest {
+	type bucket struct {
+		id    int
+		large bool
+		units []int32
+	}
+	var bs []bucket
+	var cx, cy float32
+	n := 0
+	for _, id := range sel {
+		ui, ok := r.Lookup(id)
+		if !ok {
+			continue
+		}
+		cx += ui.Pos[0]
+		cy += ui.Pos[1]
+		n++
+		i := sort.Search(len(bs), func(i int) bool { return bs[i].id >= ui.TypeID })
+		if i == len(bs) || bs[i].id != ui.TypeID {
+			bs = append(bs, bucket{})
+			copy(bs[i+1:], bs[i:])
+			bs[i] = bucket{id: ui.TypeID, large: ui.Large}
+		}
+		bs[i].units = append(bs[i].units, id)
+	}
+	if n == 0 {
+		return nil
+	}
+	cx, cy = cx/float32(n), cy/float32(n)
+	h := math.Atan2(float64(click[1]-cy), float64(click[0]-cx))
+	sn, cs := float32(math.Sin(h)), float32(math.Cos(h))
+	cols := formationCols(len(bs))
+	var out []UnitDest
+	for j, b := range bs {
+		bx := float32((cols-1)*formationBlockSpacing)/2 - float32(j%cols*formationBlockSpacing)
+		by := -float32(j / cols * formationBlockSpacing)
+		sp := float32(formationUnitSpacing)
+		if b.large {
+			sp = formationLargeSpacing
+		}
+		uc := formationCols(len(b.units))
+		for k, id := range b.units {
+			ox := bx + (float32(uc-1)*sp)/2 - float32(k%uc)*sp
+			oy := by - float32(k/uc)*sp
+			out = append(out, UnitDest{Unit: id, Point: [3]float32{
+				click[0] + cs*ox - sn*oy, click[1] + sn*ox + cs*oy, click[2]}})
+		}
+	}
+	return out
+}
+
+// Update processes one tick in RTS mode: left press selects, holding with the
+// cursor moved box-selects live, right click orders through sink, Ctrl+digit
+// assigns and Alt+digit recalls groups. units and items are this frame's
+// screen projections and pick is what lies under the cursor. It returns the
+// issued order, if any.
 func (r *RTS) Update(f *Frame, mouseDown bool, units []ScreenUnit, pick Pick, sink OrderSink) (OrderRequest, bool) {
 	if !r.Active {
 		return OrderRequest{}, false
 	}
 	x, y := float32(f.CursorX), float32(f.CursorY)
-	switch {
-	case f.Click:
+	if f.Click {
+		r.Click(pick, f.Shift)
 		r.dragging, r.dragX, r.dragY = true, x, y
-	case r.dragging && !mouseDown:
-		r.dragging = false
-		if math.Abs(float64(x-r.dragX)) < 4 && math.Abs(float64(y-r.dragY)) < 4 {
-			r.Click(pick, f.Shift)
-		} else {
-			r.BoxSelect(r.dragX, r.dragY, x, y, units, f.Shift)
+		r.base = make(map[int32]bool, len(r.Selected))
+		for k := range r.Selected {
+			r.base[k] = true
+		}
+	}
+	if r.dragging {
+		if !mouseDown {
+			r.dragging = false
+		} else if x != r.dragX || y != r.dragY {
+			r.boxFrom(r.base, r.dragX, r.dragY, x, y, units, f.Shift)
 		}
 	}
 	for a := ActHero1; a <= ActHero8; a++ {
@@ -215,10 +401,16 @@ func (r *RTS) Update(f *Frame, mouseDown bool, units []ScreenUnit, pick Pick, si
 			r.HeroHotkey(a)
 		}
 	}
+	switch {
+	case f.Digit != 0 && f.Ctrl:
+		r.AssignGroup(f.Digit)
+	case f.Digit != 0 && f.Alt:
+		r.RecallGroup(f.Digit)
+	}
 	if !f.RightClick {
 		return OrderRequest{}, false
 	}
-	o, ok := r.Order(pick)
+	o, ok := r.Order(pick, f.Ctrl)
 	if !ok {
 		return OrderRequest{}, false
 	}
@@ -227,3 +419,30 @@ func (r *RTS) Update(f *Frame, mouseDown bool, units []ScreenUnit, pick Pick, si
 	}
 	return o, true
 }
+
+// RTS camera constants [C] (docs/ghidra/h4-rts.md sec 2.2).
+const (
+	// RTSPitchDeg: pose[5] = pi/4 forced every frame (no pitch control).
+	RTSPitchDeg float32 = 45
+	// RTSRotateDegPerMs: pose[4] += dt*0.15*(pi/180).
+	RTSRotateDegPerMs float32 = 0.15
+	// RTSZoomPerMs: dist -/+= 2*dt.
+	RTSZoomPerMs float32 = 2
+	// RTSZoomMax: _DAT_009cff30 = 2500.0. The minimum is the shared follow
+	// distance (DAT_00a0bbf0, Camera.Follow.Dist), not a constant.
+	RTSZoomMax float32 = 2500
+	// RTSPanPerMs: pos += dt*(5.0*dir)/10.
+	RTSPanPerMs float32 = 0.5
+	// RTSEdgeMargin is the edge-scroll border in pixels.
+	RTSEdgeMargin float32 = 10
+	// RTSEdgeSpeedScale/Base: speed = ftol(dist/2500*35+5); pos += dt*speed*dir/10.
+	RTSEdgeSpeedScale float32 = 35
+	RTSEdgeSpeedBase  float32 = 5
+	// RTSStepDivisor is the /10 in pos += dt*v/10.
+	RTSStepDivisor float32 = 10
+	// RTSEntryStepDist is the final-distance probe step (_DAT_009cfca0 = 200).
+	RTSEntryStepDist float32 = 200
+	// RTSInitTrack / RTSDeinitTrack name the rts.cm transition tracks (1.6 s each).
+	RTSInitTrack   = "rts_init"
+	RTSDeinitTrack = "rts_deinit"
+)
