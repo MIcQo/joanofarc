@@ -43,6 +43,20 @@ type UnitTypeInfo struct {
 	Class int // +2: 0 citizen .. 8 siege, 9 cart
 	Kind  int // +0x118
 	Flags int // +0x11C hit-target mask (bit 0 tested by kill_team)
+	// Ranking is +0x149 (KING 5 ... INFANTRY 0, see rankingID).
+	Ranking int
+	// Attach are the crew slots of a siege engine (+0x1AD count with the
+	// +0x1B1 positions, +0x1B5 facings, +0x1B9 gender masks and +0x1BD weapon
+	// item types); empty for every other unit.
+	Attach []AttachPoint
+}
+
+// AttachPoint is one crew slot of a unit type.
+type AttachPoint struct {
+	Mask    int     // +0x1B9: 1 pusher "M", 2 operator "F"
+	X, Y, Z float32 // +0x1B1, in the engine's local frame
+	Dir     float32 // +0x1B5 facing in degrees, relative to the engine
+	Weapon  int     // +0x1BD item type id of the weapon the crew member holds, 0 none
 }
 
 // ItemTypeInfo is the part of an item type record (0x425CE0, 0x2BF bytes) the
@@ -95,9 +109,11 @@ type UnitHost interface {
 // objects hanging off item records, territory fields, inventories and the
 // like. Keys are documented where they are written.
 type SideState struct {
-	N map[string]int
-	S map[string]string
-	L map[string][]string
+	// Attach holds the crew arrays of every siege engine (unit +0x378/+0x37C).
+	Attach map[int]*AttachSlots
+	N      map[string]int
+	S      map[string]string
+	L      map[string][]string
 }
 
 // Get returns the integer under key (0 when unset).

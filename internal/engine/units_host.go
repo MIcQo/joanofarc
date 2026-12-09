@@ -132,6 +132,13 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	u.SyncToRaw()
 	putU32(u.Raw[:], entities.UnitOffTier, uint32(rankingID(r["ranking"])))
 	putU32(u.Raw[:], 0x335, 1) // one world region
+	// Crew state (S06 +0x380..+0x38C): no cached slot, and a type with attach
+	// points (siege engines) has +0x38C set, which is_all_attached and the other
+	// attach built-ins test first. Nothing else in the port writes it [H].
+	putU32(u.Raw[:], 0x380, 0xFFFFFFFF)
+	if len(ut.Def.AttachPoints) > 0 {
+		putU16(u.Raw[:], 0x38C, 1)
+	}
 	u.SyncFromRaw()
 }
 
@@ -267,7 +274,20 @@ func (h *unitsHost) UnitTypeInfo(id int) gscript.UnitTypeInfo {
 		return gscript.UnitTypeInfo{}
 	}
 	c := unitClassID(ut.Def.Raw["unitclass"])
-	info := gscript.UnitTypeInfo{Class: c}
+	info := gscript.UnitTypeInfo{Class: c, Kind: specialKind(ut.Def.Raw["special"]), Ranking: rankingID(ut.Def.Raw["ranking"])}
+	for _, p := range ut.Def.AttachPoints {
+		ap := gscript.AttachPoint{X: p.X, Y: p.Y, Z: p.Z, Dir: p.Dir}
+		switch strings.ToUpper(p.Usage) {
+		case "M":
+			ap.Mask = 1
+		case "F":
+			ap.Mask = 2
+		}
+		if !strings.EqualFold(p.Weapon, "none") {
+			ap.Weapon = h.ItemTypeID(p.Weapon)
+		}
+		info.Attach = append(info.Attach, ap)
+	}
 	// +0x11C hit-target mask: contents unresolved (i4 #2); every unit that is
 	// not a siege weapon or cart takes the bits the place search tests [H].
 	if c != 8 && c != 9 {
@@ -275,6 +295,41 @@ func (h *unitsHost) UnitTypeInfo(id int) gscript.UnitTypeInfo {
 	}
 	return info
 }
+
+// specialKind maps the unit.res Special key to the type record's +0x118 kind
+// (the enum order of S06: NORMAL 0, MAIN, HORSE, ANIMAL, CART 4, AUTOBOW,
+// CANNON, FAUCONNEAU, CROSSBOW, BOMBARD, TREBUCHET 10, BATTERING_RAM, SEIGE_TOWER).
+// The attach built-ins switch on it (0x657670: 4..6, 8..11 are the crewed
+// engines, and TREBUCHET has three slots, BATTERING_RAM two genders) [H].
+func specialKind(s string) int {
+	for i, n := range []string{"NORMAL", "MAIN", "HORSE", "ANIMAL", "CART", "AUTOBOW", "CANNON", "FAUCONNEAU", "CROSSBOW", "BOMBARD", "TREBUCHET", "BATTERING_RAM", "SEIGE_TOWER", "SIEGE_TOWER"} {
+		if strings.EqualFold(strings.TrimSpace(s), n) {
+			if i == 13 {
+				i = 12
+			}
+			return i
+		}
+	}
+	return 0
+}
+
+// SpawnUnitByType creates a unit of a type id for a nation slot (0x51DFC0,
+// used by recruit_team_member).
+func (h *unitsHost) SpawnUnitByType(typeID, nation int) int {
+	ut, ok := h.utypes.ByID(typeID)
+	if !ok {
+		return 0
+	}
+	rec := h.ents.Units.Add(entities.Unit{NationID: int16(nation)})
+	up, _ := h.ents.Units.Get(rec)
+	up.Recno = int16(rec)
+	up.SyncToRaw()
+	h.initUnit(up, ut.Def.Code)
+	return int(rec)
+}
+
+var _ gscript.UnitSpawner = (*unitsHost)(nil)
+var _ gscript.UnitHost = (*unitsHost)(nil)
 
 func (h *unitsHost) ItemTypeID(code string) int {
 	if h.items == nil || code == "" {

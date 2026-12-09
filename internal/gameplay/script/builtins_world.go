@@ -122,6 +122,7 @@ type UnitFlags struct {
 type GateState struct {
 	Invincible int
 	NeedKey    int
+	Open       int // +0xD1 (gate_open); nothing in the scripts writes it
 }
 
 // Facility is a barrack/workshop record as scripts see it.
@@ -211,7 +212,10 @@ type WorldState struct {
 	KeyNames   map[string]string // get_key_string overrides (action name -> key label)
 	Texts      map[string]string // localised text by raw string (text-id prelude), nil = raw
 
-	Cut CutScene
+	Cut  CutScene
+	Misc MiscState // part C built-ins (builtins_m8b.go)
+	// WallHP is set_wall_hp: the int at +0xC6 of the wall object, by item recno.
+	WallHP map[int]int
 
 	// Modal UI open until these battle-clock times (0 = never opened).
 	BuyUntil, TitleUntil, BriefUntil, LetterUntil int64
@@ -224,7 +228,7 @@ func NewWorldState() *WorldState {
 		Icons: map[string]int{}, WayPoints: map[int]WayPoint{}, Vision: map[int]VisionArea{},
 		Units: map[int]UnitFlags{}, Gates: map[int]GateState{}, Walls: map[int]int{},
 		Facilities: map[int]Facility{}, Names: map[string]int{}, Recruit: map[string]int{},
-		Formation: map[int][4]float64{}, KeyNames: map[string]string{},
+		Formation: map[int][4]float64{}, KeyNames: map[string]string{}, WallHP: map[int]int{},
 	}
 }
 

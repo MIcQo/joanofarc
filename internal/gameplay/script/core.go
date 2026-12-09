@@ -205,5 +205,6 @@ func Core() (Registry, Predicates) {
 	p[0x128], p[0x129], p[0x12E] = cut, cut, cut
 	registerUnits(r)    // builtins_units.go
 	registerWorld(r, p) // builtins_world.go
+	registerM8b(r)      // builtins_m8b.go
 	return r, p
 }

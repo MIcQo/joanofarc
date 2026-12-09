@@ -335,14 +335,14 @@ func TestUnimplementedLogsOnceAndReturnsZeroOfType(t *testing.T) {
 	var seen []string
 	vm := New(parse(t, `{
 		INT i STRING s FLOAT f
-		i = FUNC("get_game_hour")
+		i = FUNC("get_attaching_index", 1)
 		s = FUNC("get_unit_name", 1)
-		f = FUNC("get_game_hour")
+		f = FUNC("get_item_pos_x", 1)
 		i = FUNC("get_nearest_attach_point_x", 5)
 		i = FUNC("get_nearest_attach_point_x", 5)
 	}`, nil), Config{Host: &fakeHost{}, Unimpl: func(id int, n string) { seen = append(seen, n) }})
 	vm.Tick()
-	if want := []string{"get_game_hour", "get_unit_name", "get_nearest_attach_point_x"}; !reflect.DeepEqual(seen, want) {
+	if want := []string{"get_attaching_index", "get_unit_name", "get_item_pos_x", "get_nearest_attach_point_x"}; !reflect.DeepEqual(seen, want) {
 		t.Fatalf("%v", seen)
 	}
 	if v, _ := vm.Var("s"); v.T != fscript.String || v.S != "" {
