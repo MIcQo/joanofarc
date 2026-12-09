@@ -66,6 +66,13 @@ func NewClock() *Clock {
 	return &Clock{TimeScale: 1.0}
 }
 
+// Seed sets both clocks to an absolute starting value (the original starts
+// sys+0x2A = sys+0x32 = timeGetTime(), never 0 [C 0x499960]).
+func (c *Clock) Seed(ms int64) {
+	c.RealTimeMS = ms
+	c.GameTimeMS = ms
+}
+
 // SpeedFactor returns k = clamp(dt/1000*30, max 5.0); dt == 0 gives exactly
 // 1.0 [C g2 Q1.6].
 func SpeedFactor(dtMS int64) float64 {

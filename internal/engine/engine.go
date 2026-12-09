@@ -61,9 +61,11 @@ type Engine struct {
 	// true [C 0x499960].
 	ForceRenderOnce bool
 	QuitRequested   bool
-	// Paused mirrors sys+0x151, set by WM_CLOSE (0x4D7EF0): the close button
-	// raises a quit-confirm state instead of destroying the window [C].
-	Paused bool
+	// CloseConfirm mirrors sys+0x151, set by WM_CLOSE (0x4D7EF0): the close
+	// button raises a quit-confirm state instead of destroying the window [C].
+	// It gates per-frame world/UI blocks only and does NOT stop the clocks
+	// (i5 Q5/D4); pausing is SetPaused (game-clock speed 0).
+	CloseConfirm bool
 	// OnCloseRequest, if set, handles a window close request (shows the quit
 	// confirm). If nil the engine quits immediately.
 	// TODO(ghidra g2 Q1.9): wire the quit-confirm popup once the UI exists.
@@ -92,9 +94,65 @@ type Engine struct {
 	// (useful for deterministic headless smoke tests; 0 = unlimited).
 	MaxTicks uint64
 
+	// Frame is the context of the update in progress (or the last one): real
+	// and scaled dt plus both clocks (DAT_A500B6 / A500BE / A500B6-clock /
+	// A500BA, i5 Q7). Handlers that need more than Update's real dt read it
+	// (they hold the Engine) or implement FrameUpdater.
+	Frame FrameInfo
+
 	ClearColor [4]float32
 	preview    *stagePreview
+
+	savedSpeed   float32 // speed restored by SetPaused(false) (DAT_A500D0)
+	pendingInput *platform.InputSnapshot
 }
+
+// FrameInfo is the per-iteration frame context [C 0x499960 / i5 Q7].
+type FrameInfo struct {
+	RealDTMS     int64 // sys+0x2E, clamped to [0,1000]
+	ScaledDTMS   int64 // sys+0x36 = int(dt * speed)
+	RealTimeMS   int64 // sys+0x2A real clock
+	GameTimeMS   int64 // sys+0x32 game clock (frozen at speed 0)
+	SpeedFactorK float64
+}
+
+// FrameUpdater is an optional extension of ModeHandler: if the active handler
+// implements it, the original loop calls UpdateFrame instead of Update.
+type FrameUpdater interface {
+	UpdateFrame(f FrameInfo, input platform.InputSnapshot)
+}
+
+// SetSpeed sets the game-clock speed sys.float[+0x44] (original: 0, 1 or 2).
+func (e *Engine) SetSpeed(f float32) {
+	if f < 0 {
+		f = 0
+	}
+	if f != 0 {
+		e.savedSpeed = f
+	}
+	e.Clock.TimeScale = f
+}
+
+// SetPaused mirrors the original's pause = SetSpeed(0.0) (0x42F930): the game
+// clock freezes while the real clock keeps running; per-frame UI keeps being
+// updated and handlers should skip their world update (check Paused). Unpausing
+// restores the speed in force before the pause (1.0 if none).
+func (e *Engine) SetPaused(p bool) {
+	if p {
+		e.SetSpeed(0)
+		return
+	}
+	if e.Clock.TimeScale == 0 {
+		s := e.savedSpeed
+		if s == 0 {
+			s = 1
+		}
+		e.SetSpeed(s)
+	}
+}
+
+// Paused reports whether the game clock speed is 0 (sys+0x44 == 0).
+func (e *Engine) Paused() bool { return e.Clock.TimeScale == 0 }
 
 // New constructs an Engine from opts. If SimSeed/CosmeticSeed are both 0,
 // current Unix time is used just as the original seeds both LCGs with time(0)
@@ -137,6 +195,7 @@ func New(opts Options) (*Engine, error) {
 		OriginalLoop: !opts.FixedTick && !opts.Config.FixedTick,
 		Time:         opts.Time,
 		ClearColor:   [4]float32{0.05, 0.06, 0.09, 1.0},
+		savedSpeed:   1,
 	}
 
 	// Default ModeMovies stub per ADR-002: without converted movies, Mode 14
@@ -203,19 +262,14 @@ func (e *Engine) StepFrame(dt time.Duration) {
 		rendered = true
 	}
 
-	input := e.Window.PollEvents()
-	e.FrameSeq++
-	e.ActivateApp(input.Focused)
-	if input.CloseRequested && e.OnCloseRequest != nil {
-		e.Paused = true
-		e.Clock.Paused = true
-		e.OnCloseRequest()
-		input.CloseRequested = false
-		e.Window.SetShouldClose(false) // WM_CLOSE does not destroy the window
-	}
-	if input.CloseRequested || e.Window.ShouldClose() || input.IsKeyPressed(platform.KeyEscape) {
-		e.QuitRequested = true
-		e.Window.SetShouldClose(true)
+	var input platform.InputSnapshot
+	if e.pendingInput != nil {
+		// Events were already drained at the top of the loop (pumpEvents).
+		input = *e.pendingInput
+		e.pendingInput = nil
+	} else {
+		input = e.Window.PollEvents()
+		e.handleEvents(&input)
 	}
 
 	if e.Active && !e.Suspended {
@@ -229,9 +283,15 @@ func (e *Engine) StepFrame(dt time.Duration) {
 		// inactive; update runs once per iteration iff active and not suspended.
 		dtMS := e.Clock.AdvanceFrame(dt.Milliseconds())
 		e.LogicFrames++
+		e.Frame = FrameInfo{RealDTMS: dtMS, ScaledDTMS: e.Clock.ScaledDeltaMS,
+			RealTimeMS: e.Clock.RealTimeMS, GameTimeMS: e.Clock.GameTimeMS, SpeedFactorK: SpeedFactor(dtMS)}
 		if e.Active && !e.Suspended {
 			if h := e.Modes.Handler(); h != nil {
-				h.Update(dtMS, input)
+				if fu, ok := h.(FrameUpdater); ok {
+					fu.UpdateFrame(e.Frame, input)
+				} else {
+					h.Update(dtMS, input)
+				}
 			}
 		}
 		if e.MaxTicks > 0 && e.Clock.Tick >= e.MaxTicks {
@@ -261,6 +321,33 @@ func (e *Engine) StepFrame(dt time.Duration) {
 	if rendered {
 		e.Window.SwapBuffers()
 	}
+}
+
+// handleEvents applies a polled snapshot: activation (WM_ACTIVATEAPP), close
+// request (WM_CLOSE, which raises the quit confirm and does not stop the
+// clocks) and quit.
+func (e *Engine) handleEvents(input *platform.InputSnapshot) {
+	e.FrameSeq++
+	e.ActivateApp(input.Focused)
+	if input.CloseRequested && e.OnCloseRequest != nil {
+		e.CloseConfirm = true
+		e.OnCloseRequest()
+		input.CloseRequested = false
+		e.Window.SetShouldClose(false) // WM_CLOSE does not destroy the window
+	}
+	if input.CloseRequested || e.Window.ShouldClose() || input.IsKeyPressed(platform.KeyEscape) {
+		e.QuitRequested = true
+		e.Window.SetShouldClose(true)
+	}
+}
+
+// pumpEvents drains window events before the frame's dt sample, like the
+// original's PeekMessage loop that runs ahead of every frame [C 0x499960];
+// StepFrame then consumes the snapshot instead of polling again.
+func (e *Engine) pumpEvents() {
+	input := e.Window.PollEvents()
+	e.handleEvents(&input)
+	e.pendingInput = &input
 }
 
 // ActivateApp mirrors WM_ACTIVATEAPP (0x5A1E20): +0x0C = active, +0x0D =
@@ -296,9 +383,29 @@ func (e *Engine) Run(ctx context.Context) error {
 	if ts == nil {
 		ts = wallTime{}
 	}
+	_, synthetic := ts.(*SyntheticTime)
 	start := ts.Now()
 	last := start
-	var lastMS int64
+
+	// Original clocks start at the ABSOLUTE timeGetTime() (sys+0x2A = sys+0x32
+	// = now, never 0; i5 D1). A real time source seeds them with its wall
+	// clock as a 32-bit ms value; SyntheticTime starts at the Unix epoch, so
+	// its absolute value is 0 and clocks stay zero-based and reproducible.
+	// monoMS is that absolute value advanced by monotonic elapsed time.
+	baseMS := int64(uint32(start.UnixMilli()))
+	monoMS := func(t time.Time) int64 { return baseMS + t.Sub(start).Milliseconds() }
+	prevMS := baseMS
+	if e.OriginalLoop {
+		if e.Clock.Tick == 0 {
+			e.Clock.Seed(baseMS)
+		}
+		// The limiter's first wait runs before frame 1 (0x58AA90 with the
+		// constructor stamp), so frame 1's dt is about 2 ms, not 0. Skipped
+		// on SyntheticTime to keep its golden clock values (dt 0 first frame).
+		if !synthetic {
+			ts.Sleep(OriginalFramePeriodMS * time.Millisecond)
+		}
+	}
 	for !e.QuitRequested && !e.Window.ShouldClose() {
 		select {
 		case <-ctx.Done():
@@ -307,15 +414,20 @@ func (e *Engine) Run(ctx context.Context) error {
 		default:
 		}
 
+		if e.OriginalLoop {
+			e.pumpEvents()
+		}
+
 		now := ts.Now()
 		var dt time.Duration
+		var nowMS int64
 		if e.OriginalLoop {
 			// The original's clock is integer milliseconds: dt is the
 			// difference of two whole-ms readings, so no time is lost to
 			// truncation [C 0x499960].
-			nowMS := now.Sub(start).Milliseconds()
-			dt = time.Duration(nowMS-lastMS) * time.Millisecond
-			lastMS = nowMS
+			nowMS = monoMS(now)
+			dt = time.Duration(nowMS-prevMS) * time.Millisecond
+			prevMS = nowMS
 		} else {
 			dt = now.Sub(last)
 		}
@@ -326,9 +438,12 @@ func (e *Engine) Run(ctx context.Context) error {
 		// Yield briefly on headless or non-vsync runs to avoid busy-spinning
 		// at 100% CPU when dt is tiny.
 		if e.OriginalLoop {
-			// 500 fps limiter: period = 1000/500 = 2 ms wait timeout.
-			ts.Sleep(OriginalFramePeriodMS * time.Millisecond)
-		} else if _, synthetic := ts.(*SyntheticTime); synthetic {
+			// 500 fps limiter: wait = max(0, 2 ms - (now - frame stamp))
+			// [C 0x58AA90]; a frame longer than 2 ms does not wait.
+			if w := OriginalFramePeriodMS - (monoMS(ts.Now()) - nowMS); w > 0 {
+				ts.Sleep(time.Duration(w) * time.Millisecond)
+			}
+		} else if synthetic {
 			ts.Sleep(TickPeriod)
 		} else if !e.Config.Window.VSync || e.Window.GLVersion() == "headless" {
 			ts.Sleep(time.Millisecond)

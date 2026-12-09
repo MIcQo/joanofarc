@@ -165,7 +165,7 @@ func TestCloseRequestPausesAndConfirms(t *testing.T) {
 	eng.OnCloseRequest = func() { confirmed = true }
 	win.EnqueueInput(platform.InputSnapshot{Focused: true, CloseRequested: true})
 	eng.StepFrame(TickPeriod)
-	if !confirmed || !eng.Paused || eng.QuitRequested {
-		t.Fatalf("confirmed=%v paused=%v quit=%v", confirmed, eng.Paused, eng.QuitRequested)
+	if !confirmed || !eng.CloseConfirm || eng.Paused() || eng.QuitRequested {
+		t.Fatalf("confirmed=%v confirm=%v quit=%v", confirmed, eng.CloseConfirm, eng.QuitRequested)
 	}
 }
