@@ -47,6 +47,8 @@ func main() {
 		action      = flag.String("action", "IDLE", "action chain for -actor: MOVEMENT[/COMBO] items, comma-separated (e.g. ATTACK/A,ATTACK/AA)")
 		animMs      = flag.Int("anim-ms", 0, "advance the -actor animation by N ms before the first frame or -capture")
 		heading     = flag.Float64("actor-heading", 0, "heading of -actor in degrees (0 = +X)")
+		mission     = flag.Int("mission", 0, "campaign step 1-8: populate its units from the .uni files and draw them on -stage (default: the first world node)")
+		walkTo      = flag.String("walk-to", "", "stage-local x,y: path-find and run the -actor there (needs -mission)")
 	)
 	flag.Parse()
 
@@ -74,6 +76,9 @@ func main() {
 		Action:       *action,
 		AnimMs:       *animMs,
 		ActorHeading: float32(*heading),
+
+		Mission: *mission,
+		WalkTo:  *walkTo,
 	}
 
 	// Only override config booleans when explicitly supplied on the command line.

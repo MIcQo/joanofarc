@@ -8,6 +8,7 @@ import (
 
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
+	"joanofarc/internal/world"
 )
 
 // actorPivotHeight lifts the camera pivot above the -actor's feet.
@@ -20,15 +21,57 @@ type stagePreview struct {
 	pose    rendering.Pose
 	minute  float32
 	weather rendering.WeatherOverride
-	actor   *actorPreview // M5: optional animated character (-actor)
+	actor   *actorPreview   // M5: optional animated character (-actor)
+	mission *missionPreview // M7: populated units (-mission)
+}
+
+// refreshActors hands the populated units and the -actor to the scene.
+func (pv *stagePreview) refreshActors() {
+	var planes []rendering.RenderPlane
+	if pv.mission != nil {
+		planes = pv.mission.planes(planes)
+	}
+	if pv.actor != nil {
+		planes = pv.actor.planes(planes)
+	}
+	pv.stage.Scene.Actors = planes
+}
+
+// advanceActors runs dtMs of animation and movement; the camera pivot follows
+// a walking -actor.
+func (pv *stagePreview) advanceActors(dtMs int) {
+	if pv.actor != nil && (pv.mission == nil || pv.mission.walker == nil) {
+		pv.actor.advance(dtMs)
+	}
+	if pv.mission != nil {
+		if wk := pv.mission.walker; wk != nil {
+			wk.ap.anim.Advance(dtMs)
+		}
+		pv.mission.advance(dtMs)
+		if wk := pv.mission.walker; wk != nil {
+			p := wk.mover.Pos
+			pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = p[0], p[1], p[2]+actorPivotHeight
+		}
+	}
 }
 
 func (e *Engine) attachStagePreview(opts BootOptions) error {
-	if opts.Stage == "" {
+	if opts.Stage == "" && opts.Mission == 0 {
 		return nil
 	}
 	if e.FS == nil {
 		return fmt.Errorf("engine: -stage %q requires a mounted game data directory (-data or JOA_DATA_DIR)", opts.Stage)
+	}
+
+	var mw *world.World
+	var mst *world.Stage
+	if opts.Mission > 0 {
+		var err error
+		if mw, mst, err = e.loadMissionWorld(&opts); err != nil {
+			return err
+		}
+	} else if opts.WalkTo != "" {
+		return fmt.Errorf("engine: -walk-to needs -mission")
 	}
 
 	ss, err := rendering.LoadStaticStage(e.Window.RenderDevice(), e.FS, rendering.StaticStageOptions{
@@ -74,6 +117,46 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		pv.pose.PivotZ = ap.groundZ + actorPivotHeight
 	}
 
+	if mw != nil {
+		mp, err := e.loadMissionPreview(ss, mw, mst, opts)
+		if err != nil {
+			return err
+		}
+		pv.mission = mp
+		if opts.Pose == "" && opts.Actor == "" && len(mp.actors) > 0 {
+			// Look at the first placed unit.
+			c := mp.actors[0].model.Col(3)
+			pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = c[0], c[1], c[2]+actorPivotHeight
+		}
+		if opts.WalkTo != "" {
+			if pv.actor == nil {
+				return fmt.Errorf("engine: -walk-to needs -actor")
+			}
+			goal, err := parseWalkTo(opts.WalkTo)
+			if err != nil {
+				return err
+			}
+			if err := mp.startWalk(pv.actor, pv.actor.unit, goal, e); err != nil {
+				return err
+			}
+		}
+		// Warm-up to -anim-ms for idles and the walker (the -actor alone
+		// was already warmed up by loadActorPreview).
+		for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
+			dt := int(TickDeltaMS(tick))
+			if mp.walker != nil {
+				mp.walker.ap.anim.Advance(dt)
+			}
+			mp.advance(dt)
+			elapsed += dt
+		}
+		if wk := mp.walker; wk != nil {
+			p := wk.mover.Pos
+			pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = p[0], p[1], p[2]+actorPivotHeight
+		}
+	}
+	pv.refreshActors()
+
 	e.Logger.Info("loaded M2 static stage preview",
 		"stage", ss.Prefix,
 		"terrain_batches", len(ss.Scene.Terrain.Batches),
@@ -114,14 +197,10 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		},
 		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
 			pv.updateCamera(float32(dtMS)/1000.0, in, e)
-			if pv.actor != nil {
-				pv.actor.advance(int(dtMS))
-			}
+			pv.advanceActors(int(dtMS))
 		},
 		OnRender: func(w platform.Window) {
-			if pv.actor != nil {
-				pv.actor.refresh(pv.stage.Scene)
-			}
+			pv.refreshActors()
 			fbW, fbH := w.FramebufferSize()
 			cam := rendering.NewCamera(pv.pose, fbW, fbH)
 			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, 1.0/30.0, pv.minute, pv.weather, e.Rules); err != nil {

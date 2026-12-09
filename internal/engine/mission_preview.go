@@ -1,0 +1,268 @@
+package engine
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/go-gl/mathgl/mgl32"
+
+	"joanofarc/internal/animation"
+	"joanofarc/internal/entities"
+	"joanofarc/internal/physics"
+	"joanofarc/internal/rendering"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
+)
+
+// maxMissionActors bounds how many placed units the preview animates.
+const maxMissionActors = 400
+
+// missionActor is one populated unit drawn with its idle animation.
+type missionActor struct {
+	recno   int32
+	char    *animation.Character
+	mesh    *rendering.SkinnedMesh
+	anim    *animation.Animator
+	model   mgl32.Mat4
+	palette [][16]float32
+}
+
+// missionPreview is the M7 visual check: the units of a campaign step placed
+// from their .uni files on the rendered stage, plus an optional -actor that
+// walks a path-found route (-walk-to).
+type missionPreview struct {
+	world  *world.World
+	stage  *world.Stage
+	ents   *entities.WorldEntities
+	actors []*missionActor
+	env    *world.Environment
+
+	walker *walker
+}
+
+// walker moves the -actor along a route on the tick cadence.
+type walker struct {
+	ap           *actorPreview
+	mover        physics.Mover
+	run, idle    *animation.Action
+	moving       bool
+	ground       physics.GroundFunc
+	tick         uint64
+	accumMs      int
+	route        *world.Route
+	unitsPerTick float32
+}
+
+type unitAssets struct {
+	char *animation.Character
+	mesh *rendering.SkinnedMesh
+	err  error
+}
+
+// loadMissionWorld resolves -mission: loads the step's world and picks the
+// stage to render (-stage, or the first world node).
+func (e *Engine) loadMissionWorld(opts *BootOptions) (*world.World, *world.Stage, error) {
+	w, err := world.LoadMission(e.FS, opts.Mission)
+	if err != nil {
+		return nil, nil, err
+	}
+	var st *world.Stage
+	if opts.Stage != "" {
+		st = w.StageByName(opts.Stage)
+		if st == nil {
+			return nil, nil, fmt.Errorf("engine: stage %q is not part of mission %d (%s)", opts.Stage, opts.Mission, w.Step.Code)
+		}
+	} else if len(w.Stages) > 0 {
+		st = w.Stages[0]
+		opts.Stage = st.Node.Name
+	}
+	if st == nil {
+		return nil, nil, fmt.Errorf("engine: mission %d has no stages", opts.Mission)
+	}
+	return w, st, nil
+}
+
+func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, st *world.Stage, opts BootOptions) (*missionPreview, error) {
+	std, err := resources.LoadSTDSet(e.FS)
+	if err != nil {
+		return nil, err
+	}
+	scripts, err := resources.LoadAnimScripts(e.FS)
+	if err != nil {
+		return nil, err
+	}
+	units, err := resources.LoadUnits(e.FS)
+	if err != nil {
+		return nil, err
+	}
+	assets := animation.NewAssets(e.FS, std, scripts)
+	mp := &missionPreview{world: w, stage: st, ents: entities.NewWorldEntities()}
+	spawns := w.Populate(mp.ents, entities.BuildUnitTypeTable(units, std))
+
+	day := st.Day
+	if day == nil {
+		day = w.Day
+	}
+	mp.env = world.NewEnvironment(day, e.RNG.Sim)
+
+	cache := map[string]*unitAssets{}
+	skipped := map[string]int{}
+	idleKey := animation.ActionKey{Position: "STAND", Movement: "IDLE"}
+	for _, sp := range spawns {
+		if sp.Stage != st || len(mp.actors) >= maxMissionActors {
+			continue
+		}
+		code := strings.ToUpper(sp.Placement.UnitFile)
+		ua, ok := cache[code]
+		if !ok {
+			ua = &unitAssets{}
+			cache[code] = ua
+			def, found := units.ByCode(code)
+			if !found {
+				ua.err = fmt.Errorf("not in unit.res")
+			} else if ua.char, ua.err = assets.LoadCharacter(def, ""); ua.err == nil {
+				if ua.char.Actions == nil {
+					ua.err = fmt.Errorf("no action table")
+				} else {
+					ua.mesh = rendering.UploadSkinnedModel(ss.Scene.State.Device(), ss.Scene, ua.char.Model, ss.ResolveTexture)
+				}
+			}
+		}
+		if ua.err != nil {
+			skipped[code+": "+ua.err.Error()]++
+			continue
+		}
+		idle, ok := ua.char.Actions.Find(idleKey)
+		if !ok || !idle.HasClip {
+			skipped[code+": no STAND/IDLE"]++
+			continue
+		}
+		u, _ := mp.ents.Units.Get(sp.Recno)
+		lx, ly := st.ToLocal(u.X, u.Y)
+		ma := &missionActor{
+			recno: sp.Recno,
+			char:  ua.char,
+			mesh:  ua.mesh,
+			anim:  animation.NewAnimator(ua.char.Rig),
+			model: mgl32.Translate3D(lx, ly, u.Z).Mul4(mgl32.HomogRotate3DZ(mgl32.DegToRad(u.Heading))),
+		}
+		ma.anim.Play(idle.Library, idle.Clip, animation.PlayOptions{Loop: true})
+		// Desynchronise the idles deterministically by slot number.
+		ma.anim.Advance(int(sp.Recno*137) % 2000)
+		mp.actors = append(mp.actors, ma)
+	}
+	e.Logger.Info("loaded M7 mission population",
+		"mission", opts.Mission,
+		"scenario", w.Step.Code,
+		"stages", len(w.Stages),
+		"stage", st.Node.Name,
+		"origin", fmt.Sprintf("%.0f,%.0f", st.Origin[0], st.Origin[1]),
+		"units_total", len(spawns),
+		"units_drawn", len(mp.actors),
+		"unit_types", len(cache),
+		"skipped", len(skipped),
+		"nav_polygons", len(st.Nav.Polys),
+		"day_stage", mp.env.Day.StageName(),
+	)
+	for why, n := range skipped {
+		e.Logger.Warn("mission unit not drawn", "reason", why, "count", n)
+	}
+	return mp, nil
+}
+
+// parseWalkTo parses "x,y" (stage-local).
+func parseWalkTo(s string) ([2]float32, error) {
+	parts := strings.Split(s, ",")
+	if len(parts) != 2 {
+		return [2]float32{}, fmt.Errorf("engine: -walk-to wants x,y, got %q", s)
+	}
+	var out [2]float32
+	for i, p := range parts {
+		v, err := strconv.ParseFloat(strings.TrimSpace(p), 32)
+		if err != nil {
+			return out, fmt.Errorf("engine: -walk-to %q: %w", s, err)
+		}
+		out[i] = float32(v)
+	}
+	return out, nil
+}
+
+// startWalk plans a route for the -actor from its position to goal on the
+// stage's navigation mesh and switches it to running.
+func (mp *missionPreview) startWalk(ap *actorPreview, unit resources.UnitDef, goal [2]float32, e *Engine) error {
+	nav := mp.stage.Nav
+	pos := ap.model.Col(3)
+	from := [3]float32{pos[0], pos[1], pos[2]}
+	start := nav.FindPolygon(from[0], from[1], from[2], 0)
+	if start == nil {
+		start = nav.NearestPolygon(from[0], from[1])
+	}
+	gz := nav.GroundHeight(goal[0], goal[1], from[2])
+	r := nav.FindPath(start, from[0], from[1], from[2], goal[0], goal[1], gz, world.DefaultSearch)
+	r.Smooth(2 * unit.CylinderRadius)
+	run, okRun := ap.char.Actions.Find(animation.ActionKey{Position: "STAND", Movement: "RUN"})
+	idle, okIdle := ap.char.Actions.Find(animation.ActionKey{Position: "STAND", Movement: "IDLE"})
+	if !okRun || !okIdle || !run.HasClip || !idle.HasClip {
+		return fmt.Errorf("engine: %s has no STAND/RUN and STAND/IDLE actions", unit.Code)
+	}
+	wk := &walker{
+		ap: ap, run: run, idle: idle, route: r,
+		ground: func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true },
+	}
+	wk.mover = physics.Mover{Pos: from, Speed: physics.Speed(unit, physics.Run)}
+	wk.mover.FollowRoute(r)
+	wk.moving = !wk.mover.Arrived()
+	ap.loop = true
+	ap.chain = []*animation.Action{run}
+	ap.anim.Play(run.Library, run.Clip, animation.PlayOptions{Loop: true, BlendMs: run.BlendMs()})
+	mp.walker = wk
+	e.Logger.Info("M7 walk route",
+		"from", fmt.Sprintf("%.0f,%.0f,%.0f", from[0], from[1], from[2]),
+		"to", fmt.Sprintf("%.0f,%.0f,%.0f", goal[0], goal[1], gz),
+		"reached", r.Reached,
+		"points", len(r.Points),
+		"polygons", len(r.Polys),
+		"expanded", r.Expanded,
+		"length", physics.PathLength(r.Walk()),
+	)
+	return nil
+}
+
+// advance runs dtMs of preview time: idles, the walker (on 33/33/34 ms
+// ticks) and the day cycle.
+func (mp *missionPreview) advance(dtMs int) {
+	for _, a := range mp.actors {
+		a.anim.Advance(dtMs)
+	}
+	wk := mp.walker
+	if wk == nil {
+		return
+	}
+	wk.accumMs += dtMs
+	for {
+		step := int(TickDeltaMS(wk.tick))
+		if wk.accumMs < step {
+			break
+		}
+		wk.accumMs -= step
+		wk.tick++
+		if wk.moving && wk.mover.Step(wk.ground) {
+			wk.moving = false
+			wk.ap.chain = []*animation.Action{wk.idle}
+			wk.ap.anim.Play(wk.idle.Library, wk.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: wk.idle.BlendMs()})
+		}
+		p := wk.mover.Pos
+		wk.ap.model = mgl32.Translate3D(p[0], p[1], p[2]).Mul4(mgl32.HomogRotate3DZ(mgl32.DegToRad(wk.mover.Heading)))
+		wk.ap.groundZ = p[2]
+	}
+}
+
+// planes returns the draw planes of every populated unit.
+func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.RenderPlane {
+	for _, a := range mp.actors {
+		a.palette = animation.Palette(a.anim.Pose(), a.palette)
+		out = append(out, a.mesh.Planes("unit", a.model, a.palette)...)
+	}
+	return out
+}

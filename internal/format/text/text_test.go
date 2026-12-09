@@ -152,6 +152,7 @@ func FuzzParsers(f *testing.F) {
 	f.Add([]byte("CreateGrid {\n X:8;\n}\n"))
 	f.Add([]byte("VERSION 1.0\nCode : X\nEND\n"))
 	f.Add([]byte("[0001N]\nHello\n~\n"))
+	f.Add([]byte("ParticleSystem \" a \" 1.00\n{\n Position = XYZ(0,0,random(1,2))\n}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		_, _ = ParseGameplay(data)
 		_, _ = ParseCreateBlocks(data)
@@ -159,6 +160,7 @@ func FuzzParsers(f *testing.F) {
 		_, _ = ParseDialogue(data)
 		_, _ = ParseHelp(data)
 		_, _ = ParseTXR(data)
+		_, _ = ParseParticleSystem(data)
 	})
 }
 

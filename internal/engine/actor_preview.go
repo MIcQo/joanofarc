@@ -15,6 +15,7 @@ import (
 // the static stage preview, playing a chain of actions back to back with
 // each row's BLEND_TIME (e.g. "ATTACK/A,ATTACK/AA,ATTACK/AAA" for a combo).
 type actorPreview struct {
+	unit    resources.UnitDef
 	char    *animation.Character
 	mesh    *rendering.SkinnedMesh
 	anim    *animation.Animator
@@ -84,6 +85,7 @@ func (e *Engine) loadActorPreview(ss *rendering.StaticStage, opts BootOptions, p
 	}
 	groundZ := terrainHeight(ss.GRI, pose.PivotX, pose.PivotY)
 	ap := &actorPreview{
+		unit:    unit,
 		char:    ch,
 		mesh:    rendering.UploadSkinnedModel(ss.Scene.State.Device(), ss.Scene, ch.Model, ss.ResolveTexture),
 		anim:    animation.NewAnimator(ch.Rig),
@@ -118,7 +120,7 @@ func (e *Engine) loadActorPreview(ss *rendering.StaticStage, opts BootOptions, p
 		ap.advance(dt)
 		elapsed += dt
 	}
-	ap.refresh(ss.Scene)
+	ss.Scene.Actors = ap.planes(nil)
 
 	e.Logger.Info("loaded M5 actor preview",
 		"unit", unit.Code,
@@ -168,15 +170,15 @@ func (ap *actorPreview) advance(dtMs int) {
 	}
 }
 
-// refresh evaluates the pose and hands the actor planes to the scene.
-func (ap *actorPreview) refresh(scene *rendering.Scene) {
+// planes evaluates the pose and appends the actor's draw planes to out.
+func (ap *actorPreview) planes(out []rendering.RenderPlane) []rendering.RenderPlane {
 	pose := ap.anim.Pose()
 	ap.palette = animation.Palette(pose, ap.palette)
-	planes := ap.mesh.Planes("actor", ap.model, ap.palette)
+	out = append(out, ap.mesh.Planes("actor", ap.model, ap.palette)...)
 	if ap.weapon != nil {
 		if m, ok := animation.Attachment(ap.char.Rig, pose, ap.weaponBone); ok {
-			planes = append(planes, ap.weapon.Planes("weapon", ap.model.Mul4(mgl32.Mat4(m.Mat4())))...)
+			out = append(out, ap.weapon.Planes("weapon", ap.model.Mul4(mgl32.Mat4(m.Mat4())))...)
 		}
 	}
-	scene.Actors = planes
+	return out
 }

@@ -44,6 +44,13 @@ type BootOptions struct {
 	Action       string  // e.g. "ATTACK/A,ATTACK/AA,ATTACK/AAA"
 	AnimMs       int     // advance the animation by this many ms before the first frame / capture
 	ActorHeading float32 // actor heading in degrees (0 = +X)
+
+	// M7 mission preview: populate campaign step Mission (1–8) from its
+	// .uni files and draw the units of the rendered stage (-stage picks the
+	// world node; default the first). WalkTo "x,y" (stage-local) sends the
+	// -actor along a path-found route.
+	Mission int
+	WalkTo  string
 }
 
 // Boot loads configuration, resolves optional VFS/overlays, opens the platform
@@ -147,7 +154,7 @@ func Boot(opts BootOptions) (*Engine, error) {
 	}
 	eng.MaxTicks = opts.MaxTicks
 
-	if opts.Stage != "" {
+	if opts.Stage != "" || opts.Mission > 0 {
 		if err := eng.attachStagePreview(opts); err != nil {
 			eng.Close()
 			return nil, err

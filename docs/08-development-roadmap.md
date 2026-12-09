@@ -1,6 +1,6 @@
 # 08 — Development Roadmap (Phase 7)
 
-> Status: **Phase 7 done** (review fixes applied). Implementation: M1, M4, M6, M2, M5 done. Milestone numbers M1–M13 equal the deep dives S01–S13 (`00-plan.md` §2). The **build order** follows dependencies (doc 07 §12), so the milestone numbers are not built in numeric order.
+> Status: **Phase 7 done** (review fixes applied). Implementation: M1, M4, M6, M2, M5, M7 done. Milestone numbers M1–M13 equal the deep dives S01–S13 (`00-plan.md` §2). The **build order** follows dependencies (doc 07 §12), so the milestone numbers are not built in numeric order.
 > Architecture and package names: doc 07. Test methods: doc 09 (Phase 8). Implementation starts only after this roadmap and doc 09 are reviewed (`00-plan.md` §3 rule 1).
 
 ## 1. Shape of the plan

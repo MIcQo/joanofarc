@@ -5,8 +5,7 @@
 //   - .por: anti-portal occluder quads (radians)
 //   - .stg: stage grid, 1024-unit scene sectors, and static prop placements
 //   - .cm:  camera track keyframes (S03 §5)
-//
-// Path-finding (.pfd) lands in M7 per docs/08-development-roadmap.md.
+//   - .pfd: navigation polygons, portals and the terrain height grid (S07 §3)
 package level
 
 import (
