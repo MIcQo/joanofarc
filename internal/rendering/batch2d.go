@@ -118,6 +118,46 @@ func (b *Batch2D) DrawQuad(x, y, w, h, u0, v0, u1, v1 float32, color [4]float32,
 	}
 }
 
+// DrawQuadRot is DrawQuad with the source rectangle (u0,v0)-(u1,v1) turned
+// rot90 quarter turns clockwise before it is mapped to the destination, so a
+// sprite stored sideways in its atlas (INTERFAC.SET ROTATION = 1) can be drawn
+// upright. rot90 is taken modulo 4.
+func (b *Batch2D) DrawQuadRot(x, y, w, h, u0, v0, u1, v1 float32, rot90 int, color [4]float32, tex platform.TextureID) {
+	rot90 = ((rot90 % 4) + 4) % 4
+	if rot90 == 0 {
+		b.DrawQuad(x, y, w, h, u0, v0, u1, v1, color, tex)
+		return
+	}
+	if w <= 0 || h <= 0 {
+		return
+	}
+	if tex == 0 {
+		tex = b.whiteTex
+	}
+	// Source corners clockwise from top-left: TL, TR, BR, BL.
+	c := [4][2]float32{{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}}
+	// Rotating the image clockwise by one quarter moves the source's BL corner
+	// to the destination's TL corner.
+	d := [4][2]float32{}
+	for i := range d {
+		d[i] = c[(i+4-rot90)%4]
+	}
+	firstIdx := len(b.indices)
+	baseV := uint32(len(b.verts) / 8)
+	b.verts = append(b.verts,
+		x, y, d[0][0], d[0][1], color[0], color[1], color[2], color[3],
+		x+w, y, d[1][0], d[1][1], color[0], color[1], color[2], color[3],
+		x+w, y+h, d[2][0], d[2][1], color[0], color[1], color[2], color[3],
+		x, y+h, d[3][0], d[3][1], color[0], color[1], color[2], color[3],
+	)
+	b.indices = append(b.indices, baseV, baseV+1, baseV+2, baseV, baseV+2, baseV+3)
+	if n := len(b.runs); n > 0 && b.runs[n-1].tex == tex {
+		b.runs[n-1].indexCount += 6
+	} else {
+		b.runs = append(b.runs, quadRun{tex: tex, firstIndex: firstIdx, indexCount: 6})
+	}
+}
+
 // DrawRect queues a solid-colored rectangle in virtual 1024x768 space.
 func (b *Batch2D) DrawRect(x, y, w, h float32, color [4]float32) {
 	b.DrawQuad(x, y, w, h, 0, 0, 1, 1, color, 0)

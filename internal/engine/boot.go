@@ -68,6 +68,8 @@ type BootOptions struct {
 	Play bool
 	// MissionScript is a VFS path to a script that supplies the play population.
 	MissionScript string
+	// HUD draws the original in-mission HUD (M11) over -play.
+	HUD bool
 	// NoAI disables the native unit AI in -play (default: on).
 	NoAI   bool
 	Scheme string

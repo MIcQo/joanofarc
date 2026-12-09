@@ -184,7 +184,19 @@ type UnitDef struct {
 	// ModelLevels lists the "ModelName"/"AnimationName" pairs in file order
 	// (equipment levels switch the body mesh, S05 §2).
 	ModelLevels []UnitModelLevel
-	Raw         map[string]string
+	// AttachPoints are the crew slots of a siege engine in file order (the
+	// repeated AttachPointX/Y/Z/Dir/Usage + AttachUnitWeapon groups; the
+	// original keeps them as the type record's +0x1AD arrays).
+	AttachPoints []UnitAttachPoint
+	Raw          map[string]string
+}
+
+// UnitAttachPoint is one AttachPoint group of a unit definition.
+type UnitAttachPoint struct {
+	X, Y, Z float32
+	Dir     float32 // degrees
+	Usage   string  // "M" (pusher) or "F" (operator)
+	Weapon  string  // AttachUnitWeapon item code ("none" = nothing)
 }
 
 // UnitModelLevel is one ModelName/AnimationName pair of a unit definition.
@@ -252,6 +264,22 @@ func ParseUnits(b []byte) (*UnitCatalogue, error) {
 				def.ModelLevels = append(def.ModelLevels, UnitModelLevel{Model: p.Value})
 			case strings.EqualFold(p.Key, "AnimationName") && len(def.ModelLevels) > 0:
 				def.ModelLevels[len(def.ModelLevels)-1].Animation = p.Value
+			case strings.EqualFold(p.Key, "AttachPointX"):
+				def.AttachPoints = append(def.AttachPoints, UnitAttachPoint{X: cAtof32(p.Value)})
+			case len(def.AttachPoints) > 0 && strings.HasPrefix(strings.ToLower(p.Key), "attach"):
+				ap := &def.AttachPoints[len(def.AttachPoints)-1]
+				switch strings.ToLower(p.Key) {
+				case "attachpointy":
+					ap.Y = cAtof32(p.Value)
+				case "attachpointz":
+					ap.Z = cAtof32(p.Value)
+				case "attachpointdir":
+					ap.Dir = cAtof32(p.Value)
+				case "attachpointusage":
+					ap.Usage = strings.TrimSpace(p.Value)
+				case "attachunitweapon":
+					ap.Weapon = strings.TrimSpace(p.Value)
+				}
 			}
 		}
 		cat.byCode[strings.ToUpper(def.Code)] = len(cat.Units)

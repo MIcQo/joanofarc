@@ -1,0 +1,26 @@
+sprite L1 IUNITATT/BG @8,8
+text L1 "Joan of Arc" font=Goudy_bold_18 @36,31 box=228 align=1
+text L1 "4" font=Goudy12(18) yellow @26,123 box=42 align=1
+sprite L1 IUNITATT/EXPBAR @74,168 crop 105x0
+text L1 "1300" font=Goudy12(18) yellow @0,122 box=264 align=2
+text L1 "1600" font=Goudy12(18) yellow @0,143 box=264 align=2
+sprite L1 IUNITATT/coins2 @24,204
+text L1 "2500" font=Goudy12(18) yellow @0,210 box=264 align=2
+text L1 "340/500" font=Goudy12(18) yellow @0,241 box=262 align=2
+text L1 "60/120" font=Goudy12(18) yellow @0,265 box=262 align=2
+sprite L1 IUNITATT/highligh @8,292
+text L1 "14" font=Goudy12(18) yellow @0,306 box=262 align=2
+text L1 "9" font=Goudy12(18) yellow @0,332 box=262 align=2
+text L1 "11" font=Goudy12(18) yellow @0,356 box=262 align=2
+text L1 "8" font=Goudy12(18) yellow @0,380 box=262 align=2
+text L1 "3" font=Goudy12(18) yellow @216,418 box=67 align=2
+text L1 "2" font=Goudy12(18) yellow @216,446 box=67 align=2
+text L1 "0" font=Goudy12(18) yellow @216,474 box=67 align=2
+text L1 "1" font=Goudy12(18) yellow @216,501 box=67 align=2
+text L1 "5" font=Goudy12(18) yellow @0,540 box=264 align=2
+text L1 "1" font=Goudy12(18) yellow @0,560 box=264 align=2
+sprite L1 IUNITATT/cb_ot @246,19
+sprite L1 IUNITATT/wp_dw @298,19
+sprite L1 IUNITATT/panel @324,8
+sprite L1 INVENT/inventbg @340,32
+sprite L2 INVENT/despanel @530,414

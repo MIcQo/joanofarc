@@ -53,6 +53,7 @@ func main() {
 		play        = flag.Bool("play", false, "VS1: control the -actor (default JOAN_OF_ARC) on the -mission stage: arrows/WASD, F2 RTS mode")
 		scriptPath  = flag.String("mission-script", "", "VFS path to a script that creates the play population (needs -mission and -play)")
 		scheme      = flag.String("scheme", "", "control scheme for -play: K (keyboard), J (joypad) or FPS (keyboard+mouse); default from joa.toml")
+		hud         = flag.Bool("hud", false, "draw the original in-mission HUD (M11) over -play")
 		noAI        = flag.Bool("no-ai", false, "disable the native unit AI in -play")
 		playthrough = flag.Bool("script-playthrough", false, "run every shipped scenario script on a synthetic clock and write the coverage report (needs -data or JOA_DATA_DIR), then exit")
 		ptMinutes   = flag.Int("playthrough-minutes", 10, "simulated minutes per script for -script-playthrough")
@@ -119,6 +120,7 @@ func main() {
 		Mission:       *mission,
 		WalkTo:        *walkTo,
 		Play:          *play,
+		HUD:           *hud,
 		MissionScript: *scriptPath,
 		Scheme:        *scheme,
 		Track:         *track,

@@ -1,0 +1,233 @@
+package ui
+
+import (
+	"image/color"
+	"strconv"
+)
+
+// In-mission HUD (main_game_interface, draw 0x6F9B60 / 0x6F9970 / 0x6F9A60)
+// [C: docs/ghidra/g8-ui.md Q4.9, decompile re-read for the slot loop]. All
+// positions are functions of the canvas size (W, H); sprites come from
+// INTERFAC.SET (MAINGAME for the player panel and hero slots, TUI for the
+// target panel). The model is plain data filled by the engine, the builder
+// turns it into a DrawList.
+
+// Tables the HUD draws from.
+const (
+	TableMainGame = "MAINGAME"
+	TableTarget   = "TUI" // SWORD, SWORDBG, EHPBAR, EHPTIP, SBASE and the building icons
+	TableMapIcon  = "MAPICON"
+)
+
+// Draw layers (the argument 3 of 0x633500): HUD 9, minimap icons 9/10.
+const (
+	LayerHUD = 9
+)
+
+// Fonts [H]: the original draws HUD text through runtime font handles (the
+// object in ECX of 0x6255D0/0x626080/0x626130, not visible in the decompile);
+// these are the registered fonts whose cell height fits the 16 px row pitch.
+const (
+	FontHUDNumbers = "Goudy12(18) yellow"      // [H] HP / EP / level numbers
+	FontHUDSmall   = "Goudy12 Bold Black"      // [H] hero-slot troop counts
+	FontTarget     = "Goudy12(18) target unit" // target name (the registration name says so)
+)
+
+// Hero slot x tables at 0x9DE64C..0x9DE6E4 (verified by memory dump, g8):
+// tbl64C = 69 + 92i, tbl66C = 115 + 92i, tbl68C = tbl64C, tbl6AC = 83 + 92i,
+// tbl6E4 = 131 + 92i; tbl6CC are the morale pip offsets.
+const maxHeroSlots = 8
+
+func tbl64C(i int) int { return 69 + 92*i }
+func tbl6AC(i int) int { return 83 + 92*i }
+func tbl6E4(i int) int { return 131 + 92*i }
+
+var tbl6CC = [6]int{60, 51, 42, 33, 24, 15}
+
+// PlayerStats are the controlled hero's values shown in the bottom-left panel.
+type PlayerStats struct {
+	Portrait  string // MAINGAME sprite drawn at (15, H-108), "<unit>1" (e.g. "Joan1")
+	HP, MaxHP int    // unit +0x135 and max HP (0x523320)
+	EP, MaxEP int    // unit +0x145 and max EP (0x523700)
+	Level     int    // unit +0x124, 1..30
+	XP        int    // unit +0x126
+	XPPrev    int    // threshold of the current level (0 at level 1)
+	XPNext    int    // threshold of the next level (table 0x4A4E60)
+	Items     int    // [H] value of the second boxed counter (0x497580, "0" without a quick-use item)
+}
+
+// HeroSlot is one entry of the right-aligned hero strip.
+type HeroSlot struct {
+	Portrait   string // MAINGAME sprite, e.g. "JOANC1"
+	HP, MaxHP  int
+	Morale     int  // 0..100: floor(morale*6/100) pips
+	Squad      int  // follower count shown in the small box (0 hides it)
+	Controlled bool // the hero being played: no frame / base / morale (they are in the panel)
+	Active     bool // alive and not hidden: full alpha, else 0x80FFFFFF
+	Holding    bool // [H] shows the HOLD/RESUME button below the slot (unit idle, equipment present)
+	Paused     bool // [H] selects RESUME over HOLD
+}
+
+// TargetInfo is the target panel at the top-left (0x6F9B60 first half).
+type TargetInfo struct {
+	Icon     string // TUI/MGEXP sprite at (8, 60) for buildings, or the unit icon at (0, 21)
+	Building bool   // building class: SBASE + second bar position
+	Name     string
+	HP       int
+	MaxHP    int
+	Fraction float64 // when MaxHP == 0: display fraction 0..1 (hp ratio scaled by the caller)
+}
+
+// HUDModel is everything the main HUD shows.
+type HUDModel struct {
+	Show     bool // false = DAT_00A3A30C / cutscene / modal open: draw nothing
+	Player   PlayerStats
+	Slots    []HeroSlot
+	Target   *TargetInfo
+	Scenario int    // DAT_00A58FA7
+	Counter  string // mission-8 text at (823, 220)
+	RTSBack  bool   // the BACK button sprite at (18, H-77) (param & 1 branch)
+	Minimap  *MinimapModel
+}
+
+func barWidth(full, val, max int) int {
+	if max <= 0 || val <= 0 {
+		return 0
+	}
+	return full * min(val, max) / max
+}
+
+// BuildHUD emits the draw list for the in-mission HUD in the original order:
+// target panel, player panel and bars, numbers, hero slots, minimap.
+func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
+	out := &DrawList{}
+	if m == nil || !m.Show {
+		return out
+	}
+	W, H := l.W, l.H
+	spriteW := func(table, name string) int {
+		r, _ := a.Sprite(table, name)
+		return r.Width
+	}
+
+	if t := m.Target; t != nil {
+		hpw := 0
+		full := spriteW(TableTarget, "EHPBAR")
+		switch {
+		case t.MaxHP > 0:
+			hpw = barWidth(full, t.HP, t.MaxHP)
+		default:
+			hpw = int(float64(full) * t.Fraction)
+		}
+		if t.HP > 0 || t.Fraction > 0 {
+			hpw = max(hpw, 1) // `if (alive && w < 2) w = 1` keeps a sliver visible
+		}
+		if !t.Building {
+			if t.Icon != "" {
+				out.Sprite(LayerHUD, TableTarget, t.Icon, 0, 21)
+			}
+			out.Sprite(LayerHUD, TableTarget, "SWORD", 0, 104)
+			out.Sprite(LayerHUD, TableTarget, "SWORDBG", 46, 114)
+			barX := 47
+			if hpw > 0 {
+				out.SpriteCrop(LayerHUD, TableTarget, "EHPBAR", barX, 114, hpw, 0)
+				out.Sprite(LayerHUD, TableTarget, "EHPTIP", barX+hpw, 114)
+			}
+		} else {
+			barX := 67
+			if hpw > 0 {
+				out.SpriteCrop(LayerHUD, TableTarget, "EHPBAR", barX, 114, hpw, 0)
+				out.Sprite(LayerHUD, TableTarget, "EHPTIP", barX+hpw, 114)
+			}
+			out.Sprite(LayerHUD, TableTarget, "SBASE", 0, 80)
+			if t.Icon != "" {
+				out.Sprite(LayerHUD, TableTarget, t.Icon, 8, 60)
+			}
+		}
+		out.Text(LayerHUD, FontTarget, t.Name, 8, 130, White)
+	}
+
+	p := m.Player
+	out.Sprite(LayerHUD, TableMainGame, "PANEL", 0, H-0x6C)
+	if p.Portrait != "" {
+		out.Sprite(LayerHUD, TableMainGame, p.Portrait, 15, H-0x6C)
+	}
+	bar := func(name string, y, w int) {
+		if w > 0 { // a zero crop would mean "whole sprite" to the list
+			out.SpriteCrop(LayerHUD, TableMainGame, name, 0x8D, y, w, 0)
+		}
+	}
+	bar("PHPBAR", H-0x3A, barWidth(spriteW(TableMainGame, "PHPBAR"), p.HP, p.MaxHP))
+	bar("PEPBAR", H-0x2A, barWidth(spriteW(TableMainGame, "PEPBAR"), p.EP, p.MaxEP))
+	if p.Level != 30 {
+		// 0x4A4E60(level-1) / (level): width = barW * (xp - prev) / (next - prev), integer math.
+		w := 0
+		if span := p.XPNext - p.XPPrev; span > 0 {
+			w = spriteW(TableMainGame, "PLVLBAR") * (p.XP - p.XPPrev) / span
+		}
+		bar("PLVLBAR", H-0x14, w)
+	}
+	// Numbers (0x626080 at x = 242). "%d/%d" uses '/' (0x2F).
+	out.Text(LayerHUD, FontHUDNumbers, strconv.Itoa(p.HP)+"/"+strconv.Itoa(p.MaxHP), 0xF2, H-0x3D, White)
+	out.Text(LayerHUD, FontHUDNumbers, strconv.Itoa(p.EP)+"/"+strconv.Itoa(p.MaxEP), 0xF2, H-0x2D, White)
+	if p.Level != 30 {
+		out.Text(LayerHUD, FontHUDNumbers, strconv.Itoa(p.XP)+"/"+strconv.Itoa(p.XPNext), 0xF2, H-0x17, White)
+	}
+	// Two 19 px wide boxed counters (0x626130 at x 0x68/0x69) [H roles].
+	out.TextBox(LayerHUD, FontHUDSmall, strconv.Itoa(p.Items), 0x68, H-0x18, 0x7B-0x68, AlignCenter, White)
+	out.TextBox(LayerHUD, FontHUDSmall, strconv.Itoa(p.Level), 0x69, H-0x38, 0x7B-0x69, AlignCenter, White)
+	if m.RTSBack {
+		out.Sprite(LayerHUD, TableMainGame, "BACK", 18, H-0x4D)
+	}
+	if m.Scenario == 8 && m.Counter != "" {
+		out.Text(LayerHUD, FontHUDNumbers, m.Counter, 0x337, 0xDC, White)
+	}
+
+	// Hero strip: n slots right-aligned into the last n of 8 positions.
+	n := min(len(m.Slots), maxHeroSlots)
+	shift := W - 800
+	for k := 0; k < n; k++ {
+		s := m.Slots[k]
+		i := maxHeroSlots - n + k
+		tint := color.NRGBA{255, 255, 255, 0x80}
+		if s.Active {
+			tint = White
+		}
+		x := tbl64C(i) + shift
+		if !s.Controlled {
+			out.SpriteTint(LayerHUD, TableMainGame, "HR_FRAME", x, H-0x5A, tint)
+			if s.Holding {
+				name := "HOLD_OT"
+				if s.Paused {
+					name = "RESUMEOT"
+				}
+				out.SpriteTint(LayerHUD, TableMainGame, name, x-0x31A+800, H-0x15, tint)
+			}
+			out.SpriteTint(LayerHUD, TableMainGame, "CMBASE", x-0x31E+800, H-0x19, tint)
+			for pip := 0; pip < s.Morale*6/100 && pip < len(tbl6CC); pip++ {
+				out.SpriteTint(LayerHUD, TableMainGame, "CMORAL", tbl6CC[pip]+x, H-0xD, tint)
+			}
+		}
+		out.SpriteTint(LayerHUD, TableMainGame, "CPTOP", x, H-100, tint)
+		// Slot HP gauge: the right-hand part of CHP, shifted so it grows from the right.
+		if s.MaxHP > 0 {
+			full := spriteW(TableMainGame, "CHP")
+			cur := barWidth(full, s.HP, s.MaxHP)
+			if cur > 0 {
+				out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD, Table: TableMainGame, Sprite: "CHP",
+					X: tbl6AC(i) + shift + (full - cur), Y: H - 0x1D, SrcX: full - cur, CropW: cur, Color: tint})
+			}
+		}
+		if s.Portrait != "" {
+			out.SpriteTint(LayerHUD, TableMainGame, s.Portrait, tbl64C(i)+shift, H-0x78, tint)
+		}
+		if s.Squad > 0 {
+			out.TextBox(LayerHUD, FontHUDSmall, strconv.Itoa(s.Squad), tbl6E4(i)+shift, H-0x23, 0x10, AlignCenter, tint)
+		}
+	}
+
+	if m.Minimap != nil {
+		out.Append(BuildMinimap(a, l, m.Minimap))
+	}
+	return out
+}

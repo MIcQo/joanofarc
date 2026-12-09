@@ -236,6 +236,7 @@ func (e *Engine) Close() {
 		if e.preview.caption != nil {
 			e.preview.caption.Close()
 		}
+		e.preview.hud.close()
 		if e.preview.stage != nil {
 			e.preview.stage.Close()
 		}

@@ -1,0 +1,231 @@
+package ui
+
+import (
+	"fmt"
+	"image/color"
+	"strings"
+)
+
+// CmdKind selects what a Cmd draws.
+type CmdKind uint8
+
+const (
+	CmdSprite CmdKind = iota // an INTERFAC.SET sprite, optionally cropped
+	CmdText                  // a string in a registered font
+	CmdRect                  // a solid rectangle
+)
+
+// Align is the horizontal text alignment inside Cmd.BoxW.
+type Align uint8
+
+const (
+	AlignLeft Align = iota
+	AlignCenter
+	AlignRight
+)
+
+// White is the neutral tint (255,255,255,255) the original passes through
+// 0x42A260 for untinted sprites.
+var White = color.NRGBA{255, 255, 255, 255}
+
+// Cmd is one retained draw command in canvas coordinates. The model layer
+// emits these and the renderer (GL batch or CPU rasteriser) consumes them, so
+// everything above the renderer is testable without a GPU.
+type Cmd struct {
+	Kind  CmdKind
+	Layer int // original draw layer argument (HUD 9, modal 6, menus 1..3); informational, order is call order
+
+	Table, Sprite string // CmdSprite
+	X, Y          int
+	CropW, CropH  int // CmdSprite: draw only a CropW x CropH part of the sprite (0 = whole), used by bars
+	SrcX, SrcY    int // origin of that part inside the sprite (0,0 = top-left)
+	// Clip, when Clip.W > 0, restricts a sprite to a canvas rectangle (the
+	// minimap panel clips its tiles); the source rectangle is trimmed to match.
+	Clip Rect
+
+	W, H int // CmdRect size
+
+	Font, Text string // CmdText
+	Align      Align
+	BoxW       int // CmdText: wrap width and alignment box (0 = one unbounded line)
+
+	Color color.NRGBA
+}
+
+// DrawList is an ordered list of commands, drawn first to last.
+type DrawList struct{ Cmds []Cmd }
+
+// Sprite appends an uncropped sprite.
+func (l *DrawList) Sprite(layer int, table, name string, x, y int) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: table, Sprite: name, X: x, Y: y, Color: White})
+}
+
+// SpriteCrop appends a sprite cropped to its top-left cw x ch pixels.
+func (l *DrawList) SpriteCrop(layer int, table, name string, x, y, cw, ch int) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: table, Sprite: name, X: x, Y: y, CropW: cw, CropH: ch, Color: White})
+}
+
+// SpriteClip appends a sprite restricted to the clip rectangle.
+func (l *DrawList) SpriteClip(layer int, table, name string, x, y int, clip Rect) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: table, Sprite: name, X: x, Y: y, Clip: clip, Color: White})
+}
+
+// SpriteTint appends an uncropped sprite with a tint (alpha fades it).
+func (l *DrawList) SpriteTint(layer int, table, name string, x, y int, c color.NRGBA) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: table, Sprite: name, X: x, Y: y, Color: c})
+}
+
+// Rect appends a solid rectangle.
+func (l *DrawList) Rect(layer, x, y, w, h int, c color.NRGBA) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdRect, Layer: layer, X: x, Y: y, W: w, H: h, Color: c})
+}
+
+// Text appends a left-aligned single line.
+func (l *DrawList) Text(layer int, font, text string, x, y int, c color.NRGBA) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdText, Layer: layer, Font: font, Text: text, X: x, Y: y, Color: c})
+}
+
+// TextBox appends text wrapped and aligned inside a box boxW wide.
+func (l *DrawList) TextBox(layer int, font, text string, x, y, boxW int, a Align, c color.NRGBA) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdText, Layer: layer, Font: font, Text: text, X: x, Y: y, BoxW: boxW, Align: a, Color: c})
+}
+
+// Append adds another list's commands.
+func (l *DrawList) Append(o *DrawList) {
+	if o != nil {
+		l.Cmds = append(l.Cmds, o.Cmds...)
+	}
+}
+
+// String is the stable text form used by golden tests: one line per command.
+func (l *DrawList) String() string {
+	var b strings.Builder
+	for _, c := range l.Cmds {
+		switch c.Kind {
+		case CmdSprite:
+			fmt.Fprintf(&b, "sprite L%d %s/%s @%d,%d", c.Layer, c.Table, c.Sprite, c.X, c.Y)
+			if c.CropW != 0 || c.CropH != 0 {
+				fmt.Fprintf(&b, " crop %dx%d", c.CropW, c.CropH)
+				if c.SrcX != 0 || c.SrcY != 0 {
+					fmt.Fprintf(&b, " from %d,%d", c.SrcX, c.SrcY)
+				}
+			}
+			if c.Clip.W > 0 {
+				fmt.Fprintf(&b, " clip %d,%d %dx%d", c.Clip.X, c.Clip.Y, c.Clip.W, c.Clip.H)
+			}
+		case CmdRect:
+			fmt.Fprintf(&b, "rect L%d @%d,%d %dx%d", c.Layer, c.X, c.Y, c.W, c.H)
+		case CmdText:
+			fmt.Fprintf(&b, "text L%d %q font=%s @%d,%d", c.Layer, c.Text, c.Font, c.X, c.Y)
+			if c.BoxW != 0 {
+				fmt.Fprintf(&b, " box=%d align=%d", c.BoxW, c.Align)
+			}
+		}
+		if c.Color != White {
+			fmt.Fprintf(&b, " rgba=%d,%d,%d,%d", c.Color.R, c.Color.G, c.Color.B, c.Color.A)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// Quad is one textured (or solid, Atlas == "") rectangle ready for a back end:
+// the inclusive source pixel rectangle of an atlas drawn into a destination
+// rectangle, the source turned Rot quarter turns clockwise.
+type Quad struct {
+	Atlas      string
+	SX1, SY1   int
+	SX2, SY2   int
+	Rot        int
+	X, Y, W, H int
+	Color      color.NRGBA
+}
+
+func (q Quad) String() string {
+	return fmt.Sprintf("%s src(%d,%d,%d,%d) rot%d -> %d,%d %dx%d", q.Atlas, q.SX1, q.SY1, q.SX2, q.SY2, q.Rot, q.X, q.Y, q.W, q.H)
+}
+
+// Expand resolves sprites and text against the assets and returns the quads in
+// draw order. Names that cannot be resolved are returned in missing (and
+// skipped), so tests can assert a screen uses only real sprites and fonts.
+func (l *DrawList) Expand(a Assets) (quads []Quad, missing []string) {
+	for _, c := range l.Cmds {
+		switch c.Kind {
+		case CmdRect:
+			quads = append(quads, Quad{X: c.X, Y: c.Y, W: c.W, H: c.H, Color: c.Color})
+		case CmdSprite:
+			q, ok := spriteQuad(a, c)
+			if !ok {
+				missing = append(missing, "sprite "+c.Table+"/"+c.Sprite)
+				continue
+			}
+			if q.W > 0 && q.H > 0 {
+				quads = append(quads, q)
+			}
+		case CmdText:
+			tq, ok := textQuads(a, c)
+			if !ok {
+				missing = append(missing, "font "+c.Font)
+				continue
+			}
+			quads = append(quads, tq...)
+		}
+	}
+	return quads, missing
+}
+
+func spriteQuad(a Assets, c Cmd) (Quad, bool) {
+	row, ok := a.Sprite(c.Table, c.Sprite)
+	if !ok {
+		return Quad{}, false
+	}
+	w, h := row.Width, row.Height
+	sx2, sy2 := row.SrcX2, row.SrcY2
+	q := Quad{Atlas: row.Texture, SX1: row.SrcX1 + c.SrcX, SY1: row.SrcY1 + c.SrcY, X: c.X, Y: c.Y, Color: c.Color}
+	if row.Rotation%4 != 0 {
+		// Stored sideways: the source rectangle is h wide and w high.
+		// ROTATION = 1 sprites (INVENTBG) are stored turned 90 degrees clockwise;
+		// drawing them upright takes a counter-clockwise turn, verified by eye
+		// against the shipped INVENT atlas (headings read upright).
+		q.Rot = (4 - row.Rotation%4) % 4
+	}
+	dw, dh := w, h
+	if c.CropW > 0 {
+		dw = min(c.CropW, w-c.SrcX)
+	}
+	if c.CropH > 0 {
+		dh = min(c.CropH, h-c.SrcY)
+	}
+	if dw <= 0 || dh <= 0 {
+		return Quad{}, true
+	}
+	if q.Rot == 0 {
+		sx2, sy2 = q.SX1+dw-1, q.SY1+dh-1
+	} else {
+		// Crop of a rotated sprite is not used by the original; keep the
+		// uncropped source.
+		dw, dh = w, h
+	}
+	q.SX2, q.SY2, q.W, q.H = sx2, sy2, dw, dh
+	if c.Clip.W > 0 && q.Rot == 0 {
+		q = clipQuad(q, c.Clip)
+	}
+	return q, true
+}
+
+// clipQuad trims an upright quad to r, trimming the source rectangle by the
+// same amount (the sprite is drawn 1:1).
+func clipQuad(q Quad, r Rect) Quad {
+	x1, y1 := max(q.X, r.X), max(q.Y, r.Y)
+	x2, y2 := min(q.X+q.W, r.X+r.W), min(q.Y+q.H, r.Y+r.H)
+	if x2 <= x1 || y2 <= y1 {
+		q.W, q.H = 0, 0
+		return q
+	}
+	q.SX1 += x1 - q.X
+	q.SY1 += y1 - q.Y
+	q.SX2 = q.SX1 + (x2 - x1) - 1
+	q.SY2 = q.SY1 + (y2 - y1) - 1
+	q.X, q.Y, q.W, q.H = x1, y1, x2-x1, y2-y1
+	return q
+}

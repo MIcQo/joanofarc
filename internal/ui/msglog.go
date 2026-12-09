@@ -1,0 +1,112 @@
+package ui
+
+// Message log (M, message_log ctor 0x6E0E40, draw 0x6E1130/0x6E22E0) [C:
+// docs/ghidra/i2-map-rts-ui.md sec 3.3]: a two-page book of up to 4 entries per
+// page, grouped by mission. Opening it pauses the world (ui.Pause).
+
+// Tables used by the book.
+const (
+	TableLog     = "MSGLOG"
+	TableMessage = "MESSAGE" // ICON_1/ICON_2 frames and the 72x72 / 48x48 portraits
+	TableCommon2 = "COMMELE2"
+)
+
+// Fonts [H] (not resolvable statically): dark text on parchment.
+const (
+	FontLogTitle = "Goudy_bold_24"
+	FontLogText  = "Goudy12(18) black"
+	FontLogPage  = "Goudy_12"
+)
+
+// LogEntry is one logged message.
+type LogEntry struct {
+	Mission  int
+	Portrait string // MESSAGE sprite, "" = none
+	Text     string
+}
+
+// LogPage is one page of the book: at most 4 entries of one mission.
+type LogPage struct {
+	Mission int
+	Entries []LogEntry
+}
+
+// logPerPage is the maximum entries per page (the draw loops i = 0..3).
+const logPerPage = 4
+
+// PaginateLog groups consecutive entries of the same mission and splits each
+// group into pages of 4 (chained through record +0x0B while the mission id
+// matches [C]).
+func PaginateLog(entries []LogEntry) []LogPage {
+	var pages []LogPage
+	for _, e := range entries {
+		n := len(pages)
+		if n == 0 || pages[n-1].Mission != e.Mission || len(pages[n-1].Entries) == logPerPage {
+			pages = append(pages, LogPage{Mission: e.Mission})
+			n++
+		}
+		pages[n-1].Entries = append(pages[n-1].Entries, e)
+	}
+	return pages
+}
+
+// BuildMessageLog draws the open book at spread index spread (pages 2k and
+// 2k+1, shown as page numbers 2k+1 and 2k+2).
+func BuildMessageLog(a Assets, l Layout, pages []LogPage, spread int) *DrawList {
+	out := &DrawList{}
+	out.Sprite(2, TableLog, "cover", 72, 136)
+	out.Sprite(2, TableLog, "page_l", 104, 152)
+	out.Sprite(2, TableLog, "page_r", 512, 152)
+	total := len(pages)
+	title := a.String("MSGLOG", 2)
+	pageFmt := a.String("MSGLOG", 1)
+	for side := 0; side < 2; side++ {
+		idx := spread*2 + side
+		if idx >= total {
+			continue
+		}
+		pg := pages[idx]
+		x := 124
+		if side == 1 {
+			x = 532
+		}
+		t := Format(title, pg.Mission)
+		if side == 0 {
+			out.Text(2, FontLogTitle, t, 124, 160, White)
+		} else {
+			out.TextBox(2, FontLogTitle, t, 0, 160, 900, AlignRight, White) // right aligned at x = 900
+		}
+		for i, e := range pg.Entries {
+			y := 202 + 112*i
+			out.Sprite(2, TableMessage, "icon_1", x, y)
+			if e.Portrait != "" {
+				dx := 0
+				if len(e.Portrait) > 1 && (e.Portrait[0] == 'M' || e.Portrait[0] == 'm') && e.Portrait[1] == '0' {
+					dx = 10 // the 48x48 "M000n" portraits are drawn at +10,+10
+				}
+				out.Sprite(2, TableMessage, e.Portrait, x+dx, y+dx)
+			}
+			out.Sprite(2, TableMessage, "icon_2", x, y)
+			out.TextBox(2, FontLogText, e.Text, x+80, y, 270, AlignLeft, White)
+		}
+		txt := Format(pageFmt, idx+1, total)
+		if side == 0 {
+			out.Text(2, FontLogPage, txt, 164, 652, White)
+		} else {
+			out.TextBox(2, FontLogPage, txt, 0, 652, 857, AlignRight, White) // right-aligned at 857, before the arrow at 868
+		}
+	}
+	if spread > 0 {
+		out.Sprite(2, TableCommon2, "aw_l_ot", 120, 652)
+	}
+	if spread*2+2 < total {
+		out.Sprite(2, TableCommon2, "aw_r_ot", 868, 652)
+	}
+	// BACK: LONGBAR slides to (0,712); hit rect (462,712)-(561,742).
+	out.Sprite(2, TableCommon2, "longbar", 0, 712)
+	out.TextBox(2, FontLogTitle, a.String("OBJMENU", 9), 462, 712, 100, AlignCenter, White)
+	return out
+}
+
+// LogBackRect is the BACK hit rectangle (also Esc).
+var LogBackRect = Rect{462, 712, 100, 30}

@@ -29,6 +29,7 @@ type stagePreview struct {
 	play    *playSession    // M3/VS1: player control (-play)
 	voice   *dialogVoice
 	caption *ui.Caption
+	hud     *hudRuntime // M11 in-mission HUD (-hud)
 }
 
 // refreshActors hands the populated units and the -actor to the scene.
@@ -218,6 +219,11 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		}
 		pv.play = ps
 		ps.fbW, ps.fbH = e.Window.FramebufferSize()
+		if opts.HUD {
+			if pv.hud, err = newHUD(e, ss.Scene, pv.mission); err != nil {
+				return fmt.Errorf("engine: initialize HUD: %w", err)
+			}
+		}
 		// Warm-up (-anim-ms) with no input, e.g. to capture a cut-scene frame.
 		for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
 			dt := int(TickDeltaMS(tick))
@@ -311,6 +317,9 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			fbW, fbH := w.FramebufferSize()
 			if pv.play != nil {
 				pv.play.fbW, pv.play.fbH = fbW, fbH
+			}
+			if pv.hud != nil && pv.play != nil {
+				pv.hud.draw(pv.play, int(e.RenderDT()*1000))
 			}
 			if pv.caption != nil {
 				pv.caption.Draw(pv.stage.Scene, scenario.captionText())

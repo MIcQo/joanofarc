@@ -1,0 +1,43 @@
+sprite L9 TUI/SWORD @0,104
+sprite L9 TUI/SWORDBG @46,114
+sprite L9 TUI/EHPBAR @47,114 crop 28x0
+sprite L9 TUI/EHPTIP @75,114
+text L9 "English Soldier" font=Goudy12(18) target unit @8,130
+sprite L9 MAINGAME/PANEL @0,660
+sprite L9 MAINGAME/Joan1 @15,660
+sprite L9 MAINGAME/PHPBAR @141,710 crop 68x0
+sprite L9 MAINGAME/PEPBAR @141,726 crop 50x0
+sprite L9 MAINGAME/PLVLBAR @141,748 crop 50x0
+text L9 "340/500" font=Goudy12(18) yellow @242,707
+text L9 "60/120" font=Goudy12(18) yellow @242,723
+text L9 "1300/1600" font=Goudy12(18) yellow @242,745
+text L9 "2" font=Goudy12 Bold Black @104,744 box=19 align=1
+text L9 "4" font=Goudy12 Bold Black @105,712 box=18 align=1
+sprite L9 MAINGAME/CPTOP @753,668
+sprite L9 MAINGAME/CHP @776,739 crop 36x0 from 9,0
+sprite L9 MAINGAME/JOANC1 @753,648
+text L9 "6" font=Goudy12 Bold Black @815,733 box=16 align=1
+sprite L9 MAINGAME/HR_FRAME @845,678
+sprite L9 MAINGAME/HOLD_OT @851,747
+sprite L9 MAINGAME/CMBASE @847,743
+sprite L9 MAINGAME/CMORAL @905,755
+sprite L9 MAINGAME/CMORAL @896,755
+sprite L9 MAINGAME/CMORAL @887,755
+sprite L9 MAINGAME/CMORAL @878,755
+sprite L9 MAINGAME/CMORAL @869,755
+sprite L9 MAINGAME/CMORAL @860,755
+sprite L9 MAINGAME/CPTOP @845,668
+sprite L9 MAINGAME/CHP @893,739 crop 11x0 from 34,0
+sprite L9 MAINGAME/alencoc1 @845,648
+text L9 "12" font=Goudy12 Bold Black @907,733 box=16 align=1
+sprite L9 MAINGAME/HR_FRAME @937,678 rgba=255,255,255,128
+sprite L9 MAINGAME/CMBASE @939,743 rgba=255,255,255,128
+sprite L9 MAINGAME/CMORAL @997,755 rgba=255,255,255,128
+sprite L9 MAINGAME/CPTOP @937,668 rgba=255,255,255,128
+sprite L9 MAINGAME/lahirec1 @937,648 rgba=255,255,255,128
+sprite L9 S1L1W/z0b @813,10 clip 813,10 199x199
+sprite L9 S1L1W/z0r01c01 @813,-28 clip 813,10 199x199
+sprite L10 MAPICON/e_camp @902,94 rgba=255,255,255,128
+sprite L10 MAPICON/fcastle @899,148
+sprite L10 MAPICON/cursor @900,97
+sprite L9 MAPICON/FRAME @809,6
