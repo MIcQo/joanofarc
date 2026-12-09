@@ -62,3 +62,51 @@ func TestModeFSMDeferredTransitions(t *testing.T) {
 		t.Fatalf("events = %v, want %v", events, want)
 	}
 }
+
+func TestModeNamesAndDeadModes(t *testing.T) {
+	if ModeReturnToMenu != 1 || ModeSampleScene != 2 || ModeSkipToMission != 11 || ModeNextMissionHop != 13 {
+		t.Fatal("mode IDs changed")
+	}
+	if ModeNextMissionHop.String() != "NextMissionHop(13)" || ModeReturnToMenu.String() != "ReturnToMenu(1)" {
+		t.Fatalf("names: %v %v", ModeNextMissionHop, ModeReturnToMenu)
+	}
+	for _, m := range []Mode{2, 4, 5, 6, 7, 8, 10, 11} {
+		if !m.IsDead() {
+			t.Fatalf("mode %d should be dead", m)
+		}
+	}
+	for _, m := range []Mode{1, 3, 9, 12, 13, 14, 15} {
+		if m.IsDead() {
+			t.Fatalf("mode %d should be live", m)
+		}
+	}
+	// 13 is entered only via the immediate switch from the in-game menu.
+	for m, outs := range modeEdges {
+		for _, o := range outs {
+			if o == ModeNextMissionHop {
+				t.Fatalf("deferred edge %v -> 13 must not exist", m)
+			}
+		}
+	}
+	if got := ImmediateTransitions(ModeMission); len(got) != 1 || got[0] != ModeNextMissionHop {
+		t.Fatalf("immediate edges from Mission = %v", got)
+	}
+}
+
+func TestModeSwitchNowRerunsExitEnterWhenSame(t *testing.T) {
+	fsm := NewModeFSM()
+	var ev []string
+	fsm.Register(ModeScenarioLoad, ModeFuncs{
+		OnEnter: func(p Mode) { ev = append(ev, "enter<-"+p.String()) },
+		OnExit:  func(n Mode) { ev = append(ev, "exit->"+n.String()) },
+	})
+	fsm.SwitchNow(ModeScenarioLoad)
+	fsm.SwitchNow(ModeScenarioLoad) // immediate: re-runs exit and enter
+	want := []string{"enter<-None(0)", "exit->ScenarioLoad(12)", "enter<-ScenarioLoad(12)"}
+	if !reflect.DeepEqual(ev, want) {
+		t.Fatalf("events = %v, want %v", ev, want)
+	}
+	if fsm.Previous() != ModeNone || fsm.Current() != ModeScenarioLoad {
+		t.Fatalf("prev/cur = %v/%v", fsm.Previous(), fsm.Current())
+	}
+}

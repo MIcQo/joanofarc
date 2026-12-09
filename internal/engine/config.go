@@ -29,7 +29,10 @@ type Config struct {
 	Window platform.WindowConfig
 
 	LogLevel string
-	// HighFPSLimit mirrors the original's sys+0x18 500 fps frame-limiter toggle (Q1.6).
+	// HighFPSLimit selects the original's loop (variable timestep, 2 ms
+	// period). In the original sys+0x18 is ALWAYS 1 (0x603726), not
+	// user-reachable [C g2 Q1.6]; it is off by default only because the Go
+	// fixed 30 Hz + catch-up loop is the deliberate deviation.
 	HighFPSLimit bool
 
 	DevFlags DevFlags

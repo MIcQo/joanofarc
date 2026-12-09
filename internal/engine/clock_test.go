@@ -68,3 +68,30 @@ func TestClockCatchUpCapAndPause(t *testing.T) {
 		t.Fatalf("paused GameTimeMS changed from %d to %d", beforeGame, c.GameTimeMS)
 	}
 }
+
+func TestOriginalLoopConstantsAndSpeedFactor(t *testing.T) {
+	if OriginalFPS != 500 || OriginalFramePeriodMS != 2 || OriginalMaxDTMS != 1000 {
+		t.Fatalf("constants: %d %d %d", OriginalFPS, OriginalFramePeriodMS, OriginalMaxDTMS)
+	}
+	if SpeedFactor(0) != 1.0 {
+		t.Fatalf("SpeedFactor(0) = %v, want 1.0", SpeedFactor(0))
+	}
+	if k := SpeedFactor(2); k < 0.0599 || k > 0.0601 {
+		t.Fatalf("SpeedFactor(2) = %v, want 0.06", k)
+	}
+	if SpeedFactor(1000) != 5.0 || SpeedFactor(5000) != 5.0 {
+		t.Fatalf("k not clamped to 5.0")
+	}
+}
+
+func TestAdvanceFrameClampAndScale(t *testing.T) {
+	c := NewClock()
+	if dt := c.AdvanceFrame(5000); dt != 1000 || c.RealTimeMS != 1000 {
+		t.Fatalf("dt=%d real=%d, want 1000/1000", dt, c.RealTimeMS)
+	}
+	c.TimeScale = 0.5
+	c.AdvanceFrame(33)
+	if c.ScaledDeltaMS != 16 || c.GameTimeMS != 1000+16 {
+		t.Fatalf("scaled=%d game=%d", c.ScaledDeltaMS, c.GameTimeMS)
+	}
+}

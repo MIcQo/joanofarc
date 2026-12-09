@@ -55,7 +55,9 @@ type BootOptions struct {
 	// M3 / VS1: Play drives the -actor with the player's controls (needs
 	// -mission); Scheme overrides the configured control scheme (K, J, FPS);
 	// Track plays a .cm camera track of the stage first.
-	Play   bool
+	Play bool
+	// NoAI disables the native unit AI in -play (default: on).
+	NoAI   bool
 	Scheme string
 	Track  string
 }

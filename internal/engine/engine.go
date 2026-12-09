@@ -43,12 +43,35 @@ type Engine struct {
 	// frame's input once although catch-up ticks share the snapshot.
 	FrameSeq uint64
 
-	// Runtime gating flags mirroring sys+0x0C, sys+0x0D, sys+0x10, sys+0x11
-	// (doc 01 §8.1; exact alt-tab/minimize semantics tracked in Q1.9).
-	Active          bool
-	Suspended       bool
+	// Runtime gating flags mirroring sys+0x0C (active, written only by
+	// WM_ACTIVATEAPP), sys+0x0D (suspend, exact mirror: Suspended == !Active),
+	// sys+0x10 (quit) and sys+0x11 (force render) [C g2 Q1.9].
+	Active    bool
+	Suspended bool
+	// ForceRenderOnce mirrors sys+0x11 (set on WM_PAINT/activate). It does NOT
+	// bypass the inactive/suspended gate: it is consumed only inside the render
+	// branch, and is otherwise a no-op because the frame-due test is always
+	// true [C 0x499960].
 	ForceRenderOnce bool
 	QuitRequested   bool
+	// Paused mirrors sys+0x151, set by WM_CLOSE (0x4D7EF0): the close button
+	// raises a quit-confirm state instead of destroying the window [C].
+	Paused bool
+	// OnCloseRequest, if set, handles a window close request (shows the quit
+	// confirm). If nil the engine quits immediately.
+	// TODO(ghidra g2 Q1.9): wire the quit-confirm popup once the UI exists.
+	OnCloseRequest func()
+	// OnDeactivate / OnActivate run on WM_ACTIVATEAPP transitions (0x603EB0:
+	// mute music+sfx, pause voices, unacquire input; 0x603F20: restore
+	// volumes from config, reacquire input, device Reset if needed).
+	OnDeactivate func()
+	OnActivate   func()
+
+	// OriginalLoop selects the original's loop: always the 500 fps limiter
+	// (sys+0x18 == 1 [C 0x603726]), a pure variable-timestep loop with one
+	// input/render/update/present pass per iteration, no frame skip and no
+	// catch-up. When false the Go fixed 30 Hz + catch-up deviation is used.
+	OriginalLoop bool
 
 	// Frame counters mirroring sys+0x22 (logic) and sys+0x26 (render).
 	LogicFrames  uint64
@@ -89,17 +112,19 @@ func New(opts Options) (*Engine, error) {
 	}
 
 	e := &Engine{
-		Config:     opts.Config,
-		Rules:      opts.Config.Rules,
-		DevFlags:   devFlags,
-		FS:         opts.FS,
-		Window:     opts.Window,
-		Logger:     SubsystemLogger(logger, "engine"),
-		Clock:      NewClock(),
-		Modes:      NewModeFSM(),
-		RNG:        rng.NewStreams(simSeed, cosSeed),
-		Active:     opts.Window.Focused(),
-		ClearColor: [4]float32{0.05, 0.06, 0.09, 1.0},
+		Config:       opts.Config,
+		Rules:        opts.Config.Rules,
+		DevFlags:     devFlags,
+		FS:           opts.FS,
+		Window:       opts.Window,
+		Logger:       SubsystemLogger(logger, "engine"),
+		Clock:        NewClock(),
+		Modes:        NewModeFSM(),
+		RNG:          rng.NewStreams(simSeed, cosSeed),
+		Active:       opts.Window.Focused(),
+		Suspended:    !opts.Window.Focused(),
+		OriginalLoop: opts.Config.HighFPSLimit,
+		ClearColor:   [4]float32{0.05, 0.06, 0.09, 1.0},
 	}
 
 	// Default ModeMovies stub per ADR-002: without converted movies, Mode 14
@@ -113,7 +138,7 @@ func New(opts Options) (*Engine, error) {
 	e.Modes.Register(ModeMainMenu, ModeFuncs{
 		OnEnter: func(_ Mode) {
 			if e.FS != nil && e.preview == nil {
-				e.Logger.Info("mode 1 (main menu): UI lands in M9; pass -stage S1L1 to preview Mission 1 in the M2 3D renderer")
+				e.Logger.Info("mode 3 (main menu): UI lands in M9; pass -stage S1L1 to preview Mission 1 in the M2 3D renderer")
 			}
 		},
 		OnRender: func(w platform.Window) {
@@ -144,7 +169,7 @@ func (e *Engine) Close() {
 // Execution order follows docs/01-executable-overview.md §6 and
 // docs/02-architecture.md §3.3:
 //  1. Apply pending deferred mode switch
-//  2. Render (when active and not suspended, or ForceRenderOnce)
+//  2. Render (iff active and not suspended; ForceRenderOnce never bypasses)
 //  3. Poll input devices
 //  4. Fixed 30 Hz catch-up simulation ticks (0..MaxCatchUpTicks)
 //  5. Present (SwapBuffers, only if this frame rendered)
@@ -154,7 +179,7 @@ func (e *Engine) StepFrame(dt time.Duration) {
 	}
 
 	rendered := false
-	if (e.Active && !e.Suspended) || e.ForceRenderOnce {
+	if e.Active && !e.Suspended {
 		e.ForceRenderOnce = false
 		if h := e.Modes.Handler(); h != nil {
 			h.Render(e.Window)
@@ -167,7 +192,14 @@ func (e *Engine) StepFrame(dt time.Duration) {
 
 	input := e.Window.PollEvents()
 	e.FrameSeq++
-	e.Active = input.Focused
+	e.ActivateApp(input.Focused)
+	if input.CloseRequested && e.OnCloseRequest != nil {
+		e.Paused = true
+		e.Clock.Paused = true
+		e.OnCloseRequest()
+		input.CloseRequested = false
+		e.Window.SetShouldClose(false) // WM_CLOSE does not destroy the window
+	}
 	if input.CloseRequested || e.Window.ShouldClose() || input.IsKeyPressed(platform.KeyEscape) {
 		e.QuitRequested = true
 		e.Window.SetShouldClose(true)
@@ -177,6 +209,25 @@ func (e *Engine) StepFrame(dt time.Duration) {
 		if ih, ok := e.Modes.Handler().(InputHandler); ok {
 			ih.Input(input)
 		}
+	}
+
+	if e.OriginalLoop {
+		// 0x499960: dt clamped to 1000 ms is added to the clocks even while
+		// inactive; update runs once per iteration iff active and not suspended.
+		dtMS := e.Clock.AdvanceFrame(dt.Milliseconds())
+		e.LogicFrames++
+		if e.Active && !e.Suspended {
+			if h := e.Modes.Handler(); h != nil {
+				h.Update(dtMS, input)
+			}
+		}
+		if e.MaxTicks > 0 && e.Clock.Tick >= e.MaxTicks {
+			e.QuitRequested = true
+		}
+		if rendered {
+			e.Window.SwapBuffers()
+		}
+		return
 	}
 
 	ticks := e.Clock.Accumulate(dt)
@@ -196,6 +247,26 @@ func (e *Engine) StepFrame(dt time.Duration) {
 
 	if rendered {
 		e.Window.SwapBuffers()
+	}
+}
+
+// ActivateApp mirrors WM_ACTIVATEAPP (0x5A1E20): +0x0C = active, +0x0D =
+// !active (0x5A1D80 / 0x5A1DB0). Transitions fire OnDeactivate / OnActivate;
+// activation also sets the force-render flag (+0x11). No-op if unchanged.
+func (e *Engine) ActivateApp(active bool) {
+	if active == e.Active {
+		e.Suspended = !active
+		return
+	}
+	e.Active = active
+	e.Suspended = !active
+	if active {
+		e.ForceRenderOnce = true
+		if e.OnActivate != nil {
+			e.OnActivate()
+		}
+	} else if e.OnDeactivate != nil {
+		e.OnDeactivate()
 	}
 }
 
@@ -225,7 +296,10 @@ func (e *Engine) Run(ctx context.Context) error {
 
 		// Yield briefly on headless or non-vsync runs to avoid busy-spinning
 		// at 100% CPU when dt is tiny.
-		if !e.Config.Window.VSync || e.Window.GLVersion() == "headless" {
+		if e.OriginalLoop {
+			// 500 fps limiter: period = 1000/500 = 2 ms wait timeout.
+			time.Sleep(OriginalFramePeriodMS * time.Millisecond)
+		} else if !e.Config.Window.VSync || e.Window.GLVersion() == "headless" {
 			time.Sleep(time.Millisecond)
 		}
 	}

@@ -59,8 +59,11 @@ func TestPlayWalkTheStage(t *testing.T) {
 		t.Fatalf("hero left the walkable polygons at %v", ps.pos)
 	}
 	step(keys(platform.KeyLeft), 15)
-	if math.Abs(float64(ps.heading-90)) > 1e-3 {
-		t.Fatalf("heading after 15 ticks of turning = %v, want 90", ps.heading)
+	// K scheme: Left is camera-relative (heading = trunc(cam + 90) each tick)
+	// while the camera drifts CCW at dt*3.49e-5*90 rad per tick (5.94 deg at
+	// 33 ms): 90 + 14*5.94 = 173 after 15 ticks [C: h1 §2.2-2.3].
+	if math.Abs(float64(ps.heading-173)) > 1 {
+		t.Fatalf("heading after 15 ticks of Left = %v, want 173", ps.heading)
 	}
 	step(keys(), 2)
 	if ps.current != ps.anims["IDLE"] {
@@ -75,8 +78,13 @@ func TestPlayWalkTheStage(t *testing.T) {
 	f2 := keys()
 	f2.KeysPressed[platform.KeyF2] = true
 	step(f2, 1)
-	if !ps.rts.Active || ps.cam.Mode != input.CameraRTS {
-		t.Fatal("F2 did not enter RTS mode")
+	// RESOURCE/rts.cm's rts_init track (1.6 s) plays first.
+	if !ps.rts.Active || ps.cam.Mode != input.CameraTrack || ps.cam.RTSInit == nil {
+		t.Fatal("F2 did not start the rts_init transition")
+	}
+	step(keys(), 60)
+	if ps.cam.Mode != input.CameraRTS {
+		t.Fatal("rts_init did not end in RTS mode")
 	}
 	// Click on Joan.
 	units, _ := ps.screenPick(&input.Frame{})
@@ -194,14 +202,29 @@ func TestPlayInputBetweenTicksAndCapture(t *testing.T) {
 	if !hw.CursorCaptured() {
 		t.Fatal("FPS action mode must capture the cursor")
 	}
-	// Mouse look: 40 px right at 0.25°/px turns 10° clockwise.
-	h0 := ps.heading
+	// Mouse look: 40 px right at 0.18°/px (default Sens 0.0 [C]) = 7.2 -> 7
+	// whole degrees clockwise; hero and camera turn together (offset kept).
+	h0, c0 := ps.heading, ps.cam.Pose.HDir
 	look := keys()
 	look.MouseDX = 40
 	run(look, time.Millisecond) // no tick this frame
 	run(keys(), 34*time.Millisecond)
-	if d := wrapDeg(ps.heading - h0); math.Abs(float64(d+10)) > 1e-3 {
-		t.Fatalf("mouse look turned %v°, want −10", d)
+	if d := wrapDeg(ps.heading - h0); math.Abs(float64(d+7)) > 1 {
+		t.Fatalf("mouse look turned %v°, want −7", d)
+	}
+	if d := wrapDeg(ps.cam.Pose.HDir - c0); math.Abs(float64(d-wrapDeg(ps.heading-h0))) > 1e-3 {
+		t.Fatalf("camera turned %v°, hero %v°", d, wrapDeg(ps.heading-h0))
+	}
+	// A/D strafe: neither the hero heading nor the camera turn.
+	h1, c1 := ps.heading, ps.cam.Pose.HDir
+	for i := 0; i < 10; i++ {
+		run(keys(platform.KeyD), 34*time.Millisecond)
+	}
+	for i := 0; i < 10; i++ {
+		run(keys(platform.KeyA), 34*time.Millisecond)
+	}
+	if ps.heading != h1 || ps.cam.Pose.HDir != c1 {
+		t.Fatalf("strafing turned hero %v->%v or camera %v->%v", h1, ps.heading, c1, ps.cam.Pose.HDir)
 	}
 	// F2 tapped on a tick-less frame.
 	f2 := keys()

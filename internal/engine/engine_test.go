@@ -102,3 +102,70 @@ func TestEngineRunHeadlessMaxTicks(t *testing.T) {
 		t.Fatalf("Clock.RealTimeMS = %d, want 100", eng.Clock.RealTimeMS)
 	}
 }
+
+func newTestEngine(t *testing.T, cfg Config) (*Engine, *platform.HeadlessWindow) {
+	t.Helper()
+	win := platform.NewHeadlessWindow(platform.DefaultWindowConfig())
+	eng, err := New(Options{Config: cfg, Window: win, Logger: NewLogger(&bytes.Buffer{}, "info"), SimSeed: 1, CosmeticSeed: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return eng, win
+}
+
+func TestForceRenderOnceDoesNotBypassInactive(t *testing.T) {
+	eng, _ := newTestEngine(t, DefaultConfig())
+	eng.Active, eng.Suspended = false, true
+	eng.ForceRenderOnce = true
+	before := eng.RenderFrames
+	eng.StepFrame(TickPeriod)
+	if eng.RenderFrames != before {
+		t.Fatal("ForceRenderOnce rendered while inactive/suspended")
+	}
+}
+
+func TestActivateAppMirrorsSuspend(t *testing.T) {
+	eng, _ := newTestEngine(t, DefaultConfig())
+	var ev []string
+	eng.OnDeactivate = func() { ev = append(ev, "off") }
+	eng.OnActivate = func() { ev = append(ev, "on") }
+	eng.ActivateApp(true)
+	eng.ActivateApp(false)
+	if eng.Active || !eng.Suspended {
+		t.Fatalf("after deactivate Active=%v Suspended=%v", eng.Active, eng.Suspended)
+	}
+	eng.ActivateApp(true)
+	if !eng.Active || eng.Suspended || !eng.ForceRenderOnce {
+		t.Fatalf("after activate Active=%v Suspended=%v force=%v", eng.Active, eng.Suspended, eng.ForceRenderOnce)
+	}
+	if !reflect.DeepEqual(ev, []string{"off", "on"}) {
+		t.Fatalf("hooks = %v", ev)
+	}
+}
+
+func TestOriginalLoopOneUpdatePerFrameClampedDT(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.HighFPSLimit = true
+	eng, win := newTestEngine(t, cfg)
+	win.EnqueueInput(platform.InputSnapshot{Focused: true})
+	var dts []int64
+	eng.Modes.Register(ModeMainMenu, ModeFuncs{OnUpdate: func(dt int64, _ platform.InputSnapshot) { dts = append(dts, dt) }})
+	eng.StepFrame(0) // applies movies
+	eng.StepFrame(0) // applies menu
+	eng.StepFrame(2 * time.Millisecond)
+	eng.StepFrame(5 * time.Second)
+	if n := len(dts); n < 2 || dts[n-2] != 2 || dts[n-1] != 1000 {
+		t.Fatalf("update dts = %v, want trailing [2 1000] (one update per frame, dt clamped)", dts)
+	}
+}
+
+func TestCloseRequestPausesAndConfirms(t *testing.T) {
+	eng, win := newTestEngine(t, DefaultConfig())
+	confirmed := false
+	eng.OnCloseRequest = func() { confirmed = true }
+	win.EnqueueInput(platform.InputSnapshot{Focused: true, CloseRequested: true})
+	eng.StepFrame(TickPeriod)
+	if !confirmed || !eng.Paused || eng.QuitRequested {
+		t.Fatalf("confirmed=%v paused=%v quit=%v", confirmed, eng.Paused, eng.QuitRequested)
+	}
+}

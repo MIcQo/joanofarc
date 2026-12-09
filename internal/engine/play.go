@@ -2,6 +2,8 @@ package engine
 
 import (
 	"fmt"
+	"math"
+	"strings"
 
 	"github.com/go-gl/mathgl/mgl32"
 
@@ -46,6 +48,19 @@ type playSession struct {
 	Orders map[int]int
 	// Ticks counts simulation ticks processed.
 	Ticks int
+
+	// ai runs the native unit AI for the population (nil with -no-ai).
+	ai *aiRuntime
+	// body is the hero's vertical state (physics.Body, metres) over the nav
+	// ground height.
+	body physics.Body
+	// ClipEffects are the AM2 effects scheduled by the hero's last clip start
+	// (recorded only: pscript emitters are not rendered).
+	ClipEffects []animation.ScheduledEffect
+
+	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
+	drift     bool
+	moveAngle float32
 }
 
 var heroAnimKeys = map[string]animation.ActionKey{
@@ -93,7 +108,23 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
 		anims: map[string]*animation.Action{}, Orders: map[int]int{},
 	}
-	ps.sampler.RoundLook = false
+	ps.cam.ForcePitch = scheme != input.SchemeFPS
+	// RESOURCE\rts.cm holds the RTS entry/exit camera tracks (h4); without
+	// them mode switches are instant.
+	if tracks, err := resources.LoadCM(e.FS, "resource/rts.cm"); err == nil {
+		for i := range tracks {
+			switch {
+			case strings.EqualFold(tracks[i].TrackName, input.RTSInitTrack):
+				ps.cam.RTSInit = &tracks[i]
+			case strings.EqualFold(tracks[i].TrackName, input.RTSDeinitTrack):
+				ps.cam.RTSDeinit = &tracks[i]
+			}
+		}
+	}
+	if ps.cam.RTSInit == nil || ps.cam.RTSDeinit == nil {
+		ps.cam.RTSInit, ps.cam.RTSDeinit = nil, nil
+		e.Logger.Warn("RESOURCE/rts.cm rts_init/rts_deinit tracks not found; RTS switches are instant")
+	}
 	ps.cursor, _ = e.Window.(platform.CursorCapturer)
 	ps.focused = e.Window.Focused
 	for name, k := range heroAnimKeys {
@@ -121,6 +152,10 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps.rts.Heroes[input.ActHero1] = ps.recno
 	ps.setAnim(ps.anims["IDLE"], true)
 	ps.placeHero()
+	ps.body = physics.Body{Z: ps.pos[2] / physics.UnitsPerMetre, OnGround: true}
+	if !opts.NoAI {
+		ps.ai = e.newAIRuntime(ps)
+	}
 
 	if opts.Track != "" {
 		tracks, err := resources.LoadCM(e.FS, "map/"+ps.mp.world.MapDir+"/"+ps.mp.stage.Node.Name+".cm")
@@ -154,6 +189,7 @@ func (ps *playSession) setAnim(a *animation.Action, loop bool) {
 		return
 	}
 	ps.current = a
+	ps.ClipEffects = effectsOf(a)
 	ps.hero.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, BlendMs: a.BlendMs()})
 }
 
@@ -172,10 +208,10 @@ func (ps *playSession) syncPose() {
 }
 
 func controlsHelp(s input.Scheme) string {
-	common := "F2 RTS mode (click/drag select, right-click move; arrows pan), numpad +/- or wheel zoom, ,/. rotate camera, Esc quit"
+	common := "F2 RTS mode (click/drag select, right-click move; arrows pan), numpad +/- or wheel zoom, Esc quit"
 	switch s {
 	case input.SchemeFPS:
-		return "WASD move/strafe, mouse turns (cursor captured), Shift walk, mouse 1/2 light/heavy attack, E defend; " + common
+		return "W run (Shift walk), A/S/D strafe/back, mouse turns hero+camera (cursor captured), mouse 1/2 light/heavy attack, E defend; " + common
 	default:
 		return "arrows move and turn, Q/W light/heavy attack, E defend, Shift centre camera, right-drag orbit camera; " + common
 	}
@@ -193,6 +229,9 @@ func (ps *playSession) feed(in platform.InputSnapshot) {
 // tick runs one 30 Hz simulation step.
 func (ps *playSession) tick(dtMs int) {
 	ps.Ticks++
+	if ps.ai != nil {
+		ps.ai.tick(dtMs)
+	}
 	f := ps.sampler.Tick()
 	if ps.cam.Mode == input.CameraTrack {
 		if tp := ps.cam.Track(); tp != nil && tp.Done() {
@@ -229,7 +268,9 @@ func (ps *playSession) tick(dtMs int) {
 	if ps.cam.Mode == input.CameraFollow && f.RightDown && !ps.captured() {
 		ps.cam.YawOffset -= f.MouseDX * 0.25
 	}
+	ps.cam.StrafeDrift, ps.cam.MoveAngle = ps.drift, ps.moveAngle
 	ps.cam.Update(&f, ps.pos, ps.heading, dtMs)
+	ps.drift = false
 	ps.syncPose()
 	ps.updateCapture()
 }
@@ -267,6 +308,7 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 				wk.moving = false
 			}
 			ps.pos, ps.heading = wk.mover.Pos, wk.mover.Heading
+			ps.body = physics.Body{Z: ps.pos[2] / physics.UnitsPerMetre, OnGround: true}
 			ps.placeHero()
 			if wk.moving {
 				ps.setAnim(ps.anims["RUN"], true)
@@ -277,6 +319,21 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		}
 		wk.moving = false // the player took over
 	}
+	// Heading (FUN_004352f0 then FUN_00431790): face the camera-relative
+	// direction first (integer degrees; the camera keeps its yaw, so the offset
+	// absorbs the change), then the mouse yaw turns hero and camera together
+	// (the offset is unchanged).
+	// TODO(ghidra h1 §2.3): hero+0x213==1 eases the heading by <=30 deg/call
+	// (physics.TurnHeroCamera) and mounted movement 0x43C5C0 is not ported.
+	if in.FaceCamera && ps.cam.Mode == input.CameraFollow {
+		camH := ps.cam.Pose.HDir
+		ps.heading = input.CamHeadingFor(camH, in.MoveAngle)
+		ps.cam.YawOffset = wrap180(camH - ps.heading)
+	}
+	if in.TurnDeg != 0 {
+		ps.heading = input.MouseTurnHeading(ps.heading, in.TurnDeg)
+	}
+	ps.drift, ps.moveAngle = in.Drift, in.MoveAngle
 	var others []world.Cylinder
 	for _, a := range ps.mp.actors {
 		dx, dy := a.pos[0]-ps.pos[0], a.pos[1]-ps.pos[1]
@@ -286,9 +343,13 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	}
 	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
 	r := physics.Drive(w, ps.hero.unit, ps.pos, ps.heading,
-		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, TurnDeg: in.TurnDeg, Walk: in.Walk},
+		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, Walk: in.Walk},
 		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others)
+	// Vertical: the hero rides the physics body (gravity + ground snap,
+	// 0x6A45A0); Drive's snapped height is the ground under the new xy.
 	ps.pos, ps.heading = r.Pos, r.Heading
+	ps.body.Step(r.Pos[2]/physics.UnitsPerMetre, 1, float32(dtMs)/1000)
+	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
 	ps.placeHero()
 	switch {
 	case !r.Moving && in.Forward == 0 && in.Strafe == 0:
@@ -304,6 +365,10 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	default:
 		ps.setAnim(ps.anims["RUN"], true)
 	}
+}
+
+func wrap180(a float32) float32 {
+	return float32(math.Mod(float64(a)+540, 360) - 180)
 }
 
 func radiusOf(def resources.UnitDef) float32 {

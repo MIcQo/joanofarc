@@ -26,6 +26,7 @@ var allowedInternal = map[string][]string{
 	"internal/resources":  {"internal/format"},
 	"internal/entities":   {"internal/resources", "internal/rules"},
 	"internal/animation":  {"internal/resources", "internal/entities"},
+	"internal/ai":         {"internal/rules"},
 	"internal/world":      {"internal/resources", "internal/entities", "internal/rules", "internal/engine/rng"},
 	"internal/physics":    {"internal/world", "internal/entities", "internal/resources", "internal/rules", "internal/engine/rng"},
 	"internal/input":      {"internal/resources", "internal/platform"},

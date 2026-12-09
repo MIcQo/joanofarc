@@ -10,6 +10,16 @@ const (
 	MaxCatchUpTicks = 5
 	// MaxFrameDT clamps wall-clock frame delta to 1,000 ms (doc 01 §6).
 	MaxFrameDT = time.Second
+	// OriginalFPS is the frame limiter the original always uses: sys+0x18 is
+	// set to 1 at 0x603726 and never cleared, so the 30 fps branch is dead
+	// [C g2 Q1.6]. The loop is variable-timestep with no skip or catch-up.
+	OriginalFPS = 500
+	// OriginalFramePeriodMS is 1000/OriginalFPS (integer divide) = 2 ms.
+	OriginalFramePeriodMS = 1000 / OriginalFPS
+	// OriginalMaxDTMS clamps dt per iteration [C 0x499960].
+	OriginalMaxDTMS = 1000
+	// OriginalMaxSpeedFactor caps k = dt/1000*30.
+	OriginalMaxSpeedFactor = 5.0
 	// TickPeriod is the exact duration of one 30 Hz tick (33.333... ms).
 	TickPeriod = time.Second / TickHz
 )
@@ -42,6 +52,10 @@ type Clock struct {
 	// Paused mirrors sys+0x151: skips world/game-clock advancement while menus
 	// and real-time timers keep running.
 	Paused bool
+	// TimeScale is the scaled-dt multiplier sys.float[+0x44] (init 1.0).
+	TimeScale float32
+	// ScaledDeltaMS is sys+0x36 = int(dt*TimeScale) for the last AdvanceFrame.
+	ScaledDeltaMS int64
 
 	accumulator time.Duration
 	dropped     int
@@ -49,7 +63,41 @@ type Clock struct {
 
 // NewClock returns a zeroed Clock ready for 30 Hz stepping.
 func NewClock() *Clock {
-	return &Clock{}
+	return &Clock{TimeScale: 1.0}
+}
+
+// SpeedFactor returns k = clamp(dt/1000*30, max 5.0); dt == 0 gives exactly
+// 1.0 [C g2 Q1.6].
+func SpeedFactor(dtMS int64) float64 {
+	if dtMS <= 0 {
+		return 1.0
+	}
+	k := float64(dtMS) / 1000.0 * TickHz
+	if k > OriginalMaxSpeedFactor {
+		k = OriginalMaxSpeedFactor
+	}
+	return k
+}
+
+// AdvanceFrame is the original's per-iteration clock update (variable
+// timestep): dt is clamped to [0, 1000] ms, +0x2E = dt, +0x2A += dt,
+// +0x36 = int(dt*TimeScale), +0x32 += +0x36 (frozen while Paused). The clamped
+// dt is applied even while the app is inactive. Returns the clamped dt.
+func (c *Clock) AdvanceFrame(dtMS int64) int64 {
+	if dtMS < 0 {
+		dtMS = 0
+	}
+	if dtMS > OriginalMaxDTMS {
+		dtMS = OriginalMaxDTMS
+	}
+	c.Tick++
+	c.LastDeltaMS = dtMS
+	c.ScaledDeltaMS = int64(float32(dtMS) * c.TimeScale)
+	c.RealTimeMS += dtMS
+	if !c.Paused {
+		c.GameTimeMS += c.ScaledDeltaMS
+	}
+	return dtMS
 }
 
 // Accumulate adds a wall-clock frame delta (clamped to [0, 1000 ms]) to the
