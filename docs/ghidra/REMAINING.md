@@ -1,24 +1,22 @@
-# Remaining work after the i1..i4 Ghidra passes and M9 (wave 2 h1..h7, then i1..i4)
+# Remaining Go integration and research
 
 Workflow (query the text dump first, `FACTS.md` grep-first): see `docs/ghidra/README.md`.
 
-Source of truth: `docs/10-unresolved-questions.md` (103 questions: **71 resolved, 17 mostly resolved, 2 in progress, 13 open**, recounted by script after i3/i4; 9 new open rows Q4.15-Q4.23).
+The [question register](../10-unresolved-questions.md) tracks 103 questions, with 72 resolved, 17 mostly resolved, 2 in progress and 12 open.
 G = closable by more Ghidra reading (targets known); RT = needs a runtime capture/test of the original; GO = Go-side work (the spec already exists in the g/h reports).
 i1/i2 settled: knock-down stand-up (Q2.26: decrement in `0x7C7AB0`), mounted control (horse 5/10 m/s), modal handler = ladder, `hero+0x213` = jump, K Shift-centre ease (40 deg/call), initial FPS pitch 0.0, J pad maths, `.map` loader/format (Q3.21/Q3.5), RTS exit triggers, edge scroll formula, formation `ceil(sqrt n)`, `this+0xED` = 700.0, UI geometry of the F1 card/inventory/message log/objective menu/victory/workshop/load menu. Go ports of these landed in commit 1abe514.
 i3/i4 settled (2026-12-09): `exit` in an include ends only the include pass, scenario flag banks (32-bit, 1-based, setters return 1, 4-dword backup), `random_number` formula/RNG, the 11 blocking FUNC predicates and `give_order` completion, edge-scroll corner angle (-53.13 deg), RTS groups persist, damage chain (k1 = 10/11, pierce 0/20/40, weapon P+S), block (0x2B/0x2D, no roll), knock-back force (F/600 m/s), melee hit window (one event at StartTime), hostility `0x4B6860`, hero combo window, `search_for_unit` filter incl. `K`. Go M9 combat landed in 0cc3b1f/4c08ad4.
 Wave 2 settled: the controller (Q2.20, Q2.15, Q2.30), arrow/ground/turn/footprint (Q2.21-Q2.23, Q3.25), AI families and think intervals (Q4.10-Q4.12), RTS camera/FOV/selection/orders (Q2.24/Q2.25, Q2.13), saves sections 6/8/12 and residue (Q3.22-Q3.24), AM2 effects and MDA (Q3.19/Q3.20), mount socket (none), Gryphon ring (inert), `^` pow, options widgets and Esc/pause (Q1.16/Q1.17, Q4.8/Q4.14), render passes (Q5.7/Q5.8, Q5.1 both paths).
 
 ## A. Go-side work (highest impact now; specs exist)
-A0. **M9 combat landed (2026-12-09)**; remaining gaps (Q4.19-Q4.23): (a) script VM i3 corrections (`exit` in include, flag banks/return values, `random_number` stream, `set_unit_pos/dir`, `get_unit_dir` radians, `search_for_unit` args 4..7); (b) hero combo chain lookup (row = current string + queued letter, `ENERGY_PT` for 'B', Chain key `comboLevel`); (c) `H_DROP` (0x4E) knock-back x2 / arrows x3, x2.5 and the vertical part; (d) 0x41/0x42 knock-down variants and `+0x2DF <<= 1`; (e) AI attack-chance bumps `+0x2DF += 10/5`; weapon = P + S slots.
-0. **M8a is done (2026-12-09):** script parser/VM and 34 core built-ins; the 373 other built-ins are logged stubs (M8b).
-1. **Make the original 500 fps loop the default** (Q1.6: `sys+0x18` is always 1; variable timestep, input step once per rendered frame). Today `Config.HighFPSLimit` / `OriginalLoop` is opt-in and Go keeps a 30 Hz tick; the exact mouse look (whole degrees per rendered frame, no carry, Q2.15/Q2.30) only matches at the original frame rate.
-2. **Wire into `internal/engine`:** (`internal/ai` think cadence/order queue and `rules.StepDown`/`FilterDownRequest` are now driven in play mode by `engine/ai_play.go` and `engine/combat_play.go`; remaining:) mounted/jump paths (`physics/mounted.go`), the J pad (`input/pad.go`, needs platform joypad polling), the RTS exit animation (`0x4404C0`), AM2 effect scheduling (`animation/effects.go`), ground physics (`physics/ground.go`: snap, gravity, knock-back slot), knock-back, model footprints from level data, an engine `script.Host` over entities/world.
-3. **Hero `ENERGY_PT` costs** (Q2.27: heavy "B" chain and RUSH, `epConsume` formula, h3 §4) are not in `internal/rules` yet.
-4. **Script built-ins (M8b):** the 373 stubbed built-ins and the 11 blocking FUNC predicates (only `pause_script` and `give_order` block today); verify the M8a [H] guesses (items B3, B4). **UI (M11)** per g8/h5/i2 (options pages with exact CFG offsets and live apply, hotkey page dispatcher, Esc rules, 48 px mission shift, pause = speed 0; the minimap maths and `.MAP` parser exist): `internal/ui` is otherwise unwritten. Audio (M10) also unwritten (g9 spec).
-5. Range-mode look (`0x42BCD0`) check; mounted look `0x43F000`. (The J pad maths, mounted speeds, Shift-centre ease and RTS exits are ported.)
+1. **M8b scenario integration.** The unit and world registries and engine hosts exist. See [S08 §9](../subsystems/S08-scenario-scripting.md#9-go-status) for the provisional behavior inventory, remaining handlers and test scope.
+2. **Pause and live consumers.** `SetPaused` and the default variable-step loop are implemented. World handlers need to honor pause. Script-side gate, wall, inventory, territory and barracks state needs gameplay consumers.
+3. **Combat and unit search.** See Q4.15–Q4.23 for relation integration, combo scaling, knock-back, AI chance and the extended target search adapter.
+4. **Engine wiring.** Mounted paths, jump state, pad polling, RTS exit animation, remaining effects and terrain integration.
+5. **Audio and UI.** M10 and M11 have separate subsystem and roadmap entries.
 
 ## B. Ghidra leftovers (ranked)
-0. **i4 open items (new, Q4.15-Q4.18):** which nation-relation byte `set_relation_status`/`set_nation_friendship` feed (allied missions, `0x4B6860`); knock-back direction sign (`0x505960` vs Go `relAngle`); energy-attack event path (event 0x200, EndTime 0); citizen flee direction operand order; contents of the type target mask `+0x11C`. (G, some RT.)
+0. **Combat items (Q4.16–Q4.18):** knock-back direction, energy-attack events, citizen flee and the target mask. Q4.15 has a static answer in [i6](i6-script-audit.md).
 1. **Minimap window extents (Q3.21 remainder):** `minires+0x21/0x25/0x29/0x2D` (world units per window at zoom 0/1), computed in `0x71B6A0` from the INTERFAC tile resources (world size / tile counts), plus zone origins `zone+0x44/+0x48` (G).
 2. **`.map` trailing flag bytes (Q3.21 remainder):** the prefixed reader would consume 3 bytes per flag but files hold 2; confirm `flag0/flag1` semantics and the `*w.map` 162-byte layout with the reader (G, low).
 3. **Q4.13 / Q4.9 UI coordinates:** about 14 interfaces still raw (attack combo right panel `0x6EF9E0`, upgrade, kill, letter, intro/ending/credits, help box, military balance, strategic command, RTS command-bar icons `0x44A690/0x44A430`); fonts remain runtime handles. M11.
@@ -32,6 +30,6 @@ A0. **M9 combat landed (2026-12-09)**; remaining gaps (Q4.19-Q4.23): (a) script 
 Q1.3 (`fastflip.sys`), Q1.8 (public Seven Kingdoms code similarity), Q1.15 (launcher V3D install), Q3.18 (`S3L1_2.PLN` stale cache; delete-and-regenerate test if ever needed), Q5.6 (bone palette fallback, Go uses a 140-bone uniform block).
 
 ## Notes
-- Open items (13): Q1.3, Q1.8, Q1.15, Q3.18, Q4.15-Q4.23; in progress (2): Q4.9, Q4.13. Closed by i1/i2: Q2.26, Q3.21, Q3.5; sub-items closed by i3/i4 are noted in their rows (Q2.1, Q2.4, Q2.18, Q2.24, Q2.25, Q4.2, Q4.10, Q4.11).
-- Go regression of 2026-12-09 is closed: drift is opt-in (`Camera.StrafeDrift`, K/J only), default Sens is now 0.0 (h1), mouse look carries the remainder at the 30 Hz tick (`Sampler.RoundLook`, deliberate softening; exact 1:1 needs item A1).
+- Open items (12) are Q1.3, Q1.8, Q1.15, Q3.18 and Q4.16–Q4.23. Q4.9 and Q4.13 are in progress.
+- [i5](i5-loop-verify.md) records the loop audit. The default Go loop uses variable steps. Fixed 30 Hz remains available for capture and tests.
 - Corrections that override older docs (S03, S05, S07, S09, S11, doc 06): see the corrections table at the top of `docs/10-unresolved-questions.md`; the subsystem docs S03, S07, S08, S09, S11 and doc 04 now carry the i1/i2 and M8a updates.

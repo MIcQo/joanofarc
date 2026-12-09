@@ -161,14 +161,22 @@ type InputSnapshot struct {
 	KeysDown       map[Key]bool
 	KeysPressed    map[Key]bool // keys newly pressed since the previous poll
 	MouseDown      map[MouseButton]bool
-	MouseX         float64
-	MouseY         float64
+	MouseX         float64 // absolute position in framebuffer pixels, from the left
+	MouseY         float64 // absolute position in framebuffer pixels, from the top
 	MouseDX        float64
 	MouseDY        float64
 	ScrollX        float64
 	ScrollY        float64
 	Focused        bool
 	CloseRequested bool
+}
+
+// framebufferCursor converts absolute window coordinates to framebuffer pixels.
+func framebufferCursor(x, y float64, windowW, windowH, framebufferW, framebufferH int) (float64, float64) {
+	if windowW <= 0 || windowH <= 0 || framebufferW <= 0 || framebufferH <= 0 {
+		return x, y
+	}
+	return x * float64(framebufferW) / float64(windowW), y * float64(framebufferH) / float64(windowH)
 }
 
 // IsKeyDown reports whether k is currently held.
@@ -182,8 +190,8 @@ func (s InputSnapshot) IsKeyPressed(k Key) bool {
 }
 
 // CursorCapturer is implemented by windows that can capture the mouse:
-// captured, the cursor is hidden and locked to the window and only relative
-// motion (MouseDX/MouseDY) is reported, for mouse look.
+// captured, the cursor is hidden and locked to the window. Mouse look uses
+// relative motion (MouseDX/MouseDY).
 type CursorCapturer interface {
 	SetCursorCaptured(captured bool)
 	CursorCaptured() bool

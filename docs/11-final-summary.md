@@ -36,16 +36,16 @@ Question register (doc 10): of 68 tracked questions, **21 resolved, 9 mostly res
 | Character movement integration | acceleration, turning, slope handling (Q2.11) | RT4.6 capture + code reading at the start of M7 |
 | UI widget model and layout | anchor/origin, blending, `#M` overlays; per-screen coordinates for ~25 interfaces (Q4.9; modal rules Q4.8 resolved by Ghidra) | capture-driven work per screen in M11; the fan-patch log names the interface classes |
 | Fresh-save acceptance | all 20 grammars are known (Q2.8 resolved); remaining: a Go-written fresh save must load in the original (T4), news record body | M12 manual compatibility runs |
-| Secondary AI handlers | `RETREAT`, `FLEE`, RTS and type-specific handlers, `SHIFT` codes, range kinds (Q4.10); citizen flee direction, nation relation byte, knock direction sign (Q4.15-Q4.17, i4) | M9 follow-up (M9 itself built 2026-12-09) |
+| Secondary AI handlers | `RETREAT`, `FLEE`, RTS and type-specific handlers, `SHIFT` codes, range kinds (Q4.10); citizen flee direction, relation integration and knock direction (Q4.15–Q4.17) | M9 follow-up (M9 itself built 2026-12-09) |
 | Fixed-function texture stages | per-pass states are resolved (Q5.4, Q5.7 via h7); remaining: wiring combine tables to shaders, fog colour constants, particle quad orientation | L3 captures in M2 |
 | Camera details | default FOV, up-axis sign, follow tuning (Q2.13 remainder, Q2.6), mouse-look rounding (Q2.15) | RT5.4, captures with the fan patch disabled |
-| Script runtime details | resolved by Ghidra (Q2.1, Q4.3, Q4.4, Q4.7, Q2.7); only the load-menu rebuild caller and the `give_order` predicate remain. **M8a is built (2026-12-09)**; the former [H] guesses (`exit` in an include, flag-bank layout, `random_number`) are settled by i3 and the Go VM still has to follow them (Q4.19) | M8b |
+| Script runtime | The VM and engine hosts are available. M8b integration and coverage are tracked in [S08 §9](subsystems/S08-scenario-scripting.md#9-go-status). | M8b and M12 |
 | `CONFIG.DAT` field map | resolved for all widget-backed options (h5); only unwidgeted aux bytes remain (keep defaults) | none needed |
 | Minor/legacy | modes 1/2/11/13, 500 fps mode, TFAnimation, `.MDA/.MA/.AMT/.NOD`, `S3L1_2.PLN` stale cache, space-glyph advance [H] | at the milestones that touch them; several may prove unused |
 
 ## 3b. Ghidra pass results (`docs/ghidra/g1`–`g9`, wave 2 `h5`–`h7`)
 A headless decompilation pass of `joan.exe` resolved most of §3 and corrected earlier inferences. Main corrections [C] unless noted:
-- **Loop:** variable-timestep ~500 Hz always; the 30 fps limiter and catch-up are dead (g2). The Go fixed 30 Hz loop is a deliberate deviation.
+- **Loop:** variable-timestep ~500 Hz always; the 30 fps limiter and catch-up are dead (g2). Go defaults to variable steps and offers fixed 30 Hz for deterministic tests.
 - **Movement and physics:** a rigid-body-style integrator exists (`0x6AD660`); speeds are m/s, positions in metres ×46.1, time is real ms, velocity-servo with no acceleration phase (g3). Camera zoom clamp is 80..350 (g4).
 - **Script VM (S08):** persistent per-block cursors (not re-run from the top), `WAIT` runs its body once then polls predicates, run codes 1/0/2/-1, global `pause_script` deadline `0xA6A254`, `init{}` re-runs after load, `argClass` is the result type (1 int / 2 float / 3 string, 12 non-int entries), ACTION verbs share the built-in table with parse-time name resolution (`SPECIALn` = 100+n), operator −0x2E is pow and there is no `%`, training mode is unreachable.
 - **UI (S11):** `sys+0x151` is a dead flag; the real pause is game speed 0 with one saved speed; hotkey dispatcher `0x6F5A70` pages 1–7 with toggle and direct switch; action ids are DEFAULTK row + 1 (controller `0x430480` reads actions 4–7 = forward/back/left/right); mission draw order and the HUD, F1, ingame-menu and main-menu coordinates are extracted; `.map` records are 164 bytes (world maps 162).
@@ -74,9 +74,9 @@ A headless decompilation pass of `joan.exe` resolved most of §3 and corrected e
 5. **M5** animation
 6. **M7** world, navigation, physics and particles
 7. **M3** input and camera → **VS1 "walk the stage"**
-8. **M8a** script VM and core built-ins (**done 2026-12-09**: `format/script`, `gameplay/script`, 34 of 407 built-ins; M8b does the other 373)
+8. **M8a** script VM and core built-ins (**done 2026-12-09**: `format/script`, `gameplay/script`, 34 core built-ins at M8a)
 9. **M9** combat and AI → **VS2 "a fight"** (**done 2026-12-09**, play mode; gaps Q4.19-Q4.23)
-10. **M8b** campaign built-ins
+10. **M8b** mission built-ins and script-driven population
 11. **M10** audio and movies
 12. **M11** UI and credits → **VS3 "Mission 1 playable"**
 13. **M12** save compatibility → **VS4 "campaign + saves"**

@@ -456,6 +456,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		"render_frames", e.RenderFrames,
 		"real_time_ms", e.Clock.RealTimeMS,
 	)
+	if e.preview != nil && e.preview.mission != nil && e.preview.mission.script != nil {
+		return e.preview.mission.script.failure
+	}
 	return nil
 }
 

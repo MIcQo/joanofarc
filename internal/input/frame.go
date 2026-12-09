@@ -20,7 +20,8 @@ type Frame struct {
 	// LookPitchDeg is the whole-degree aim-mode mouse pitch (positive looks
 	// down, before the invert option).
 	LookPitchDeg float32
-	// Cursor is the mouse position at the end of the tick (window pixels).
+	// CursorX/CursorY give the mouse position at the end of the tick in
+	// framebuffer pixels, with the origin at the top left.
 	CursorX, CursorY float64
 	// Click / RightClick report a mouse button pressed during the tick
 	// (RTS selection and orders; independent of the scheme bindings).

@@ -2,6 +2,7 @@ package input
 
 import (
 	"math"
+	"slices"
 	"sort"
 )
 
@@ -196,6 +197,15 @@ func (r *RTS) Reset() {
 	r.Active, r.dragging = false, false
 	r.base = nil
 	r.clear()
+}
+
+// Forget removes a departing unit's slot from selections and saved groups.
+func (r *RTS) Forget(recno int32) {
+	delete(r.Selected, recno)
+	delete(r.base, recno)
+	for i, group := range r.Groups {
+		r.Groups[i] = slices.DeleteFunc(group, func(r int32) bool { return r == recno })
+	}
 }
 
 // Selection returns the selected recnos in ascending order.

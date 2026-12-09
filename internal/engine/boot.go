@@ -66,6 +66,8 @@ type BootOptions struct {
 	// -mission); Scheme overrides the configured control scheme (K, J, FPS);
 	// Track plays a .cm camera track of the stage first.
 	Play bool
+	// MissionScript is a VFS path to a script that supplies the play population.
+	MissionScript string
 	// NoAI disables the native unit AI in -play (default: on).
 	NoAI   bool
 	Scheme string
@@ -79,6 +81,9 @@ type BootOptions struct {
 // even without a local install; when DataDir is configured, required core files
 // are checked and logged clearly (doc 07 §10).
 func Boot(opts BootOptions) (*Engine, error) {
+	if opts.MissionScript != "" && (!opts.Play || opts.Mission <= 0) {
+		return nil, fmt.Errorf("engine: -mission-script needs -mission and -play")
+	}
 	userDirs, err := vfs.DefaultUserDirs()
 	if err != nil {
 		return nil, fmt.Errorf("engine: resolve user directories: %w", err)

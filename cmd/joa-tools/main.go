@@ -15,6 +15,7 @@ import (
 	"joanofarc/internal/format/dbf"
 	"joanofarc/internal/format/res"
 	"joanofarc/internal/format/text"
+	"joanofarc/internal/format/wave"
 	"joanofarc/internal/resources/vfs"
 )
 
@@ -52,7 +53,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Commands:")
 	fmt.Fprintln(w, "  validate [-data DIR]                  Validate a Joan of Arc install directory (read-only)")
-	fmt.Fprintln(w, "  dump <format> <file> [entry]          Inspect a data file (res|dbf|gameplay|create|kv|dialogue)")
+	fmt.Fprintln(w, "  dump <format> <file> [entry]          Inspect a data file (res|dbf|gameplay|create|kv|dialogue|wave)")
 	fmt.Fprintln(w, "  render-pose [-data DIR] -stage S1L1 -out img.png")
 	fmt.Fprintln(w, "                                        Render a static stage pose or 512x256 save preview")
 }
@@ -313,7 +314,7 @@ func validateDBF(rep *ValidateReport, label string, payload []byte) {
 
 func runDump(args []string, stdout io.Writer) error {
 	if len(args) < 2 {
-		return fmt.Errorf("usage: joa-tools dump <res|dbf|gameplay|create|kv|dialogue> <file> [entry]")
+		return fmt.Errorf("usage: joa-tools dump <res|dbf|gameplay|create|kv|dialogue|wave> <file> [entry]")
 	}
 	kind := strings.ToLower(args[0])
 	filePath := args[1]
@@ -339,6 +340,15 @@ func runDump(args []string, stdout io.Writer) error {
 	}
 
 	switch kind {
+	case "wave":
+		pcm, err := wave.Parse(b)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "PCM WAVE: %d Hz, %d channels, %d bits, %d frames\n",
+			pcm.SampleRate, pcm.Channels, pcm.BitsPerSample, pcm.Frames())
+		return nil
+
 	case "res":
 		c, err := res.Detect(b)
 		if err != nil {

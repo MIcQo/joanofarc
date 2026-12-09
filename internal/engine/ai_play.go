@@ -34,6 +34,7 @@ type aiRuntime struct {
 	ents  map[int]*aiEnt
 	order []int // recnos of AI-run units, ascending (deterministic iteration)
 	hero  int
+	names []string
 
 	// DefChance is the block chance in percent (0x512070 is not dumped; the
 	// original scales 25/50/75/100 by difficulty, Normal = 50).
@@ -107,27 +108,31 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	rt := &aiRuntime{
 		ps: ps, cb: ps.cb, rng: rng.New(e.RNG.Sim.Seed() ^ 0xA1A1A1A1), ents: map[int]*aiEnt{}, hero: int(ps.recno),
 		defChance: ps.cb.DefChance, difficulty: ps.cb.AIDifficul, Executed: map[int]int{},
+		names: e.loadAINames(),
 	}
-	names := e.loadAINames()
 	for _, a := range ps.mp.actors {
-		en := &aiEnt{rec: int(a.recno), act: a, nation: a.nation, typeName: a.unit.Code}
-		raw := a.unit.Raw
-		en.class = unitClassID(raw["unitclass"])
-		en.ranking = rankingID(raw["ranking"])
-		row := rules.AIRow(names, raw["scriptfile"])
-		en.hasRow = row != 0
-		en.aiID = rules.AIDispatchID(names, row)
-		en.interval = rules.ParseScriptDuration(raw["scriptduration"])
-		en.seed = rules.AttackReseed(en.ranking, en.class)
-		en.behaviour, en.state = ai.BehaviourNearest, "DEFAULT"
-		rt.ents[en.rec] = en
-		if en.hasRow && en.aiID != 0 {
-			rt.order = append(rt.order, en.rec)
-		}
+		rt.addActor(a)
 	}
-	rt.ents[rt.hero] = &aiEnt{rec: rt.hero, nation: 2, typeName: ps.hero.unit.Code}
+	rt.ents[rt.hero] = &aiEnt{rec: rt.hero, nation: ps.heroNation(), typeName: ps.hero.unit.Code}
 	sort.Ints(rt.order)
 	return rt
+}
+
+func (rt *aiRuntime) addActor(a *missionActor) {
+	en := &aiEnt{rec: int(a.recno), act: a, nation: a.nation, typeName: a.unit.Code}
+	raw := a.unit.Raw
+	en.class = unitClassID(raw["unitclass"])
+	en.ranking = rankingID(raw["ranking"])
+	row := rules.AIRow(rt.names, raw["scriptfile"])
+	en.hasRow = row != 0
+	en.aiID = rules.AIDispatchID(rt.names, row)
+	en.interval = rules.ParseScriptDuration(raw["scriptduration"])
+	en.seed = rules.AttackReseed(en.ranking, en.class)
+	en.behaviour, en.state = ai.BehaviourNearest, "DEFAULT"
+	rt.ents[en.rec] = en
+	if en.hasRow && en.aiID != 0 {
+		rt.order = append(rt.order, en.rec)
+	}
 }
 
 // unitClassID maps the unit.res UnitClass value to type +2 (h3 §1).

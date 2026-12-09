@@ -1,4 +1,4 @@
-# FACTS - verified fact index for joan.exe (g1..g9, h1..h7, i1..i4)
+# FACTS - verified fact index for joan.exe (g1..g9, h1..h7, i1..i6)
 
 Format: `- <fact incl. exact constants> | <addr(s)> | [C|S|H|U] | <report>#<section>`.
 C = confirmed in code, S = strong inference, H = hypothesis/unclear, U = unresolved/open.
@@ -64,6 +64,12 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - GlobalMemoryStatus in 0x420EA0 result discarded (no RAM-based quality choice) | 0x420EA0 | C | g2#Q1.7
 - DAT_00A500B6 = sys+0x2E = real frame ms (dt, clamp 1000, 33 if DAT_00A3A30C deterministic flag; written 0x499960); sys+0x36 (DAT_00A500BE)=ftol(dt*sys[+0x44]) game-clock step (+0x44 = speed 0/1/2); sys+0x32 (DAT_00A500BA) game clock += that; zoom/drift dt*k are per REAL ms (closes g4 dt question) | 0x499960 | C | h1#0.4
 - Input step once per rendered frame (not per 30 Hz tick): 0x499960 runs Render 0x4D48F0 -> hotkeys+controller 0x52F930->0x42E1A0 -> 0x4D8560 zero mouse accumulators -> copy/zero last-event deltas, when 2 ms timer elapsed (0x58A830(500,500,0), 0x58ACB0 always true) | 0x499960 | C | h1#0.5
+- Loop audit: event pump before frame; deferred mode switch, render, input, integer-ms clock advance, update, present | 0x499960 | C | i5#Q1
+- Loop limiter waits for the remaining part of a 2 ms period, measured from the frame stamp. Frame work over the period adds no sleep | 0x58AA90 | C | i5#Q4
+- Both clocks are seeded at startup. Inactive frames keep advancing clocks, with render, input, update and present gated | 0x499960 | C | i5#Q1,Q6
+- Pause sets game speed to zero while real time keeps advancing. The quit-confirm flag is a separate update gate | 0x42F930,0x4E5FC0 | C | i5#Q5
+- Timer audit found no timeBeginPeriod request. Effective runtime timer granularity remains unmeasured | 0x591050 | S | i5#Q2,D9
+- Go defaults to the variable-step loop and exposes real and scaled delta via FrameUpdater. Fixed 30 Hz and synthetic time are opt-in | internal/engine/engine.go | C | i5#Go-follow-up
 
 ## Movement / controller
 
@@ -311,7 +317,8 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - Event tick: skip source; need eventFlags & victimType+0x11C != 0 (mask contents U); source must STILL be in attack action (0x510F80: 0x08,0x19,0x1C-0x22,0x46,0x49,0x53) else swing void; coarse 3D sphere then 0x5048B0 re-check dist3D^2<=(Range+w)^2 and horizontal cone [min(+0x40,+0x44),max] (ints, +-360 wrap); NO vertical-angle test | 0x510F80,0x5048B0 | C | i4#3
 - Mounted lance 0x49: 2 events (ids 1,2), second after 79 ms (0x4F) gate | 0x501190 | C | i4#3
 - Energy attacks (EndTime 0, e.g. JOAN_ATK_ENERGY): event 0x200/other path not verified | | U | i4#3
-- Hostility 0x4B6860(n1,n2): n1==n2 -> 0; either nation 0 -> 1 (hits/hit by anybody); else nationRecord(n1).relation[n2]+1 (record stride 0xF4, 20 nations; byte set by set_relation_status 202 / set_nation_friendship 201; which feeds the byte U) | 0x4B6860 | C code / U data | i4#4
+- Hostility 0x4B6860(n1,n2): n1==n2 -> 0; either nation 0 -> 1; otherwise reads relation entry +1. The relation-status setter updates +1 through 0x4B44E0. The friendship setter writes entry +8 | 0x4B6860,0x499770,0x4B44E0,0x42A1C0 | C | i6#findings
+- Type loader builds target mask +0x11C from per-type triggers. 0x2443 is the aggregate query mask. Bit 0x200 is the interaction trigger | 0x525080,0x49C240,0x75D540 | C | i6#findings
 - 0x5094D0(A,B): B exists, (B alive or main char), B.nation!=0 and 0x4B6860(A.nation,B.nation) | 0x5094D0 | C | i4#4
 - Tier unit+0x104 = type Ranking via 0x527130 (KING 5, GENERAL 4, CAPTAIN 3, CAVALRY 2, ARCHER 1, else 0) set by 0x5089E0; INVC_DUR needs tier>=4 (GENERAL/KING), AI auto-heal tier>=3 | 0x527130,0x5089E0 | C | i4#4
 - Arrow hit: physics body test -> event 2 -> 0x5051E0(shooter,kind,0); gates dead/energy/downed(arrows never hit downed)/invincible/+0x2ED/0x5094D0(victim,shooter) (NO friendly fire, shooter nation 0 cannot shoot); block 0x2B/0x2D within BLOCKANG -> GUARDARR, arrow consumed; same pierce table; damage 0x509E90 (no combo/crit); ring random(100)<enh[10] ignores arrow | 0x5051E0,0x509E90 | C | i4#5
@@ -487,4 +494,4 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - Open h4: RTS exit trigger (+0xF5=2) and 0x4404C0 rts_aim (see i2; edge-scroll angle closed by i3#4), 0x717650/0x717240 details, RTS icon bar 0x44A690/0x44A430, init value of this+0xED (see i2: 700.0) -> h4#4
 - Open h7: fog colour per-term constants, height fog, per-widget RS of ~80 0x633500 call sites, full-screen fade/damage tint quad, particle quad orientation (FollowCamera 0..3, SelfRotation) and vertex layout in 0x67FAF0, select*.SMO materials -> h7#7
 - Open i2 map: minires+0x21/0x25/0x29/0x2D values (0x71B6A0 from INTERFAC tile table), zone+0x44/+0x48 assumed 0 -> i2#1.6
-- Open i4: nation relation byte (status vs friendship), knock direction sign (0x505960 vs Go relAngle), energy-attack event path 0x200, citizen flee direction, type target mask +0x11C contents -> i4#2/#3/#4/#7
+- Open after i6: knock direction sign (0x505960 vs Go relAngle), energy-attack posting and damage window, citizen flee direction -> i4#2/#3/#7, i6#findings

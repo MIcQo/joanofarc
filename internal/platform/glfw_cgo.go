@@ -174,12 +174,17 @@ func (g *glfwWindow) PollEvents() InputSnapshot {
 		mouseDown[b] = v
 	}
 
+	x, y := g.win.GetCursorPos()
+	windowW, windowH := g.win.GetSize()
+	framebufferW, framebufferH := g.win.GetFramebufferSize()
+	x, y = framebufferCursor(x, y, windowW, windowH, framebufferW, framebufferH)
+
 	snap := InputSnapshot{
 		KeysDown:       keysDown,
 		KeysPressed:    keysPressed,
 		MouseDown:      mouseDown,
-		MouseX:         g.mouseX,
-		MouseY:         g.mouseY,
+		MouseX:         x,
+		MouseY:         y,
 		MouseDX:        g.mouseDX,
 		MouseDY:        g.mouseDY,
 		ScrollX:        g.scrollX,

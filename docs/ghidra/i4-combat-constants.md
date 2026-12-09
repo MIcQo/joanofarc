@@ -41,6 +41,8 @@ Preconditions: `0x5048B0` returned non-zero damage, victim alive. Order:
 
 ## 4. Hostility [C code, U data]
 
+The [i6 audit](i6-script-audit.md#findings) traced the hostility byte to the relation-status setter and confirmed that friendship writes a separate field.
+
 `0x4B6860(n1, n2)`: `n1==n2 -> 0` (no friendly fire); either nation 0 -> **1** (nation 0 units are hit by and hit anybody); else `nationRecord(n1).relation[n2].+1` (record stride 0xF4, 20 nations; byte set by scripts `set_relation_status` (builtin 202) / `set_nation_friendship` (201); shipped scripts set ENGLISH/FRENCH status 0 + friendship -77, ENGLISH/MERCEN status 4 + friendship +77 in some missions). Which of status/friendship feeds the byte is U; "different non-zero nations" is right for ENGLISH vs FRENCH and wrong for allied MERCEN missions and nation 0. `0x5094D0(this=A, B)`: B exists, (B alive or B is main char), `B.nation != 0` and `0x4B6860(A.nation, B.nation)`. Generals tier: unit `+0x104` = type `Ranking` via `0x527130` (KING 5, GENERAL 4, CAPTAIN 3, CAVALRY 2, ARCHER 1, else 0), set by `0x5089E0` at construction (spawn writes 0 first). `INVC_DUR` needs tier >= 4 = GENERAL or KING only (not CAPTAIN); AI auto-heal needs tier >= 3.
 
 ## 5. Arrows [C unless noted]

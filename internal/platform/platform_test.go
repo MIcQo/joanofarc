@@ -2,6 +2,17 @@ package platform
 
 import "testing"
 
+func TestFramebufferCursor(t *testing.T) {
+	x, y := framebufferCursor(32.5, 48, 640, 480, 1280, 720)
+	if x != 65 || y != 72 {
+		t.Fatalf("framebuffer cursor = (%g,%g), want (65,72)", x, y)
+	}
+	x, y = framebufferCursor(32.5, 48, 640, 480, 0, 0)
+	if x != 32.5 || y != 48 {
+		t.Fatalf("minimized cursor = (%g,%g), want (32.5,48)", x, y)
+	}
+}
+
 func TestHeadlessWindow(t *testing.T) {
 	cfg := DefaultWindowConfig()
 	if cfg.Width != 1024 || cfg.Height != 768 || cfg.Title != DefaultWindowTitle {

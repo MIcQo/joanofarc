@@ -17,10 +17,6 @@ import (
 // (entities.WorldEntities), so a script sees the same recnos, names, teams and
 // nation relations that the rest of the engine reads. State with no record in
 // this port (inventories, gate/wall objects, globals) lives in side.
-//
-// It is not registered as the play session's script host (docs: the play mode
-// builds its population from the map objects and runs no mission script; a
-// script-driven population would double-spawn). Tests drive it directly.
 type unitsHost struct {
 	WorldHost // clock, scenario/world state (world_host.go) and the Host defaults
 
@@ -95,6 +91,10 @@ func (h *unitsHost) SeedMission(w *world.World) {
 		}
 		gscript.SeedUnitTeam(h, int(sp.Recno), tier, sp.Placement.Group)
 	}
+	h.seedPlaces(w)
+}
+
+func (h *unitsHost) seedPlaces(w *world.World) {
 	// Places: named boxes in world coordinates; the vertical extent is
 	// unbounded and the footprint is centre +- half Width/Length [H].
 	for _, st := range w.Stages {

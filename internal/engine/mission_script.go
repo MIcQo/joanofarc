@@ -1,0 +1,174 @@
+package engine
+
+import (
+	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+
+	"joanofarc/internal/entities"
+	fscript "joanofarc/internal/format/script"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/physics"
+	"joanofarc/internal/world"
+)
+
+// missionScript owns the entity population for script-driven play. Terrain
+// places are available at startup and the script creates all units.
+type missionScript struct {
+	*unitsHost
+	driver   gscript.Driver
+	path     string
+	changes  map[int32]bool // true if the slot was created or deleted
+	log      *slog.Logger
+	playHero int32
+	failure  error
+}
+
+func newMissionScript(path string, open fscript.Opener, w *world.World, host *unitsHost, seed uint32, log *slog.Logger, paused func() bool) (*missionScript, error) {
+	sc, err := gscript.Load(path, open)
+	if err != nil {
+		return nil, err
+	}
+	m := &missionScript{unitsHost: host, path: path, changes: make(map[int32]bool), log: log}
+	m.seedPlaces(w)
+	m.driver = gscript.Driver{
+		VM:     gscript.New(sc, gscript.Config{Host: m, Seed: seed, Log: log}),
+		Paused: paused,
+	}
+	if err := m.tick(0); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (m *missionScript) tick(dtMs int) error {
+	if m.driver.Paused != nil && m.driver.Paused() {
+		return nil
+	}
+	m.Advance(dtMs)
+	m.driver.VM.Tick()
+	if err := m.driver.VM.Err; err != nil {
+		return fmt.Errorf("mission script %q, tick %d: %w", m.path, m.driver.VM.Ticks, err)
+	}
+	return nil
+}
+
+func (m *missionScript) selectHero(code string) (*entities.Unit, error) {
+	m.main = m.State().Main[1]
+	if u, ok := m.ents.Units.Get(int32(m.main)); !ok || !strings.EqualFold(unitCode(m, u), code) {
+		m.main = m.SearchUnitByCode(code)
+	}
+	u, ok := m.ents.Units.Get(int32(m.main))
+	if !ok {
+		return nil, fmt.Errorf("mission script %q must spawn %q on its first pass", m.path, code)
+	}
+	m.playHero = int32(m.main)
+	m.State().Main[1] = m.main
+	return u, nil
+}
+
+func unitCode(m *missionScript, u *entities.Unit) string {
+	id := int(u.Raw[entities.UnitOffType]) | int(u.Raw[entities.UnitOffType+1])<<8
+	t, _ := m.utypes.ByID(id)
+	return t.Code
+}
+
+func (m *missionScript) AddUnit(code, nation string) int {
+	recno := m.unitsHost.AddUnit(code, nation)
+	m.changes[int32(recno)] = true
+	return recno
+}
+
+func (m *missionScript) DeleteUnit(recno int) {
+	m.unitsHost.DeleteUnit(recno)
+	m.changes[int32(recno)] = true
+}
+
+func (m *missionScript) SetUnitPos(recno int, x, y, z float64) {
+	m.unitsHost.SetUnitPos(recno, x, y, z)
+	m.markMoved(int32(recno))
+}
+
+func (m *missionScript) SetUnitDir(recno int, deg float64) {
+	m.unitsHost.SetUnitDir(recno, deg)
+	m.markMoved(int32(recno))
+}
+
+func (m *missionScript) markMoved(recno int32) {
+	if _, changed := m.changes[recno]; !changed {
+		m.changes[recno] = false
+	}
+}
+
+func (ps *playSession) runMissionScript(m *missionScript, dtMs int) error {
+	stage := ps.mp.stage
+	for _, a := range ps.mp.actors {
+		if u, ok := m.ents.Units.Get(a.recno); ok {
+			u.X, u.Y = stage.Origin[0]+a.pos[0], stage.Origin[1]+a.pos[1]
+			u.Z, u.Heading = a.pos[2], a.heading
+			u.SyncToRaw()
+		}
+	}
+	if err := m.tick(dtMs); err != nil {
+		return err
+	}
+	for _, recno := range slices.Sorted(maps.Keys(m.changes)) {
+		u, live := m.ents.Units.Get(recno)
+		if recno == ps.recno {
+			if !live || m.changes[recno] {
+				return fmt.Errorf("mission script %q removed the controlled actor", m.path)
+			}
+			x, y := stage.ToLocal(u.X, u.Y)
+			ps.pos, ps.heading = [3]float32{x, y, u.Z}, u.Heading
+			ps.body = physics.Body{Z: u.Z / physics.UnitsPerMetre}
+			ps.placeHero()
+			continue
+		}
+		a := ps.mp.actorByRecno(recno)
+		visible := live && stage.Contains(u.X, u.Y)
+		if a != nil && (m.changes[recno] || !visible) {
+			ps.removeMissionActor(a)
+			a = nil
+		}
+		if !visible {
+			continue
+		}
+		if a != nil {
+			x, y := stage.ToLocal(u.X, u.Y)
+			a.pos, a.heading = [3]float32{x, y, u.Z}, u.Heading
+			a.mover = nil
+			a.place()
+		} else if len(ps.mp.actors) < maxMissionActors {
+			if a := ps.mp.newActor(recno, unitCode(m, u)); a != nil {
+				ps.mp.actors = append(ps.mp.actors, a)
+				ps.cb.addUnit(int(recno), a, a.unit, false, a.nation)
+				if ps.ai != nil {
+					ps.ai.addActor(a)
+				}
+			}
+		}
+	}
+	if len(m.changes) > 0 {
+		sortInts(ps.cb.order)
+		if ps.ai != nil {
+			sortInts(ps.ai.order)
+		}
+		clear(m.changes)
+	}
+	return nil
+}
+
+func (ps *playSession) removeMissionActor(a *missionActor) {
+	recno := int(a.recno)
+	ps.rts.Forget(a.recno)
+	ps.mp.actors = slices.DeleteFunc(ps.mp.actors, func(x *missionActor) bool { return x == a })
+	delete(ps.cb.units, recno)
+	ps.cb.order = slices.DeleteFunc(ps.cb.order, func(rec int) bool { return rec == recno })
+	ps.cb.shots = slices.DeleteFunc(ps.cb.shots, func(s *shot) bool { return s.shooter == recno })
+	if ps.ai != nil {
+		delete(ps.ai.ents, recno)
+		ps.ai.order = slices.DeleteFunc(ps.ai.order, func(rec int) bool { return rec == recno })
+	}
+}

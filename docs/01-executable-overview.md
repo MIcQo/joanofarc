@@ -196,7 +196,7 @@ A classic Win32 "idle-time game loop" with a frame limiter:
 - Measures the actual frame rate once per second (shown in the debug overlay as "Frame Rate").
 - Implication: **gameplay is a pure variable-timestep loop at roughly 500 Hz with `k` scaled to a 30 Hz baseline**, not a fixed-step simulation and not a 30 Hz limiter. Movement and timers use `k` (or `dt`). This matters for faithful reimplementation (doc 05 / 09).
 
-**Go status (`internal/engine`):** implemented: deferred mode FSM with exit/enter ordering, `Active`/`Suspended` gating, dt clamp. Still deviates deliberately: the Go sim runs at a fixed **30 Hz** (accumulator, up to 5 catch-up ticks, 33/33/34 ms clocks) with decoupled render, not the original 500 Hz variable-timestep loop; `Config.HighFPSLimit` is documented as always-true in the original and not user-reachable. A 1:1 mode would need a 2 ms period, no skipping, `k = clamp(dt*0.03, 5)`, `dt == 0 -> k = 1`. Mode names in `mode.go` follow the table in §8.1 (modes 2 and 11 are dead).
+**Go status (`internal/engine`):** variable-timestep frames are the default, with a 2 ms limiter, integer-millisecond clocks, and render/input/update/present gating while inactive. `-fixed-tick 30` selects the optional accumulator. [i5](ghidra/i5-loop-verify.md) covers the loop audit and host timer differences.
 
 ---
 

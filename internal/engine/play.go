@@ -160,9 +160,13 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 			"from", fmt.Sprintf("%.0f,%.0f", ps.pos[0], ps.pos[1]), "to", fmt.Sprintf("%.0f,%.0f,%.0f", spawn[0], spawn[1], spawn[2]))
 	}
 	ps.pos = spawn
-	// The hero joins the population as the next unit (French).
 	o := ps.mp.stage.Origin
-	ps.recno = ps.mp.ents.Units.Add(entities.Unit{NationID: 2, HP: 100, X: o[0] + ps.pos[0], Y: o[1] + ps.pos[1], Z: ps.pos[2], Heading: ps.heading})
+	if sc := ps.mp.script; sc != nil {
+		ps.recno = sc.playHero
+		sc.OnQuitRTS = ps.ResetRTS
+	} else {
+		ps.recno = ps.mp.ents.Units.Add(entities.Unit{NationID: 2, HP: 100, X: o[0] + ps.pos[0], Y: o[1] + ps.pos[1], Z: ps.pos[2], Heading: ps.heading})
+	}
 	ps.rts.Heroes[input.ActHero1] = ps.recno
 	ps.setAnim(ps.anims["IDLE"], true)
 	ps.placeHero()
@@ -174,6 +178,14 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps.cb = cb
 	if !opts.NoAI {
 		ps.ai = e.newAIRuntime(ps)
+		if sc := ps.mp.script; sc != nil {
+			sc.OrderOf = func(u int) int {
+				if actor := ps.ai.ents[u]; actor != nil {
+					return actor.task
+				}
+				return 0
+			}
+		}
 	}
 
 	if opts.Track != "" {
@@ -208,6 +220,14 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 func (ps *playSession) heroDead() bool {
 	u, ok := ps.mp.ents.Units.Get(ps.recno)
 	return ok && rules.IsDead(u.HP, u.StateFlag)
+}
+
+func (ps *playSession) heroNation() int16 {
+	u, ok := ps.mp.ents.Units.Get(ps.recno)
+	if !ok {
+		return 0
+	}
+	return u.NationID
 }
 
 // ResetRTS is the hard RTS exit without animation (mission teardown / load).
@@ -268,6 +288,16 @@ func (ps *playSession) feed(in platform.InputSnapshot) {
 // tick runs one simulation step of dtMs game milliseconds: one rendered frame
 // of the original loop (about 2 ms) or one fixed 33/33/34 ms tick.
 func (ps *playSession) tick(dtMs int) {
+	if sc := ps.mp.script; sc != nil {
+		if sc.failure != nil || (sc.driver.Paused != nil && sc.driver.Paused()) {
+			return
+		}
+		if err := ps.runMissionScript(sc, dtMs); err != nil {
+			sc.failure = err
+			sc.log.Error("mission script stopped", "err", err)
+			return
+		}
+	}
 	ps.Ticks++
 	if ps.ai != nil {
 		ps.ai.tick(dtMs)
@@ -566,8 +596,9 @@ func (ps *playSession) screenPick(f *input.Frame) ([]input.ScreenUnit, input.Pic
 		units = append(units, input.ScreenUnit{Recno: rec, X: x, Y: y, Radius: float32(h) * 40 / d, Depth: d, Friendly: friendly, Pos: pos})
 	}
 	add(ps.recno, ps.pos, true)
+	nation := ps.heroNation()
 	for _, a := range ps.mp.actors {
-		add(a.recno, a.pos, a.nation == 2)
+		add(a.recno, a.pos, a.nation == nation)
 	}
 	ground, onMap := ps.groundUnder(cam, float32(f.CursorX), float32(f.CursorY), w, h)
 	return units, input.PickAt(float32(f.CursorX), float32(f.CursorY), units, nil, ground, onMap)

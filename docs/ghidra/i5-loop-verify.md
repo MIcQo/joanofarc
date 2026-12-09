@@ -82,3 +82,7 @@ D7 Negative/wrapped dt: original unsigned compare gives 1000; Go gives 0. Irrele
 D8 Capture flag DAT_00A3A30C (dt=33) absent: acceptable (debug feature).
 D9 Timer granularity: original uses default Windows timer resolution (no timeBeginPeriod) so real dt is quantised and the 500 fps cap is nominal; Go with 1 ms clock gives smoother dt. Not a logic error; a runtime capture of dt histogram would settle [S].
 D10 MaxTicks/e.Clock.Tick use in Go (test hook) counts frames; original has sys+0x22 (logic frames) and +0x26 (render frames) - equal to Go's LogicFrames/RenderFrames. No change.
+
+## Go follow-up
+
+The pre-fix comparison above records the findings at the time of review. `Engine.Run` now seeds wall-clock runs, waits before their first frame, waits only the remainder of the limiter period, and pumps events before frame work. `SetPaused` freezes the scaled clock, while gameplay handlers are responsible for honoring the pause. `FrameUpdater` can read real and scaled delta. `-fixed-tick 30` and `-synthetic-clock` are available for deterministic stepping. Wall-clock runs use the host's monotonic time.

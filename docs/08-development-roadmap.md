@@ -99,11 +99,11 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Codecs & spikes retired:** `format/script` (`.sce`, `unitAI.res`) (retires spike `script`).
 - **Acceptance:** all 35 `.sce` and 18 `unitAI.res` scripts parse; expression semantics tests from S08 §2.1; per-tick traces of Mission 1's first minutes match the reference model.
 - **Closes:** Q2.1 (with RT4.4), Q4.3, Q4.4, Q4.7.
-- **Go status (done 2026-12-09):** `internal/format/script` (lexer, AST, parser, 407-entry `builtins_table.go`, name tables) and `internal/gameplay/script` (VM with persistent cursors, `Host` interface, 34 core built-ins, 373 stubs logged once, driver); the hero spawn runs through the VM (`internal/engine/spawn.go`, literal reader kept as fallback). Findings: identifiers are case-insensitive, the built-in table is not sorted by id (lookup via `ByID`), the 11 blocking FUNC ids other than `pause_script` do not block until M8b. **[H] guesses to verify:** `exit` inside a `SCRIPT()` include ends the whole pass, the scenario flag bank layout (64-bit banks), `reset_scenario_event_bit_flag`, backup/restore flags, `random_number` range. **Remaining (moves to M8b / M12):** the 373 built-ins and real blocking predicates, an engine `Host` over entities/world, mapping `Scenario` to save section 4, acceptance against the Mission 1 per-tick trace (needs M9 and captures).
+- **Go status:** `internal/format/script` supplies the parser and built-in metadata. `internal/gameplay/script` supplies the VM, core handlers and per-tick driver. See [S08 §9](subsystems/S08-scenario-scripting.md#9-go-status) for M8b coverage.
 - **Ghidra update (g1):** Q2.1, Q4.3, Q4.4, Q4.7 and Q2.7 are already **resolved by decompilation**; RT4.4 is optional. Build to the spec in S08 §2.1/§2.3/§3: persistent cursors with run codes 1/0/2/-1, `WAIT` poll-only-after-first-entry (11 blocking FUNC ids + `give_order`), global `pause_script` deadline, `init{}` re-run after load, `ResultType` instead of `argClass`, ACTION names resolved at parse time (`SPECIALn` = 100+n), operator −0x2E = pow (no `%`), training mode unreachable.
 
 ### M9 — Combat and AI (S09) · ~5 weeks → **VS2**
-- **Status: done 2026-12-09** (commits 0cc3b1f, 4c08ad4) except the gaps Q4.19-Q4.23: hero combo chain lookup, `H_DROP` knock-back scaling, 0x41/0x42 knock-down variants, AI attack-chance bumps, and the i3 script-VM corrections; open Ghidra items Q4.15-Q4.18 (nation relation byte, knock direction sign, citizen flee, energy-attack event path). **VS2 'a fight' is reachable in play mode** (real population, AI + combat, deterministic with a fixed `SimSeed`). Block is not a roll (i4): the deliverable below reads 'block (+-70 degrees, victim action 0x2B/0x2D)'.
+- **Status:** play mode runs AI, combat and combo chains. See [the question register](10-unresolved-questions.md#phase-4--gameplay) for remaining relation, combat and AI details.
 - **Depends on:** M8a, M5, M7.
 - **Inputs:** S09, S06 §3.1 (enhancers), 05.
 - **Deliverables:** melee and ranged damage (exact term order, `k1`/`k2`/combo level), block (±70°, chance × `_A`), knock-down and invincibility, energy attacks (`EGATK_MP`), XP and **command points** (state at controller `+0x08`, refill to `MAX_COM` at mission init, 1:1 gain with the main character's XP, cap; S03 §4), difficulty factors, enhancer combine rules; native AI: unit-type dispatch, engage/attack/group handlers, orders 1–22, then the secondary handlers.
@@ -111,11 +111,13 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Closes:** Q4.10, Q2.12 remainder, Q2.19 remainder.
 
 ### M8b — Campaign built-ins (S08) · ~4 weeks
+- **Status:** unit and world registries and engine hosts are implemented. An opt-in path runs a user-authored mission script as the population source. Complete campaign playthrough coverage remains open. See [S08 §9](subsystems/S08-scenario-scripting.md#9-go-status).
 - **Depends on:** M9.
 - **Deliverables:** the remaining built-ins used by content (262 FUNC + 4 DIALOG in use; then the rest of the 407 by priority): cut scenes, dialogue, camera commands, economy, objectives, letters, UI hooks.
 - **Acceptance:** every built-in used by shipped scripts is implemented; each mission's script runs to its end conditions in an automated playthrough harness (doc 09).
 
 ### M10 — Audio (S10) · ~3 weeks
+- **Status:** `internal/format/wave` decodes mono and stereo 8- and 16-bit PCM WAV. `joa-tools dump wave` reports metadata. Playback and mixing are pending.
 - **Depends on:** M4, M7 (positions), M8b (script-triggered sounds).
 - **Deliverables:** `WAVE.RES` bank, `SOUND` table (2D stereo / 3D mono, distances, roll-off, pitch, variants by trailing number), music director (types, scenario ranges, 8 s fades, battle hysteresis), ambience by time and weather, speech/barks, streaming from the media cache. **Media stream player** for Mode 14 movies: MPEG-1 video + MP2 audio from the `joa-import` cache (`gen2brain/mpeg`), audio routed through OpenAL, frames handed to the renderer as a texture; a clean skip when the movie is not cached or on a key press. Legacy marker behaviour is irrelevant.
 - **Codecs & spikes retired:** `format/wave` (`WAVE.RES`).
@@ -123,6 +125,7 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Closes:** Q3.2 remainder (variant selection on missing files).
 
 ### M11 — UI (S11) · ~8 weeks → **VS3**
+- **Status:** GLFW cursor snapshots use framebuffer coordinates for picking on HiDPI displays. Widgets and menus are pending.
 - **Depends on:** M2 (2D batcher), M8b, M10.
 - **Inputs:** S11, `INTERFAC.SET`, fonts.
 - **Deliverables:** screen FSM and popups (deferred), every interface in S11 §1, sprite tables, grid and `.fin` fonts (space advance from `m3` to confirm), text and message log, minimap (`MINIINFO`), HUD, armory/workshop/barracks/shop, options (graphics options mapped to `0xA58054–56` semantics), save/load menu with previews. **Mode 14 presentation** (fullscreen movie quad, skip handling, sequencing logo movies → main menu) and **Mode 15 credits** (credits interface and scroll, `CREDITS` sprite table, ending music types 9/10).

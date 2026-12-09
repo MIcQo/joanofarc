@@ -1,7 +1,7 @@
 # S08 — Gameplay and Scenario Scripting (deep dive, milestone M8)
 
 > Phase 4. Confidence: [C]/[S]/[H]/[?]. Grammar validated by spike `src/tools/spikes/script` on **all 35 `.sce` files and all 18 `unitAI.res` scripts**.
-> **Go status (M8a, 2026-12-09):** done, see §9.
+> **Go status (M8a and M8b):** the VM and engine hosts are implemented. See §9 for live integration and verification gaps.
 > **Ghidra pass (`docs/ghidra/g1-script-vm.md`, authoritative):** resume semantics, `argClass`, ACTION resolution, operator -0x2E and training mode are now resolved [C]; corrections are marked "Ghidra" below.
 
 ## 1. Components [C]
@@ -116,19 +116,26 @@ These records are exactly the `n × rec[0x1A]` items of `.SAV` section 4 (S12), 
 ## 8. Open questions
 ~~Q2.1~~ (resolved by Ghidra: persistent cursors, §3), ~~Q2.18~~ (resolved: VM state is not saved, §3 note), ~~Q4.7~~ (token −0x2E = pow; source character still [H] `^`), ~~Q4.3~~ (`argClass` = result type, §1.1), ~~Q4.4~~ (ACTION verbs in the shared table, §2.3), ~~Q2.7~~ (training mode unreachable, §5). Remaining: confirm which caller the load-game menu uses to rebuild the script (RT only), and the `give_order` completion predicate `0x661CA0` (not decoded).
 
-## 9. Go status (M8a done, 2026-12-09)
-Packages: `internal/format/script` (lexer, AST, parser with `SCRIPT()` includes, `builtins_table.go` = the 407-entry built-in table, `actions.go` = `Lookup`/`ByID`, `OrderID`/`TaskID` name tables) and `internal/gameplay/script` (`vm.go` interpreter with persistent cursors and run codes 1/0/2/-1, `value.go` typed values int/float/string, `host.go` the `Host` interface plus no-op `BaseHost`, `core.go` the 34 core built-ins, `driver.go` per-tick driver). Tests: `format/script/parser_test.go` (parser) and `gameplay/script/vm_test.go` (VM semantics, built-ins, driver).
-- **Implemented [C]:** expression semantics of §2.1 (`^` pow, no `%`), file-local variables, `SCRIPT()` includes, `WAIT` kick-off-once-then-poll, `pause_script` global deadline (strict `<`), `exit`, run-once `init{}`, parse-time ACTION name resolution (`SPECIALn` = 100+n), typed `ResultType`. **34 core built-ins** (query/mode/task/order/spawn/placement, scenario stage/mode/flags, `random_number`, timers); the other **373 built-ins are stubs that log once per id** (`Config.Unimpl`) and return 0; they are M8b.
-- **Spawn:** `internal/engine/spawn.go` now runs the mission script's first pass in the VM against a recording `Host` (`placementHost`: `add_unit`/`set_unit_pos`/`set_unit_dir`) to place the hero; the literal-statement reader (`scriptStartLiteral`) stays as a fallback when the VM places nothing or the script cannot be loaded.
-- **Corrections found while implementing [C]:**
-  - Identifiers are **case-insensitive** (`S7L1`: `priest_Recno` vs `priest_recno`), see §2.2.
-  - The built-in table is **not sorted by id**: the exe's table order differs from id order, so `ByID` uses an index map and nothing may binary-search it.
-  - Only `pause_script` actually blocks at present: the other **11 blocking FUNC ids** (cut scenes, buy interface, title screen, brief, letter, camera change) are registered in the blocking set but do **not** block until M8b implements them (their predicates report done at once).
-- **Guesses flagged [H] in M8a, now settled by Ghidra i3 [C] (Go still to be corrected, Q4.19):**
-  - `exit` inside a `SCRIPT()` include ends **only the included pass**: the include node returns 1 for run code 2 (`0x645D40`) and the included root is a standalone tree, so only its containers are reset; the parent continues with its next statement. Go (`vm.go`) still propagates code 2 and ends the whole pass. The parsed include tree is shared by script name.
-  - **Flag banks:** four 32-bit dwords per step record (scenario bits, event banks 1..3); bit index is **1-based**, `bit = (idx-1) & 31`, set = `old & ~(1<<b) | ((v&0xFF)<<b)`, setters **return 1**, never error. Go uses 0-based 64-bit banks and setters return 0.
-  - `reset_scenario_event_bit_flag` clears **event bank 1 only** (Go matches: `Event[0]`); backup/restore copy **all four** dwords into one global slot (Go copies only `Flags`).
-  - `random_number(n)` = `(n * ((s>>16)&0x7FFF)) >> 15` on the **sim RNG** `0xA45FA8` (`s = s*0x015A4E35 + 1`), range `0..n-1`; Go `Host.Rand` must be that LCG instance.
-  - **Blocking predicates (`i3#3`):** the 11 FUNC ids and `give_order` completion are decoded (cut-scene camera, buy interface, title, brief, letter, cut-scene finished/black screen, `pause_script`); Go reports done at once until the UI/cutscene host exists.
-  - Other mismatches: `set_unit_pos` returns the recno on success, `set_unit_dir` returns 1/0, `get_unit_dir` returns the heading in **radians** truncated to int, `search_for_unit` takes six parameters after the unit (Go reads three).
-- **Remaining:** M8b (373 built-ins incl. cut scene, dialogue, economy, UI hooks; real blocking predicates), mapping `Scenario` to save section 4 (M12), `give_order` completion predicate `0x661CA0` against live AI, engine `Host` over entities/world (today only the spawn recorder implements it).
+## 9. Go status
+
+`internal/format/script` parses scripts into an AST and resolves function and action names. `internal/gameplay/script` runs the AST with typed values, persistent cursors, run-once `init{}` blocks, and `WAIT` bodies that dispatch calls once before polling completion predicates. Identifiers are case-insensitive. `ByID` indexes the 407-entry built-in table by id.
+
+M8a added the VM and core handlers. M8b adds roughly 240 handlers for units, teams, items, goals, timers, dialogs, camera requests, and UI/economy state. `Core()` combines the core, unit, and world registries. A missing handler or host capability logs once per id and returns the zero value of its declared result type.
+
+- `builtins_world.go` stores objectives, dialogs, timed cut scenes, timers, economy, and UI requests in `WorldState`. `engine.WorldHost.Advance` advances the host clock and count timers before each VM tick. The `WAIT` predicates read host state, including timed dialog, camera and modal UI completion.
+- `builtins_units.go` operates through `UnitHost`. The engine adapter in `units_host.go` reads and writes entity records and stores inventory, gates, walls and related state in side tables. Their gameplay effects still need consumers.
+- `engine/spawn.go` uses a recording host to obtain the controlled character's starting pose, with a literal reader as fallback. The default play path populates from map objects. Use `-mission-script <VFS path>` with `-mission N -play -actor CODE` to run a user-authored script. Put the script under an `-override` directory and pass its path relative to that directory. The script receives terrain places and creates the unit population, including the selected actor on its first pass. The same host advances with subsequent play ticks.
+- The VM now keeps an include's `exit` local, uses 1-based 32-bit flag banks and backs up all four banks. Unit position and direction results follow the i3 corrections. The current VM uses its own seeded RNG. Extended search arguments reach a `SearchHost` when supplied. See [Q4.19](../10-unresolved-questions.md#phase-4--gameplay) for host and VM follow-up.
+
+### Provisional host behavior
+
+| Area | Current Go behavior to verify |
+|---|---|
+| Dialog and modal UI | Dialog duration uses text length with a 2 s minimum. Buy, briefing and letter requests use a 3 s timeout. Title uses the supplied hold time. |
+| Camera and cut scenes | The camera path uses a timed stand-in. Cut-scene move and fade states settle after 1,000 ms and 500 ms. |
+| Place and unit data | Place and item box offsets, unit region data and relation defaults need confirmation. Known unit types currently receive a common query mask. Two-argument inventory removal uses quantity 1. |
+| Keys, recruitment and timers | `get_key_string` uses a configured override or the action name. Recruit ids follow first request order. The three count timers advance with host clock steps. |
+| Unit queries | `get_rotation` uses relative planar bearing. `get_distance` uses 3-D Euclidean distance. `is_died` and `is_in_danger` require host support. See [i6](../ghidra/i6-script-audit.md) for audited query behavior. |
+| Missing handlers | Examples include `is_all_attached`, `get_item_rotation` and `is_unit_parked`. |
+
+VM tests cover parsing, flags, waits, and the scenario driver. Engine tests cover entity-backed initialization and deterministic bounded script traces. Observing an objective record or a complete VM pass does not establish that a live mission reached a terminal outcome. Save/load mapping of scenario state and live AI order completion remain open.

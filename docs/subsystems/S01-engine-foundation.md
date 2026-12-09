@@ -35,11 +35,11 @@
 1. `DynArrayB` semantics are part of the save format (§2).
 2. Packed struct images are written to saves. Every persisted struct needs an explicit byte layout (codec tables), never `unsafe` casts.
 3. `CONFIG.DAT` must be exactly 2,821 bytes (S12 §4).
-4. (Go design, a deliberate deviation from the original's ~500 Hz variable-step loop, doc 01 §6.1) The simulation runs at a fixed 30 Hz, k = 1 per tick, with up to 5 catch-up ticks per frame and integer-ms clocks stepped 33/33/34 (doc 07 §4). Rendering is decoupled.
+4. The default Go loop advances once per variable-duration frame with a nominal 2 ms minimum period. Select `-fixed-tick 30` for the accumulator and its 33/33/34 ms clock cadence (doc 07 §4).
 5. Two RNG streams with the original algorithm (§3): gameplay (`Sim`) and cosmetic.
 
 ## 6. Open questions & M1 implementation status
-- **M1 implemented:** `internal/engine` (fixed 30 Hz accumulator with ≤ 5 catch-up ticks, 33/33/34 integer-ms clocks, deferred game-mode FSM, `*.SYS` devflags, TOML config, `log/slog`), `internal/engine/rng` (bit-exact Borland LCG + `Sim`/`Cosmetic` streams), `internal/rules` (parity defaults), `internal/resources/vfs` (case-insensitive, Windows-1252, read-only install + overlays + user dirs), `internal/format/{res,dbf,text}` (retiring spikes `res` and `dbf`), `internal/platform` (GLFW 3.3 + OpenGL 3.3 core under `cgo` build tag, headless window for non-CGO tests), `cmd/game`, `cmd/joa-tools validate|dump`, and `tests/arch` (doc 07 §3 import-rule check).
+- **M1 implemented:** `internal/engine` (variable-step loop, optional fixed 30 Hz accumulator with ≤ 5 catch-up ticks, integer-ms clocks, deferred game-mode FSM, `*.SYS` devflags, TOML config, `log/slog`), `internal/engine/rng` (bit-exact Borland LCG + `Sim`/`Cosmetic` streams), `internal/rules` (parity defaults), `internal/resources/vfs` (case-insensitive, Windows-1252, read-only install + overlays + user dirs), `internal/format/{res,dbf,text}` (retiring spikes `res` and `dbf`), `internal/platform` (GLFW 3.3 + OpenGL 3.3 core under `cgo` build tag, headless window for non-CGO tests), `cmd/game`, `cmd/joa-tools validate|dump`, and `tests/arch` (doc 07 §3 import-rule check).
 - **Carried forward (non-blocking for M1):** Q1.1, Q1.6, Q1.7, Q1.9 (all resolved by Ghidra, see §7).
 
 ## 7. Ghidra findings (g2-engine) [C]
@@ -50,4 +50,4 @@
 - **`GlobalMemoryStatus` (Q1.7):** called once in `0x420EA0`, result never read. Do not implement a RAM probe.
 - **Config bytes (Q1.5):** "`sys+0x9C/9D/9E`" are CONFIG-struct fields at base `0xA57FB8` (shadows `0xA58054`, water reflection `0xA58055`, bump water `0xA58056`), not sys fields. Only shadows has a UI (`0x74A700`); reflection 2 needs a hand-edited CONFIG.DAT. Defaults by CPU MHz and validation: doc 06 §2.
 
-**Go status (`internal/engine`):** `mode.go` carries the mode constants (renames to `ModeReturnToMenu`, `ModeSampleScene`, `ModeSkipToMission`, `ModeNextMissionHop` per g2), the deferred FSM and `Active`/`Suspended` gating in `Engine.StepFrame` (`ForceRenderOnce` must not bypass inactive/suspended). Deviations: fixed **30 Hz** default with accumulator instead of the original 500 Hz variable-step loop (`Config.HighFPSLimit` is always-true in the original, not user-reachable; a 1:1 mode would use a 2 ms period, no skipping); fixed config defaults (shadows 3, reflection 1, bump 1) instead of CPU-MHz defaults.
+**Go status (`internal/engine`):** `Engine.Run` pumps events before the default variable-step frame and waits for the remaining part of its 2 ms limiter period. Clocks start at a wall-time-derived millisecond value and advance while the window is inactive. `FrameUpdater` can read real and scaled delta. `SetPaused` sets scale to zero and restores the previous speed on resume. World handlers must check `Paused()`. The fixed mode uses the 30 Hz accumulator, and `-synthetic-clock` supplies virtual time in either mode. See [i5](../ghidra/i5-loop-verify.md) for the loop audit.

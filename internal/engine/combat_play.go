@@ -32,6 +32,7 @@ type combatSim struct {
 	clock      uint32
 	units      map[int]*cunit
 	order      []int
+	addUnit    func(int, *missionActor, resources.UnitDef, bool, int16)
 	hero       int
 	shots      []*shot
 	local      *world.World // stage-local physics world for knock-back
@@ -167,7 +168,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 		f, _ := strconv.ParseFloat(strings.TrimSpace(d.Raw["range"]), 32)
 		return float32(f)
 	}
-	add := func(rec int, act *missionActor, def resources.UnitDef, hero bool, nation int16) {
+	cb.addUnit = func(rec int, act *missionActor, def resources.UnitDef, hero bool, nation int16) {
 		r := def.Raw
 		cu := &cunit{
 			rec: rec, act: act, hero: hero, nation: nation, char: nil,
@@ -183,6 +184,12 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 			cu.height = 78
 		}
 		cu.maxH, cu.maxE = cu.hp, cu.ep
+		if ps.mp.script != nil {
+			if u, ok := ps.mp.ents.Units.Get(int32(rec)); ok {
+				cu.hp, cu.maxH = int(u.HP), int(u.MaxHP)
+				cu.ep, cu.maxE = int(u.Energy), int(u.MaxEnergy)
+			}
+		}
 		// tier (+0x104) = type Ranking (KING 5, GENERAL 4, CAPTAIN 3, CAVALRY 2,
 		// ARCHER 1, else 0) [i4 section 4]; only >= 4 gets INVC_DUR.
 		cu.tier = cu.ranking
@@ -196,9 +203,9 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 		cb.syncRecord(cu)
 	}
 	for _, a := range ps.mp.actors {
-		add(int(a.recno), a, a.unit, false, a.nation)
+		cb.addUnit(int(a.recno), a, a.unit, false, a.nation)
 	}
-	add(int(ps.recno), nil, ps.hero.unit, true, 2)
+	cb.addUnit(int(ps.recno), nil, ps.hero.unit, true, ps.heroNation())
 	sortInts(cb.order)
 	return cb, nil
 }

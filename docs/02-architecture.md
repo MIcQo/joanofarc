@@ -169,7 +169,7 @@ Rough function counts: game layer ≈ 4,800 · UI ≈ 1,900 · engine/library �
 
 | Original trait | Recommendation |
 |----------------|----------------|
-| Variable-step 30 Hz-scaled simulation | Run a **fixed 30 Hz logic tick** (deterministic, testable) and interpolate rendering. Validate that it matches the observed variable-step behavior within tolerance (doc 09). See §8.1 for the boundary. |
+| Variable-step simulation | Use variable timestep by default. Select fixed 30 Hz and explicit seeds for deterministic tests. See [doc 07 §4](07-go-architecture.md#4-runtime-core-internalengine-s01). |
 | Global singletons | Explicit `World`, `Session` and `Services` structs passed down, while keeping the same update order. |
 | dBase/RES/text data | Write loaders that read the **user-supplied original files** directly: DBF tables, RES/SET containers, text level and script files, meshes, animations, DDS/TGA/BMP textures, and the `WAVE.RES` bank (format to confirm in Phase 3). **Exception: WMA music and WMV movies.** No pure-Go decoder exists, so they need a user-side conversion or FFmpeg-backed decoding (ADR-002 in doc 00). No asset is ever shipped or converted by us. |
 | Integer `recno` handles | Keep stable integer handles (scripts depend on them). Use generational IDs internally. |
@@ -180,7 +180,7 @@ Rough function counts: game layer ≈ 4,800 · UI ≈ 1,900 · engine/library �
 
 Rationale: the original runs one logic update per rendered frame (about 500 per second in the shipped configuration, with motion scaled by `k` against a 30 Hz baseline; Ghidra g2 showed the "30 fps cap" is dead code). Many rules are **counted in frames**, so they are only correct at 30 Hz. Examples: idle-change chance 1%/frame (`IDLE_CC`), blocked-path waits of 5–30 frames (`INIT_W_C`/`MAX_W_C`), and possibly climb idle `CLB_IDLE=20` (unit unknown, Q2.12).
 
-| Runs at the **fixed 30 Hz logic tick** | Runs at **render rate** (interpolated or purely visual) |
+| Runs at the **simulation step** | Runs at **render rate** (interpolated or purely visual) |
 |----------------------------------------|----------------------------------------------------------|
 | Unit movement and physics integration, projectiles | Camera *visual* smoothing (render-rate interpolation of the view) [H] |
 | **Player yaw/pitch snapshot** for the tick. In the FPS scheme, mouse look turns the hero and drives aiming (`AIM_*`), so it is *simulation* input: mouse deltas accumulate between ticks, and each 30 Hz tick consumes one snapshot of the hero's yaw/pitch. The renderer may show the camera ahead of the last snapshot, but simulation, replays and determinism only ever see snapshotted values. | Mouse-delta accumulation (per OS event / render frame) feeding the next tick's snapshot |
@@ -191,7 +191,7 @@ Rationale: the original runs one logic update per rendered frame (about 500 per 
 | Morale, XP, gold, command points, day-cycle stage changes | 3D audio listener position (from the interpolated camera) |
 | Random number generation (to keep runs replayable) | Debug overlay |
 
-**Go status:** `internal/engine` implements the fixed 30 Hz tick (accumulator, <=5 catch-up ticks, 33/33/34 ms clocks), deferred mode FSM and `Active`/`Suspended` gating. The 30 Hz default is a deliberate deviation from the original 500 Hz variable-step loop.
+**Go status:** `internal/engine` defaults to variable steps and supplies an optional fixed 30 Hz accumulator. Deferred mode transitions and active/suspended gates apply in both modes.
 
 Validation (doc 09): at a steady 30 fps the Go tick must reproduce the original frame-for-frame order of events. Below 30 fps the original scales per-frame motion by `k` (≤5×). The Go version runs multiple ticks instead. The difference is accepted, but must be documented.
 

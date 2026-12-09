@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/world"
@@ -69,10 +70,33 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 
 	var mw *world.World
 	var mst *world.Stage
+	var scenario *missionScript
+	var scriptedHero *entities.Unit
 	if opts.Mission > 0 {
+		requestedStage := opts.Stage
 		var err error
 		if mw, mst, err = e.loadMissionWorld(&opts); err != nil {
 			return err
+		}
+		if opts.MissionScript != "" {
+			host, err := newUnitsHost(e.FS, entities.NewWorldEntities())
+			if err != nil {
+				return err
+			}
+			scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused)
+			if err != nil {
+				return err
+			}
+			scriptedHero, err = scenario.selectHero(opts.Actor)
+			if err != nil {
+				return err
+			}
+			if requestedStage == "" {
+				if st := mw.StageAt(scriptedHero.X, scriptedHero.Y); st != nil {
+					mst = st
+					opts.Stage = st.Node.Name
+				}
+			}
 		}
 	} else if opts.WalkTo != "" {
 		return fmt.Errorf("engine: -walk-to needs -mission")
@@ -100,7 +124,15 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 	}
 
 	// Play without -pose: start where the mission script puts the hero.
-	if opts.Play && opts.Pose == "" && mw != nil {
+	if scriptedHero != nil && opts.Pose == "" {
+		if !mst.Contains(scriptedHero.X, scriptedHero.Y) {
+			ss.Close()
+			return fmt.Errorf("engine: scripted hero is outside stage %q", mst.Node.Name)
+		}
+		pose.PivotX, pose.PivotY = mst.ToLocal(scriptedHero.X, scriptedHero.Y)
+		pose.PivotZ = scriptedHero.Z
+		opts.ActorHeading = scriptedHero.Heading
+	} else if opts.Play && opts.Pose == "" && mw != nil {
 		if p, h, ok := scriptStart(e.FS, mw, opts.Actor); ok && mst.Contains(p[0], p[1]) {
 			lx, ly := mst.ToLocal(p[0], p[1])
 			pose.PivotX, pose.PivotY, pose.PivotZ = lx, ly, p[2]
@@ -133,7 +165,7 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 	}
 
 	if mw != nil {
-		mp, err := e.loadMissionPreview(ss, mw, mst, opts)
+		mp, err := e.loadMissionPreview(ss, mw, mst, opts, scenario)
 		if err != nil {
 			return err
 		}
@@ -182,6 +214,9 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			dt := int(TickDeltaMS(tick))
 			pv.mission.advanceUnits(dt)
 			ps.tick(dt)
+			if scenario != nil && scenario.failure != nil {
+				return scenario.failure
+			}
 			elapsed += dt
 		}
 	} else if opts.Scheme != "" || opts.Track != "" {
@@ -234,8 +269,14 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		},
 		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
 			if pv.play != nil {
+				if scenario != nil && e.Paused() {
+					return
+				}
 				pv.mission.advanceUnits(int(dtMS))
 				pv.play.tick(int(dtMS))
+				if scenario != nil && scenario.failure != nil {
+					e.QuitRequested = true
+				}
 				return
 			}
 			pv.updateCamera(float32(dtMS)/1000.0, in, e)

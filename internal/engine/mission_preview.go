@@ -51,7 +51,9 @@ type missionPreview struct {
 	actors []*missionActor
 	env    *world.Environment
 
-	walker *walker
+	walker   *walker
+	script   *missionScript
+	newActor func(recno int32, code string) *missionActor
 }
 
 // walker moves the -actor along a route.
@@ -88,7 +90,7 @@ func (e *Engine) loadMissionWorld(opts *BootOptions) (*world.World, *world.Stage
 	} else if len(w.Stages) > 0 {
 		st = w.Stages[0]
 		// Play: render the stage the main character starts on.
-		if opts.Play {
+		if opts.Play && opts.MissionScript == "" {
 			code := opts.Actor
 			if code == "" {
 				code = "JOAN_OF_ARC"
@@ -107,7 +109,7 @@ func (e *Engine) loadMissionWorld(opts *BootOptions) (*world.World, *world.Stage
 	return w, st, nil
 }
 
-func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, st *world.Stage, opts BootOptions) (*missionPreview, error) {
+func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, st *world.Stage, opts BootOptions, scenario *missionScript) (*missionPreview, error) {
 	std, err := resources.LoadSTDSet(e.FS)
 	if err != nil {
 		return nil, err
@@ -121,8 +123,12 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		return nil, err
 	}
 	assets := animation.NewAssets(e.FS, std, scripts)
-	mp := &missionPreview{world: w, stage: st, ents: entities.NewWorldEntities()}
-	spawns := w.Populate(mp.ents, entities.BuildUnitTypeTable(units, std))
+	mp := &missionPreview{world: w, stage: st, script: scenario}
+	if scenario != nil {
+		mp.ents = scenario.ents
+	} else {
+		mp.ents = entities.NewWorldEntities()
+	}
 
 	day := st.Day
 	if day == nil {
@@ -133,11 +139,8 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 	cache := map[string]*unitAssets{}
 	skipped := map[string]int{}
 	idleKey := animation.ActionKey{Position: "STAND", Movement: "IDLE"}
-	for _, sp := range spawns {
-		if sp.Stage != st || len(mp.actors) >= maxMissionActors {
-			continue
-		}
-		code := strings.ToUpper(sp.Placement.UnitFile)
+	mp.newActor = func(recno int32, code string) *missionActor {
+		code = strings.ToUpper(code)
 		ua, ok := cache[code]
 		if !ok {
 			ua = &unitAssets{}
@@ -156,17 +159,17 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		}
 		if ua.err != nil {
 			skipped[code+": "+ua.err.Error()]++
-			continue
+			return nil
 		}
 		idle, ok := ua.char.Actions.Find(idleKey)
 		if !ok || !idle.HasClip {
 			skipped[code+": no STAND/IDLE"]++
-			continue
+			return nil
 		}
-		u, _ := mp.ents.Units.Get(sp.Recno)
+		u, _ := mp.ents.Units.Get(recno)
 		lx, ly := st.ToLocal(u.X, u.Y)
 		ma := &missionActor{
-			recno:   sp.Recno,
+			recno:   recno,
 			unit:    ua.def,
 			nation:  u.NationID,
 			char:    ua.char,
@@ -182,8 +185,27 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		ma.place()
 		ma.anim.Play(idle.Library, idle.Clip, animation.PlayOptions{Loop: true})
 		// Desynchronise the idles deterministically by slot number.
-		ma.anim.Advance(int(sp.Recno*137) % 2000)
-		mp.actors = append(mp.actors, ma)
+		ma.anim.Advance(int(recno*137) % 2000)
+		return ma
+	}
+	if scenario != nil {
+		mp.ents.Units.ForEachLive(func(recno int32, u *entities.Unit) {
+			if int(recno) != scenario.main && st.Contains(u.X, u.Y) && len(mp.actors) < maxMissionActors {
+				if a := mp.newActor(recno, unitCode(scenario, u)); a != nil {
+					mp.actors = append(mp.actors, a)
+				}
+			}
+		})
+		clear(scenario.changes)
+	} else {
+		for _, sp := range w.Populate(mp.ents, entities.BuildUnitTypeTable(units, std)) {
+			if sp.Stage == st && len(mp.actors) < maxMissionActors {
+				if a := mp.newActor(sp.Recno, sp.Placement.UnitFile); a != nil {
+					mp.actors = append(mp.actors, a)
+				}
+			}
+		}
+		mp.newActor = nil
 	}
 	e.Logger.Info("loaded M7 mission population",
 		"mission", opts.Mission,
@@ -191,7 +213,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		"stages", len(w.Stages),
 		"stage", st.Node.Name,
 		"origin", fmt.Sprintf("%.0f,%.0f", st.Origin[0], st.Origin[1]),
-		"units_total", len(spawns),
+		"units_total", mp.ents.Units.LiveCount(),
 		"units_drawn", len(mp.actors),
 		"unit_types", len(cache),
 		"skipped", len(skipped),
