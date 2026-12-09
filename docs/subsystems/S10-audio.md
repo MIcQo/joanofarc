@@ -91,6 +91,8 @@ The music-player strings `MusicCookingContest*`, `MusicRestaurant%d` (`0x4A9D40`
 
 `internal/format/wave` decodes 8-bit and 16-bit mono or stereo PCM. `joa-tools dump wave <file> [entry]` reports clip metadata. `joa-tools play-wave <file.wav>` plays a standalone clip on macOS with CGO enabled. The platform backend uses the system OpenAL framework and releases the source, buffer, context and device when playback finishes or the caller cancels it.
 
+Interactive play with `-mission-script` also plays authored dialog clips. Put the WAV in the `-override` directory and pass its VFS path to `DIALOG("set_dialog_voice", lineId, "voice/guide.wav")` after creating the dialog. The clip loads and plays off the frame loop. Closing or replacing the dialog cancels its clip. Headless runs and captures stay silent. Script wait timing still follows the VM's simulated dialog duration.
+
 `internal/resources/stdset.go` sorts `SOUND` by `SOUND_CODE` (case-insensitive) and exposes `SoundRow.ID` and `WFRandMax`. Connecting those rows, bank lookup, action events and spatial parameters to playback remains open.
 
 OpenAL Soft (ADR-001) is the planned game backend, with per-sound distance settings from the `SOUND` table. Music and video use the ADR-002 conversion cache.

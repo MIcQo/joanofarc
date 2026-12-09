@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"joanofarc/internal/entities"
 	"joanofarc/internal/input"
+	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
 )
@@ -104,15 +106,20 @@ func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
 	const scriptName = "rendezvous.sce"
 	dir := t.TempDir()
 	src := `{
-		INT scout INT objective
+		INT scout INT objective INT lineId
 		init {
 			scout = FUNC("add_unit", "JOAN_OF_ARC", "FRENCH")
 			objective = FUNC("add_end_condition")
+			lineId = DIALOG("add_dialog", scout, "Follow the path.")
+			DIALOG("set_dialog_voice", lineId, "guide.wav")
 			WAIT { FUNC("pause_script", 60) }
 			FUNC("set_end_condition_finish", objective, "WIN")
 		}
 	}`
 	if err := os.WriteFile(filepath.Join(dir, scriptName), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "guide.wav"), dialogWAV(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	eng, err := Boot(BootOptions{
@@ -125,11 +132,49 @@ func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer eng.Close()
+	if eng.preview.voice != nil {
+		t.Fatal("headless preview initialized native audio")
+	}
+	dev := eng.Window.(*platform.HeadlessWindow).NullDevice()
+	initialTextures := len(dev.Textures)
+	played := make(chan error, 1)
+	eng.preview.voice = &dialogVoice{
+		read: eng.FS.ReadFile,
+		play: func(_ context.Context, samples []int16, channels int, rate uint32) error {
+			var err error
+			if len(samples) != 1 || samples[0] != 0x1234 || channels != 1 || rate != 8000 {
+				err = fmt.Errorf("unexpected clip samples %v, %d channels at %d Hz", samples, channels, rate)
+			}
+			played <- err
+			return err
+		},
+		log: eng.Logger,
+	}
 	if err := eng.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	if eng.preview.caption == nil || len(dev.Textures) != initialTextures+1 {
+		t.Fatalf("expected one cached caption texture, got %d new textures", len(dev.Textures)-initialTextures)
+	}
 	ps := eng.preview.play
 	m := ps.mp.script
+	dialog := m.State().Dialogs[0]
+	m.Advance(int(dialog.End - m.Clock()))
+	eng.Modes.Handler().Render(eng.Window)
+	if len(dev.Textures) != initialTextures {
+		t.Fatal("caption texture retained after the dialogue timed out")
+	}
+	if worker := eng.preview.voice.done; worker != nil {
+		<-worker
+	}
+	select {
+	case err := <-played:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("mission dialog did not play its authored clip")
+	}
 	if ps.recno != 1 || m.ents.Units.LiveCount() != 1 || len(ps.mp.actors) != 0 {
 		t.Fatalf("hero slot = %d, units = %d, extra actors = %d", ps.recno, m.ents.Units.LiveCount(), len(ps.mp.actors))
 	}

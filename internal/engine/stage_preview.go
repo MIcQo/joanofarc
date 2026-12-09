@@ -9,6 +9,7 @@ import (
 	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
+	"joanofarc/internal/ui"
 	"joanofarc/internal/world"
 )
 
@@ -25,6 +26,8 @@ type stagePreview struct {
 	actor   *actorPreview   // M5: optional animated character (-actor)
 	mission *missionPreview // M7: populated units (-mission)
 	play    *playSession    // M3/VS1: player control (-play)
+	voice   *dialogVoice
+	caption *ui.Caption
 }
 
 // refreshActors hands the populated units and the -actor to the scene.
@@ -256,6 +259,16 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		e.Window.SetShouldClose(true)
 		return nil
 	}
+	if scenario != nil {
+		caption, err := ui.NewCaption()
+		if err != nil {
+			return fmt.Errorf("engine: initialize dialog captions: %w", err)
+		}
+		pv.caption = caption
+		if !opts.Headless {
+			pv.voice = &dialogVoice{read: e.FS.ReadFile, play: platform.PlayPCM, log: e.Logger}
+		}
+	}
 
 	// Interactive 3D stage preview mode on ModeMainMenu.
 	e.Modes.Register(ModeMainMenu, ModeFuncs{
@@ -276,6 +289,8 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 				pv.play.tick(int(dtMS))
 				if scenario != nil && scenario.failure != nil {
 					e.QuitRequested = true
+				} else if pv.voice != nil {
+					pv.voice.sync(scenario.State(), scenario.Clock())
 				}
 				return
 			}
@@ -287,6 +302,9 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			fbW, fbH := w.FramebufferSize()
 			if pv.play != nil {
 				pv.play.fbW, pv.play.fbH = fbW, fbH
+			}
+			if pv.caption != nil {
+				pv.caption.Draw(pv.stage.Scene, scenario.captionText())
 			}
 			cam := rendering.NewCamera(pv.pose, fbW, fbH)
 			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.minute, pv.weather, e.Rules); err != nil {

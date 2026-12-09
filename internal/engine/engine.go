@@ -226,8 +226,16 @@ func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
-	if e.preview != nil && e.preview.stage != nil {
-		e.preview.stage.Close()
+	if e.preview != nil {
+		if e.preview.voice != nil {
+			e.preview.voice.close()
+		}
+		if e.preview.caption != nil {
+			e.preview.caption.Close()
+		}
+		if e.preview.stage != nil {
+			e.preview.stage.Close()
+		}
 		e.preview = nil
 	}
 	if e.Window != nil {

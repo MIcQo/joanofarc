@@ -117,7 +117,7 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Acceptance:** every built-in used by shipped scripts is implemented; each mission's script runs to its end conditions in an automated playthrough harness (doc 09).
 
 ### M10 — Audio (S10) · ~3 weeks
-- **Status:** `internal/format/wave` decodes mono and stereo 8- and 16-bit PCM WAV. `joa-tools dump wave` reports metadata, and `joa-tools play-wave` plays standalone clips on macOS with CGO. In-game playback and mixing are pending.
+- **Status:** `internal/format/wave` decodes mono and stereo 8- and 16-bit PCM WAV. macOS CGO builds play standalone clips with `joa-tools play-wave` and authored dialog clips during interactive `-mission-script` play. Sound effects, music and mixing are pending.
 - **Depends on:** M4, M7 (positions), M8b (script-triggered sounds).
 - **Deliverables:** `WAVE.RES` bank, `SOUND` table (2D stereo / 3D mono, distances, roll-off, pitch, variants by trailing number), music director (types, scenario ranges, 8 s fades, battle hysteresis), ambience by time and weather, speech/barks, streaming from the media cache. **Media stream player** for Mode 14 movies: MPEG-1 video + MP2 audio from the `joa-import` cache (`gen2brain/mpeg`), audio routed through OpenAL, frames handed to the renderer as a texture; a clean skip when the movie is not cached or on a key press. Legacy marker behaviour is irrelevant.
 - **Codecs & spikes retired:** `format/wave` (`WAVE.RES`).
@@ -125,7 +125,7 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Closes:** Q3.2 remainder (variant selection on missing files).
 
 ### M11 — UI (S11) · ~8 weeks → **VS3**
-- **Status:** GLFW cursor snapshots use framebuffer coordinates for picking on HiDPI displays. Widgets and menus are pending.
+- **Status:** Authored mission dialogue renders as captions in the 2D batch. GLFW cursor snapshots use framebuffer coordinates for picking on HiDPI displays. Interactive widgets and menus are pending.
 - **Depends on:** M2 (2D batcher), M8b, M10.
 - **Inputs:** S11, `INTERFAC.SET`, fonts.
 - **Deliverables:** screen FSM and popups (deferred), every interface in S11 §1, sprite tables, grid and `.fin` fonts (space advance from `m3` to confirm), text and message log, minimap (`MINIINFO`), HUD, armory/workshop/barracks/shop, options (graphics options mapped to `0xA58054–56` semantics), save/load menu with previews. **Mode 14 presentation** (fullscreen movie quad, skip handling, sequencing logo movies → main menu) and **Mode 15 credits** (credits interface and scroll, `CREDITS` sprite table, ending music types 9/10).

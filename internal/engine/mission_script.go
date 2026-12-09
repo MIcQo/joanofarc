@@ -55,6 +55,18 @@ func (m *missionScript) tick(dtMs int) error {
 	return nil
 }
 
+func (m *missionScript) captionText() string {
+	state := m.State()
+	if state.Cut.Skip || len(state.Dialogs) == 0 {
+		return ""
+	}
+	dialog := state.Dialogs[len(state.Dialogs)-1]
+	if m.Clock() >= dialog.End {
+		return ""
+	}
+	return dialog.Text
+}
+
 func (m *missionScript) selectHero(code string) (*entities.Unit, error) {
 	m.main = m.State().Main[1]
 	if u, ok := m.ents.Units.Get(int32(m.main)); !ok || !strings.EqualFold(unitCode(m, u), code) {
