@@ -46,7 +46,7 @@ src/
     platform/        window+GL context (glfw), input devices, audio device (al); the only CGO packages
     format/          byte-exact codecs, one package per format family (S04 and doc 04):
       res/ dbf/ text/ (Key:value, Create{}) mesh/ (smo, am1, am2, am3) level/ (gri, pln, pfd, por, stg)
-      light/ (day, lgt, sca) font/ (fin) image/ (dds, tga, bmp) wave/ (WAVE.RES) script/ (sce lexer/parser)
+      light/ (day, lgt, sca) font/ (fin) image/ (dds, tga, bmp) wave/ (WAVE.RES) script/ (sce lexer/parser/AST + the 407-entry built-in table: `internal/format/script`) mapmarker/ (`.MAP` minimap markers)
     resources/       S04: VFS over the install dir (case-insensitive, Windows-1252 names) + media cache; typed
                      catalogues (STD.SET, INTERFAC.SET, GAMEPLAY.RES, item.res, unit.res) and asset loading/caching
     rendering/       S02: device abstraction, scene/sectors/anti-portals, pass order, materials, GLSL permutations,
@@ -87,7 +87,7 @@ The spec's suggested names map as: `engine` → `internal/engine`; `rendering` �
 | `rendering` | `resources`, `platform`, `rules`. It **never imports `entities`, `world`, `animation` or `gameplay`**: it consumes plain draw-data types defined in `rendering` (meshes, instances, bone palettes, lights, 2D sprites) that `engine` fills each frame |
 | `ui` | `resources`, `rendering` (2D batcher types only), `rules` |
 | `ai` (`internal/ai`) | `rules` only. Handlers talk to the world through a small `ai.World` interface that `engine`/`gameplay` implement; enforced by `tests/arch/import_rules_test.go` |
-| `gameplay` (+ `script`) | `format` (script AST from `format/script`), `entities`, `world`, `physics`, `animation`, `audio`, `resources`, `rules`, `engine/rng` (and `ai`) |
+| `gameplay` (+ `script`) | `format` (script AST from `format/script`; **the `gameplay` -> `format` edge is allowed in the layer table**), `entities`, `world`, `physics`, `animation`, `audio`, `resources`, `rules`, `engine/rng` (and `ai`) |
 | `savecompat` | `format/*` only. It reads and writes **snapshot DTOs** (plain structs mirroring each `.SAV` section and `Player.dat`/`CONFIG.DAT`) and knows nothing about live subsystems |
 | `engine` | everything above (including `ai`). It owns the loop, maps live subsystem state ↔ `savecompat` snapshots (sys/calendar, battle and scenario state, controller, triggers, light stage/weather, HUD and message log), and assembles render draw data |
 | `cmd/*` | `engine` (game), or `format`/`resources`/`savecompat` (tools) |
@@ -129,7 +129,7 @@ Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned b
 | `world` | stage chain (`scenario_0N.scr` → world → stage), terrain build from `.gri` (height `int16(p8:p7)`, texture layers, holes), nav mesh from `.pfd` with A* (generation stamps, sorted open list, narrow-polygon rule), weather | S07 |
 | `physics` | unit movement (walk/run/shift speeds from `unit.res`), ballistic projectile solver (46.1 u/m, g·GL, 0.2 s lob retries), knock-back | S07 §4.1 |
 | `gameplay` | effective `GAMEPLAY.RES` constants (atoi/atof per key), damage formulas, difficulty, XP/command points, items/enhancer combine rules, scenario timers and end conditions | S09, S06 §3.1, 05 |
-| `gameplay/script` | AST interpreter with the original's precedence and short-circuit rules, persistent per-block cursors with run codes 1/0/2/-1 and `WAIT` kick-off-once-then-poll-predicates (resume inside nested `if` bodies; Ghidra g1), 407 built-ins registered by name with an explicit `ResultType` (int/float/string) and implemented in usage order (262 FUNC + 4 DIALOG used by content). VM state is **not** saved; after load the script is re-parsed and `init{}` re-runs; stage and flags live in the battle object (S08 §3) | S08 |
+| `gameplay/script` | **[M8a done: `internal/gameplay/script` = `vm.go`, `value.go`, `host.go` (`Host`, `BaseHost`), `core.go` (34 core built-ins), `driver.go`; parser/table in `internal/format/script`; the engine runs hero spawn through it in `internal/engine/spawn.go`; engine may import `ai` and `gameplay`.]** AST interpreter with the original's precedence and short-circuit rules, persistent per-block cursors with run codes 1/0/2/-1 and `WAIT` kick-off-once-then-poll-predicates (resume inside nested `if` bodies; Ghidra g1), 407 built-ins registered by name with an explicit `ResultType` (int/float/string) and implemented in usage order (262 FUNC + 4 DIALOG used by content). VM state is **not** saved; after load the script is re-parsed and `init{}` re-runs; stage and flags live in the battle object (S08 §3) | S08 |
 | `gameplay/ai` | unit-type dispatch, task handlers (engage, attack routine with the 50/30/90 × `_A` chance, group/place), orders 1–22 queued with timeouts | S09 §4 |
 | `animation` | clip sampling (affine keys, ms), `BLEND_TIME` cross-fades, action tables (`UPPERFILE`/`UPPERNAME`), hit scripts (`animscr.res`), bone-name attachments, GPU palettes in a uniform buffer | S05 |
 | `audio` | `SOUND` table (2D for stereo data, 3D for mono, variants by trailing number), music director (types N/B/M/C/W/G/endings, 8 s fades, battle hysteresis), ambience by time and weather, `WAVE.RES` bank | S10 |

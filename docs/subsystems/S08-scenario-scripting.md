@@ -1,13 +1,14 @@
 # S08 — Gameplay and Scenario Scripting (deep dive, milestone M8)
 
 > Phase 4. Confidence: [C]/[S]/[H]/[?]. Grammar validated by spike `src/tools/spikes/script` on **all 35 `.sce` files and all 18 `unitAI.res` scripts**.
+> **Go status (M8a, 2026-12-09):** done, see §9.
 > **Ghidra pass (`docs/ghidra/g1-script-vm.md`, authoritative):** resume semantics, `argClass`, ACTION resolution, operator -0x2E and training mode are now resolved [C]; corrections are marked "Ghidra" below.
 
 ## 1. Components [C]
 | Component | Code | Role |
 |-----------|------|------|
 | Tokenizer and parser | `0x63EA20`, `0x643C00` (function names), `0x644190` (FUNC/DIALOG/CAMERA/ACTION statements), `0x644680` (assignment), `0x644B10` and `0x647C90` (expressions), `0x6454E0` (conditions), `0x645A40`/`0x648630` (if/else), `0x645DE0` (`SCRIPT(...)` include, opens the file at parse time) | Builds an **AST** of node objects (`0x640DB0` creates a node per statement type; `0x6488D0` maps token types to node types) |
-| Built-in table | `0xA1A250`: 407 entries × 60 B `{u32 id; char name[52]; u32 argClass}`; **`argClass` is the built-in's RESULT type (1 int for 395, 2 float for 8, 3 string for 4), not an argument class** [C, Ghidra] (§1.1); lookup `0x661E10` (linear `strcmp`, case-sensitive [S]) | `FUNC`/`DIALOG`/`CAMERA` names |
+| Built-in table | `0xA1A250`: 407 entries × 60 B `{u32 id; char name[52]; u32 argClass}`; **`argClass` is the built-in's RESULT type (1 int for 395, 2 float for 8, 3 string for 4), not an argument class** [C, Ghidra] (§1.1); lookup `0x661E10` (linear `strcmp`; the original is case-sensitive [S], but see the Go correction below: identifiers in the shipped scripts are used case-insensitively) | `FUNC`/`DIALOG`/`CAMERA` names |
 | Built-in dispatcher | `0x649920` (21 KB switch) [S] | Executes the built-ins |
 | Expression evaluator | `0x6463F0` | Binary operators (codes −0x32…−0x26), int/float/string operands |
 | Per-frame driver | `0x471620` (battle/scenario object, `0xA58F90`) | Each tick: timers, end conditions, rewards, then the active script's `run(0)` (vtable +0xC) |
@@ -61,6 +62,7 @@ The spike's grammar above is **flat** (`unary (binop unary)*`) and is good enoug
 
 ### 2.2 Variables [S]
 - Declarations `INT a, b = 1;` (and a single `STRING`). **No `[size]` arrays are declared anywhere, and no `[` occurs outside string literals in any shipped script.** The spike's `IDENT '[' expr ']'` productions are tolerance only, and the Go VM does not need arrays for the shipped content.
+- **Identifiers (variables, function names) are CASE-INSENSITIVE in the Go port [C, found by M8a]:** `S7L1` declares/uses `priest_Recno` and `priest_recno` for the same variable, so variable lookup folds case (built-in name lookup does too). This overrides the "case-sensitive `strcmp`" assumption above for variables.
 - Unknown identifiers are parse errors ("Variable not found ! (%s)", `0x644B10`), so variables are resolved at parse time to slots.
 - Scope: no sub-script (`_tactic`, `_finish`, …) uses a variable that is declared only in its main file. Each file's variables are file-local [S]. Shared state passes through built-ins (`get/set_scenario_stage`, bit flags, `*_recno` getters). Whether a `SCRIPT()`-included file keeps its variables between ticks (expected: yes, the AST persists) is part of RT4.4 / Q2.18.
 
@@ -113,3 +115,19 @@ These records are exactly the `n × rec[0x1A]` items of `.SAV` section 4 (S12), 
 
 ## 8. Open questions
 ~~Q2.1~~ (resolved by Ghidra: persistent cursors, §3), ~~Q2.18~~ (resolved: VM state is not saved, §3 note), ~~Q4.7~~ (token −0x2E = pow; source character still [H] `^`), ~~Q4.3~~ (`argClass` = result type, §1.1), ~~Q4.4~~ (ACTION verbs in the shared table, §2.3), ~~Q2.7~~ (training mode unreachable, §5). Remaining: confirm which caller the load-game menu uses to rebuild the script (RT only), and the `give_order` completion predicate `0x661CA0` (not decoded).
+
+## 9. Go status (M8a done, 2026-12-09)
+Packages: `internal/format/script` (lexer, AST, parser with `SCRIPT()` includes, `builtins_table.go` = the 407-entry built-in table, `actions.go` = `Lookup`/`ByID`, `OrderID`/`TaskID` name tables) and `internal/gameplay/script` (`vm.go` interpreter with persistent cursors and run codes 1/0/2/-1, `value.go` typed values int/float/string, `host.go` the `Host` interface plus no-op `BaseHost`, `core.go` the 34 core built-ins, `driver.go` per-tick driver). Tests: `format/script/parser_test.go` (parser) and `gameplay/script/vm_test.go` (VM semantics, built-ins, driver).
+- **Implemented [C]:** expression semantics of §2.1 (`^` pow, no `%`), file-local variables, `SCRIPT()` includes, `WAIT` kick-off-once-then-poll, `pause_script` global deadline (strict `<`), `exit`, run-once `init{}`, parse-time ACTION name resolution (`SPECIALn` = 100+n), typed `ResultType`. **34 core built-ins** (query/mode/task/order/spawn/placement, scenario stage/mode/flags, `random_number`, timers); the other **373 built-ins are stubs that log once per id** (`Config.Unimpl`) and return 0; they are M8b.
+- **Spawn:** `internal/engine/spawn.go` now runs the mission script's first pass in the VM against a recording `Host` (`placementHost`: `add_unit`/`set_unit_pos`/`set_unit_dir`) to place the hero; the literal-statement reader (`scriptStartLiteral`) stays as a fallback when the VM places nothing or the script cannot be loaded.
+- **Corrections found while implementing [C]:**
+  - Identifiers are **case-insensitive** (`S7L1`: `priest_Recno` vs `priest_recno`), see §2.2.
+  - The built-in table is **not sorted by id**: the exe's table order differs from id order, so `ByID` uses an index map and nothing may binary-search it.
+  - Only `pause_script` actually blocks at present: the other **11 blocking FUNC ids** (cut scenes, buy interface, title screen, brief, letter, camera change) are registered in the blocking set but do **not** block until M8b implements them (their predicates report done at once).
+- **Guesses flagged [H] (to verify by capture or Ghidra):**
+  - `exit` inside a `SCRIPT()` include ends the **whole pass** (the include block propagates run code 2 up to the root, which ends the pass); the original's `0x63F790` plain-block behaviour for an include root was not read.
+  - The **scenario flag bank layout**: bit `i` of a 64-bit bank (`Scenario.Flags`, `Event[3]`) instead of the battle `+0x1B5/+0x1BD` byte/bit layout; the saved layout (S12 section 4) must be mapped when M12 lands.
+  - `reset_scenario_event_bit_flag` clears only the first event bank `Event[0]`.
+  - `backup/restore scenario flags` copy the single `Flags` bank to/from `FlagBackup`.
+  - `random_number(n)` returns `0..n-1` on the simulation RNG (range and the RNG stream are unverified).
+- **Remaining:** M8b (373 built-ins incl. cut scene, dialogue, economy, UI hooks; real blocking predicates), mapping `Scenario` to save section 4 (M12), `give_order` completion predicate `0x661CA0` against live AI, engine `Host` over entities/world (today only the spawn recorder implements it).

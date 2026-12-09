@@ -39,7 +39,7 @@ Question register (doc 10): of 68 tracked questions, **21 resolved, 9 mostly res
 | Secondary AI handlers | `RETREAT`, `FLEE`, RTS and type-specific handlers, `SHIFT` codes, range kinds (Q4.10) | M9 code reading |
 | Fixed-function texture stages | per-pass states are resolved (Q5.4, Q5.7 via h7); remaining: wiring combine tables to shaders, fog colour constants, particle quad orientation | L3 captures in M2 |
 | Camera details | default FOV, up-axis sign, follow tuning (Q2.13 remainder, Q2.6), mouse-look rounding (Q2.15) | RT5.4, captures with the fan patch disabled |
-| Script runtime details | resolved by Ghidra (Q2.1, Q4.3, Q4.4, Q4.7, Q2.7); only the load-menu rebuild caller and the `give_order` predicate remain | M8a builds to S08 |
+| Script runtime details | resolved by Ghidra (Q2.1, Q4.3, Q4.4, Q4.7, Q2.7); only the load-menu rebuild caller and the `give_order` predicate remain. **M8a is built (2026-12-09)**; [H] guesses: `exit` in an include, flag-bank layout, `random_number` range | M8b |
 | `CONFIG.DAT` field map | resolved for all widget-backed options (h5); only unwidgeted aux bytes remain (keep defaults) | none needed |
 | Minor/legacy | modes 1/2/11/13, 500 fps mode, TFAnimation, `.MDA/.MA/.AMT/.NOD`, `S3L1_2.PLN` stale cache, space-glyph advance [H] | at the milestones that touch them; several may prove unused |
 
@@ -74,7 +74,7 @@ A headless decompilation pass of `joan.exe` resolved most of §3 and corrected e
 5. **M5** animation
 6. **M7** world, navigation, physics and particles
 7. **M3** input and camera → **VS1 "walk the stage"**
-8. **M8a** script VM and core built-ins
+8. **M8a** script VM and core built-ins (**done 2026-12-09**: `format/script`, `gameplay/script`, 34 of 407 built-ins; M8b does the other 373)
 9. **M9** combat and AI → **VS2 "a fight"**
 10. **M8b** campaign built-ins
 11. **M10** audio and movies

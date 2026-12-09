@@ -1,6 +1,6 @@
 # 08 — Development Roadmap (Phase 7)
 
-> Status: **Phase 7 done** (review fixes applied). Implementation: M1, M4, M6, M2, M5, M7, M3 done (VS1 playable: `game -mission 1 -play`). Milestone numbers M1–M13 equal the deep dives S01–S13 (`00-plan.md` §2). The **build order** follows dependencies (doc 07 §12), so the milestone numbers are not built in numeric order.
+> Status: **Phase 7 done** (review fixes applied). Implementation: M1, M4, M6, M2, M5, M7, M3 done (VS1 playable: `game -mission 1 -play`), **M8a done 2026-12-09** (script parser/VM, 34 core built-ins). Milestone numbers M1–M13 equal the deep dives S01–S13 (`00-plan.md` §2). The **build order** follows dependencies (doc 07 §12), so the milestone numbers are not built in numeric order.
 > Architecture and package names: doc 07. Test methods: doc 09 (Phase 8). Implementation starts only after this roadmap and doc 09 are reviewed (`00-plan.md` §3 rule 1).
 
 ## 1. Shape of the plan
@@ -92,13 +92,14 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Acceptance:** `.cm` playback reproduces the keyframes; RTS selection and order actions produce the expected task/order requests.
 - **Closes:** Q2.6 (camera tuning, by captures), Q2.15, Q4.6 remainder (RT4.5).
 
-### M8a — Script VM and core built-ins (S08) · ~4 weeks
+### M8a — Script VM and core built-ins (S08) · ~4 weeks · **DONE 2026-12-09**
 - **Depends on:** M6, M7.
 - **Inputs:** S08 (§2 grammar, §2.1 semantics, §3 execution), the built-in table.
 - **Deliverables:** lexer/AST from the spike, interpreter with the original's precedence and short-circuit rules (`&&` short-circuits inside expressions, `||` never, condition-level split), `WAIT` continuations, file-local variables, `SCRIPT()` includes, per-tick driver with timers and end conditions; the **core built-ins** that native AI and mission set-up use (`search_for_unit`, `set_unit_mode`, `set_unit_attack_behaviour`, `get_unit_range`, `get_curr_task_para`, `give_task`/`give_order`, spawn and placement, stage and flag access, …).
 - **Codecs & spikes retired:** `format/script` (`.sce`, `unitAI.res`) (retires spike `script`).
 - **Acceptance:** all 35 `.sce` and 18 `unitAI.res` scripts parse; expression semantics tests from S08 §2.1; per-tick traces of Mission 1's first minutes match the reference model.
 - **Closes:** Q2.1 (with RT4.4), Q4.3, Q4.4, Q4.7.
+- **Go status (done 2026-12-09):** `internal/format/script` (lexer, AST, parser, 407-entry `builtins_table.go`, name tables) and `internal/gameplay/script` (VM with persistent cursors, `Host` interface, 34 core built-ins, 373 stubs logged once, driver); the hero spawn runs through the VM (`internal/engine/spawn.go`, literal reader kept as fallback). Findings: identifiers are case-insensitive, the built-in table is not sorted by id (lookup via `ByID`), the 11 blocking FUNC ids other than `pause_script` do not block until M8b. **[H] guesses to verify:** `exit` inside a `SCRIPT()` include ends the whole pass, the scenario flag bank layout (64-bit banks), `reset_scenario_event_bit_flag`, backup/restore flags, `random_number` range. **Remaining (moves to M8b / M12):** the 373 built-ins and real blocking predicates, an engine `Host` over entities/world, mapping `Scenario` to save section 4, acceptance against the Mission 1 per-tick trace (needs M9 and captures).
 - **Ghidra update (g1):** Q2.1, Q4.3, Q4.4, Q4.7 and Q2.7 are already **resolved by decompilation**; RT4.4 is optional. Build to the spec in S08 §2.1/§2.3/§3: persistent cursors with run codes 1/0/2/-1, `WAIT` poll-only-after-first-entry (11 blocking FUNC ids + `give_order`), global `pause_script` deadline, `init{}` re-run after load, `ResultType` instead of `argClass`, ACTION names resolved at parse time (`SPECIALn` = 100+n), operator −0x2E = pow (no `%`), training mode unreachable.
 
 ### M9 — Combat and AI (S09) · ~5 weeks → **VS2**
