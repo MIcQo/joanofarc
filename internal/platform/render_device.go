@@ -168,4 +168,13 @@ type RenderDevice interface {
 	SetCullState(mode CullMode)
 	SetColorMask(r, g, b, a bool)
 	SetStencilState(st StencilState)
+	// SetPolygonOffset enables GL_POLYGON_OFFSET_FILL with the given factor
+	// (slope scale) and units (constant), the emulation of D3D8 ZBIAS
+	// (ZBIAS 1 = factor -1, units -1; negative = toward the camera).
+	// enabled=false restores the default (ghidra h7 section 4).
+	SetPolygonOffset(enabled bool, factor, units float32)
+	// SetClearDepthStencil sets the depth (default 1.0) and stencil (default
+	// 0) values written by Clear (D3D8 Clear z 1.0 / stencil 0; the per-light
+	// shadow pass clears stencil to 1, ghidra h7 section 1.1).
+	SetClearDepthStencil(depth float32, stencil int32)
 }

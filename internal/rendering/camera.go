@@ -17,8 +17,8 @@ const (
 	MissionNear float32 = 4.0
 	MissionFar  float32 = 4096.0
 
-	// DefaultFOVDeg is the default vertical field of view in degrees
-	// (open parity check RT5.4, doc 06 §2a).
+	// DefaultFOVDeg is the default vertical field of view in degrees:
+	// atan(pose[8] = 1.0) [C, ghidra h4 sec 1].
 	DefaultFOVDeg float32 = 45.0
 
 	// WorldUnitsPerMeter is the universal world scale (doc 06 §2a, S07 §4.1).
@@ -184,6 +184,30 @@ func (c Camera) ProjMatrix() mgl32.Mat4 {
 	}
 	return mgl32.Perspective(mgl32.DegToRad(fov), aspect, near, far)
 }
+
+// PerspectiveLH builds the original's projection (FUN_007674a4, D3DX
+// PerspectiveFovLH style, row vectors) [C, g4 Q2.13]: yScale = cot(fovY/2),
+// xScale = yScale/aspect, m[10] = far/(far-near), m[11] = 1, m[14] =
+// -near*far/(far-near). The array layout is the transpose of the row-vector
+// matrix, i.e. column-major for column vectors. The renderer's GL path keeps
+// ProjMatrix/ViewMatrix (right-handed, same image); this is the reference form.
+// Z is up and the view axis points along +Z in view space.
+func PerspectiveLH(fovY, aspect, near, far float32) mgl32.Mat4 {
+	y := float32(1 / math.Tan(float64(fovY)*0.5))
+	var m mgl32.Mat4
+	m[0] = y / aspect
+	m[5] = y
+	m[10] = far / (far - near)
+	m[11] = 1
+	m[14] = -near * far / (far - near)
+	return m
+}
+
+// FOVFromPoseParam converts the pose FOV parameter (pose[8]) to the vertical
+// field of view in radians: fovY = atan(p) [C]. The default parameter is 1.0
+// for all six camera slots [C, ghidra h4 sec 1], i.e. fovY 45 deg (DefaultFOVDeg)
+// and yScale 1+sqrt(2); xScale = yScale/aspect.
+func FOVFromPoseParam(p float32) float32 { return float32(math.Atan(float64(p))) }
 
 // ViewProj returns Proj * View.
 func (c Camera) ViewProj() mgl32.Mat4 {

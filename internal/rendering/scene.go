@@ -152,6 +152,9 @@ type Scene struct {
 	Water   WaterOptions
 	Shadows ShadowOptions
 	FogMode FogMode
+	// Fog, when set, drives fog start/end and the far clip per frame
+	// (FUN_005634E0, h7 section 1.3). Nil keeps the light stage's fog.
+	Fog *FogDistance
 
 	// Internal resources lazily created on demand.
 	whiteTex       platform.TextureID
@@ -263,6 +266,11 @@ func (s *Scene) renderToTarget(
 	// Pass 2 (resolved early so sky and clear color match active stage): Light stage.
 	light := s.resolveActiveLight(minute, weather, r)
 	stats.ActiveLightStage = light.StageName
+	if s.Fog != nil {
+		s.Fog.Update(light.FogEnd, minute, weather == WeatherRain || weather == WeatherSnow, dt*1000)
+		light.FogStart, light.FogEnd = s.Fog.Start, s.Fog.End
+		cam.Near, cam.Far = MissionNearPlane, s.Fog.Far
+	}
 
 	// Optional Water Level 2 real-time planar reflection pass (1024x1024 FBO with clip plane).
 	hasWater := s.hasWaterPlanes()
@@ -279,7 +287,8 @@ func (s *Scene) renderToTarget(
 	s.State.SetColorMask(true, true, true, true)
 	s.State.SetDepthState(true, true, platform.CompareLessEqual)
 	s.State.SetStencilState(platform.StencilState{Enabled: false})
-	dev.Clear(true, true, true, [4]float32{light.SkyTint[0], light.SkyTint[1], light.SkyTint[2], 1.0})
+	dev.SetClearDepthStencil(ClearDepth, ClearStencil)
+	dev.Clear(true, true, true, [4]float32{light.FogColor[0], light.FogColor[1], light.FogColor[2], 1.0})
 
 	vp := cam.ViewProj()
 	eye := cam.EyePosition()
@@ -587,7 +596,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 	dev.SetUniformVec4(prog, "uMatDiffuse", diff)
 	alphaRef := p.AlphaRef
 	if alphaRef <= 0 {
-		alphaRef = 0.5
+		alphaRef = AlphaRef(0) // ALPHAFUNC >= 0x80 (4 for soft alpha, flags 0x100)
 	}
 	dev.SetUniformFloat(prog, "uAlphaRef", alphaRef)
 	if len(p.Bones) > 0 {
@@ -739,6 +748,7 @@ func (s *Scene) renderGrass(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightStat
 	dev.SetUniformMat4(prog, "uModel", mgl32.Ident4())
 	dev.SetUniformMat4(prog, "uViewProj", vp)
 	dev.SetUniformVec4(prog, "uClipPlane", [4]float32{0, 0, 0, 1})
+	// TODO(ghidra g7 Q5.4): particle/grass/billboard states unresolved; keep 0.15.
 	dev.SetUniformFloat(prog, "uAlphaRef", 0.15)
 	s.uploadLightUniforms(prog, eye, light)
 	dev.SetUniformInt(prog, "uTex0", 0)
@@ -788,14 +798,16 @@ func (s *Scene) renderStencilShadows(casters []RenderPlane, vp mgl32.Mat4, light
 			s.bindBones(prog, c.Bones)
 		}
 
-		// Front faces: increment-saturate stencil on depth pass.
+		// ZBIAS 1 (0x5F1D05) -> glPolygonOffset(-1,-1) on volume draws.
+		s.State.SetZBias(ShadowZBias)
+		// Front faces (D3D CULL CW): INCRSAT on depth pass.
 		s.State.SetCullState(platform.CullBack)
 		s.State.SetStencilState(platform.StencilState{
 			Enabled:   true,
 			Func:      platform.CompareAlways,
 			Ref:       1,
-			FuncMask:  0xFF,
-			WriteMask: 0xFF,
+			FuncMask:  0xFFFFFFFF,
+			WriteMask: 0xFFFFFFFF,
 			SFail:     platform.StencilKeep,
 			DPFail:    platform.StencilKeep,
 			DPPass:    platform.StencilIncr,
@@ -809,8 +821,8 @@ func (s *Scene) renderStencilShadows(casters []RenderPlane, vp mgl32.Mat4, light
 			Enabled:   true,
 			Func:      platform.CompareAlways,
 			Ref:       1,
-			FuncMask:  0xFF,
-			WriteMask: 0xFF,
+			FuncMask:  0xFFFFFFFF,
+			WriteMask: 0xFFFFFFFF,
 			SFail:     platform.StencilKeep,
 			DPFail:    platform.StencilKeep,
 			DPPass:    platform.StencilDecr,
@@ -819,6 +831,7 @@ func (s *Scene) renderStencilShadows(casters []RenderPlane, vp mgl32.Mat4, light
 		draws++
 	}
 
+	s.State.SetZBias(0)
 	// Fullscreen shadow tint quad where stencil != 0 (i.e., > 0), resetting stencil.
 	quadProg, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowQuad})
 	if err != nil {
@@ -830,16 +843,17 @@ func (s *Scene) renderStencilShadows(casters []RenderPlane, vp mgl32.Mat4, light
 	s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
 	s.State.SetStencilState(platform.StencilState{
 		Enabled:   true,
-		Func:      platform.CompareLess, // Ref (0) < Stencil -> Stencil > 0
+		Func:      platform.CompareLess, // D3D LESS: Ref < Stencil (0x5F1CC0)
 		Ref:       0,
-		FuncMask:  0xFF,
-		WriteMask: 0xFF,
-		SFail:     platform.StencilKeep,
-		DPFail:    platform.StencilKeep,
-		DPPass:    platform.StencilZero,
+		FuncMask:  0xFFFFFFFF,
+		WriteMask: 0xFFFFFFFF,
+		SFail:     platform.StencilReplace, // pass/fail/zfail = REPLACE(ref) clears the count
+		DPFail:    platform.StencilReplace,
+		DPPass:    platform.StencilReplace,
 	})
 	s.State.UseProgram(quadProg)
-	dev.SetUniformVec4(quadProg, "uShadowColor", [4]float32{0, 0, 0, light.ShadowAlpha})
+	dev.SetUniformVec4(quadProg, "uShadowColor", [4]float32{0, 0, 0, ShadowQuadAlpha / 255.0}) // quad alpha is a fixed 0x80 (RS 0xE, combine 0x20011)
+	_ = light
 	dev.DrawMesh(s.shadowQuadMesh)
 	draws++
 

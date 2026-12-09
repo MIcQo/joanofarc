@@ -104,10 +104,28 @@ func DefaultLightState() ActiveLightState {
 // Evaluate computes the active light state for the given in-game minute
 // (0..1440+) and weather override.
 //
-// In parity mode (!r.SmoothLightStages), stage transitions are hard switches
-// selecting the last DayStage whose StartTime <= minute (doc 06 §5, Q5.1).
-// When r.SmoothLightStages is true, adjacent stages are linearly interpolated.
+// VERDICT (ghidra h7 section 1.4, re-decompiled FUN_004A7F70 / 0x4B21A0 /
+// 0x4A5630): both earlier answers are right for different paths.
+//   - 0x4A5630 (single caller 0x659550: mission load / time set) picks the last
+//     schedule entry with start <= now and copies that stage wholesale
+//     (0x42E160, 99 dwords): a hard snap. See EvaluateSnap.
+//   - 0x4A7F70 (per frame, called from 0x5634E0) is the runtime path. When the
+//     clock crosses an entry (entry id +0, start time +2, duration +6) it calls
+//     0x4B21A0(stage, duration), which stores per-field deltas
+//     (target - current) / duration and a timer (+0x324) = duration; every
+//     frame values advance by min(timer, elapsedGameMinutes) * delta (linear,
+//     colour/direction/fog fields of the .lgt lights and .sca scatter data) and
+//     the timer drops by the elapsed game minutes. So at runtime the stage
+//     changes linearly from the PREVIOUS stage's values to the new one over
+//     `Duration` minutes starting at the stage's start time, then holds.
+//
+// Evaluate reproduces that stateless runtime behaviour:
+// t = clamp((minute - start) / duration), blend(prev stage, current stage, t);
+// duration <= 0 snaps. r.SmoothLightStages is retained for config
+// compatibility; the transition is always applied (it is the original's
+// behaviour, not an enhancement).
 func (lc *LightController) Evaluate(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
+	_ = r
 	if weather != WeatherNone {
 		if st, ok := lc.resolveStage(weather.StageName(), true); ok {
 			return st
@@ -116,50 +134,61 @@ func (lc *LightController) Evaluate(minute float32, weather WeatherOverride, r r
 	if lc == nil || lc.Schedule == nil || len(lc.Schedule.Stages) == 0 {
 		return DefaultLightState()
 	}
-
 	stages := lc.Schedule.Stages
-	// Original 0x4A5630: pick the last schedule entry whose StartTime <= minute.
-	idx := 0
-	for i, s := range stages {
-		if s.StartTime <= minute {
-			idx = i
-		}
-	}
-
-	cur, ok := lc.resolveStage(stages[idx].Name, false)
-	if !ok {
-		cur = DefaultLightState()
-		cur.StageName = stages[idx].Name
-	}
-
-	if !r.SmoothLightStages || len(stages) < 2 {
+	idx := lc.scheduleIndex(minute)
+	cur := lc.stageByIndex(idx)
+	if len(stages) < 2 {
 		return cur
 	}
-
-	nextIdx := (idx + 1) % len(stages)
 	dur := stages[idx].Duration
-	if dur <= 0 {
-		if nextIdx > idx {
-			dur = stages[nextIdx].StartTime - stages[idx].StartTime
-		} else {
-			dur = 1440 - stages[idx].StartTime + stages[nextIdx].StartTime
-		}
-	}
 	if dur <= 0 {
 		return cur
 	}
 	t := (minute - stages[idx].StartTime) / dur
-	if t <= 0 {
+	if t >= 1 {
 		return cur
 	}
-	if t > 1 {
-		t = 1
+	if t < 0 {
+		t = 0
 	}
-	nxt, ok := lc.resolveStage(stages[nextIdx].Name, false)
+	prev := lc.stageByIndex((idx + len(stages) - 1) % len(stages))
+	return lerpLightState(prev, cur, t)
+}
+
+// EvaluateSnap is the 0x4A5630 path (mission load / time jump): the stage of
+// the last schedule entry whose start time <= minute, no interpolation.
+func (lc *LightController) EvaluateSnap(minute float32, weather WeatherOverride) ActiveLightState {
+	if weather != WeatherNone {
+		if st, ok := lc.resolveStage(weather.StageName(), true); ok {
+			return st
+		}
+	}
+	if lc == nil || lc.Schedule == nil || len(lc.Schedule.Stages) == 0 {
+		return DefaultLightState()
+	}
+	return lc.stageByIndex(lc.scheduleIndex(minute))
+}
+
+// scheduleIndex is the 0x4A5630 loop: last entry with StartTime <= minute
+// (entry 0 if none).
+func (lc *LightController) scheduleIndex(minute float32) int {
+	idx := 0
+	for i, s := range lc.Schedule.Stages {
+		if s.StartTime <= minute {
+			idx = i
+		}
+	}
+	return idx
+}
+
+func (lc *LightController) stageByIndex(idx int) ActiveLightState {
+	name := lc.Schedule.Stages[idx].Name
+	st, ok := lc.resolveStage(name, false)
 	if !ok {
-		return cur
+		st = DefaultLightState()
+		st.StageName = name
 	}
-	return lerpLightState(cur, nxt, t)
+	return st
 }
 
 // EvaluateNamedStage directly resolves a named light stage (e.g. "Normal_12",

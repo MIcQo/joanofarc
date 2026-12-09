@@ -202,23 +202,28 @@ func TestLightControllerHardSwitchVsSmooth(t *testing.T) {
 		},
 	}
 
-	// Parity: hard switch at minute 540 (halfway between Morning and Noon) stays strictly on Morning.
-	parity := lc.Evaluate(540, WeatherNone, rules.Parity())
-	if parity.StageName != "Morning" || math.Abs(float64(parity.AmbientColor[0]-0.2)) > 1e-4 {
-		t.Fatalf("parity hard-switch failed: %+v", parity)
+	// Runtime (0x4A7F70): at the start of Noon (720) the blend begins at
+	// the previous stage (Morning, 0.2) and reaches Noon (0.6) after Duration.
+	start := lc.Evaluate(720, WeatherNone, rules.Parity())
+	if math.Abs(float64(start.AmbientColor[0]-0.2)) > 1e-4 {
+		t.Fatalf("transition start ambient = %v, want 0.2", start.AmbientColor[0])
 	}
-	// At minute 720, switches immediately to Noon.
-	noon := lc.Evaluate(720, WeatherNone, rules.Parity())
-	if noon.StageName != "Noon" || math.Abs(float64(noon.AmbientColor[0]-0.6)) > 1e-4 {
-		t.Fatalf("parity switch to Noon failed: %+v", noon)
+	mid := lc.Evaluate(900, WeatherNone, rules.Parity())
+	if math.Abs(float64(mid.AmbientColor[0]-0.4)) > 1e-3 {
+		t.Fatalf("transition midpoint ambient = %v, want 0.4", mid.AmbientColor[0])
 	}
-
-	// SmoothLightStages: halfway at minute 540 blends Morning (0.2) and Noon (0.6) -> 0.4.
-	smoothRules := rules.Parity()
-	smoothRules.SmoothLightStages = true
-	smooth := lc.Evaluate(540, WeatherNone, smoothRules)
-	if math.Abs(float64(smooth.AmbientColor[0]-0.4)) > 1e-3 {
-		t.Fatalf("SmoothLightStages ambient R = %v, want 0.4", smooth.AmbientColor[0])
+	done := lc.Evaluate(1100, WeatherNone, rules.Parity())
+	if done.StageName != "Noon" || math.Abs(float64(done.AmbientColor[0]-0.6)) > 1e-4 {
+		t.Fatalf("transition end failed: %+v", done)
+	}
+	// Load path (0x4A5630): hard snap to the last started stage.
+	snap := lc.EvaluateSnap(720, WeatherNone)
+	if snap.StageName != "Noon" || math.Abs(float64(snap.AmbientColor[0]-0.6)) > 1e-4 {
+		t.Fatalf("snap failed: %+v", snap)
+	}
+	snap = lc.EvaluateSnap(540, WeatherNone)
+	if snap.StageName != "Morning" {
+		t.Fatalf("snap at 540 = %s", snap.StageName)
 	}
 
 	// Weather override selects special.lgt Rain stage.
@@ -621,4 +626,27 @@ func buildMinimalSMOBytes() []byte {
 		}
 	}
 	return buf.Bytes()
+}
+
+func TestPerspectiveLHAndNear(t *testing.T) {
+	if MissionNear != 4 || MissionFar != 4096 {
+		t.Fatal("mission clip planes")
+	}
+	m := PerspectiveLH(float32(math.Pi/2), 2, 4, 4096)
+	if math.Abs(float64(m[5])-1) > 1e-6 || math.Abs(float64(m[0])-0.5) > 1e-6 || m[11] != 1 ||
+		math.Abs(float64(m[10])-4096.0/4092) > 1e-5 || math.Abs(float64(m[14])+4*4096.0/4092) > 1e-3 {
+		t.Fatalf("LH proj = %v", m)
+	}
+	if math.Abs(float64(FOVFromPoseParam(1))-math.Pi/4) > 1e-6 {
+		t.Fatal("fov param")
+	}
+}
+
+func TestDefaultFOVMatchesPoseParam(t *testing.T) {
+	if d := math.Abs(float64(FOVFromPoseParam(1.0)) - float64(DefaultFOVDeg)*math.Pi/180); d > 1e-6 {
+		t.Fatalf("default fov mismatch %v", d)
+	}
+	if y := 1 / math.Tan(float64(FOVFromPoseParam(1.0))/2); math.Abs(y-2.4142136) > 1e-5 {
+		t.Fatalf("yScale %v", y)
+	}
 }

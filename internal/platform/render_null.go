@@ -13,13 +13,24 @@ type NullRenderDevice struct {
 	LastClear    [4]float32
 	StateChanges int
 	LastStencil  StencilState
-	LastBlend    bool
-	LastCull     CullMode
-	LastDepthTst bool
-	LastDepthWrt bool
-	Programs     map[ProgramID][2]string
-	Meshes       map[MeshID]int // mesh -> index count
-	Textures     map[TextureID]TextureUpload
+	// PolygonOffset records the last SetPolygonOffset call.
+	PolygonOffsetOn     bool
+	PolygonOffsetFactor float32
+	PolygonOffsetUnits  float32
+	// ClearDepth / ClearStencil are the values configured for Clear (reset
+	// to 1.0 / 0 by NewNullRenderDevice); LastClearDepth/Stencil are the ones
+	// in effect at the last Clear call that cleared them.
+	ClearDepth       float32
+	ClearStencil     int32
+	LastClearDepth   float32
+	LastClearStencil int32
+	LastBlend        bool
+	LastCull         CullMode
+	LastDepthTst     bool
+	LastDepthWrt     bool
+	Programs         map[ProgramID][2]string
+	Meshes           map[MeshID]int // mesh -> index count
+	Textures         map[TextureID]TextureUpload
 	// UniformBuffers holds the latest contents of each uniform buffer, and
 	// BlockBindings the buffer bound to each (program, block) pair.
 	UniformBuffers map[UniformBufferID][]byte
@@ -35,9 +46,10 @@ type NullBlockKey struct {
 // NewNullRenderDevice constructs a NullRenderDevice.
 func NewNullRenderDevice() *NullRenderDevice {
 	return &NullRenderDevice{
-		Programs: make(map[ProgramID][2]string),
-		Meshes:   make(map[MeshID]int),
-		Textures: make(map[TextureID]TextureUpload),
+		ClearDepth: 1,
+		Programs:   make(map[ProgramID][2]string),
+		Meshes:     make(map[MeshID]int),
+		Textures:   make(map[TextureID]TextureUpload),
 
 		UniformBuffers: make(map[UniformBufferID][]byte),
 		BlockBindings:  make(map[NullBlockKey]UniformBufferID),
@@ -171,8 +183,14 @@ func (n *NullRenderDevice) ReadPixelsRGBA(_, _, width, height int) []byte {
 
 func (n *NullRenderDevice) SetViewport(_, _, _, _ int) {}
 
-func (n *NullRenderDevice) Clear(color, _, _ bool, rgba [4]float32) {
+func (n *NullRenderDevice) Clear(color, depth, stencil bool, rgba [4]float32) {
 	n.ClearCalls++
+	if depth {
+		n.LastClearDepth = n.ClearDepth
+	}
+	if stencil {
+		n.LastClearStencil = n.ClearStencil
+	}
 	if color {
 		n.LastClear = rgba
 	}
@@ -201,4 +219,16 @@ func (n *NullRenderDevice) SetColorMask(_, _, _, _ bool) {
 func (n *NullRenderDevice) SetStencilState(st StencilState) {
 	n.LastStencil = st
 	n.StateChanges++
+}
+
+func (n *NullRenderDevice) SetPolygonOffset(enabled bool, factor, units float32) {
+	n.PolygonOffsetOn = enabled
+	n.PolygonOffsetFactor = factor
+	n.PolygonOffsetUnits = units
+	n.StateChanges++
+}
+
+func (n *NullRenderDevice) SetClearDepthStencil(depth float32, stencil int32) {
+	n.ClearDepth = depth
+	n.ClearStencil = stencil
 }

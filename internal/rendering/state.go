@@ -40,6 +40,8 @@ type StateCache struct {
 	colorMask  [4]bool
 	validStenc bool
 	stencil    platform.StencilState
+	validPoly  bool
+	poly       [3]float32
 
 	RedundantSkipped int
 }
@@ -66,6 +68,7 @@ func (s *StateCache) Reset() {
 	s.validCull = false
 	s.validMask = false
 	s.validStenc = false
+	s.validPoly = false
 }
 
 func (s *StateCache) UseProgram(id platform.ProgramID) {

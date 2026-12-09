@@ -37,6 +37,10 @@ type glDevice struct {
 	targets  map[FramebufferID]*glRenderTarget
 	uniforms map[ProgramID]map[string]int32
 	blocks   map[ProgramID]map[string]uint32 // uniform block index, or gl.INVALID_INDEX
+
+	clearSet     bool
+	clearDepth   float32
+	clearStencil int32
 }
 
 func newGLDevice() *glDevice {
@@ -486,9 +490,11 @@ func (d *glDevice) Clear(color, depth, stencil bool, rgba [4]float32) {
 		mask |= gl.COLOR_BUFFER_BIT
 	}
 	if depth {
+		gl.ClearDepth(float64(d.clearDepthVal()))
 		mask |= gl.DEPTH_BUFFER_BIT
 	}
 	if stencil {
+		gl.ClearStencil(d.clearStencil)
 		mask |= gl.STENCIL_BUFFER_BIT
 	}
 	if mask != 0 {
@@ -596,4 +602,26 @@ func (d *glDevice) SetStencilState(st StencilState) {
 	gl.StencilFunc(glCompare(st.Func), st.Ref, st.FuncMask)
 	gl.StencilMask(st.WriteMask)
 	gl.StencilOp(glStencilOp(st.SFail), glStencilOp(st.DPFail), glStencilOp(st.DPPass))
+}
+
+func (d *glDevice) clearDepthVal() float32 {
+	if !d.clearSet {
+		return 1
+	}
+	return d.clearDepth
+}
+
+func (d *glDevice) SetPolygonOffset(enabled bool, factor, units float32) {
+	if !enabled {
+		gl.Disable(gl.POLYGON_OFFSET_FILL)
+		return
+	}
+	gl.Enable(gl.POLYGON_OFFSET_FILL)
+	gl.PolygonOffset(factor, units)
+}
+
+func (d *glDevice) SetClearDepthStencil(depth float32, stencil int32) {
+	d.clearSet = true
+	d.clearDepth = depth
+	d.clearStencil = stencil
 }
