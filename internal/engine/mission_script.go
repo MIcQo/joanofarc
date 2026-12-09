@@ -11,6 +11,7 @@ import (
 	fscript "joanofarc/internal/format/script"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/physics"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
 )
 
@@ -26,17 +27,36 @@ type missionScript struct {
 	failure  error
 }
 
-func newMissionScript(path string, open fscript.Opener, w *world.World, host *unitsHost, seed uint32, log *slog.Logger, paused func() bool) (*missionScript, error) {
+// newMissionScript loads the script at path over the host. cfgs adjust the VM
+// configuration (the playthrough harness installs its Trace/Unimpl hooks).
+func newMissionScript(path string, open fscript.Opener, w *world.World, host *unitsHost, seed uint32, log *slog.Logger, paused func() bool, cfgs ...func(*gscript.Config)) (*missionScript, error) {
 	sc, err := gscript.Load(path, open)
 	if err != nil {
 		return nil, err
 	}
 	m := &missionScript{unitsHost: host, path: path, changes: make(map[int32]bool), log: log}
 	m.seedPlaces(w)
-	m.driver = gscript.Driver{
-		VM:     gscript.New(sc, gscript.Config{Host: m, Seed: seed, Log: log}),
-		Paused: paused,
+	cfg := gscript.Config{Host: m, Seed: seed, Log: log}
+	for _, f := range cfgs {
+		f(&cfg)
 	}
+	// 0x41CC80 parses the step's description script (the one that defines the
+	// end conditions), runs it once and frees it, before the main script's
+	// first pass. It is the step's own script only, never a user-authored one.
+	if step := w.Step; step != nil && step.DescriptionFileName != "" &&
+		strings.EqualFold(resources.ScriptBaseName(path), resources.ScriptBaseName(step.ScriptFileName)) {
+		des, err := gscript.Load(gscript.ScenarioPath(step.DescriptionFileName), open)
+		if err != nil {
+			return nil, err
+		}
+		dvm := gscript.New(des, cfg)
+		dvm.Tick()
+		if dvm.Err != nil {
+			return nil, fmt.Errorf("description script %q: %w", step.DescriptionFileName, dvm.Err)
+		}
+		cfg.State = dvm.State()
+	}
+	m.driver = gscript.Driver{VM: gscript.New(sc, cfg), Paused: paused}
 	if err := m.tick(0); err != nil {
 		return nil, err
 	}
@@ -48,9 +68,21 @@ func (m *missionScript) tick(dtMs int) error {
 		return nil
 	}
 	m.Advance(dtMs)
-	m.driver.VM.Tick()
-	if err := m.driver.VM.Err; err != nil {
-		return fmt.Errorf("mission script %q, tick %d: %w", m.path, m.driver.VM.Ticks, err)
+	// 0x471620 stops the script once the mission is lost (DAT_00A59298 == 2).
+	if m.State().Result != gscript.ResultLost {
+		m.driver.VM.Tick()
+		if err := m.driver.VM.Err; err != nil {
+			return fmt.Errorf("mission script %q, tick %d: %w", m.path, m.driver.VM.Ticks, err)
+		}
+	}
+	result := m.State().Result
+	m.State().UpdateEndConditions(m.Clock(), func(xp int) {
+		if hero := m.State().Main[1]; hero != 0 { // [H] the original pays the player's party (0x42FF90 list); the hero stands in
+			m.AddExperience(hero, xp)
+		}
+	})
+	if r := m.State().Result; r != result && m.log != nil {
+		m.log.Info("mission result", "script", m.path, "result", r, "clock", m.Clock())
 	}
 	return nil
 }

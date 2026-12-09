@@ -1796,6 +1796,9 @@ func miscDefs(ru regFn) {
 	// Globals.
 	ru("set_end_condition_experience_award", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65A840: DAT_00A592B0[(n-1)*0x1A] = v
 		h.Side().Set("endxp:"+itoa(a.Int(0)), a.Int(1))
+		if n := a.Int(0); n >= 1 && n <= MaxEndConditions {
+			c.Host.World().EndCond[n-1].ExpAward = a.Int(1)
+		}
 		return Int(a.Int(1)), nil
 	})
 	ru("get_enemy_bribed_cost", func(h UnitHost, c *Ctx, a Args) (Value, error) { return Int(h.Side().Get("bribed_cost")), nil })        // DAT_00A591AD

@@ -54,6 +54,9 @@ func main() {
 		scriptPath  = flag.String("mission-script", "", "VFS path to a script that creates the play population (needs -mission and -play)")
 		scheme      = flag.String("scheme", "", "control scheme for -play: K (keyboard), J (joypad) or FPS (keyboard+mouse); default from joa.toml")
 		noAI        = flag.Bool("no-ai", false, "disable the native unit AI in -play")
+		playthrough = flag.Bool("script-playthrough", false, "run every shipped scenario script on a synthetic clock and write the coverage report (needs -data or JOA_DATA_DIR), then exit")
+		ptMinutes   = flag.Int("playthrough-minutes", 10, "simulated minutes per script for -script-playthrough")
+		ptOut       = flag.String("playthrough-out", "", "report file for -script-playthrough (default stdout)")
 		track       = flag.String("track", "", "play a .cm camera track of the stage first (e.g. joan_cut_scene_1 on S2L1; needs -play)")
 	)
 	flag.Parse()
@@ -61,6 +64,31 @@ func main() {
 	if *fixedTick != 0 && *fixedTick != engine.TickHz {
 		fmt.Fprintf(os.Stderr, "joa: -fixed-tick must be 0 (original loop) or %d\n", engine.TickHz)
 		os.Exit(2)
+	}
+	if *playthrough {
+		root := *dataDir
+		if root == "" {
+			root = os.Getenv("JOA_DATA_DIR")
+		}
+		if root == "" {
+			fmt.Fprintln(os.Stderr, "joa: -script-playthrough needs -data or JOA_DATA_DIR")
+			os.Exit(2)
+		}
+		out := os.Stdout
+		if *ptOut != "" {
+			f, err := os.Create(*ptOut)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "joa: %v\n", err)
+				os.Exit(1)
+			}
+			defer f.Close()
+			out = f
+		}
+		if err := engine.WriteScriptPlaythroughReport(root, *ptMinutes, 1, out); err != nil {
+			fmt.Fprintf(os.Stderr, "joa: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	opts := engine.BootOptions{
 		FixedTick:   *fixedTick == engine.TickHz,

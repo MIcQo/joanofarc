@@ -50,8 +50,12 @@ type EndCondition struct {
 	Type          int    // +0x00 byte (set_end_condition_type)
 	Finish        int    // +0x09 short: 0 NORMAL, 1 WIN, 2 LOSE
 	Para1         int    // +0x0B short
+	Para2         int    // +0x0D short (set_end_condition_para2)
 	Enabled       int    // +0x0F short
 	GoldAward     int    // +0x11 int
+	ExpAward      int    // +0x15 int (set_end_condition_experience_award)
+	Paid          bool   // +0x19: reward paid (0x471620)
+	DescSet       bool   // +0x01 int: description pointer non-null ("active", 0x467300)
 	Desc          string // set_end_condition_des / _2
 	TerritoryLink string // set_end_condition_territory_link
 }
@@ -159,7 +163,10 @@ type WorldState struct {
 	RescueCount, RescueLimit                  int
 	KillLimit, KillLimit2, ObjectiveCountTime int
 	GameTimeLimit                             [2]int
-	GameFinished                              bool
+	Result                                    int   // battle+0x308 (0xA59298): 0 running, 1 won, 2 lost
+	WinSince                                  int64 // battle+0x73C: clock when all goals first held (0 = not)
+	MissionOver                               bool  // 0x6E7900 ran (mission-win sequence started)
+	GoldPaid, XPPaid                          int   // totals of the end-condition rewards paid
 	StartDate                                 [6]int
 	Fog                                       int
 	DelayBeforeWin                            int
@@ -233,6 +240,7 @@ func (w *WorldState) AdvanceTimers(dt int) {
 	for i := range w.CountTime {
 		w.CountTime[i] += dt
 	}
+	w.tickTimeLimit(dt)
 }
 
 // DrainCamera returns and clears the camera command queue.
@@ -455,12 +463,14 @@ func registerWorld(r Registry, p Predicates) {
 		}
 		return Int(1), nil
 	})
-	ret1("set_end_condition_des", func(c *Ctx, a Args, w *WorldState) { ec(w, a.Int(0)).Desc = a.Str(1) }) // 0x65A3C0 -> 0x467300
-	ret1("set_end_condition_des_2", func(c *Ctx, a Args, w *WorldState) {                                  // 0x65A400
-		ec(w, a.Int(0)).Desc = a.Str(1)
+	ret1("set_end_condition_des", func(c *Ctx, a Args, w *WorldState) { e := ec(w, a.Int(0)); e.Desc, e.DescSet = a.Str(1), true }) // 0x65A3C0 -> 0x467300
+	ret1("set_end_condition_des_2", func(c *Ctx, a Args, w *WorldState) {                                                           // 0x65A400
+		e := ec(w, a.Int(0))
+		e.Desc, e.DescSet = a.Str(1), true
 		w.event(now(c), "OBJECTIVE_UPDATE", a.Str(1), a.Int(0))
 	})
 	ret1("set_end_condition_para1", func(c *Ctx, a Args, w *WorldState) { ec(w, a.Int(0)).Para1 = int(int16(a.Int(1))) }) // 0x65A6A0
+	ret1("set_end_condition_para2", func(c *Ctx, a Args, w *WorldState) { ec(w, a.Int(0)).Para2 = int(int16(a.Int(1))) }) // 0x65A6E0
 	ret1("set_end_condition_territory_link", func(c *Ctx, a Args, w *WorldState) { ec(w, a.Int(0)).TerritoryLink = a.Str(1) })
 	r.reg("set_end_condition_gold_award", func(c *Ctx, a Args) (Value, error) { // 0x65A810 returns the amount
 		ec(ws(c), a.Int(0)).GoldAward = a.Int(1)
@@ -520,9 +530,18 @@ func registerWorld(r Registry, p Predicates) {
 	}
 	set("set_game_time_limit", func(w *WorldState, v int) { w.GameTimeLimit = [2]int{v, v} }) // 0x659610
 	get("get_game_time_limit", func(w *WorldState) int { return w.GameTimeLimit[1] })         // 0x6596A0
-	get("is_game_finish", func(w *WorldState) int { return b2i(w.GameFinished) })             // 0x6595E0
-	get("battle_is_in_game", func(w *WorldState) int { return b2i(w.InGame) })                // 0x65A2D0
-	ret1("set_game_start_date", func(c *Ctx, a Args, w *WorldState) {                         // 0x659550
+	get("is_game_finish", func(w *WorldState) int { return b2i(w.Result != 0) })              // 0x6595E0 (DAT_00A59298 != 0)
+	r.reg("set_game_finish", func(c *Ctx, a Args) (Value, error) {                            // 0x6594E0: "WIN" -> 1, "LOSE" -> 2, else unchanged
+		switch a.Str(0) {
+		case "WIN":
+			ws(c).Result = ResultWon
+		case "LOSE":
+			ws(c).Result = ResultLost
+		}
+		return Int(1), nil
+	})
+	get("battle_is_in_game", func(w *WorldState) int { return b2i(w.InGame) }) // 0x65A2D0
+	ret1("set_game_start_date", func(c *Ctx, a Args, w *WorldState) {          // 0x659550
 		for i := range w.StartDate {
 			w.StartDate[i] = a.Int(i)
 		}
