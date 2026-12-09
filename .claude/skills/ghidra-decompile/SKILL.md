@@ -17,10 +17,10 @@ Fall back to live Ghidra only for what the dump cannot show (disassembly `a:`, r
 If the dump is missing: `scripts/import.sh <exe> <proj>` once (minutes), then `scripts/dump.sh <proj> ~/ghidra-dump/joan` (resumable, ~10 min).
 The game folder is read-only; never run or modify the game.
 
-Token discipline: quote only decisive lines and constants in reports, never whole decompiles; read `docs/ghidra/FACTS.md` (one line per verified fact with a pointer to the full report) before opening any long report.
+Token discipline: quote only decisive lines and constants in reports, never whole decompiles; `docs/ghidra/FACTS.md` (~125 KB, one line per verified fact with a pointer to the full report) is too big to read whole: `grep -n -i <keyword> docs/ghidra/FACTS.md` (or read one topic section) before opening any long report.
 
 ## Method
-1. Read what is already known first: `docs/ghidra/FACTS.md` (index), then only the report sections it points to, plus `REMAINING.md` and the question register `docs/10-unresolved-questions.md`. Do not re-derive facts already marked [C].
+1. Read what is already known first: `grep` `docs/ghidra/FACTS.md` by keyword (do not read it whole), then only the report sections it points to, plus `REMAINING.md` and the question register `docs/10-unresolved-questions.md`. Do not re-derive facts already marked [C].
 2. Locate: search strings (`s:`), then xrefs (`x:`) to the string or data address, then decompile the containing function and its callers/callees. Searches by string can miss short strings (e.g. `".MAP"`); also try xrefs on file-open calls or table addresses.
 3. Resolve every float/int constant before quoting it: `dq.py f` already annotates each `_DAT_xxxx` (data tables still need live `m:`); decompiles hide `__ftol` arguments and rounding, so confirm with live `a:` disassembly when arithmetic matters (truncate vs round, int vs float division, unsigned compares).
 4. Cross-check against real data where possible (parse the shipped files read-only) so layouts/units are verified, not just inferred.
