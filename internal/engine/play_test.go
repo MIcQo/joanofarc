@@ -220,3 +220,47 @@ func TestPlayInputBetweenTicksAndCapture(t *testing.T) {
 func wrapDeg(d float32) float32 {
 	return float32(math.Mod(float64(d)+540, 360) - 180)
 }
+
+// TestPlaySpawnsFromScript: without -pose the hero starts where the mission
+// script's init block places her, on a walkable polygon, and can move (T1).
+func TestPlaySpawnsFromScript(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	for _, c := range []struct {
+		mission int
+		stage   string
+		pos     [2]float32 // stage-local
+		heading float32
+	}{
+		{1, "S1L1", [2]float32{15021, 12684}, 115},
+		{2, "S3L1_1", [2]float32{8951, 8697}, 260}, // = autosave slot 135
+	} {
+		eng, err := Boot(BootOptions{
+			ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
+			DataDir:    root, Headless: true, Width: 640, Height: 480,
+			Mission: c.mission, Play: true, Scheme: "K",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ps := eng.preview.play
+		if ps.mp.stage.Node.Name != c.stage || ps.pos[0] != c.pos[0] || ps.pos[1] != c.pos[1] || ps.heading != c.heading {
+			t.Fatalf("mission %d: spawn %s %v h%v, want %s %v h%v", c.mission, ps.mp.stage.Node.Name, ps.pos, ps.heading, c.stage, c.pos, c.heading)
+		}
+		if ps.mp.stage.Nav.FindPolygon(ps.pos[0], ps.pos[1], ps.pos[2], 0) == nil {
+			t.Fatalf("mission %d: spawn %v is not on a walkable polygon", c.mission, ps.pos)
+		}
+		start := ps.pos
+		for i := 0; i < 10; i++ {
+			ps.feed(keys(platform.KeyUp))
+			ps.tick(33)
+		}
+		if ps.pos == start {
+			t.Fatalf("mission %d: hero cannot move from the spawn", c.mission)
+		}
+		t.Logf("mission %d: spawned on %s at (%.0f, %.0f, %.1f) heading %.0f; ran to (%.0f, %.0f)", c.mission, c.stage, start[0], start[1], start[2], c.heading, ps.pos[0], ps.pos[1])
+		eng.Close()
+	}
+}

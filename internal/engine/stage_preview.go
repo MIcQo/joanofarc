@@ -99,6 +99,17 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		}
 	}
 
+	// Play without -pose: start where the mission script puts the hero.
+	if opts.Play && opts.Pose == "" && mw != nil {
+		if p, h, ok := scriptStart(e.FS, mw, opts.Actor); ok && mst.Contains(p[0], p[1]) {
+			lx, ly := mst.ToLocal(p[0], p[1])
+			pose.PivotX, pose.PivotY, pose.PivotZ = lx, ly, p[2]
+			opts.ActorHeading = h
+			e.Logger.Info("play spawn from mission script", "script", mw.Step.ScriptFileName, "unit", opts.Actor,
+				"world", fmt.Sprintf("%.0f,%.0f,%.1f", p[0], p[1], p[2]), "heading", h)
+		}
+	}
+
 	minute := opts.Minute
 	if minute <= 0 {
 		minute = 720 // noon

@@ -92,6 +92,18 @@ func (e *Engine) loadMissionWorld(opts *BootOptions) (*world.World, *world.Stage
 		}
 	} else if len(w.Stages) > 0 {
 		st = w.Stages[0]
+		// Play: render the stage the main character starts on.
+		if opts.Play {
+			code := opts.Actor
+			if code == "" {
+				code = "JOAN_OF_ARC"
+			}
+			if p, _, ok := scriptStart(e.FS, w, code); ok {
+				if s := w.StageAt(p[0], p[1]); s != nil {
+					st = s
+				}
+			}
+		}
 		opts.Stage = st.Node.Name
 	}
 	if st == nil {

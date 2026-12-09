@@ -107,9 +107,14 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	p := ps.hero.model.Col(3)
 	ps.pos = [3]float32{p[0], p[1], p[2]}
 	ps.heading = opts.ActorHeading
-	if nav := ps.mp.stage.Nav; nav != nil {
-		ps.pos[2] = nav.GroundHeight(ps.pos[0], ps.pos[1], ps.pos[2]+200)
+	// Never start off the walkable polygons (a -pose in the hills, or a
+	// script position on another floor).
+	spawn, moved := snapToWalkable(ps.mp.stage.Nav, ps.pos)
+	if moved {
+		e.Logger.Warn("play spawn was off the walkable polygons; moved to the nearest one",
+			"from", fmt.Sprintf("%.0f,%.0f", ps.pos[0], ps.pos[1]), "to", fmt.Sprintf("%.0f,%.0f,%.0f", spawn[0], spawn[1], spawn[2]))
 	}
+	ps.pos = spawn
 	// The hero joins the population as the next unit (French).
 	o := ps.mp.stage.Origin
 	ps.recno = ps.mp.ents.Units.Add(entities.Unit{NationID: 2, X: o[0] + ps.pos[0], Y: o[1] + ps.pos[1], Z: ps.pos[2], Heading: ps.heading})

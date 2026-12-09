@@ -31,7 +31,8 @@ type DriveResult struct {
 // WalkSpeed with Walk; back: ShiftBackSpeed) or sideways (ShiftLeft/
 // RightSpeed); diagonals use the forward speed. The unit stays on walkable
 // polygons of w: a move that leaves them is retried along x and along y
-// alone (sliding along walls), else dropped. Overlapping cylinders in
+// alone (sliding along walls), else dropped. A unit already off the mesh
+// moves freely over the terrain until it is back on it. Overlapping cylinders in
 // others push the unit out. ground snaps the height.
 func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float32, in DriveInput, self world.Cylinder, others []world.Cylinder) DriveResult {
 	r := DriveResult{Pos: pos, Heading: heading}
@@ -63,6 +64,17 @@ func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float3
 	speed := float64(Speed(def, r.Gait))
 	step := [2]float64{dx / n * speed, dy / n * speed}
 
+	// A unit that is not on the mesh (placed by hand or knocked off) may move
+	// freely over the terrain until it is back on a polygon, instead of being
+	// frozen in place.
+	offMesh := false
+	if w != nil {
+		if st := w.StageAt(pos[0], pos[1]); st != nil && st.Nav != nil {
+			lx, ly := st.ToLocal(pos[0], pos[1])
+			offMesh = st.Nav.FindPolygon(lx, ly, pos[2], 0) == nil
+		}
+	}
+
 	try := func(sx, sy float64) ([3]float32, bool) {
 		c := [3]float32{pos[0] + float32(sx), pos[1] + float32(sy), pos[2]}
 		if w == nil {
@@ -75,6 +87,10 @@ func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float3
 		lx, ly := st.ToLocal(c[0], c[1])
 		p := st.Nav.FindPolygon(lx, ly, pos[2], 0)
 		if p == nil {
+			if offMesh {
+				c[2] = st.Nav.GridHeight(lx, ly)
+				return c, true
+			}
 			return c, false
 		}
 		c[2] = st.Nav.PolyHeight(p, lx, ly)
