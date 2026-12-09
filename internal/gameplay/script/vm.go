@@ -1,6 +1,7 @@
 package script
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 
@@ -29,13 +30,16 @@ type Predicate func(c *Ctx, a Args) bool
 type Predicates map[int]Predicate
 
 // BlockingIDs are the only built-ins whose completion can block a WAIT
-// (g1 Q2.1): 11 FUNC ids and the ACTION give_order.
+// (g1 Q2.1): 11 FUNC ids, the ACTION give_order and two DIALOG ids.
 var BlockingIDs = map[int]string{
 	0x12D: "start_cut_scene_camera", 0x130: "start_buy_interface", 0x149: "display_title_screen",
 	0x14A: "pause_script", 0x181: "show_scenario_brief", 0x128: "start_cut_scene",
 	0x129: "start_cut_scene_2", 0x12E: "change_camera_in_cut_scene", 0x186: "is_cut_scene_finished",
 	0x12F: "is_cut_scene_status_black_screen", 0x18E: "show_letter_interface",
 	fscript.IDGiveOrder: "give_order",
+	// DIALOG node done-test 0x660E60: add_dialog blocks only in a cut scene,
+	// add_choice_dialog until a choice is made (builtins_world.go).
+	0x13C: "add_dialog", 0x13F: "add_choice_dialog",
 }
 
 // Scenario is the script-visible scenario state (i3 §2): per step four
@@ -225,6 +229,18 @@ func (vm *VM) callBuiltin(call *fscript.Call, args Args) (Value, error) {
 		vm.cfg.Trace(call.Name, args)
 	}
 	f, ok := vm.reg[call.ID]
+	var v Value
+	if ok {
+		c := vm.ctx
+		c.Call = call
+		var err error
+		v, err = f(&c, args)
+		if errors.Is(err, ErrUnimplemented) {
+			ok = false // the host lacks the system this built-in needs
+		} else if err != nil {
+			return Value{}, fmt.Errorf("%s: %w", call.Name, err)
+		}
+	}
 	if !ok {
 		if !vm.warned[call.ID] {
 			vm.warned[call.ID] = true
@@ -234,12 +250,6 @@ func (vm *VM) callBuiltin(call *fscript.Call, args Args) (Value, error) {
 			}
 		}
 		return zero(call.Result), nil
-	}
-	c := vm.ctx
-	c.Call = call
-	v, err := f(&c, args)
-	if err != nil {
-		return Value{}, fmt.Errorf("%s: %w", call.Name, err)
 	}
 	return coerce(v, call.Result), nil
 }

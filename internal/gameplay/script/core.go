@@ -203,5 +203,7 @@ func Core() (Registry, Predicates) {
 		return cs == 0 || cs == 2 || c.Host.CutSkip()
 	}
 	p[0x128], p[0x129], p[0x12E] = cut, cut, cut
+	registerUnits(r)    // builtins_units.go
+	registerWorld(r, p) // builtins_world.go
 	return r, p
 }

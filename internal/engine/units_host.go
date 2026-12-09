@@ -1,0 +1,413 @@
+package engine
+
+import (
+	"math"
+	"strings"
+
+	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/world"
+)
+
+// unitsHost is the engine side of the script unit built-ins (M8b part A,
+// gameplay/script/builtins_units.go). It implements gscript.UnitHost and the
+// core unit methods of gscript.Host over the packed entity records
+// (entities.WorldEntities), so a script sees the same recnos, names, teams and
+// nation relations that the rest of the engine reads. State with no record in
+// this port (inventories, gate/wall objects, globals) lives in side.
+//
+// It is not registered as the play session's script host (docs: the play mode
+// builds its population from the map objects and runs no mission script; a
+// script-driven population would double-spawn). Tests drive it directly.
+type unitsHost struct {
+	WorldHost // clock, scenario/world state (world_host.go) and the Host defaults
+
+	ents   *entities.WorldEntities
+	side   gscript.SideState
+	utypes *entities.UnitTypeTable
+	items  *resources.ItemCatalogue
+
+	// main is the controlled hero (DAT_00A5B9E8); CharMove is DAT_00A5B9F8.
+	main     int
+	CharMove int
+	// Hooks the play session can fill in; nil = defaults.
+	OnQuitRTS func()
+	OrderOf   func(u int) int
+}
+
+// nationSlots are the nation slots the missions use (world.NationForKingdom).
+var nationSlots = map[string]int{"ENGLISH": 1, "FRENCH": 2, "MERCEN": 3}
+
+func newUnitsHost(fsys *vfs.FS, ents *entities.WorldEntities) (*unitsHost, error) {
+	units, err := resources.LoadUnits(fsys)
+	if err != nil {
+		return nil, err
+	}
+	h := &unitsHost{ents: ents, utypes: entities.BuildUnitTypeTable(units, nil)}
+	h.items, _ = resources.LoadItems(fsys)
+	h.seedNations()
+	return h, nil
+}
+
+// seedNations creates the three nation records. Relation sub-records start
+// hostile (+1 = 1) between different nations; scripts then call
+// set_relation_status / set_nation_friendship.
+func (h *unitsHost) seedNations() {
+	for i := 1; i <= len(nationSlots); i++ {
+		n := entities.Nation{}
+		rec := h.ents.Nations.Add(n)
+		if np, ok := h.ents.Nations.Get(rec); ok {
+			putU16(np.Raw[:], 0, uint16(rec))
+			putU16(np.Raw[:], 2, uint16(rec)) // name index = slot
+			for b := 1; b <= 20; b++ {
+				if b != i {
+					np.Raw[0x55+(b-1)*0xF4+1] = 1
+				}
+			}
+		}
+	}
+}
+
+func putU16(b []byte, o int, v uint16) { b[o], b[o+1] = byte(v), byte(v>>8) }
+func putU32(b []byte, o int, v uint32) {
+	b[o], b[o+1], b[o+2], b[o+3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
+}
+
+// SeedMission populates units and places from the world's stage files:
+// names (+0x3D), team ids (the .uni Group) and ranking tiers go through the
+// same code the built-ins use, so teams and leaders exist before the script.
+func (h *unitsHost) SeedMission(w *world.World) {
+	spawns := w.Populate(h.ents, h.utypes)
+	for _, sp := range spawns {
+		u, ok := h.ents.Units.Get(sp.Recno)
+		if !ok {
+			continue
+		}
+		u.SyncToRaw()
+		h.initUnit(u, sp.Placement.UnitFile)
+		copyName(u.Raw[:], 0x3D, sp.Placement.Name)
+		u.SyncFromRaw()
+		tier := 0
+		if sp.Type != nil {
+			tier = rankingID(sp.Type.Def.Raw["ranking"])
+		}
+		gscript.SeedUnitTeam(h, int(sp.Recno), tier, sp.Placement.Group)
+	}
+	// Places: named boxes in world coordinates; the vertical extent is
+	// unbounded and the footprint is centre +- half Width/Length [H].
+	for _, st := range w.Stages {
+		for _, pd := range st.Places {
+			if pd.Facility {
+				continue
+			}
+			rec := h.ents.Places.Add(entities.Place{})
+			p, _ := h.ents.Places.Get(rec)
+			putU16(p.Raw[:], 0, uint16(rec))
+			copyName(p.Raw[:], 0x05, pd.Name)
+			putU32(p.Raw[:], 0x26, uint32(world.NationForKingdom(pd.Kingdom)))
+			putU32(p.Raw[:], 0x1DE, 1)
+			cx, cy := st.Origin[0]+pd.X, st.Origin[1]+pd.Y
+			box := [6]float32{cx - pd.Width/2, cy - pd.Length/2, -1e9, cx + pd.Width/2, cy + pd.Length/2, 1e9}
+			for i, f := range box {
+				putU32(p.Raw[:], 0x3A+4*i, f32bits(f))
+			}
+		}
+	}
+}
+
+// initUnit fills the type-derived fields of a unit record.
+func (h *unitsHost) initUnit(u *entities.Unit, code string) {
+	ut, ok := h.utypes.ByCode(code)
+	if !ok {
+		return
+	}
+	r := ut.Def.Raw
+	putU16(u.Raw[:], entities.UnitOffType, uint16(ut.ID))
+	u.HP = int32(atoi(r["hp"]))
+	u.BaseMaxHP, u.MaxHP = u.HP, u.HP
+	u.Energy = int32(atoi(r["ep"]))
+	u.MaxEnergy = u.Energy
+	u.SyncToRaw()
+	putU32(u.Raw[:], entities.UnitOffTier, uint32(rankingID(r["ranking"])))
+	putU32(u.Raw[:], 0x335, 1) // one world region
+	u.SyncFromRaw()
+}
+
+func copyName(b []byte, o int, s string) {
+	for i := 0; i < 0x40; i++ {
+		b[o+i] = 0
+	}
+	copy(b[o:o+0x40], s)
+}
+
+func f32bits(f float32) uint32 { return math.Float32bits(f) }
+
+// ---- gscript.Host (core unit methods) --------------------------------------
+
+func (h *unitsHost) UnitValid(u int) bool { return h.ents.Units.IsLive(int32(u)) }
+
+// SearchUnitByCode returns the highest recno whose type code matches
+// (descending, like the by-name search).
+func (h *unitsHost) SearchUnitByCode(code string) int {
+	ut, ok := h.utypes.ByCode(code)
+	if !ok {
+		return 0
+	}
+	for n := h.ents.Units.Slots(); n >= 1; n-- {
+		if u, ok := h.ents.Units.Get(int32(n)); ok && int(u.Raw[entities.UnitOffType])|int(u.Raw[entities.UnitOffType+1])<<8 == ut.ID {
+			return n
+		}
+	}
+	return 0
+}
+
+// LoadUnit is the saved-game path (0x655200 without a save): nothing is stored.
+func (h *unitsHost) LoadUnit(code, nation string) int { return 0 }
+
+func (h *unitsHost) AddUnit(code, nation string) int {
+	u := entities.Unit{NationID: int16(h.NationID(nation))}
+	rec := h.ents.Units.Add(u)
+	up, _ := h.ents.Units.Get(rec)
+	up.Recno = int16(rec)
+	up.SyncToRaw()
+	h.initUnit(up, code)
+	return int(rec)
+}
+
+func (h *unitsHost) SetUnitPos(u int, x, y, z float64) {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		up.X, up.Y, up.Z = float32(x), float32(y), float32(z)
+		up.SyncToRaw()
+	}
+}
+
+func (h *unitsHost) SetUnitDir(u int, deg float64) {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		up.Heading = float32(deg)
+		up.SyncToRaw()
+	}
+}
+
+// UnitDir is the heading in radians.
+func (h *unitsHost) UnitDir(u int) float64 {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		return float64(up.Heading) * 0.017453292
+	}
+	return 0
+}
+
+// ---- gscript.UnitHost ------------------------------------------------------
+
+func (h *unitsHost) Slots(t gscript.Table) int {
+	switch t {
+	case gscript.TabUnit:
+		return h.ents.Units.Slots()
+	case gscript.TabItem:
+		return h.ents.Items.Slots()
+	case gscript.TabPlace:
+		return h.ents.Places.Slots()
+	case gscript.TabFacility:
+		return h.ents.Facilities.Slots()
+	case gscript.TabNation:
+		return h.ents.Nations.Slots()
+	}
+	return 0
+}
+
+func (h *unitsHost) Rec(t gscript.Table, n int) []byte {
+	r := int32(n)
+	switch t {
+	case gscript.TabUnit:
+		if u, ok := h.ents.Units.Get(r); ok {
+			u.SyncToRaw() // typed fields (position, HP) may have moved
+			return u.Raw[:]
+		}
+	case gscript.TabItem:
+		if it, ok := h.ents.Items.Get(r); ok {
+			return it.Raw[:]
+		}
+	case gscript.TabPlace:
+		if p, ok := h.ents.Places.Get(r); ok {
+			return p.Raw[:]
+		}
+	case gscript.TabFacility:
+		if f, ok := h.ents.Facilities.Get(r); ok {
+			return f.Raw[:]
+		}
+	case gscript.TabNation:
+		if p, ok := h.ents.Nations.Get(r); ok {
+			return p.Raw[:]
+		}
+	}
+	return nil
+}
+
+func (h *unitsHost) Touch(t gscript.Table, n int) {
+	if t == gscript.TabUnit {
+		if u, ok := h.ents.Units.Get(int32(n)); ok {
+			u.SyncFromRaw()
+		}
+	}
+}
+
+func (h *unitsHost) Side() *gscript.SideState { return &h.side }
+
+func (h *unitsHost) UnitTypeID(code string) int {
+	if ut, ok := h.utypes.ByCode(code); ok {
+		return ut.ID
+	}
+	return 0
+}
+
+func (h *unitsHost) UnitTypeInfo(id int) gscript.UnitTypeInfo {
+	ut, ok := h.utypes.ByID(id)
+	if !ok {
+		return gscript.UnitTypeInfo{}
+	}
+	c := unitClassID(ut.Def.Raw["unitclass"])
+	info := gscript.UnitTypeInfo{Class: c}
+	// +0x11C hit-target mask: contents unresolved (i4 #2); every unit that is
+	// not a siege weapon or cart takes the bits the place search tests [H].
+	if c != 8 && c != 9 {
+		info.Flags = 0x2443
+	}
+	return info
+}
+
+func (h *unitsHost) ItemTypeID(code string) int {
+	if h.items == nil || code == "" {
+		return 0
+	}
+	return h.items.IDByCode(code)
+}
+
+func (h *unitsHost) ItemTypeInfo(id int) gscript.ItemTypeInfo {
+	if h.items == nil || id < 1 || id > len(h.items.Items) {
+		return gscript.ItemTypeInfo{}
+	}
+	d := h.items.Items[id-1]
+	return gscript.ItemTypeInfo{Class: itemClassID(d.ItemClass), Code: d.Code, MinLevel: d.MinLevel, MaxLevel: d.MaxLevel}
+}
+
+// itemClassID maps the item.res ItemClass to the type record's +0 class tag
+// (1 gate, 4 wall, 7 consumable, 10 box; others unused by the built-ins) [H].
+func itemClassID(s string) int {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "GATE":
+		return 1
+	case "WALL":
+		return 4
+	case "POTION", "CONSUMABLE":
+		return 7
+	case "BOX", "ITEM_BOX", "TREASURE_BOX":
+		return 10
+	}
+	return 0
+}
+
+func (h *unitsHost) NationID(name string) int {
+	return nationSlots[strings.ToUpper(strings.TrimSpace(name))]
+}
+
+// Hostile is 0x4B6860: same nation never, nation 0 always, else the relation
+// byte of nation a's sub-record for b.
+func (h *unitsHost) Hostile(a, b int) bool {
+	if a == b {
+		return false
+	}
+	if a == 0 || b == 0 {
+		return true
+	}
+	if na, ok := h.ents.Nations.Get(int32(a)); ok && b >= 1 && b <= 20 {
+		return na.Raw[0x55+(b-1)*0xF4+1] != 0
+	}
+	return true
+}
+
+func (h *unitsHost) Team(u int, create bool) []byte {
+	up, ok := h.ents.Units.Get(int32(u))
+	if !ok {
+		return nil
+	}
+	if up.Sub33 == nil {
+		if !create {
+			return nil
+		}
+		up.Sub33 = new([0x58]byte)
+		putU32(up.Raw[:], entities.UnitOffSub33Ptr, 1)
+	}
+	return up.Sub33[:]
+}
+
+func (h *unitsHost) DropTeam(u int) {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		up.Sub33 = nil
+		putU32(up.Raw[:], entities.UnitOffSub33Ptr, 0)
+	}
+}
+
+func (h *unitsHost) DeleteUnit(u int) {
+	h.ents.Units.Delete(int32(u))
+	if h.main == u {
+		h.main = 0
+	}
+}
+
+func (h *unitsHost) NewItem(typeID int) int {
+	class := 0
+	if h.items != nil && typeID >= 1 && typeID <= len(h.items.Items) {
+		class = itemClassID(h.items.Items[typeID-1].ItemClass)
+	}
+	rec := h.ents.Items.Add(entities.Item{Class: uint16(class)})
+	it, _ := h.ents.Items.Get(rec)
+	putU16(it.Raw[:], 0, uint16(rec))
+	putU16(it.Raw[:], 0x0A, uint16(typeID))
+	return int(rec)
+}
+
+func (h *unitsHost) DeleteItem(i int) { h.ents.Items.Delete(int32(i)) }
+
+// AddExperience adds to the XP counter (0x5229A0 also raises levels from the
+// level table and shares XP with the team; neither is modelled).
+func (h *unitsHost) AddExperience(u, xp int) {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		up.XP += int32(xp)
+		up.SyncToRaw()
+	}
+}
+
+// SetLevel raises the level field (0x523190 reads the level table for XP).
+func (h *unitsHost) SetLevel(u, level int) bool {
+	up, ok := h.ents.Units.Get(int32(u))
+	if !ok {
+		return false
+	}
+	if int(int16(up.Raw[0x124])|int16(up.Raw[0x125])<<8) < level {
+		putU16(up.Raw[:], 0x124, uint16(level))
+		return true
+	}
+	return false
+}
+
+func (h *unitsHost) MainUnit() int { return h.main }
+
+func (h *unitsHost) CurrOrder(u int) int {
+	if h.OrderOf != nil {
+		return h.OrderOf(u)
+	}
+	return 0
+}
+
+func (h *unitsHost) TrackID(name string) int { return 0 }
+
+func (h *unitsHost) CharMoveMode() int { return h.CharMove }
+
+func (h *unitsHost) QuitRTSMode() {
+	if h.OnQuitRTS != nil {
+		h.OnQuitRTS()
+	}
+}
+
+func (h *unitsHost) SellListID(code string) int { return 0 }

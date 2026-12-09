@@ -5,6 +5,8 @@ import "joanofarc/internal/ai"
 // Host is the world the core built-ins act on. The engine implements it over
 // entities/world/physics; tests use a fake. Unit ids are recnos (0 = none).
 type Host interface {
+	WorldAPI // scenario/world state (builtins_world.go)
+
 	// Clock is the game-time counter in ms (0xA500BA), the pause_script and
 	// end-condition time base.
 	Clock() int64
@@ -63,7 +65,10 @@ type SearchHost interface {
 
 // BaseHost implements Host with no-ops (queries return 0, units are valid when
 // non-zero, OrderDone and every blocking predicate report "done"). Embed it and override what a test or the engine needs.
-type BaseHost struct{ Now int64 }
+type BaseHost struct {
+	Now   int64
+	world *WorldState
+}
 
 func (h *BaseHost) Clock() int64                                  { return h.Now }
 func (*BaseHost) UnitValid(u int) bool                            { return u != 0 }
@@ -84,14 +89,16 @@ func (*BaseHost) SetUnitPos(u int, x, y, z float64)               {}
 func (*BaseHost) SetUnitDir(u int, deg float64)                   {}
 func (*BaseHost) UnitDir(u int) float64                           { return 0 }
 
-func (*BaseHost) CutsceneCameraDone() bool    { return true }
-func (*BaseHost) BuyOpen() bool               { return false }
-func (*BaseHost) TitleBusy() bool             { return false }
-func (*BaseHost) BriefOpen() bool             { return false }
-func (*BaseHost) LetterOpen() bool            { return false }
-func (*BaseHost) CutState() int               { return 0 }
-func (*BaseHost) CutSkip() bool               { return false }
-func (*BaseHost) CutAux() bool                { return false }
-func (*BaseHost) CutsceneActive() bool        { return false }
-func (*BaseHost) CutsceneBusy() bool          { return false }
+func (h *BaseHost) CutsceneCameraDone() bool {
+	return h.world == nil || h.Now >= h.world.Cut.CameraEnd || h.world.Cut.Skip || !h.world.Cut.Active
+}
+func (h *BaseHost) BuyOpen() bool             { return h.World().BuyUntil > h.Now }
+func (h *BaseHost) TitleBusy() bool           { return h.World().TitleUntil > h.Now }
+func (h *BaseHost) BriefOpen() bool           { return h.World().BriefUntil > h.Now }
+func (h *BaseHost) LetterOpen() bool          { return h.World().LetterUntil > h.Now }
+func (h *BaseHost) CutState() int             { return h.World().CutStateAt(h.Now) }
+func (h *BaseHost) CutSkip() bool             { return h.World().Cut.Skip }
+func (h *BaseHost) CutAux() bool              { return h.World().Cut.Aux }
+func (h *BaseHost) CutsceneActive() bool      { h.World().resolve(h.Now); return h.World().Cut.Active }
+func (h *BaseHost) CutsceneBusy() bool        { h.World().resolve(h.Now); return h.World().Cut.Busy }
 func (*BaseHost) OrderSkip(u, order int) bool { return false }

@@ -338,11 +338,11 @@ func TestUnimplementedLogsOnceAndReturnsZeroOfType(t *testing.T) {
 		i = FUNC("get_game_hour")
 		s = FUNC("get_unit_name", 1)
 		f = FUNC("get_game_hour")
-		i = FUNC("set_fog_distance", 5)
-		i = FUNC("set_fog_distance", 5)
+		i = FUNC("get_nearest_attach_point_x", 5)
+		i = FUNC("get_nearest_attach_point_x", 5)
 	}`, nil), Config{Host: &fakeHost{}, Unimpl: func(id int, n string) { seen = append(seen, n) }})
 	vm.Tick()
-	if want := []string{"get_game_hour", "get_unit_name", "set_fog_distance"}; !reflect.DeepEqual(seen, want) {
+	if want := []string{"get_game_hour", "get_unit_name", "get_nearest_attach_point_x"}; !reflect.DeepEqual(seen, want) {
 		t.Fatalf("%v", seen)
 	}
 	if v, _ := vm.Var("s"); v.T != fscript.String || v.S != "" {
@@ -357,8 +357,8 @@ func TestCorePredicatesAreBlockingIDsOnly(t *testing.T) {
 			t.Errorf("predicate for non-blocking id %#x", id)
 		}
 	}
-	if len(BlockingIDs) != 12 {
-		t.Fatal("11 FUNC ids + give_order")
+	if len(BlockingIDs) != 14 {
+		t.Fatal("11 FUNC ids + give_order + 2 DIALOG ids")
 	}
 	for id, name := range BlockingIDs {
 		if b, _ := fscript.ByID(id); b.Name != name {
