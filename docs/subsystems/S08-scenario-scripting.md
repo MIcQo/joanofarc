@@ -124,10 +124,11 @@ Packages: `internal/format/script` (lexer, AST, parser with `SCRIPT()` includes,
   - Identifiers are **case-insensitive** (`S7L1`: `priest_Recno` vs `priest_recno`), see §2.2.
   - The built-in table is **not sorted by id**: the exe's table order differs from id order, so `ByID` uses an index map and nothing may binary-search it.
   - Only `pause_script` actually blocks at present: the other **11 blocking FUNC ids** (cut scenes, buy interface, title screen, brief, letter, camera change) are registered in the blocking set but do **not** block until M8b implements them (their predicates report done at once).
-- **Guesses flagged [H] (to verify by capture or Ghidra):**
-  - `exit` inside a `SCRIPT()` include ends the **whole pass** (the include block propagates run code 2 up to the root, which ends the pass); the original's `0x63F790` plain-block behaviour for an include root was not read.
-  - The **scenario flag bank layout**: bit `i` of a 64-bit bank (`Scenario.Flags`, `Event[3]`) instead of the battle `+0x1B5/+0x1BD` byte/bit layout; the saved layout (S12 section 4) must be mapped when M12 lands.
-  - `reset_scenario_event_bit_flag` clears only the first event bank `Event[0]`.
-  - `backup/restore scenario flags` copy the single `Flags` bank to/from `FlagBackup`.
-  - `random_number(n)` returns `0..n-1` on the simulation RNG (range and the RNG stream are unverified).
+- **Guesses flagged [H] in M8a, now settled by Ghidra i3 [C] (Go still to be corrected, Q4.19):**
+  - `exit` inside a `SCRIPT()` include ends **only the included pass**: the include node returns 1 for run code 2 (`0x645D40`) and the included root is a standalone tree, so only its containers are reset; the parent continues with its next statement. Go (`vm.go`) still propagates code 2 and ends the whole pass. The parsed include tree is shared by script name.
+  - **Flag banks:** four 32-bit dwords per step record (scenario bits, event banks 1..3); bit index is **1-based**, `bit = (idx-1) & 31`, set = `old & ~(1<<b) | ((v&0xFF)<<b)`, setters **return 1**, never error. Go uses 0-based 64-bit banks and setters return 0.
+  - `reset_scenario_event_bit_flag` clears **event bank 1 only** (Go matches: `Event[0]`); backup/restore copy **all four** dwords into one global slot (Go copies only `Flags`).
+  - `random_number(n)` = `(n * ((s>>16)&0x7FFF)) >> 15` on the **sim RNG** `0xA45FA8` (`s = s*0x015A4E35 + 1`), range `0..n-1`; Go `Host.Rand` must be that LCG instance.
+  - **Blocking predicates (`i3#3`):** the 11 FUNC ids and `give_order` completion are decoded (cut-scene camera, buy interface, title, brief, letter, cut-scene finished/black screen, `pause_script`); Go reports done at once until the UI/cutscene host exists.
+  - Other mismatches: `set_unit_pos` returns the recno on success, `set_unit_dir` returns 1/0, `get_unit_dir` returns the heading in **radians** truncated to int, `search_for_unit` takes six parameters after the unit (Go reads three).
 - **Remaining:** M8b (373 built-ins incl. cut scene, dialogue, economy, UI hooks; real blocking predicates), mapping `Scenario` to save section 4 (M12), `give_order` completion predicate `0x661CA0` against live AI, engine `Host` over entities/world (today only the spawn recorder implements it).
