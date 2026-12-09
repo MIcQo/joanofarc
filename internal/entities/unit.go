@@ -14,42 +14,62 @@ const UnitRecordSize = 0x432
 
 // Documented byte offsets inside the 0x432-byte unit record (S06 §2).
 const (
-	UnitOffRecno              = 0x000 // i16
-	UnitOffNationID           = 0x002 // i16
-	UnitOffActionPtr          = 0x005 // u32 (stale ptr)
-	UnitOffPosX               = 0x00E // f32
-	UnitOffPosY               = 0x012 // f32
-	UnitOffPosZ               = 0x016 // f32
-	UnitOffAnimPhase          = 0x01A // f32
-	UnitOffHeading            = 0x01E // f32 (degrees)
-	UnitOffAIType             = 0x026 // i16 (1..18)
-	UnitOffTimestamp0         = 0x02A // u32
-	UnitOffFlag2E             = 0x02E // u8
-	UnitOffSub33Ptr           = 0x033 // u32 (ptr-as-flag -> rec[0x58])
-	UnitOffTimestamp1         = 0x118 // u32
-	UnitOffStateFlag          = 0x120 // i32
-	UnitOffXP                 = 0x126 // i32
-	UnitOffHP                 = 0x135 // i32
-	UnitOffMaxHP              = 0x139 // i32
-	UnitOffBaseMaxHP          = 0x13D // i32
-	UnitOffEnergy             = 0x145 // i32
-	UnitOffMaxEnergy          = 0x149 // i32
-	UnitOffTimestamp2         = 0x151 // u32
-	UnitOffDefense            = 0x159 // i16
-	UnitOffLeadership         = 0x15B // i16
-	UnitOffArmorLevel         = 0x15D // i16
-	UnitOffMorale             = 0x163 // i16
-	UnitOffCritFlag           = 0x1B4 // u8
-	UnitOffCritCount          = 0x1B5 // i16
-	UnitOffCritKills          = 0x1B7 // i16
-	UnitOffEquipmentPtr       = 0x1C1 // u32 (ptr-as-flag -> equipment)
-	UnitOffTimestamp3         = 0x1CD // u32
-	UnitOffInvincibilityTimer = 0x1DD // i32
-	UnitOffClimbIdleTimestamp = 0x20F // u32
-	UnitOffActionID           = 0x215 // i16
-	UnitOffExtra2A1Ptr        = 0x2A1 // u32 (ptr-as-flag -> counted 0x21)
-	UnitOffAIAttackChance     = 0x2DF // i16
-	UnitOffTail335Ptr         = 0x335 // u32 (ptr-as-flag -> put_short)
+	UnitOffRecno      = 0x000 // i16
+	UnitOffNationID   = 0x002 // i16
+	UnitOffActionPtr  = 0x005 // u32 (stale ptr)
+	UnitOffPosX       = 0x00E // f32
+	UnitOffPosY       = 0x012 // f32
+	UnitOffPosZ       = 0x016 // f32
+	UnitOffAnimPhase  = 0x01A // f32
+	UnitOffHeading    = 0x01E // f32 (degrees)
+	UnitOffAIType     = 0x026 // i16 (1..18; only 1..15 native, 0x5467B0)
+	UnitOffTeam       = 0x031 // i16 team id (0 = none)
+	UnitOffLeader     = 0x037 // i16 team leader recno (self = leader)
+	UnitOffType       = 0x03B // i16 unit-type id
+	UnitOffTimestamp0 = 0x02A // u32
+	UnitOffFlag2E     = 0x02E // u8
+	UnitOffSub33Ptr   = 0x033 // u32 (ptr-as-flag -> rec[0x58])
+	// UnitOffTier is the unit tier/class int. S09 §3.4 listed it as "+0x82",
+	// which is a short* index: byte offset 0x104 [C 0x501190, 0x4FD980].
+	// >=3: equipment auto-heal; >=4: INVC_DUR on knock-down.
+	UnitOffTier               = 0x104           // i32
+	UnitOffHPRegenEnable      = 0x114           // i32 (-1 disables)
+	UnitOffTimestamp1         = 0x118           // u32 HP-regen stamp
+	UnitOffStateFlag          = 0x120           // i32
+	UnitOffXP                 = 0x126           // i32
+	UnitOffHP                 = 0x135           // i32
+	UnitOffHPMirror           = 0x139           // i32 HP mirror (potions set it = new HP), NOT max HP [C 0x50B4F0, ghidra g5 Q4.5]
+	UnitOffMaxHP              = UnitOffHPMirror // Deprecated alias: 0x139 is an HP mirror, not max HP
+	UnitOffBaseMaxHP          = 0x13D           // i32 max-HP used by the INDANGER test [C 0x4FD980]
+	UnitOffEnergy             = 0x145           // i32
+	UnitOffMaxEnergy          = 0x149           // i32
+	UnitOffTimestamp2         = 0x151           // u32
+	UnitOffDefense            = 0x159           // i16
+	UnitOffLeadership         = 0x15B           // i16
+	UnitOffArmorLevel         = 0x15D           // i16
+	UnitOffMorale             = 0x163           // i16
+	UnitOffCritFlag           = 0x1B4           // u8
+	UnitOffCritCount          = 0x1B5           // i16
+	UnitOffCritKills          = 0x1B7           // i16
+	UnitOffEquipmentPtr       = 0x1C1           // u32 (ptr-as-flag -> equipment)
+	UnitOffStability          = 0x1CB           // i16 knock-down stability meter 0..100 [C 0x4FEA80]
+	UnitOffTimestamp3         = 0x1CD           // u32 stability-regen stamp (1000 ms) [C 0x52C490]
+	UnitOffFellLock           = 0x1D1           // i32 knock-down lock [C 0x501190]
+	UnitOffInvincibilityTimer = 0x1DD           // i32
+	UnitOffClimbIdleTimestamp = 0x20F           // u32
+	UnitOffEnergyAtkLock      = 0x23F           // i32 energy-attack lockout [C 0x437910]
+	UnitOffForceThink         = 0x247           // i16 think-every-tick flag [C 0x49D810]
+	UnitOffScriptObj          = 0x299           // ptr fallback for non-native AI types
+	UnitOffNextThink          = 0x29D           // u32 next AI think stamp [C 0x49D810]
+	UnitOffActionID           = 0x215           // i16
+	UnitOffExtra2A1Ptr        = 0x2A1           // u32 (ptr-as-flag -> counted 0x21)
+	UnitOffTask               = 0x2A5           // i32 current task (0 = inherit leader's)
+	UnitOffTaskP1             = 0x2AA           // i32
+	UnitOffTaskP2             = 0x2AE           // i32
+	UnitOffTaskP3             = 0x2B2           // i32
+	UnitOffTarget             = 0x2D7           // i16 current target recno
+	UnitOffAIAttackChance     = 0x2DF           // i16
+	UnitOffTail335Ptr         = 0x335           // u32 (ptr-as-flag -> put_short)
 )
 
 // CountedBlock holds a framed header record + N framed element records
@@ -74,8 +94,8 @@ type Unit struct {
 	StateFlag          int32
 	XP                 int32
 	HP                 int32
-	MaxHP              int32
-	BaseMaxHP          int32
+	MaxHP              int32 // Raw +0x139: HP mirror (NOT max HP); name kept for API compat
+	BaseMaxHP          int32 // Raw +0x13D: max HP used by INDANGER test
 	Energy             int32
 	MaxEnergy          int32
 	Defense            int16
@@ -258,4 +278,18 @@ func (t *UnitTypeTable) ByID(id int) (UnitType, bool) {
 		return UnitType{}, false
 	}
 	return t.Types[id-1], true
+}
+
+// CanProcessInCutScene reports the +0x2E flag (set by the script built-ins
+// 0x4A, propagated to the unit's team). The CART AI skips thinking when it is
+// 0 and the global cut-scene flag is set [h3 §6].
+func (u *Unit) CanProcessInCutScene() bool { return u.Raw[UnitOffFlag2E] != 0 }
+
+// SetCanProcessInCutScene writes the +0x2E flag.
+func (u *Unit) SetCanProcessInCutScene(v bool) {
+	if v {
+		u.Raw[UnitOffFlag2E] = 1
+	} else {
+		u.Raw[UnitOffFlag2E] = 0
+	}
 }

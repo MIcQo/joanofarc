@@ -143,7 +143,11 @@ func CombineEnhancerBonuses(bonuses []EnhancerBonus) [24]int {
 				total[b.Effect] = v
 			}
 		case EffectMoraleDrop:
-			total[b.Effect] = v
+			// 0x497E10 combine for 0x13: start 100, becomes 0 as soon as any
+			// active enhancer has a non-zero value (protection flag) [C g5 Q2.19].
+			if v != 0 || c == 0 {
+				total[b.Effect] = 0
+			}
 		case EffectEPConsume:
 			// starts at 100; multiply c * v / 100
 			total[b.Effect] = c * v / 100

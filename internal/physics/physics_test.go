@@ -99,12 +99,12 @@ func TestSolveLaunchClampsToMaxRange(t *testing.T) {
 
 func TestStraightFlight(t *testing.T) {
 	l := Solve("ARW", arw, [3]float32{0, 0, 20}, [3]float32{0, 922, 20})
-	if l.Velocity[0] != 0 || !near(float64(l.Velocity[1]), 200, 1e-4) || l.Velocity[2] != 0 {
+	if l.Velocity[0] != 0 || !near(float64(l.Velocity[1]), 20, 1e-4) || l.Velocity[2] != 0 {
 		t.Fatalf("arrow velocity = %v", l.Velocity)
 	}
 	pr := NewProjectile("ARW", arw, [3]float32{0, 0, 20}, l)
-	pr.Step(100, nil) // 0.1 s × 200 m/s × 46.1 = 922 units
-	if !near(float64(pr.Pos[1]), 922, 0.01) || pr.Pos[2] != 20 {
+	pr.Step(100, nil) // FC 200 for 100 ms = 20 m/s; 0.1 s × 20 × 46.1 = 92.2 units
+	if !near(float64(pr.Pos[1]), 92.2, 0.01) || pr.Pos[2] != 20 {
 		t.Fatalf("arrow after 0.1 s at %v", pr.Pos)
 	}
 	for i := 0; i < 100; i++ {
@@ -127,8 +127,12 @@ func TestMoverAndTurning(t *testing.T) {
 	if m.Step(nil) || m.Pos != [3]float32{10, 0, 0} {
 		t.Fatalf("tick 2: %+v", m)
 	}
-	if m.Step(func(x, y, z float32) (float32, bool) { return 3, true }) || m.Pos != [3]float32{10, 5, 3} || m.Heading != 90 {
-		t.Fatalf("tick 3: %+v", m)
+	// Heading error 90 > 3 degrees: snap and stall (no movement) [C: 0x52DAA0].
+	if m.Step(nil) || m.Pos != [3]float32{10, 0, 0} || m.Heading != 90 || !m.Stalled {
+		t.Fatalf("tick 3 (snap): %+v", m)
+	}
+	if m.Step(func(x, y, z float32) (float32, bool) { return 3, true }) || m.Pos != [3]float32{10, 5, 3} || m.Stalled {
+		t.Fatalf("tick 3b: %+v", m)
 	}
 	if !m.Step(nil) || !m.Arrived() || m.Pos[1] != 7 {
 		t.Fatalf("tick 4: %+v", m)
@@ -146,8 +150,16 @@ func TestMoverAndTurning(t *testing.T) {
 		t.Fatal("ChooseGait")
 	}
 	def := resources.UnitDef{WalkSpeed: 3, RunSpeed: 5, ShiftBackSpeed: 1}
-	if Speed(def, Run) != 5 || Speed(def, Walk) != 3 || Speed(def, ShiftBack) != 1 {
-		t.Fatal("Speed")
+	// [C] 0x52DAA0: walk 3 → 3.9 m/s = 179.8 u/s ≈ 5.93 u per 33 ms tick;
+	// run 5 → 6.5 m/s = 299.7 u/s ≈ 9.89 u per 33 ms tick.
+	if !near(float64(SpeedMS(def, Walk, 1, 1)), 3.9, 1e-5) || !near(float64(SpeedMS(def, Run, 1, 1)), 6.5, 1e-5) {
+		t.Fatal("SpeedMS")
+	}
+	if !near(float64(Speed(def, Walk)), 3.9*46.1*0.033, 1e-4) || !near(float64(Speed(def, Run)), 6.5*46.1*0.033, 1e-4) {
+		t.Fatalf("Speed = %v %v", Speed(def, Walk), Speed(def, Run))
+	}
+	if !near(float64(UnitsPerTick(3.9, 33.333)), 5.994, 0.01) {
+		t.Fatal("UnitsPerTick")
 	}
 	if PathLength([][3]float32{{0, 0, 0}, {3, 4, 9}, {3, 0, 0}}) != 9 {
 		t.Fatal("PathLength")
@@ -243,20 +255,21 @@ func TestDriveSlidesAndCollides(t *testing.T) {
 	def := resources.UnitDef{WalkSpeed: 3, RunSpeed: 5, ShiftBackSpeed: 1, ShiftLeftSpeed: 1, ShiftRightSpeed: 2}
 	self := world.Cylinder{Radius: 15, Height: 78}
 	r := Drive(w, def, [3]float32{1100, 100, 0}, 0, DriveInput{Forward: 1}, self, nil)
-	if r.Pos != [3]float32{1105, 100, 7} || r.Gait != Run || !r.Moving {
+	run, walk, back := float64(Speed(def, Run)), float64(Speed(def, Walk)), float64(Speed(def, ShiftBack))
+	if !near(float64(r.Pos[0]), 1100+run, 1e-3) || r.Pos[1] != 100 || r.Pos[2] != 7 || r.Gait != Run || !r.Moving {
 		t.Fatalf("run = %+v", r)
 	}
 	r = Drive(w, def, r.Pos, 0, DriveInput{Forward: 1, Walk: true}, self, nil)
-	if r.Pos[0] != 1108 || r.Gait != Walk {
+	if !near(float64(r.Pos[0]), 1100+run+walk, 1e-3) || r.Gait != Walk {
 		t.Fatalf("walk = %+v", r)
 	}
 	r = Drive(w, def, r.Pos, 0, DriveInput{Forward: -1}, self, nil)
-	if r.Pos[0] != 1107 || r.Gait != ShiftBack {
+	if !near(float64(r.Pos[0]), 1100+run+walk-back, 1e-3) || r.Gait != ShiftBack {
 		t.Fatalf("back = %+v", r)
 	}
 	// Heading 0 (+X): strafe right is −Y.
 	r = Drive(w, def, r.Pos, 0, DriveInput{Strafe: 1}, self, nil)
-	if r.Pos[1] != 98 || r.Gait != ShiftRight {
+	if !near(float64(r.Pos[1]), 100-float64(Speed(def, ShiftRight)), 1e-3) || r.Gait != ShiftRight {
 		t.Fatalf("strafe = %+v", r)
 	}
 	r = Drive(w, def, r.Pos, 0, DriveInput{TurnDeg: -10}, self, nil)
@@ -278,5 +291,127 @@ func TestDriveSlidesAndCollides(t *testing.T) {
 	r = Drive(w, def, [3]float32{1100, 100, 7}, 0, DriveInput{Forward: 1}, self, []world.Cylinder{other})
 	if r.Pos[0] != 1100 {
 		t.Fatalf("collision push = %+v", r)
+	}
+}
+
+func TestDexFactorAndAIMove(t *testing.T) {
+	// MINDEXS 30, MAXDEXS 200 (shipped): 1 + (min(dex,200) − 30)/170.
+	if DexSpeedFactor(30, 30, 200) != 1 || DexSpeedFactor(10, 30, 200) != 1 {
+		t.Fatal("no bonus at or below MINDEXS")
+	}
+	if !near(float64(DexSpeedFactor(115, 30, 200)), 1.5, 1e-6) || DexSpeedFactor(999, 30, 200) != 2 {
+		t.Fatal("dex factor")
+	}
+	def := resources.UnitDef{WalkSpeed: 3, ShiftLeftSpeed: 2}
+	// walk 3 × dex 1.5 × AI_MOVE 1.2 × 1.3
+	if got := SpeedMS(def, Walk, 1.5, 1.2); !near(float64(got), 3*1.5*1.2*1.3, 1e-5) {
+		t.Fatalf("SpeedMS = %v", got)
+	}
+	// shift gaits skip the dexterity bonus.
+	if got := SpeedMS(def, ShiftLeft, 1.5, 1); !near(float64(got), 2*1.3, 1e-5) {
+		t.Fatalf("shift SpeedMS = %v", got)
+	}
+}
+
+func TestArrivalClamp(t *testing.T) {
+	// 3.9 m/s over a 33 ms tick covers 0.1287 m = 5.93 u. A waypoint 4 u away
+	// is reached in one tick at a lowered speed; 50 u away keeps full speed.
+	if got := ArrivalSpeed(3.9, 4, 33); !near(float64(got), 4/46.1*1000/33, 1e-5) {
+		t.Fatalf("clamped = %v", got)
+	}
+	if got := ArrivalSpeed(3.9, 50, 33); got != 3.9 {
+		t.Fatalf("unclamped = %v", got)
+	}
+	// Mover: lands exactly on a waypoint within one tick and does not chain.
+	m := &Mover{Speed: 6}
+	m.Follow([][3]float32{{0, 0, 0}, {4, 0, 0}, {4, 100, 0}})
+	if m.Step(nil) || m.Pos != [3]float32{4, 0, 0} {
+		t.Fatalf("tick 1 = %+v", m)
+	}
+	if m.Step(nil) || m.Pos != [3]float32{4, 0, 0} || !m.Stalled {
+		t.Fatalf("tick 2 (turn snap) = %+v", m)
+	}
+	if m.Step(nil) || m.Pos != [3]float32{4, 6, 0} {
+		t.Fatalf("tick 3 = %+v", m)
+	}
+}
+
+func TestElevationFloorsAndTimers(t *testing.T) {
+	want := map[string]float32{"ARW": 0, "PROJ": 0.25, "EXPL": 0.25, "STM": 0.1, "STC": 0.1, "CAN": 0.1}
+	for k, v := range want {
+		if ElevationFloor[k] != v {
+			t.Errorf("floor %s = %v, want %v", k, ElevationFloor[k], v)
+		}
+	}
+	// JUMPMAXD 100: tap 5000, half hold 7500, ≥ max 10000.
+	if JumpImpulse(0, 100) != 5000 || JumpImpulse(50, 100) != 7500 || JumpImpulse(500, 100) != 10000 {
+		t.Fatal("JumpImpulse")
+	}
+	// CLB_IDLE 20 ms.
+	if ClbIdleReady(119, 100, 20) || !ClbIdleReady(120, 100, 20) || ClbIdleExpired(120, 100, 20) || !ClbIdleExpired(121, 100, 20) {
+		t.Fatal("CLB_IDLE window")
+	}
+	// LD_FM_DT 160000 is squared: 400 units apart is the boundary.
+	if !WithinFormation(300, 100, 160000) || WithinFormation(400, 0, 160000) {
+		t.Fatal("LD_FM_DT squared")
+	}
+	if FellTimerMs(2500) != 500 {
+		t.Fatal("FELL_DUR/5")
+	}
+}
+
+func TestGroundAndKnockSlot(t *testing.T) {
+	if GroundEpsilon != 0.0015 || GravityAccel != -9.81 {
+		t.Fatal("constants")
+	}
+	if n := GroundNormal([3]float32{0.7, 0, 0.7}); n != [3]float32{0, 0, 1} {
+		t.Fatalf("normal %v", n)
+	}
+	if n := GroundNormal([3]float32{0, 0, -1}); n != [3]float32{0, 0, -1} {
+		t.Fatalf("down normal %v", n)
+	}
+	z, vz, on := GroundSnap(1, -5, 2)
+	if z != 2 || vz != 0 || !on {
+		t.Fatal("hard snap up")
+	}
+	if _, _, on := GroundSnap(2.001, 0, 2); !on {
+		t.Fatal("within 0.0015")
+	}
+	if _, _, on := GroundSnap(2.002, 0, 2); on {
+		t.Fatal("airborne")
+	}
+	b := Body{Z: 5}
+	b.Step(0, 1, 0.1)
+	if b.OnGround || !near(float64(b.VZ), -0.981, 1e-5) {
+		t.Fatalf("fall %+v", b)
+	}
+	for i := 0; i < 200 && !b.OnGround; i++ {
+		b.Step(0, 1, 0.1)
+	}
+	if !b.OnGround || b.Z != 0 || b.VZ != 0 {
+		t.Fatalf("land %+v", b)
+	}
+	k := NewKnockSlot([2]float32{3, 0}, 100)
+	if v := k.Step([2]float32{}, 60); v != [2]float32{3, 0} || !k.Active() {
+		t.Fatal("knock")
+	}
+	k.Step([2]float32{}, 60)
+	if k.Active() || k.Step([2]float32{1, 1}, 33) != [2]float32{1, 1} {
+		t.Fatal("knock expiry")
+	}
+	if h, s := SnapTurn(10, 12.9); s || h != 10 {
+		t.Fatal("within 3 deg")
+	}
+	if h, s := SnapTurn(10, 13.1); !s || h != 13.1 {
+		t.Fatal("snap")
+	}
+	if PathSnapDeg != 3 || HeroCameraTurnDeg != 30 || HeroTurnAngDeg != 6 {
+		t.Fatal("turn consts")
+	}
+	if got := ForceVelocity([3]float32{20, 0, 0}, 1, 100); !near(float64(got[0]), 2, 1e-6) {
+		t.Fatal(got)
+	}
+	if !CanHitUnit(false, true, 1, 0, 50, 0, 78) || CanHitUnit(false, true, 1, 0, 90, 0, 78) || CanHitUnit(false, true, 1, 0x40, 50, 0, 78) || CanHitUnit(true, true, 1, 0, 50, 0, 78) {
+		t.Fatal("hit gate")
 	}
 }

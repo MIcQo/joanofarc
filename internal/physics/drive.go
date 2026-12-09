@@ -25,9 +25,10 @@ type DriveResult struct {
 	Blocked bool // the move was cut short by a wall
 }
 
-// Drive moves a directly controlled unit one tick [H: the original
-// integrator is undecoded (Q2.11); speeds are the unit.res fields in units
-// per tick]: turn first, then move along the heading (forward: RunSpeed, or
+// Drive moves a directly controlled unit one tick [C: speeds are the unit.res
+// m/s fields × 1.3 × 46.1 per second, see Speed; H: the direct-control
+// function 0x43DAB0 and the ground-snap (0x6ADFD0/0x6AE2A0) are not ported]:
+// turn first, then move along the heading (forward: RunSpeed, or
 // WalkSpeed with Walk; back: ShiftBackSpeed) or sideways (ShiftLeft/
 // RightSpeed); diagonals use the forward speed. The unit stays on walkable
 // polygons of w: a move that leaves them is retried along x and along y

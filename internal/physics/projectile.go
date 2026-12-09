@@ -23,12 +23,117 @@ const (
 	maxLobRetries = 1000
 )
 
-// ElevationFloor is the per-family minimum normalised vertical launch
-// component used beyond 800 units [S: 0.25 for the siege and explosive
-// families, 0 for arrows; the caller passes it to the solver].
-var ElevationFloor = map[string]float32{
-	"ARW": 0, "PROJ": 0.25, "EXPL": 0.25, "STM": 0.25, "STC": 0.25, "CAN": 0.25,
+// Projectile families in THROWI file order [C: 0x5525B0, 0x498E90; Ghidra h2
+// Q2.21]: the family index is ARW, PROJ, EXPL, STM, STC, CAN = 0..5.
+const (
+	FamARW = iota
+	FamPROJ
+	FamEXPL
+	FamSTM
+	FamSTC
+	FamCAN
+)
+
+// FamilyNames lists the family prefixes by index.
+var FamilyNames = [6]string{"ARW", "PROJ", "EXPL", "STM", "STC", "CAN"}
+
+// FamilyIndex returns the index of a family prefix or -1.
+func FamilyIndex(fam string) int {
+	for i, n := range FamilyNames {
+		if n == fam {
+			return i
+		}
+	}
+	return -1
 }
+
+// ElevationFloor is the per-family minimum normalised vertical launch
+// component used beyond 800 units [C: live launcher 0x5133E0 passes 0.25 for
+// families 1-2 and 0.1 (0x3dcccccd) for families 3-5; the arrow (0) never
+// uses the solver, so its 0 is unused. This supersedes the floors read from
+// the stale duplicate 0x4945C0; Ghidra h2 Q2.21].
+var ElevationFloor = map[string]float32{
+	"ARW": 0, "PROJ": 0.25, "EXPL": 0.25, "STM": 0.1, "STC": 0.1, "CAN": 0.1,
+}
+
+// Launch force durations in milliseconds [C: 0x5133E0]: arrows are pushed for
+// 100 ms, every solver or fallback launch for 1 ms.
+const (
+	ArrowForceMs  = 100
+	SolverForceMs = 1
+)
+
+// Aiming rules [C: 0x5133E0, Ghidra h2 Q2.21].
+const (
+	// AimNoiseDistance: PROJ/EXPL shots farther than this add a random x/y
+	// offset (a random short per axis, 0x512130) to the target point.
+	AimNoiseDistance = 300
+	// AimHeightFactor raises the target z by unit height × 0.8.
+	AimHeightFactor = 0.8
+	// LeadDot: when dot(shot dir, target velocity dir) < 0.9 a lead step is added.
+	LeadDot = 0.9
+)
+
+// ForceVelocity is the velocity (m/s) a launch force gives a body of mass m
+// when applied for durMs milliseconds: dv = F/M × D/1000 [C: 0x6A45A0].
+func ForceVelocity(force [3]float32, m float32, durMs int) [3]float32 {
+	var v [3]float32
+	if m <= 0 {
+		return v
+	}
+	for k := range force {
+		v[k] = force[k] / m * float32(durMs) / 1000
+	}
+	return v
+}
+
+// ArrowLaunch is the family-0 launch [C: 0x5133E0]: no solver; force =
+// unit(dir) × ARW_FC applied for 100 ms, then free flight under gravity
+// GL × 9.81. Impulse holds the force vector.
+func ArrowLaunch(p resources.ProjectileParams, from, to [3]float32) Launch {
+	d := sub3(to, from)
+	dist := len3(d)
+	l := Launch{Target: to}
+	if dist == 0 || p.FC <= 0 {
+		return l
+	}
+	for k := range d {
+		l.Impulse[k] = d[k] / dist * p.FC
+	}
+	l.Velocity = ForceVelocity(l.Impulse, p.M, ArrowForceMs)
+	if v := len3(l.Velocity); v > 0 {
+		l.FlightTime = dist / UnitsPerMetre / v
+	}
+	return l
+}
+
+// HitIgnoredAction lists the unit actions a projectile passes through
+// (knocked down and similar) [C: 0x6A8060].
+var HitIgnoredAction = map[int]bool{0x40: true, 0x41: true, 0x42: true, 0x3C: true, 0x29: true, 0x4E: true}
+
+// HitBodyTypeIgnored is the body type a projectile never hits [C: 0x6A8060].
+const HitBodyTypeIgnored = 9
+
+// CanHitUnit reports whether a projectile hit on a unit counts [C: 0x6A8060
+// step 1, 0x514C40]: not the shooter, alive, body type not 9, action not
+// knocked down, and the projectile z below unit z + height. The hit order
+// (units first, wall only if nearer) is UnitHitFirst.
+func CanHitUnit(isShooter, alive bool, bodyType, action int, projZ, unitZ, unitHeight float32) bool {
+	if isShooter || !alive || bodyType == HitBodyTypeIgnored || HitIgnoredAction[action] {
+		return false
+	}
+	return projZ < unitZ+unitHeight
+}
+
+// UnitHitFirst reports whether the unit hit takes precedence over the wall
+// hit along the segment: unit != nil && (no wall || tUnit < tWall).
+func UnitHitFirst(unitHit bool, tUnit float32, wallHit bool, tWall float32) bool {
+	return unitHit && (!wallHit || tUnit < tWall)
+}
+
+// BodyType is the physics body type per family index [C: 0x507FC0]; the step
+// substep cap is 2.0 for type 2, else 5.0 (0x6AD660).
+var BodyType = map[string]int{"ARW": 2, "PROJ": 3, "EXPL": 4, "STM": 5, "STC": 5, "CAN": 0x12}
 
 // Launch is a solved projectile launch.
 type Launch struct {
@@ -107,9 +212,9 @@ func SolveLaunch(p resources.ProjectileParams, floor float32, from, to [3]float3
 	return l
 }
 
-// SolveStraight launches a gravity-free projectile (arrows: GL = 0, AV = 0)
-// along the straight line to the target [H: speed = FC read as m/s; the
-// original's arrow path was not decoded].
+// SolveStraight launches a gravity-free projectile along the straight line to
+// the target [H: speed = FC read as m/s]. Only a fallback for non-arrow
+// families without GL/AV; arrows use ArrowLaunch.
 func SolveStraight(p resources.ProjectileParams, from, to [3]float32) Launch {
 	d := sub3(to, from)
 	dist := len3(d)
@@ -126,8 +231,13 @@ func SolveStraight(p resources.ProjectileParams, from, to [3]float32) Launch {
 	return l
 }
 
-// Solve picks SolveLaunch or SolveStraight for family fam.
+// Solve picks ArrowLaunch (family ARW), SolveLaunch or SolveStraight.
+// TODO(ghidra h2 Q2.21): aim noise, target z raise and the lead re-solve are
+// the caller's (constants above); dirVec normalisation (0x431480) is unread.
 func Solve(fam string, p resources.ProjectileParams, from, to [3]float32) Launch {
+	if fam == "ARW" {
+		return ArrowLaunch(p, from, to)
+	}
 	if p.GL == 0 || p.AV == 0 {
 		return SolveStraight(p, from, to)
 	}
@@ -157,9 +267,9 @@ func NewProjectile(fam string, p resources.ProjectileParams, from [3]float32, l 
 }
 
 // Step advances the projectile by dtMs with constant gravity GL·9.81 and no
-// drag [S: the per-tick integrator (~0x553AA0) was not read line by line; the
-// step is exact for constant acceleration, so positions at tick boundaries lie
-// on the solver's parabola]. ground returns the ground height at (x, y); the
+// drag [C: 0x6A8060 integrates v += F·dt, pos += ½(v_old+v_new)·dt in
+// substeps, which is exact for constant acceleration, so positions at tick
+// boundaries lie on the solver's parabola; types 2..5 and 0x12 have no drag]. ground returns the ground height at (x, y); the
 // projectile lands when it reaches it. It returns the segment travelled.
 func (pr *Projectile) Step(dtMs int32, ground func(x, y float32) (float32, bool)) (from, to [3]float32) {
 	from = pr.Pos

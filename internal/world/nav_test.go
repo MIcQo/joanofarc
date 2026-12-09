@@ -244,3 +244,126 @@ func TestHeights(t *testing.T) {
 		t.Fatal("nearest polygon fallback")
 	}
 }
+
+// rectPFD builds one rectangle polygon per box {x0,x1,y0,y1} on flat ground.
+func rectPFD(boxes [][4]int32) *resources.PFD {
+	f := &resources.PFD{Grid: &resources.PFDGrid{Cols: 2, Rows: 2, CellW: 10000, CellH: 10000, Values: []int32{0, 0, 0, 0}}}
+	for i, b := range boxes {
+		base := int32(4*i + 1)
+		f.Points = append(f.Points, [3]int32{b[0], b[2], 0}, [3]int32{b[1], b[2], 0}, [3]int32{b[1], b[3], 0}, [3]int32{b[0], b[3], 0})
+		f.Polys = append(f.Polys, resources.PFDPoly{
+			BBox:  [6]int32{b[0], b[2], 0, b[1], b[3], 0},
+			Verts: []int32{base, base + 1, base + 2, base + 3},
+		})
+	}
+	return f
+}
+
+// TestFindPolygonDFSOrder pins 0x66C020 / 0x6747A0: with overlapping
+// polygons the winner is the last matching leaf in DFS order. Boxes
+// A(id1) x 0..100, B(id2) x 0..20, C(id3) x 0..40: the swap partition (axis x,
+// keep when 2·centroid − (min+max) < 0) yields leaves B, C, A, so A wins even
+// though C has the highest id.
+func TestFindPolygonDFSOrder(t *testing.T) {
+	m := NewNavMesh(rectPFD([][4]int32{{0, 100, 0, 10}, {0, 20, 0, 10}, {0, 40, 0, 10}}))
+	tr := m.spatialIndex()
+	var leaves []int32
+	var walk func(i int32)
+	walk = func(i int32) {
+		n := tr.nodes[i]
+		if n.poly >= 0 {
+			leaves = append(leaves, n.poly+1)
+		}
+		if n.c1 >= 0 {
+			walk(n.c1)
+			walk(n.c2)
+		}
+	}
+	walk(0)
+	if len(leaves) != 3 || leaves[0] != 2 || leaves[1] != 3 || leaves[2] != 1 {
+		t.Fatalf("leaf order = %v, want [2 3 1]", leaves)
+	}
+	if p := m.FindPolygon(5, 5, 0, 0); p == nil || p.ID != 1 {
+		t.Fatalf("FindPolygon winner = %v, want polygon 1 (last in DFS)", p)
+	}
+	if p := m.FindPolygon(30, 5, 0, 0); p == nil || p.ID != 1 {
+		t.Fatalf("x=30 matches A and C: got %v", p)
+	}
+	if p := m.FindPolygon(500, 5, 0, 0); p != nil {
+		t.Fatal("point outside every box matched")
+	}
+}
+
+// TestNearestPolygonTree pins 0x66C710: squared point-to-side distance, strict
+// improvement (the earlier-visited polygon wins ties), nearer child first.
+func TestNearestPolygonTree(t *testing.T) {
+	m := NewNavMesh(rectPFD([][4]int32{{0, 10, 0, 10}, {20, 30, 0, 10}}))
+	if p := m.NearestPolygon(15, 5); p == nil || p.ID != 1 {
+		t.Fatalf("tie at x=15 = %v, want polygon 1", p)
+	}
+	if p := m.NearestPolygon(500, 5); p == nil || p.ID != 2 {
+		t.Fatalf("nearest to x=500 = %v, want polygon 2", p)
+	}
+	if p := m.NearestPolygon(-100, 5); p == nil || p.ID != 1 {
+		t.Fatalf("nearest to x=-100 = %v, want polygon 1", p)
+	}
+	if (&NavMesh{}).NearestPolygon(0, 0) != nil {
+		t.Fatal("empty mesh must return nil")
+	}
+}
+
+// TestContainsRadius pins 0x6718C0 step 4: a wall side within the radius
+// fails; a side shared with a passable neighbour does not (the walk into the
+// neighbour checks that polygon's own sides); a blocked neighbour is a wall.
+func TestContainsRadius(t *testing.T) {
+	f := rectPFD([][4]int32{{0, 200, 0, 200}, {200, 400, 0, 200}})
+	f.Edges = []resources.PFDEdge{{PolyA: 1, SideA: 2, PolyB: 2, SideB: 4}}
+	m := NewNavMesh(f)
+	p1 := m.Poly(1)
+	if !m.Contains(p1, 100, 100, 15, false) {
+		t.Fatal("centre with clearance rejected")
+	}
+	if m.Contains(p1, 100, 10, 15, false) {
+		t.Fatal("wall side within radius accepted")
+	}
+	if !m.Contains(p1, 195, 100, 15, false) {
+		t.Fatal("portal side within radius must pass into a roomy neighbour")
+	}
+	if m.Contains(p1, 195, 10, 30, false) {
+		t.Fatal("neighbour's wall within radius must fail the walk")
+	}
+	if !m.Contains(p1, 195, 100, 0, false) || !m.Contains(p1, 200, 100, 0, false) {
+		t.Fatal("radius 0 skips clearance; edge points are inside")
+	}
+	m.SetBlocked(2, true)
+	if m.Contains(p1, 195, 100, 15, false) {
+		t.Fatal("blocked neighbour must act as a wall")
+	}
+}
+
+func TestWallPassThroughFootprint(t *testing.T) {
+	// One square polygon 0..400 with all sides walls.
+	m := &NavMesh{
+		Points: [][3]int32{{0, 0, 0}, {400, 0, 0}, {400, 400, 0}, {0, 400, 0}},
+		Polys: []NavPoly{{ID: 1, BBox: [6]int32{0, 0, 0, 400, 400, 0}, ModelRef: 7,
+			Verts: []int32{0, 1, 2, 3}, Neighbors: []int32{-1, -1, -1, -1}}},
+	}
+	if m.Contains(&m.Polys[0], 200, 5, 10, false) {
+		t.Fatal("no footprints: wall within radius must block")
+	}
+	if FindModel(m.Footprints, 0) != nil || FindModel(m.Footprints, 7) != nil {
+		t.Fatal("FindModel on empty")
+	}
+	m.Footprints = []ModelRec{{IDA: 1, IDB: 7, BBox: [6]float32{0, 0, 0, 400, 400, 0}}}
+	if FindModel(m.Footprints, 7) == nil {
+		t.Fatal("match on id B")
+	}
+	// Near the south wall only (y = 0 edge lies on the footprint): passes.
+	if !m.Contains(&m.Polys[0], 200, 5, 10, false) {
+		t.Fatal("wall on footprint must pass")
+	}
+	m.Footprints[0].BBox[1] = 1 // footprint no longer matches the edge
+	if m.Contains(&m.Polys[0], 200, 5, 10, false) {
+		t.Fatal("off-footprint wall must block")
+	}
+}

@@ -1,0 +1,135 @@
+package ai
+
+// Order is one entry of a unit's order queue (g5 section E). P holds the
+// four order params (+0x22/+0x26/+0x2A/+0x2E).
+type Order struct {
+	ID       int
+	Prio     int // signed char
+	P        [4]int
+	Deadline uint32 // clock + timeoutMs
+}
+
+// OrderQueue is the per-unit queue (unit +0x2A1). Higher priority sorts first,
+// FIFO among equals. TODO(ghidra g5): sort direction of 0x4BAE70 inferred from
+// "head is promoted / higher priority pre-empts".
+type OrderQueue struct{ items []Order }
+
+func (q *OrderQueue) Len() int        { return len(q.items) }
+func (q *OrderQueue) Clear()          { q.items = nil }
+func (q *OrderQueue) Orders() []Order { return append([]Order(nil), q.items...) }
+
+// Has reports whether an order id is queued.
+func (q *OrderQueue) Has(id int) bool {
+	for _, o := range q.items {
+		if o.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// Head returns the first order.
+func (q *OrderQueue) Head() (Order, bool) {
+	if len(q.items) == 0 {
+		return Order{}, false
+	}
+	return q.items[0], true
+}
+
+// Add de-duplicates an identical order id (refreshing params, priority and
+// deadline) otherwise inserts sorted by priority (0x4BAC60).
+func (q *OrderQueue) Add(o Order) {
+	for i := range q.items {
+		if q.items[i].ID == o.ID {
+			q.items[i].P, q.items[i].Prio, q.items[i].Deadline = o.P, o.Prio, o.Deadline
+			return
+		}
+	}
+	i := 0
+	for i < len(q.items) && q.items[i].Prio >= o.Prio {
+		i++
+	}
+	q.items = append(q.items, Order{})
+	copy(q.items[i+1:], q.items[i:])
+	q.items[i] = o
+}
+
+// Remove drops the order with the given id (an executor finished it).
+func (q *OrderQueue) Remove(id int) {
+	out := q.items[:0]
+	for _, o := range q.items {
+		if o.ID != id {
+			out = append(out, o)
+		}
+	}
+	q.items = out
+}
+
+// Expire drops entries whose deadline < now (0x4BAF80).
+func (q *OrderQueue) Expire(now uint32) {
+	out := q.items[:0]
+	for _, o := range q.items {
+		if o.Deadline >= now {
+			out = append(out, o)
+		}
+	}
+	q.items = out
+}
+
+// Issue is ORDER (0x661340): queue the order on u with deadline clock+timeout,
+// and when team is set (or the order is APPROACH_ENEMY) also on every living
+// member of the leader's team with priority-1, same deadline and P[3] = u.
+func Issue(w World, u, id, prio int, team bool, p1, p2, p3, p4, timeoutMs int) {
+	o := Order{ID: id, Prio: prio, P: [4]int{p1, p2, p3, p4}, Deadline: w.Clock() + uint32(timeoutMs)}
+	w.Queue(u).Add(o)
+	if !team && id != OrderApproachEnemy {
+		return
+	}
+	leader := w.Leader(u)
+	if leader == 0 {
+		return
+	}
+	members := w.TeamMembers(leader)
+	if id == OrderFollowFormation {
+		// 0x4BB8D0: skip when any teammate already has FOLLOW_FORMATION queued.
+		// TODO(ghidra g5): unclear whether the issuer's own order is also skipped.
+		for _, m := range members {
+			if m != u && w.Queue(m).Has(OrderFollowFormation) {
+				return
+			}
+		}
+	}
+	tl := w.RawTask(leader)
+	for _, m := range members {
+		if m == u || w.Dead(m) {
+			continue
+		}
+		tm := w.RawTask(m)
+		if !(tm == tl || tm == 0 || tl == 0) {
+			continue
+		}
+		if id == OrderApproachEnemy && (w.Queue(m).Has(OrderApproachEnemy) || w.Target(m) != 0) {
+			continue
+		}
+		if id == OrderFollowFormation && w.Class(m) == 8 {
+			continue
+		}
+		mo := o
+		mo.Prio = prio - 1
+		mo.P[3] = u
+		w.Queue(m).Add(mo)
+	}
+}
+
+// order is shorthand for a non-team order with up to 4 params.
+func order(w World, u, id, prio int, p ...int) { issueN(w, u, id, prio, false, p) }
+
+func teamOrder(w World, u, id, prio int, p ...int) { issueN(w, u, id, prio, true, p) }
+
+// issueN: last element of p is the timeout in ms; preceding are params 1..4.
+func issueN(w World, u, id, prio int, team bool, p []int) {
+	var a [4]int
+	n := len(p) - 1
+	copy(a[:], p[:n])
+	Issue(w, u, id, prio, team, a[0], a[1], a[2], a[3], p[n])
+}

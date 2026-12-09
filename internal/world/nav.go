@@ -6,6 +6,7 @@ package world
 
 import (
 	"math"
+	"sync"
 
 	"joanofarc/internal/resources"
 )
@@ -59,14 +60,68 @@ type NavPoly struct {
 	classMax   int16
 }
 
+// ModelRec is a placed-model footprint record [C: 0x4A2B20, stride 0x34, Ghidra
+// h2 Q3.25]: ids at +0 and +4, integer local origin at +8/+0xC, float origin
+// at +0x10/+0x14, world bbox min/max at +0x1C..+0x30.
+type ModelRec struct {
+	IDA, IDB int32
+	OffI     [2]int32
+	OffF     [2]float32
+	BBox     [6]float32 // minX, minY, minZ, maxX, maxY, maxZ
+}
+
+// ModelRecStride is the record size in the original.
+const ModelRecStride = 0x34
+
+// FindModel is 0x4A2B20: nil for id 0, else the first record whose id A or id B
+// matches.
+func FindModel(recs []ModelRec, id int32) *ModelRec {
+	if id == 0 {
+		return nil
+	}
+	for i := range recs {
+		if recs[i].IDA == id || recs[i].IDB == id {
+			return &recs[i]
+		}
+	}
+	return nil
+}
+
+// wallPasses is the wall-side pass-through rule [C: 0x6718C0/0x671CB0]: a wall
+// side within the radius is tolerated only when it is an axis-aligned edge on
+// its own model's footprint rectangle (bbox minus the integer origin).
+func (m *NavMesh) wallPasses(p *NavPoly, a, b [3]int32) bool {
+	r := FindModel(m.Footprints, p.ModelRef)
+	if r == nil {
+		return false
+	}
+	switch {
+	case a[0] == b[0]:
+		ax := float32(a[0])
+		return ax == r.BBox[0]-float32(r.OffI[0]) || ax == r.BBox[3]-float32(r.OffI[0])
+	case a[1] == b[1]:
+		ay := float32(a[1])
+		return ay == r.BBox[1]-float32(r.OffI[1]) || ay == r.BBox[4]-float32(r.OffI[1])
+	}
+	return false
+}
+
 // NavMesh is a stage's navigation data in stage-local coordinates.
 type NavMesh struct {
 	Points [][3]int32
 	Polys  []NavPoly
 	Models []string
 	Grid   *resources.PFDGrid
+	// Footprints are the placed-model records the wall pass-through rule reads.
+	// TODO(ghidra h2 Q3.25): the original writes them at instance registration
+	// (world+0x58E); no Go loader supplies them yet, so with none every wall
+	// within the radius blocks.
+	Footprints []ModelRec
 
 	generation uint32
+
+	tree     *navTree // lazily built spatial index (navtree.go)
+	treeOnce sync.Once
 }
 
 // NewNavMesh builds the run-time mesh from a decoded .pfd: polygons, portal
@@ -140,11 +195,14 @@ func (m *NavMesh) Poly(id int32) *NavPoly {
 	return &m.Polys[id-1]
 }
 
-// Contains reports whether (x, y) lies in polygon p (0x6718C0 with radius 0):
-// blocked polygons never contain a point unless includeBlocked is set; points
-// on an edge count as inside. With radius > 0 a point closer than radius to a
-// wall side (no walkable neighbour) is rejected [H: the original also tests
-// model footprints behind open sides].
+// Contains reports whether (x, y) lies in polygon p (0x6718C0): blocked
+// polygons never contain a point unless includeBlocked is set; the bounding box
+// is inclusive and points on an edge count as inside [C: 0x6718C0 steps 1-3].
+// With radius > 0 every side closer than radius is checked [C: step 4]: a side
+// with a passable neighbour (state != blocked) walks into that neighbour
+// (0x671CB0, each polygon visited once); a wall side fails.
+// A wall side passes only when it lies exactly on its model's footprint
+// rectangle (Footprints, see wallPasses); without records every wall blocks.
 func (m *NavMesh) Contains(p *NavPoly, x, y, radius float32, includeBlocked bool) bool {
 	if !includeBlocked && p.State == PolyBlocked {
 		return false
@@ -159,13 +217,56 @@ func (m *NavMesh) Contains(p *NavPoly, x, y, radius float32, includeBlocked bool
 		if cross > 0 {
 			return false
 		}
-		if radius > 0 {
-			nb := p.Neighbors[k]
-			wall := nb < 0 || m.Polys[nb].State == PolyBlocked
-			if wall && segDist2(x, y, a, b) < radius*radius {
+	}
+	if radius <= 0 {
+		return true
+	}
+	r2 := radius * radius
+	for k := range p.Verts {
+		a, b := m.side(p, k)
+		if segDist2(x, y, a, b) >= r2 {
+			continue
+		}
+		nb := p.Neighbors[k]
+		if nb >= 0 && m.Polys[nb].State != PolyBlocked {
+			visited := map[int32]bool{p.ID - 1: true}
+			if !m.clearance(&m.Polys[nb], x, y, radius, visited) {
 				return false
 			}
+			continue
 		}
+		if m.wallPasses(p, a, b) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// clearance is 0x671CB0: the radius walk over a neighbouring polygon. Already
+// visited polygons pass.
+func (m *NavMesh) clearance(p *NavPoly, x, y, radius float32, visited map[int32]bool) bool {
+	if visited[p.ID-1] {
+		return true
+	}
+	visited[p.ID-1] = true
+	r2 := radius * radius
+	for k := range p.Verts {
+		a, b := m.side(p, k)
+		if segDist2(x, y, a, b) >= r2 {
+			continue
+		}
+		nb := p.Neighbors[k]
+		if nb >= 0 && m.Polys[nb].State != PolyBlocked {
+			if !m.clearance(&m.Polys[nb], x, y, radius, visited) {
+				return false
+			}
+			continue
+		}
+		if m.wallPasses(p, a, b) {
+			continue
+		}
+		return false
 	}
 	return true
 }
@@ -279,11 +380,22 @@ func (m *NavMesh) planeHeight(p *NavPoly, x, y float32) float32 {
 }
 
 // FindPolygon returns the polygon containing (x, y) whose ground is within
-// SameFloorTolerance of z (0x66C020), preferring the highest id where
-// polygons overlap (bridges over terrain), or nil.
+// SameFloorTolerance of z (0x66C020) [C]. Candidates come from the spatial
+// index in DFS order (node, child 1, child 2) and are tested from the last to
+// the first, so the winner is the last matching leaf in DFS order, not the
+// highest id. The ground height is truncated toward zero (ftol).
 func (m *NavMesh) FindPolygon(x, y, z, radius float32) *NavPoly {
-	for i := len(m.Polys) - 1; i >= 0; i-- {
-		p := &m.Polys[i]
+	r := int32(radius)
+	if r < 0 {
+		r = 0
+	}
+	// TODO(ghidra g3 Q3.17b): the exact query box of 0x6752C0 is not
+	// recorded; x/y widened by the radius is a superset of every match.
+	cand := m.spatialIndex().candidates(
+		[2]int32{int32(math.Floor(float64(x))) - r, int32(math.Floor(float64(y))) - r},
+		[2]int32{int32(math.Ceil(float64(x))) + r, int32(math.Ceil(float64(y))) + r})
+	for i := len(cand) - 1; i >= 0; i-- {
+		p := &m.Polys[cand[i]]
 		if !m.Contains(p, x, y, radius, false) {
 			continue
 		}
@@ -296,22 +408,51 @@ func (m *NavMesh) FindPolygon(x, y, z, radius float32) *NavPoly {
 }
 
 // NearestPolygon is the fallback when no polygon contains the point
-// (0x66C710): the polygon whose vertex centroid is closest in 2D [H: the
-// original queries its spatial index].
+// (0x66C710) [C]: a depth-first search of the spatial index. A node is entered
+// only when its squared box distance is <= the best so far; a leaf's distance
+// is the truncated minimum over its sides of the squared point-to-segment
+// distance; strictly smaller replaces, so the earlier-visited wins ties; the
+// nearer child (child 1 on ties) is visited first.
+// TODO(ghidra g3 Q3.17b): blocked polygons are skipped as before; the report
+// does not say whether 0x66C710 does.
 func (m *NavMesh) NearestPolygon(x, y float32) *NavPoly {
+	t := m.spatialIndex()
+	if len(t.nodes) == 0 {
+		return nil
+	}
 	var best *NavPoly
-	bestD := math.MaxFloat64
-	for i := range m.Polys {
-		p := &m.Polys[i]
-		if p.State == PolyBlocked {
-			continue
+	bestD := int64(0x7FFFFFFF)
+	xi, yi := int64(x), int64(y)
+	var visit func(ni int32)
+	visit = func(ni int32) {
+		n := &t.nodes[ni]
+		if boxDist2(xi, yi, n) > bestD {
+			return
 		}
-		cx, cy, _ := m.centroid(p)
-		dx, dy := float64(x)-float64(cx), float64(y)-float64(cy)
-		if d := dx*dx + dy*dy; d < bestD {
-			best, bestD = p, d
+		if n.poly >= 0 {
+			p := &m.Polys[n.poly]
+			if p.State == PolyBlocked || len(p.Verts) == 0 {
+				return
+			}
+			d := math.MaxFloat64
+			for k := range p.Verts {
+				a, b := m.side(p, k)
+				d = math.Min(d, float64(segDist2(x, y, a, b)))
+			}
+			if di := int64(d); best == nil || di < bestD {
+				best, bestD = p, di
+			}
+		}
+		if n.c1 >= 0 {
+			first, second := n.c1, n.c2
+			if boxDist2(xi, yi, &t.nodes[n.c2]) < boxDist2(xi, yi, &t.nodes[n.c1]) {
+				first, second = n.c2, n.c1
+			}
+			visit(first)
+			visit(second)
 		}
 	}
+	visit(0)
 	return best
 }
 
