@@ -14,6 +14,7 @@ import (
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
 	"joanofarc/internal/world"
 )
 
@@ -48,6 +49,11 @@ type playSession struct {
 	Orders map[int]int
 	// Ticks counts simulation ticks processed.
 	Ticks int
+
+	// scenario is the scenario index (DAT_00A58FA7); RTS needs >= 5 unless
+	// rtsAllow (ctl+0x79) is set. The -actor walk preview allows it.
+	scenario int
+	rtsAllow bool
 
 	// ai runs the native unit AI for the population (nil with -no-ai).
 	ai *aiRuntime
@@ -106,9 +112,11 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps := &playSession{
 		pv: pv, mp: pv.mission, hero: pv.actor, scheme: scheme, bindings: bind,
 		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
-		anims: map[string]*animation.Action{}, Orders: map[int]int{},
+		anims: map[string]*animation.Action{}, Orders: map[int]int{}, rtsAllow: true,
 	}
 	ps.cam.ForcePitch = scheme != input.SchemeFPS
+	ps.cam.ShiftCentre = scheme != input.SchemeFPS
+	ps.cam.ResetPose(scheme == input.SchemeFPS)
 	// RESOURCE\rts.cm holds the RTS entry/exit camera tracks (h4); without
 	// them mode switches are instant.
 	if tracks, err := resources.LoadCM(e.FS, "resource/rts.cm"); err == nil {
@@ -148,7 +156,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps.pos = spawn
 	// The hero joins the population as the next unit (French).
 	o := ps.mp.stage.Origin
-	ps.recno = ps.mp.ents.Units.Add(entities.Unit{NationID: 2, X: o[0] + ps.pos[0], Y: o[1] + ps.pos[1], Z: ps.pos[2], Heading: ps.heading})
+	ps.recno = ps.mp.ents.Units.Add(entities.Unit{NationID: 2, HP: 100, X: o[0] + ps.pos[0], Y: o[1] + ps.pos[1], Z: ps.pos[2], Heading: ps.heading})
 	ps.rts.Heroes[input.ActHero1] = ps.recno
 	ps.setAnim(ps.anims["IDLE"], true)
 	ps.placeHero()
@@ -182,6 +190,26 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		"controls", controlsHelp(scheme),
 	)
 	return ps, nil
+}
+
+// heroDead is 0x42D0E0 on the controlled hero (HP < 1 and state flag 0). The
+// -actor hero starts with HP 100 (spawn) so the preview is not dead on entry.
+func (ps *playSession) heroDead() bool {
+	u, ok := ps.mp.ents.Units.Get(ps.recno)
+	return ok && rules.IsDead(u.HP, u.StateFlag)
+}
+
+// ResetRTS is the hard RTS exit without animation (mission teardown / load).
+func (ps *playSession) ResetRTS() {
+	ps.rts.Reset()
+	ps.cam.SetMode(input.CameraFollow)
+}
+
+// QuitRTSMode is the script builtin quit_rts_mode (0x65A320).
+func (ps *playSession) QuitRTSMode(storedScheme, prevMode int) {
+	if ps.rts.ScriptQuit(storedScheme, prevMode) {
+		ps.cam.SetMode(input.CameraFollow)
+	}
 }
 
 func (ps *playSession) setAnim(a *animation.Action, loop bool) {
@@ -238,7 +266,11 @@ func (ps *playSession) tick(dtMs int) {
 			ps.cam.SetMode(input.CameraFollow)
 		}
 	}
-	if f.IsPressed(input.ActRTSToggle) && ps.cam.Mode != input.CameraTrack {
+	if ps.rts.HeroDeathExit(ps.heroDead()) {
+		ps.cam.SetMode(input.CameraFollow)
+	}
+	if f.IsPressed(input.ActRTSToggle) && ps.cam.Mode != input.CameraTrack &&
+		input.CanToggle(ps.scenario, ps.rtsAllow, false) {
 		ps.rts.Toggle()
 		if ps.rts.Active {
 			ps.cam.SetMode(input.CameraRTS)

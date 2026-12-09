@@ -52,6 +52,24 @@ const (
 	// Pitch limits of the aim-mode mouse look (_DAT_009cfbac, 0.61086524 rad).
 	AimPitchMinDeg float32 = -20
 	AimPitchMaxDeg float32 = 35
+	// CentreEaseDegPerFrame: K Shift-centre steps the camera yaw toward the
+	// hero heading by at most 40.0 deg per controller call (0x4384E0, i1 sec 4.1).
+	CentreEaseDegPerFrame float32 = 40
+	// CentreEaseRefFrameMs is the original loop's frame time (500 fps, Q1.6):
+	// the ease is per rendered frame, so at our tick it is scaled by dt like
+	// the strafe drift (FollowStrafeYawPerMs): 20 deg/ms.
+	CentreEaseRefFrameMs float32 = 2
+	// FPSInitPitchDeg: nothing sets slot-0 v_dir in FPS at mission start, so the
+	// default pose's 0.0 (horizon level) stands until the first mouse move
+	// (i1 sec 4.2).
+	FPSInitPitchDeg float32 = 0
+)
+
+// Shift-centre states of ctl+0x74.
+const (
+	centreFree      = 0
+	centreReturning = 1
+	centreHeld      = 2
 )
 
 // FollowTuning holds the follow-camera parameters [C: Q2.6, FUN_00563a20].
@@ -125,6 +143,12 @@ type Camera struct {
 	// ForcePitch re-installs the base follow pitch every frame (K/J); false
 	// keeps the mouse-controlled pitch (FPS, FUN_00563a20 checks scheme 3).
 	ForcePitch bool
+	// ShiftCentre enables the K/J Shift-centre ease (0x4384E0/0x436190): while
+	// ActCenterCamera is held the yaw eases toward the live hero heading (40
+	// deg per original frame); release lets it finish (state 1) then free.
+	// Without it the centre action snaps on the press.
+	ShiftCentre bool
+	centre      int
 	// Collide, when set, casts the pivot-to-eye ray (start, end, length =
 	// dist+5) against the world and reports the hit fraction in (0,1]; the
 	// follow distance is scaled by it (FUN_00424010) [C].
@@ -145,6 +169,49 @@ type Camera struct {
 	RTSInit, RTSDeinit *resources.CameraTrack
 	rtsPhase           int // 0 none, 1 entry track playing, 2 exit track playing
 	edgeSpeed          int
+}
+
+// ResetPose is the camera at mission start (i1 sec 4.2): yaw offset 0, pitch 0
+// in FPS (the default pose, until the mouse moves) or the 11/15 deg follow
+// pitch in K/J, distance 187.5.
+func (c *Camera) ResetPose(fps bool) {
+	c.YawOffset, c.centre, c.inited = 0, centreFree, false
+	c.Follow.Dist = FollowInitDist
+	c.pitchAdj = 0
+	if fps {
+		c.ForcePitch = false
+		c.pitchAdj = FPSInitPitchDeg - c.basePitch()
+	}
+}
+
+// CentreState is ctl+0x74: 0 free, 1 returning, 2 held.
+func (c *Camera) CentreState() int { return c.centre }
+
+// easeCentre is 0x436190(held) then 0x4384E0: the offset to the hero heading
+// closes by at most step degrees (snapping within it).
+func (c *Camera) easeCentre(held bool, dtMs int) {
+	switch {
+	case !held && c.centre == centreHeld:
+		c.centre = centreReturning
+	case held && c.centre != centreHeld:
+		c.centre = centreHeld
+	}
+	if c.centre == centreFree {
+		return
+	}
+	step := CentreEaseDegPerFrame * float32(dtMs) / CentreEaseRefFrameMs
+	d := wrap180(-c.YawOffset)
+	reached := float32(math.Abs(float64(d))) <= step
+	if reached {
+		c.YawOffset = 0
+	} else if d > 0 {
+		c.YawOffset += step
+	} else {
+		c.YawOffset -= step
+	}
+	if reached && c.centre == centreReturning {
+		c.centre = centreFree
+	}
 }
 
 func (c *Camera) basePitch() float32 {
@@ -266,20 +333,24 @@ func (c *Camera) updateFollow(f *Frame, hero [3]float32, heading float32, dtMs i
 	}
 	c.Follow.Dist = clamp(d, t.MinDist, t.MaxDist)
 
+	// Shift-centre ease (K/J, 0x4384E0).
+	if c.ShiftCentre {
+		c.easeCentre(f.IsDown(ActCenterCamera), dtMs)
+	}
+
 	// Yaw drift (FUN_004352f0): K/J only, see StrafeDrift.
 	if c.StrafeDrift && c.MoveAngle >= 0 && dtMs > 0 {
 		c.YawOffset += strafeDrift(c.MoveAngle) * FollowStrafeYawPerMs * float32(dtMs) * 180 / math.Pi
 	}
 	c.YawOffset = wrap180(c.YawOffset)
-	if f.IsPressed(ActCenterCamera) {
+	if !c.ShiftCentre && f.IsPressed(ActCenterCamera) {
 		c.YawOffset = 0
 	}
 
 	// FPS mouse pitch (FUN_00431790), kept within [-20, +35] deg; it persists
 	// only in the FPS scheme, K/J reinstall 11/15 deg every frame.
 	// TODO(ghidra h1 §3.3): the terrain ray test that reverts a downward pitch
-	// when the eye would sink below the ground; initial FPS pitch at mission
-	// start (unresolved, 11 deg used).
+	// when the eye would sink below the ground. Initial FPS pitch: ResetPose.
 	if c.ForcePitch {
 		c.pitchAdj = 0
 	}
@@ -428,13 +499,13 @@ func (c *Camera) updateRTS(f *Frame, dtMs int) {
 		k := t.PanPerMs * dt
 		p.X += vx * k
 		p.Y += vy * k
-	} else if dx, dy, ok := c.edgeDir(f); ok {
+	} else if dx, dy, ok := c.edgeDir(f, fx, fy, rx, ry); ok {
 		if c.edgeSpeed == 0 && (f.MouseDX != 0 || f.MouseDY != 0) {
 			c.edgeSpeed = int(p.Dist/t.MaxDist*RTSEdgeSpeedScale + RTSEdgeSpeedBase)
 		}
 		k := float32(c.edgeSpeed) * dt / RTSStepDivisor
-		p.X += (dx*fx + dy*rx) * k
-		p.Y += (dx*fy + dy*ry) * k
+		p.X += dx * k
+		p.Y += dy * k
 	} else {
 		c.edgeSpeed = 0
 	}
@@ -446,26 +517,50 @@ func (c *Camera) updateRTS(f *Frame, dtMs int) {
 	c.RTS.Dist = c.Pose.Dist
 }
 
-// edgeDir returns the (forward, right) screen-space direction toward the edge
-// the cursor sits on (10 px margin), ok = false inside the dead zone.
-// TODO(ghidra h4 sec 2.2/4): the original's edge angle formula (the *3.0 and
-// per-edge constant K) is not proven; this pans straight toward the cursor
-// side, normalised from the screen centre.
-func (c *Camera) edgeDir(f *Frame) (fwd, right float32, ok bool) {
+// Edge-scroll per-edge angle constants K (rad) [C: i2 sec 2.3]: top/bottom
+// _DAT_009CFF34 = 1.5707964, left _DAT_009CFF28 = 0x400BA058, right
+// _DAT_009CFF24 = 0x3F75BE0B.
+const (
+	edgeKTopBottom = float32(1.5707964)
+	edgeKLeft      = float32(2.18166)
+	edgeKRight     = float32(0.96032)
+)
+
+// edgeDir is 0x445990: the world-space scroll direction for a cursor on a
+// screen edge (10 px margin), ok = false in the dead zone. Top, bottom, left
+// and right are tested in that order (the corners belong to top/bottom). The
+// base vector is the camera forward (top/bottom), -right (left) or right
+// (right); it is rotated about Z by theta = -(atan2(v.y, v.x) + K) with v the
+// cursor offset from the centre (per-edge signs as in i2). (fx,fy)/(rx,ry)
+// are the camera forward and right in world xy.
+func (c *Camera) edgeDir(f *Frame, fx, fy, rx, ry float32) (dx, dy float32, ok bool) {
 	w, h, m := c.ScreenW, c.ScreenH, c.RTS.EdgeMargin
 	if w <= 0 || h <= 0 {
 		return 0, 0, false
 	}
-	x, y := float32(f.CursorX), float32(f.CursorY)
-	if x >= m && y >= m && x <= w-m && y <= h-m {
+	cx, cy := float32(f.CursorX), float32(f.CursorY)
+	in := func(x0, y0, x1, y1 float32) bool { return cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1 }
+	var vx, vy, k, bx, by float32
+	switch {
+	case in(0, 0, w, m):
+		vx, vy, k, bx, by = cx-w/2, -h/2-cy, edgeKTopBottom, fx, fy
+	case in(0, h-m, w, h):
+		vx, vy, k, bx, by = w/2-cx, cy-h/2, edgeKTopBottom, fx, fy
+	case in(0, m, m, h-m):
+		vx, vy, k, bx, by = cx-w/2, -h/2-cy, edgeKLeft, -rx, -ry
+	case in(w-m, m, w, h-m):
+		vx, vy, k, bx, by = cx-w/2, -h/2-cy, edgeKRight, rx, ry
+	default:
 		return 0, 0, false
 	}
-	vx, vy := x-w/2, h/2-y
-	n := float32(math.Hypot(float64(vx), float64(vy)))
+	n := float32(math.Hypot(float64(bx), float64(by)))
 	if n == 0 {
 		return 0, 0, false
 	}
-	return vy / n, vx / n, true
+	bx, by = bx/n, by/n
+	theta := -(math.Atan2(float64(vy), float64(vx)) + float64(k))
+	sn, cs := float32(math.Sin(theta)), float32(math.Cos(theta))
+	return bx*cs - by*sn, bx*sn + by*cs, true
 }
 
 // TrackPlayer plays one .cm CreateCameraAnimatedTrack. Every pose field is

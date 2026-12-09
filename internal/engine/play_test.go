@@ -287,3 +287,53 @@ func TestPlaySpawnsFromScript(t *testing.T) {
 		eng.Close()
 	}
 }
+
+// TestPlayRTSGateAndExits covers the i2 RTS availability gate (scenario index
+// >= 5 unless allowed), the hero-death exit and the hard reset.
+func TestPlayRTSGateAndExits(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	eng, err := Boot(BootOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
+		DataDir:    root, Headless: true, Width: 1024, Height: 768,
+		Mission: 1, Play: true, Actor: "JOAN_OF_ARC", Scheme: "K",
+		Pose: "8200,4950,0,0,25,0,500",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	ps := eng.preview.play
+	f2 := keys()
+	f2.KeysPressed[platform.KeyF2] = true
+	press := func() {
+		ps.feed(f2)
+		ps.tick(33)
+	}
+	ps.rtsAllow, ps.scenario = false, 1
+	press()
+	if ps.rts.Active {
+		t.Fatal("F2 must be refused before scenario index 5")
+	}
+	ps.scenario = 5
+	press()
+	if !ps.rts.Active {
+		t.Fatal("F2 allowed from scenario 5")
+	}
+	// Hero death leaves RTS.
+	u, _ := ps.mp.ents.Units.Get(ps.recno)
+	u.HP = 0
+	ps.feed(keys())
+	ps.tick(33)
+	if ps.rts.Active {
+		t.Fatal("hero death must leave RTS")
+	}
+	u.HP = 10
+	ps.rts.Active = true
+	ps.ResetRTS()
+	if ps.rts.Active || ps.cam.Mode != input.CameraFollow {
+		t.Fatal("hard reset")
+	}
+}

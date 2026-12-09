@@ -333,8 +333,8 @@ func MoveIntent(f *Frame, s Scheme) Intent {
 		return in
 	}
 	if shift {
-		// TODO(ghidra h1 §4): Shift-centre eases the camera towards the hero
-		// heading (0x4384E0); here Camera snaps on the press.
+		// Shift-centre eases the camera towards the hero heading
+		// (Camera.ShiftCentre, 0x4384E0).
 		strafeTask(&in, fwd, back, left, right)
 		return in
 	}

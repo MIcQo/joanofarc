@@ -147,11 +147,54 @@ func NewRTS() *RTS {
 	return &RTS{Selected: map[int32]bool{}, Heroes: map[Action]int32{}}
 }
 
-// Toggle flips action/RTS mode (F2). Scripts force it off with quit_rts_mode.
+// Toggle flips action/RTS mode (F2) unconditionally; the engine gates it with
+// CanToggle. Scripts force it off with quit_rts_mode (ScriptQuit).
 func (r *RTS) Toggle() { r.Active = !r.Active }
 
-// Quit leaves RTS mode (quit_rts_mode).
+// RTSMinScenario: RTS is available from scenario index >= 5
+// (DAT_00A58FA7 > 4) unless the controller's allow flag (ctl+0x79) is set
+// [C: i2 sec 2.1, 0x42E1A0].
+const RTSMinScenario = 5
+
+// CanToggle is the F2 gate of 0x42E1A0: scenario index > 4 or allow, and no
+// cut-scene freeze (DAT_00A48CEF == 1 or 2 blocks it).
+func CanToggle(scenario int, allow, frozen bool) bool {
+	return (scenario >= RTSMinScenario || allow) && !frozen
+}
+
+// Quit leaves RTS mode (the hero-death trigger and the plain exit).
 func (r *RTS) Quit() { r.Active = false }
+
+// HeroDeathExit is the control-tick check 0x42F700: in RTS mode with the
+// controlled hero dead (HP < 1 and state flag 0, 0x42D0E0) the mode is left.
+// It reports whether it did.
+func (r *RTS) HeroDeathExit(heroDead bool) bool {
+	if r.Active && heroDead {
+		r.Quit()
+		return true
+	}
+	return false
+}
+
+// ScriptQuit is quit_rts_mode (0x65A320 = 0x42E040(storedScheme)): the exit
+// only goes through when the stored on-foot scheme equals the previous mode
+// (ctl[5]); otherwise it is a no-op. It reports whether RTS was left.
+func (r *RTS) ScriptQuit(storedScheme, prevMode int) bool {
+	if !r.Active || storedScheme != prevMode {
+		return false
+	}
+	r.Quit()
+	return true
+}
+
+// Reset is the hard exit without animation (mission teardown 0x471010, stage
+// cleanup, controller reset on mission init/load 0x42DE70): RTS off, drag and
+// selection dropped. Stored groups are mission state and are kept.
+func (r *RTS) Reset() {
+	r.Active, r.dragging = false, false
+	r.base = nil
+	r.clear()
+}
 
 // Selection returns the selected recnos in ascending order.
 func (r *RTS) Selection() []int32 {
@@ -308,12 +351,11 @@ func (r *RTS) moveOrder(task int, sel []int32, pt [3]float32) OrderRequest {
 	return o
 }
 
-// formationCols is the column count for n items.
-// TODO(ghidra h4 sec 3.5/4): the original uses ftol(sqrt(n)) via the hidden
-// FUN_00590740; whether that truncates or rounds up is unproven (differs for
-// n = 2, 5..8). Truncation is the documented fallback; always at least 1.
+// formationCols is the column count for n items: ceil(sqrt(n)) [C: i2 sec
+// 2.4, FUN_00590740(sqrt n, 0, mode 2) = ceil]: 1:1, 2:2, 4:2, 5:3, 10:4.
+// Always at least 1.
 func formationCols(n int) int {
-	return max(1, int(math.Sqrt(float64(n))))
+	return max(1, int(math.Ceil(math.Sqrt(float64(n)))))
 }
 
 // formation lays the selection out as in 0x44cfb0: units bucketed by type id

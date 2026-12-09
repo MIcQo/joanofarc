@@ -285,3 +285,39 @@ func TestRTSOrderTasksAndFormation(t *testing.T) {
 		t.Fatal("cols")
 	}
 }
+
+func TestFormationColsCeil(t *testing.T) {
+	for n, want := range map[int]int{0: 1, 1: 1, 2: 2, 3: 2, 4: 2, 5: 3, 9: 3, 10: 4, 16: 4, 17: 5} {
+		if got := formationCols(n); got != want {
+			t.Errorf("formationCols(%d) = %d, want %d", n, got, want)
+		}
+	}
+}
+
+func TestRTSExitTriggers(t *testing.T) {
+	if CanToggle(4, false, false) || !CanToggle(5, false, false) || !CanToggle(1, true, false) || CanToggle(7, true, true) {
+		t.Fatal("CanToggle")
+	}
+	r := NewRTS()
+	r.Active = true
+	if r.HeroDeathExit(false) || !r.Active {
+		t.Fatal("alive hero keeps RTS")
+	}
+	if !r.HeroDeathExit(true) || r.Active {
+		t.Fatal("hero death exits")
+	}
+	r.Active = true
+	if r.ScriptQuit(3, 1) || !r.Active {
+		t.Fatal("quit_rts_mode is a no-op when the stored scheme differs from the previous mode")
+	}
+	if !r.ScriptQuit(1, 1) || r.Active {
+		t.Fatal("quit_rts_mode")
+	}
+	r.Active = true
+	r.Selected[5] = true
+	r.dragging = true
+	r.Reset()
+	if r.Active || r.dragging || len(r.Selected) != 0 {
+		t.Fatal("Reset")
+	}
+}
