@@ -8,8 +8,8 @@ type Host interface {
 	// Clock is the game-time counter in ms (0xA500BA), the pause_script and
 	// end-condition time base.
 	Clock() int64
-	// Rand returns 0..n-1 on the simulation RNG.
-	Rand(n int) int
+	// UnitValid is the recno validity test (0x428B70).
+	UnitValid(u int) bool
 
 	// Queries and mode setters shared with the native AI (ai.World).
 	SearchForUnit(u int, filter string, rng int) int
@@ -32,15 +32,34 @@ type Host interface {
 	AddUnit(code, nation string) int
 	SetUnitPos(u int, x, y, z float64)
 	SetUnitDir(u int, deg float64)
+	// UnitDir is the heading in RADIANS (unit+0x1A), not degrees.
 	UnitDir(u int) float64
+
+	// Blocking predicates (i3 §3). "Busy" methods report a UI/cutscene state
+	// that keeps a WAIT blocked; until that UI exists the defaults are
+	// "done".
+	CutsceneCameraDone() bool // 0x12D (0x653A90)
+	BuyOpen() bool            // 0x130
+	TitleBusy() bool          // 0x149
+	BriefOpen() bool          // 0x181
+	LetterOpen() bool         // 0x18E
+	CutState() int            // cutscene state byte (0x65AFB0)
+	CutSkip() bool            // DAT_A5D3C0 skip flag
+	CutAux() bool             // DAT_A5D3BF
+	CutsceneActive() bool     // ctl+0x744
+	CutsceneBusy() bool       // cutsceneObj+4
+	// OrderSkip is give_order's cutscene shortcut body (0x661CA0): finalise
+	// the current order (0x4BB660) or promote the queued one (0x4BAEE0) and
+	// report whether it did either.
+	OrderSkip(u, order int) bool
 }
 
-// BaseHost implements Host with no-ops (queries return 0, Rand returns 0,
-// OrderDone is true). Embed it and override what a test or the engine needs.
+// BaseHost implements Host with no-ops (queries return 0, units are valid when
+// non-zero, OrderDone and every blocking predicate report "done"). Embed it and override what a test or the engine needs.
 type BaseHost struct{ Now int64 }
 
 func (h *BaseHost) Clock() int64                                  { return h.Now }
-func (*BaseHost) Rand(n int) int                                  { return 0 }
+func (*BaseHost) UnitValid(u int) bool                            { return u != 0 }
 func (*BaseHost) SearchForUnit(u int, filter string, rng int) int { return 0 }
 func (*BaseHost) SearchUnitByCode(code string) int                { return 0 }
 func (*BaseHost) SetUnitMode(u int, m ai.Mode)                    {}
@@ -57,3 +76,15 @@ func (*BaseHost) AddUnit(code, nation string) int                 { return 0 }
 func (*BaseHost) SetUnitPos(u int, x, y, z float64)               {}
 func (*BaseHost) SetUnitDir(u int, deg float64)                   {}
 func (*BaseHost) UnitDir(u int) float64                           { return 0 }
+
+func (*BaseHost) CutsceneCameraDone() bool    { return true }
+func (*BaseHost) BuyOpen() bool               { return false }
+func (*BaseHost) TitleBusy() bool             { return false }
+func (*BaseHost) BriefOpen() bool             { return false }
+func (*BaseHost) LetterOpen() bool            { return false }
+func (*BaseHost) CutState() int               { return 0 }
+func (*BaseHost) CutSkip() bool               { return false }
+func (*BaseHost) CutAux() bool                { return false }
+func (*BaseHost) CutsceneActive() bool        { return false }
+func (*BaseHost) CutsceneBusy() bool          { return false }
+func (*BaseHost) OrderSkip(u, order int) bool { return false }

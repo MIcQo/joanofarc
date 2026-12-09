@@ -236,15 +236,15 @@ func TestExitAndInit(t *testing.T) {
 	}
 }
 
-func TestExitInsideIncludeEndsPass(t *testing.T) {
+func TestExitInsideIncludeEndsOnlyIncludePass(t *testing.T) {
 	reg, preds := Core()
 	var seq []int
 	reg.reg("random_number", func(c *Ctx, a Args) (Value, error) { seq = append(seq, a.Int(0)); return Int(0), nil })
 	files := map[string]string{"sub.sce": `{ FUNC("random_number", 2) exit FUNC("random_number", 9) }`}
 	vm := New(parse(t, `{ FUNC("random_number", 1) SCRIPT("sub.sce") FUNC("random_number", 3) }`, files), Config{Host: &fakeHost{}, Funcs: reg, Preds: preds})
 	vm.Tick()
-	if want := []int{1, 2}; !reflect.DeepEqual(seq, want) {
-		t.Fatalf("%v want %v", seq, want)
+	if want := []int{1, 2, 3}; !reflect.DeepEqual(seq, want) {
+		t.Fatalf("%v want %v (parent continues after the include's exit)", seq, want)
 	}
 }
 
@@ -312,7 +312,7 @@ func TestStageFlagsAndQueries(t *testing.T) {
 		FUNC("set_scenario_bit_flag", 7, 1)
 		FUNC("set_scenario_event_bit_flag_2", 5, 1)
 		f = FUNC("get_scenario_bit_flag", 7)
-		g = FUNC("get_scenario_event_bit_flag_2", 4)
+		g = FUNC("get_scenario_event_bit_flag_2", 4) // bit 5 is set, 4 is not
 		FUNC("set_scenario_mode", "typo")
 	}`, nil), Config{Host: h})
 	vm.Tick()
@@ -322,7 +322,7 @@ func TestStageFlagsAndQueries(t *testing.T) {
 		}
 	}
 	st := vm.State()
-	if st.Stage != 3 || st.Flags != 1<<7 || st.Event[1] != 1<<5 || st.Mode != 3 {
+	if st.Stage != 3 || st.Flags != 1<<6 || st.Event[1] != 1<<4 || st.Mode != 3 {
 		t.Fatalf("state %+v", st)
 	}
 	want := []string{"Search 4 ENEMY 600", "SetUnitMode 4 2", "SetUnitAttackBehaviour 4 HOLD"}
@@ -515,5 +515,235 @@ func TestShippedScriptsRunWithoutErrors(t *testing.T) {
 				break
 			}
 		}
+	}
+}
+
+func runVars(t *testing.T, src string, h Host, names ...string) (*VM, map[string]int) {
+	t.Helper()
+	vm := New(parse(t, src, nil), Config{Host: h})
+	vm.Tick()
+	if vm.Err != nil {
+		t.Fatal(vm.Err)
+	}
+	out := map[string]int{}
+	for _, n := range names {
+		v, _ := vm.Var(n)
+		out[n] = v.I
+	}
+	return vm, out
+}
+
+func TestFlagBanksI3(t *testing.T) {
+	vm, v := runVars(t, `{
+		INT a INT b INT c INT d INT e INT f
+		a = FUNC("set_scenario_bit_flag", 1, 1)
+		FUNC("set_scenario_bit_flag", 33, 1)   // wraps to bit 0 again
+		FUNC("set_scenario_bit_flag", 0, 1)    // idx 0 -> bit 31
+		b = FUNC("get_scenario_bit_flag", 1)
+		c = FUNC("get_scenario_bit_flag", 32)
+		FUNC("set_scenario_event_bit_flag", 3, 2) // v=2 sets the neighbour bit (4)
+		d = FUNC("get_scenario_event_bit_flag", 4)
+		e = FUNC("get_scenario_event_bit_flag", 3)
+		FUNC("set_scenario_event_bit_flag_2", 2, 1)
+		FUNC("set_scenario_event_bit_flag_3", 2, 1)
+		f = FUNC("reset_scenario_event_bit_flag")
+	}`, &fakeHost{}, "a", "b", "c", "d", "e", "f")
+	want := map[string]int{"a": 1, "b": 1, "c": 1, "d": 1, "e": 0, "f": 1}
+	if !reflect.DeepEqual(v, want) {
+		t.Fatalf("%v want %v", v, want)
+	}
+	s := vm.State()
+	if s.Flags != 1|1<<31 || s.Event[0] != 0 || s.Event[1] != 2 || s.Event[2] != 2 {
+		t.Fatalf("state %+v (reset clears event bank 1 only)", s)
+	}
+}
+
+func TestFlagBackupRestoreAllFourDwords(t *testing.T) {
+	vm, v := runVars(t, `{
+		INT r
+		FUNC("set_scenario_bit_flag", 1, 1)
+		FUNC("set_scenario_event_bit_flag", 2, 1)
+		FUNC("set_scenario_event_bit_flag_2", 3, 1)
+		FUNC("set_scenario_event_bit_flag_3", 4, 1)
+		r = FUNC("backup_bit_flag")
+		FUNC("set_scenario_bit_flag", 1, 0)
+		FUNC("set_scenario_bit_flag", 5, 1)
+		FUNC("reset_scenario_event_bit_flag")
+		FUNC("set_scenario_event_bit_flag_2", 3, 0)
+		FUNC("set_scenario_event_bit_flag_3", 9, 1)
+		FUNC("restore_bit_flag")
+	}`, &fakeHost{}, "r")
+	s := vm.State()
+	if v["r"] != 1 || s.Flags != 1 || s.Event != [3]uint32{2, 4, 8} {
+		t.Fatalf("r=%d state %+v", v["r"], s)
+	}
+}
+
+func TestRandomNumberFormula(t *testing.T) {
+	r := GameRNG{S: 0}
+	// s = 0x15A4E35+1; r = (n * ((s>>16)&0x7FFF)) >> 15.
+	s := uint32(0)
+	for i := 0; i < 1000; i++ {
+		s = s*0x015A4E35 + 1
+		n := 1 + i%50
+		want := (n * int((s>>16)&0x7FFF)) >> 15
+		got := r.Rand(n)
+		if got != want || got < 0 || got >= n {
+			t.Fatalf("i=%d n=%d got %d want %d", i, n, got, want)
+		}
+	}
+	if (&GameRNG{}).Rand(0) != 0 {
+		t.Fatal("n=0")
+	}
+	// Deterministic through the VM, per seed.
+	run := func(seed uint32) int {
+		vm := New(parse(t, `{ INT x x = FUNC("random_number", 1000) }`, nil), Config{Host: &fakeHost{}, Seed: seed})
+		vm.Tick()
+		v, _ := vm.Var("x")
+		return v.I
+	}
+	if run(5) != run(5) {
+		t.Fatal("not deterministic")
+	}
+}
+
+func TestBuiltinReturnValuesI3(t *testing.T) {
+	h := &fakeHost{}
+	_, v := runVars(t, `{
+		INT a INT b INT c INT d INT e INT f INT g
+		a = FUNC("set_unit_pos", 3, 1, 2, 3)
+		b = FUNC("set_unit_dir", 3, 90)
+		c = FUNC("set_unit_pos", 0, 1, 2, 3)
+		d = FUNC("set_unit_dir", 0, 90)
+		e = FUNC("get_unit_dir", 3)
+		f = FUNC("set_scenario_stage", 4)
+		g = FUNC("search_for_unit", 3, "ENEMY", 600, 1, 2, 3, 4, 5)
+	}`, &dirHost{fakeHost: h, rad: 4.7}, "a", "b", "c", "d", "e", "f", "g")
+	want := map[string]int{"a": 3, "b": 1, "c": 0, "d": 0, "e": 4, "f": 1, "g": 7}
+	if !reflect.DeepEqual(v, want) {
+		t.Fatalf("%v want %v", v, want)
+	}
+}
+
+type dirHost struct {
+	*fakeHost
+	rad float64
+}
+
+func (h *dirHost) UnitDir(u int) float64 { return h.rad }
+
+// uiHost drives the blocking predicates.
+type uiHost struct {
+	fakeHost
+	buy, title, brief, letter, camBusy, active, busy, skip, aux bool
+	state                                                       int
+	skipOrder, orderDone                                        bool
+}
+
+func (h *uiHost) CutsceneCameraDone() bool { return !h.camBusy }
+func (h *uiHost) BuyOpen() bool            { return h.buy }
+func (h *uiHost) TitleBusy() bool          { return h.title }
+func (h *uiHost) BriefOpen() bool          { return h.brief }
+func (h *uiHost) LetterOpen() bool         { return h.letter }
+func (h *uiHost) CutState() int            { return h.state }
+func (h *uiHost) CutSkip() bool            { return h.skip }
+func (h *uiHost) CutAux() bool             { return h.aux }
+func (h *uiHost) CutsceneActive() bool     { return h.active }
+func (h *uiHost) CutsceneBusy() bool       { return h.busy }
+func (h *uiHost) OrderSkip(u, o int) bool  { return h.skipOrder }
+func (h *uiHost) OrderDone(u, o int) bool  { return h.orderDone }
+
+func TestBlockingPredicatesI3(t *testing.T) {
+	_, preds := Core()
+	cases := []struct {
+		name string
+		id   int
+		set  func(h *uiHost)
+		args Args
+	}{
+		{"camera", 0x12D, func(h *uiHost) { h.camBusy = true }, nil},
+		{"buy", 0x130, func(h *uiHost) { h.buy = true }, nil},
+		{"title", 0x149, func(h *uiHost) { h.title = true }, nil},
+		{"brief", 0x181, func(h *uiHost) { h.brief = true }, nil},
+		{"letter", 0x18E, func(h *uiHost) { h.letter = true }, nil},
+		{"cut 0x128", 0x128, func(h *uiHost) { h.state = 1 }, nil},
+		{"cut 0x129", 0x129, func(h *uiHost) { h.state = 3 }, nil},
+		{"cut 0x12E", 0x12E, func(h *uiHost) { h.state = 5 }, nil},
+		{"finished active", 0x186, func(h *uiHost) { h.active = true }, nil},
+		{"finished busy", 0x186, func(h *uiHost) { h.busy = true }, nil},
+		{"black", 0x12F, func(h *uiHost) { h.busy = true; h.state = 1 }, nil},
+	}
+	for _, c := range cases {
+		h := &uiHost{}
+		ctx := &Ctx{VM: &VM{}, Host: h, Call: &fscript.Call{}}
+		if !preds[c.id](ctx, c.args) {
+			t.Errorf("%s: idle host must be done", c.name)
+		}
+		c.set(h)
+		if preds[c.id](ctx, c.args) {
+			t.Errorf("%s: must block", c.name)
+		}
+	}
+	// Cutscene predicate release conditions.
+	h := &uiHost{state: 1}
+	ctx := &Ctx{VM: &VM{}, Host: h, Call: &fscript.Call{}}
+	for _, st := range []int{0, 2} {
+		h.state = st
+		if !preds[0x128](ctx, nil) {
+			t.Errorf("state %d should release", st)
+		}
+	}
+	h.state, h.skip = 1, true
+	if !preds[0x128](ctx, nil) {
+		t.Error("skip flag releases")
+	}
+	h = &uiHost{busy: true, state: 7}
+	ctx.Host = h
+	if !preds[0x12F](ctx, nil) {
+		t.Error("black screen: state 7 releases")
+	}
+}
+
+func TestGiveOrderPredicateShortcut(t *testing.T) {
+	_, preds := Core()
+	p := preds[0x143]
+	call := &fscript.Call{NameID: 5}
+	h := &uiHost{state: 1}
+	ctx := &Ctx{VM: &VM{}, Host: h, Call: call}
+	if p(ctx, Args{Int(2)}) { // pending order, no shortcut in state 1
+		t.Fatal("must block")
+	}
+	h.orderDone = true
+	if !p(ctx, Args{Int(2)}) {
+		t.Fatal("done when the order is gone")
+	}
+	if !p(ctx, Args{Int(0)}) {
+		t.Fatal("invalid unit is done")
+	}
+	h.orderDone, h.skipOrder, h.state = false, true, 0
+	if !p(ctx, Args{Int(2)}) {
+		t.Fatal("skip shortcut completes the order")
+	}
+	h.state, h.aux = 7, true // 6..8 shortcut needs the aux flag clear
+	if p(ctx, Args{Int(2)}) {
+		t.Fatal("aux set: no shortcut")
+	}
+	h.aux = false
+	if !p(ctx, Args{Int(2)}) {
+		t.Fatal("state 7 shortcut")
+	}
+}
+
+func TestWaitBlocksOnUI(t *testing.T) {
+	h := &uiHost{buy: true}
+	vm := New(parse(t, `{ WAIT { FUNC("start_buy_interface") } FUNC("random_number", 1) INT x x = 1 }`, nil), Config{Host: h})
+	vm.Tick()
+	if v, _ := vm.Var("x"); v.I != 0 {
+		t.Fatal("ran past an open buy interface")
+	}
+	h.buy = false
+	vm.Tick()
+	if v, _ := vm.Var("x"); v.I != 1 {
+		t.Fatal("did not resume")
 	}
 }

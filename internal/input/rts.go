@@ -189,7 +189,9 @@ func (r *RTS) ScriptQuit(storedScheme, prevMode int) bool {
 
 // Reset is the hard exit without animation (mission teardown 0x471010, stage
 // cleanup, controller reset on mission init/load 0x42DE70): RTS off, drag and
-// selection dropped. Stored groups are mission state and are kept.
+// selection dropped. Ctrl+digit groups are kept: none of 0x42DE70, 0x42DF50 or
+// the exit path writes the group counts (i3 §5, medium confidence), so they
+// persist for the process lifetime; stale ids are filtered on use.
 func (r *RTS) Reset() {
 	r.Active, r.dragging = false, false
 	r.base = nil

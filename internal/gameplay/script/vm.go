@@ -38,15 +38,25 @@ var BlockingIDs = map[int]string{
 	fscript.IDGiveOrder: "give_order",
 }
 
-// Scenario is the script-visible scenario state held in built-in-backed
-// fields (battle +0x1B5/+0x1BD/+0x1C5, S08 §3 Q2.18). Bit indexes are [H]
-// (bit i of a 64-bit bank).
+// Scenario is the script-visible scenario state (i3 §2): per step four
+// 32-bit dwords (bit flags, event flags 1..3; bit index is 1-based,
+// (idx-1)&31) and a single global backup slot holding all four.
 type Scenario struct {
 	Stage      int
 	Mode       int // set_scenario_mode: NORMAL 0, INTERACT 1, TRAINING 2, BATTLE 3
-	Flags      uint64
-	Event      [3]uint64
-	FlagBackup uint64
+	Flags      uint32
+	Event      [3]uint32
+	FlagBackup [4]uint32
+}
+
+// GameRNG is the script (gameplay) RNG: the original LCG (0x590540) on its
+// own stream, independent of the simulation RNG in internal/engine/rng.
+type GameRNG struct{ S uint32 }
+
+// Rand returns 0..n-1; n <= 0 gives 0.
+func (r *GameRNG) Rand(n int) int {
+	r.S = r.S*0x015A4E35 + 1
+	return int((int32(n) * int32((r.S>>16)&0x7FFF)) >> 15)
 }
 
 // Config creates a VM.
@@ -55,6 +65,7 @@ type Config struct {
 	Funcs  Registry   // nil = Core()
 	Preds  Predicates // nil with Funcs nil = core predicates
 	State  *Scenario  // nil = new
+	Seed   uint32     // initial state of the script RNG (deterministic; default 0)
 	Log    *slog.Logger
 	Trace  func(name string, args []Value) // called for every built-in call
 	Unimpl func(id int, name string)       // called once per unimplemented id
@@ -74,6 +85,7 @@ type VM struct {
 
 	// pauseDeadline is the one global pause_script deadline (0xA6A254).
 	pauseDeadline int64
+	rng           GameRNG
 	warned        map[int]bool
 	ctx           Ctx
 	// Ticks counts Tick calls; Err is the last runtime error.
@@ -98,6 +110,7 @@ func New(sc *fscript.Script, cfg Config) *VM {
 	if vm.reg == nil {
 		vm.reg, vm.preds = Core()
 	}
+	vm.rng.S = cfg.Seed
 	vm.ctx = Ctx{VM: vm, Host: cfg.Host}
 	vm.Reload()
 	return vm
@@ -356,7 +369,9 @@ func (vm *VM) compileStmt(s fscript.Stmt, parent container) node {
 		b.kids = vm.compile(n.Stmts, b)
 		return b
 	case *fscript.Include:
-		b := &blockNode{base: base{parent}}
+		// The included script is a standalone root (parent 0): exit inside
+		// it resets only its own containers (i3 §1).
+		b := &includeNode{}
 		b.kids = vm.compile(n.Script.Body.Stmts, b)
 		return b
 	case *fscript.Init:
@@ -426,7 +441,24 @@ func (n *rootNode) run(vm *VM) int {
 	return r
 }
 
-// blockNode is a plain {} block and a SCRIPT() include (0x63F790): exit propagates.
+// includeNode is a SCRIPT("file") include (0x645D40): the included root runs
+// standalone, so exit (code 2) ends only the included pass; the parent then
+// continues. Only a blocked pass (0) suspends the parent (i3 §1).
+type includeNode struct {
+	base
+	kids []node
+	cur  int
+}
+
+func (n *includeNode) reset() { n.cur = 0 }
+func (n *includeNode) run(vm *VM) int {
+	if r, _ := runKids(vm, n.kids, &n.cur, RunDone); r == RunBlocked {
+		return RunBlocked
+	}
+	return RunDone
+}
+
+// blockNode is a plain {} block (0x63F790): exit propagates.
 type blockNode struct {
 	base
 	kids []node
