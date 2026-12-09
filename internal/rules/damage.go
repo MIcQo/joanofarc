@@ -2,7 +2,8 @@ package rules
 
 // Melee and ranged damage [S09 section 3.2/3.3, 0x5104F0, 0x509950, 0x510BF0,
 // 0x509E90]. Pure float32 functions. Hero enhancer bonuses (upgradeBonus[n])
-// are not modelled and count as 0, the k1/k2 skill factors default to 1.
+// are not modelled and count as 0; k2 defaults to 1 and k1 is per attacker
+// action (see MeleeK1) [i4 section 1].
 
 // DamageConsts are the effective GAMEPLAY.RES values used by the formulas.
 type DamageConsts struct {
@@ -29,6 +30,42 @@ type Fighter struct {
 	Crit                                 bool
 	LeaderLeadership                     int // < 0: no other leader
 	ClassSiege                           bool
+	// K1 is the 0x510750 skill factor of the attacker action (MeleeK1); 0 is
+	// read as 1 (no factor).
+	K1 float32
+}
+
+// MeleeK1 is 0x510750 for a unit without learned skills (the player skill
+// table is global, so enemies get it too): actions whose kind looks up a skill
+// give (0+10)/11; every other action gives 1 [i4 section 1, C].
+func MeleeK1(action int) float32 {
+	switch {
+	case action == 0x1C, action == 0x22, action == 0x1D, action == 0x08, action == 0x19,
+		action == 0x53, action >= 0x1E && action <= 0x21, action == 0x49:
+		return 10.0 / 11.0
+	}
+	return 1
+}
+
+// PierceFor is the "pierce" of the D term [i4 section 1, asm 0x504F30]: 0 for
+// |angle| <= 45, 20 up to 135, 40 behind (angle truncated toward zero, degrees
+// from the victim's facing). rolled is the DOWNATK (0x22) roll: attackerAction
+// 0x22 uses rolled instead (random 50..100, drawn by the caller).
+func PierceFor(angle float32, attackerAction, rolled int) int {
+	if attackerAction == 0x22 {
+		return rolled
+	}
+	t := int(angle) // trunc
+	if t < 0 {
+		t = -t
+	}
+	switch {
+	case t <= 45:
+		return 0
+	case t <= 135:
+		return 20
+	}
+	return 40
 }
 
 // MoraleFactor is (morale + 100 - MOR_NOR) / 100.
@@ -80,13 +117,18 @@ func (c DamageConsts) sides(dmg float32, a, d Fighter) float32 {
 }
 
 // MeleeDamage is 0x509950 steps 2-9; diffD is the difficulty _D factor applied
-// to attackers hostile to the player (1 otherwise).
-func (c DamageConsts) MeleeDamage(a, d Fighter, diffD float32) int {
+// to attackers hostile to the player (1 otherwise). A = k1 * moraleA * power;
+// pierce is the share of DEF ignored (PierceFor).
+func (c DamageConsts) MeleeDamage(a, d Fighter, diffD float32, pierce int) int {
 	p := c.MeleePower(a)
 	if a.HostileToPlayer {
 		p *= diffD
 	}
-	dmg := c.core(p*c.MoraleFactor(a.Morale), c.Defence(d, 0))
+	k1 := a.K1
+	if k1 == 0 {
+		k1 = 1
+	}
+	dmg := c.core(k1*c.MoraleFactor(a.Morale)*p, c.Defence(d, pierce))
 	if a.IsMain {
 		if a.Crit {
 			dmg *= 2
@@ -117,12 +159,12 @@ func (c DamageConsts) FallOff(dist float32) float32 {
 }
 
 // RangedDamage is 0x509E90. armourLevel 3 vs kinds 0x40/0x2000 uses AMREXDEF.
-func (c DamageConsts) RangedDamage(a, d Fighter, dist float32, kind int, diffD float32) int {
+func (c DamageConsts) RangedDamage(a, d Fighter, dist float32, kind int, diffD float32, pierce int) int {
 	p := c.RangedPower(a)
 	if a.HostileToPlayer {
 		p *= diffD
 	}
-	dmg := c.core(p*c.MoraleFactor(a.Morale), c.Defence(d, 0))
+	dmg := c.core(p*c.MoraleFactor(a.Morale), c.Defence(d, pierce))
 	if !d.ClassSiege {
 		dmg *= c.FallOff(dist)
 	}
@@ -135,11 +177,13 @@ func (c DamageConsts) RangedDamage(a, d Fighter, dist float32, kind int, diffD f
 	return int(c.sides(dmg, a, d))
 }
 
-// IsGuarding reports GUARD1/2/R (0x2B-0x2D).
-func IsGuarding(action int) bool { return action >= 0x2B && action <= 0x2D }
+// IsGuarding reports the blocking actions: exactly 0x2B and 0x2D, not 0x2C
+// [i4 section 1, C 0x5048B0].
+func IsGuarding(action int) bool { return action == 0x2B || action == 0x2D }
 
 // Blocked: a guarding defender blocks when the attacker lies within
-// [-BLOCKANG, BLOCKANG] of its facing (0x5048B0). rel is degrees, -180..180.
+// [-BLOCKANG, BLOCKANG] of its facing (0x5048B0), inclusive, with no chance
+// roll (BLOCKPER only drives the AI's decision to guard). rel is degrees.
 func (c DamageConsts) Blocked(action int, rel float32) bool {
 	return IsGuarding(action) && rel >= -float32(c.BlockAng) && rel <= float32(c.BlockAng)
 }
@@ -148,3 +192,34 @@ func (c DamageConsts) Blocked(action int, rel float32) bool {
 func Invulnerable(timer int32, attackerAction int) bool {
 	return timer > 0 && attackerAction != 0x22
 }
+
+// ComboPressAccepted is the hero combo window [i4 section 6, 0x4367C0]: a
+// press during an attack counts only when START_TIME <= dt < END_TIME of the
+// current action row, dt being ms since the attack started.
+func ComboPressAccepted(dt, startTime, endTime int) bool {
+	return dt >= startTime && dt < endTime
+}
+
+// UntouchableAction lists victim actions no melee/arrow can hit: energy
+// attacks 0x1E-0x21, rush 0x53 and mount bumps 0x4F-0x52 [i4 section 1].
+func UntouchableAction(a int) bool {
+	return a >= 0x1E && a <= 0x21 || a == 0x53 || a >= 0x4F && a <= 0x52
+}
+
+// KnockScale is the knock-back force multiplier by the victim's action after
+// the reaction: x2 for H_DROP (0x4E), x0.7 for DNATKED (0x29) [i4 section 2].
+func KnockScale(action int) float32 {
+	switch action {
+	case 0x4E:
+		return 2
+	case 0x29:
+		return 0.7
+	}
+	return 1
+}
+
+// Knock-back body mass and force-hold time [i4 section 2, 0x6B11A0].
+const (
+	KnockMass = 60
+	KnockMs   = 100
+)

@@ -8,6 +8,7 @@ import (
 	"joanofarc/internal/animation"
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
+	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 )
@@ -56,7 +57,9 @@ func TestMeleeHitKnockdownStandUpAndDeath(t *testing.T) {
 	if v.hp >= 50 || cb.Hits != 1 {
 		t.Fatalf("no hit: hp=%d hits=%d", v.hp, cb.Hits)
 	}
-	if want := 50 - cb.dc.MeleeDamage(cb.fighter(a, 2), cb.fighter(v, 0), 1); v.hp != want {
+	af := cb.fighter(a, 2)
+	af.K1 = rules.MeleeK1(0x1C)
+	if want := 50 - cb.dc.MeleeDamage(af, cb.fighter(v, 0), 1, 0); v.hp != want {
 		t.Fatalf("hp %d want %d", v.hp, want)
 	}
 	if v.action != 0x23 || v.stability != 100-(200/250) {
@@ -70,6 +73,7 @@ func TestMeleeHitKnockdownStandUpAndDeath(t *testing.T) {
 	v.hp, a.sw = 1000, &swing{action: 0x1C, done: map[int]bool{}, hit: &animation.HitScript{}}
 	*a.sw.hit = *hs
 	a.sw.hit.AttackForce = 6000
+	a.sw.dmg = 2
 	cb.tick(33)
 	if v.action != rules.ActionKnockDn || v.lock < 500 || v.lock > 2999 {
 		t.Fatalf("knockdown: action %#x lock %d", v.action, v.lock)
@@ -164,5 +168,202 @@ func TestPlayFightDeterministic(t *testing.T) {
 	}
 	if dig[0] != dig[1] {
 		t.Fatal("combat is not deterministic")
+	}
+}
+
+func swingHS(start, rng int) *animation.HitScript {
+	hs := &animation.HitScript{}
+	hs.StartTime, hs.Range = start, float32(rng)
+	hs.StartHorizontalAngle, hs.EndHorizontalAngle = -90, 90
+	hs.StartVerticalAngle, hs.EndVerticalAngle = 0, 0 // vertical angles must not matter
+	hs.AttackForce, hs.VerticalAttackForce = 3000, 500
+	return hs
+}
+
+// The melee event fires once at StartTime; a victim out of range at that
+// instant is never hit by the swing, even if it walks in later.
+func TestMeleeOneShotAtStartTime(t *testing.T) {
+	cb, a, v := synthetic(t)
+	a.sw, a.action = &swing{action: 0x1C, hit: swingHS(100, 100), dmg: 5, done: map[int]bool{}}, 0x1C
+	cb.tick(33)
+	if cb.Hits != 0 {
+		t.Fatal("hit before StartTime")
+	}
+	a.anim.Play(nil, animation.Clip{}, animation.PlayOptions{Loop: true})
+	a.anim.Advance(100)
+	v.act.pos = [3]float32{400, 0, 0} // out of range at the event instant
+	cb.tick(33)
+	if cb.Hits != 0 || !a.sw.fired {
+		t.Fatalf("event must run once and miss: hits=%d fired=%v", cb.Hits, a.sw.fired)
+	}
+	v.act.pos = [3]float32{80, 0, 0}
+	cb.tick(33)
+	if cb.Hits != 0 {
+		t.Fatal("swing hit a unit that was out of range at StartTime")
+	}
+}
+
+// Range includes the weapon range; the vertical cone angles are ignored; a
+// swing is void once the attacker left its attack action.
+func TestMeleeWeaponRangeAndVoidSwing(t *testing.T) {
+	cb, a, v := synthetic(t)
+	v.act.pos = [3]float32{190, 0, 0}
+	a.sw, a.action = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, 0x1C
+	cb.tick(33)
+	if cb.Hits != 0 {
+		t.Fatal("hit beyond Range")
+	}
+	a.wrange = 50
+	a.sw = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}
+	v.act.pos = [3]float32{190, 0, 60} // 3D distance 152.3 > 150
+	cb.tick(33)
+	if cb.Hits != 0 {
+		t.Fatal("3D distance must count")
+	}
+	v.act.pos = [3]float32{190, 0, 30} // 143 inside 150; vertical angle is outside [0,0]
+	a.sw = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}
+	cb.tick(33)
+	if cb.Hits != 1 {
+		t.Fatalf("weapon range + horizontal-only cone: hits=%d", cb.Hits)
+	}
+	v.hp = 50
+	a.action = 0 // left the attack action
+	a.sw = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}
+	cb.tick(33)
+	if cb.Hits != 1 {
+		t.Fatal("void swing dealt damage")
+	}
+}
+
+func TestFlinchOnlyFor1CAnd49AndKnockBack(t *testing.T) {
+	for _, tc := range []struct {
+		action int
+		flinch bool
+	}{{0x1C, true}, {0x49, true}, {0x1D, false}, {0x46, false}, {0x08, false}} {
+		cb, a, v := synthetic(t)
+		a.sw, a.action = &swing{action: tc.action, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, tc.action
+		cb.tick(33)
+		if cb.Hits != 1 {
+			t.Fatalf("%#x: no hit", tc.action)
+		}
+		if got := v.action == 0x23; got != tc.flinch {
+			t.Errorf("%#x: flinch=%v want %v (action %#x)", tc.action, got, tc.flinch, v.action)
+		}
+		// F=3000 on mass 60 held 100 ms: 5 m/s horizontal.
+		if !v.knock.Active() || v.knock.Vel[0] != 5 || v.knock.RemainingMs != 100-33 && v.knock.RemainingMs != 100 {
+			t.Errorf("%#x: knock %+v", tc.action, v.knock)
+		}
+	}
+	if want := physics.ForceVelocity([3]float32{3000, 0, 500}, 60, 100); want[0] != 5 {
+		t.Fatalf("ForceVelocity %v", want)
+	}
+}
+
+func TestEnergyKnockdownCoinAndStability(t *testing.T) {
+	downs := 0
+	for seed := uint32(1); seed <= 40; seed++ {
+		cb, a, v := synthetic(t)
+		cb.rng = rng.New(seed)
+		a.sw, a.action = &swing{action: 0x1E, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, 0x1E
+		cb.tick(33)
+		if v.action == 0x23 {
+			t.Fatal("energy attacks do not flinch")
+		}
+		if rules.InDownState(v.action) {
+			downs++
+		}
+	}
+	if downs == 0 || downs == 40 {
+		t.Fatalf("energy knock-down must be a coin flip, got %d/40", downs)
+	}
+}
+
+func TestGuardOnlyBlocksListedActionsNoRoll(t *testing.T) {
+	for act, blocked := range map[int]bool{0x2B: true, 0x2C: false, 0x2D: true} {
+		cb, a, v := synthetic(t)
+		a.sw, a.action = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, 0x1C
+		v.action = act
+		cb.tick(33)
+		if (cb.Blocks == 1) != blocked || (v.hp == 50) != blocked {
+			t.Errorf("action %#x: blocks=%d hp=%d", act, cb.Blocks, v.hp)
+		}
+	}
+	// Attacked from behind: no block.
+	cb, a, v := synthetic(t)
+	a.sw, a.action = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, 0x1C
+	v.action, v.act.heading = 0x2B, 0
+	cb.tick(33)
+	if cb.Blocks != 0 || v.hp == 50 {
+		t.Fatal("guard blocked from behind")
+	}
+}
+
+func TestDownedAndUntouchable(t *testing.T) {
+	cb, a, v := synthetic(t)
+	// Light 'A' cannot hit a downed unit, a heavy swing can.
+	v.action, v.lock = 0x40, 5000
+	a.sw, a.action = &swing{action: 0x1C, light: true, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, 0x1C
+	cb.tick(33)
+	if cb.Hits != 0 {
+		t.Fatal("light hit a downed unit")
+	}
+	a.sw = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}
+	cb.tick(33)
+	if cb.Hits != 1 {
+		t.Fatal("heavy swing must hit a downed unit")
+	}
+	// DOWN attack only on downed victims, once, with a 50..100 pierce roll.
+	cb2, a2, v2 := synthetic(t)
+	a2.sw, a2.action = &swing{action: 0x22, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, 0x22
+	cb2.tick(33)
+	if cb2.Hits != 0 {
+		t.Fatal("DOWN attack hit a standing unit")
+	}
+	v2.action, v2.lock = 0x40, 5000
+	a2.sw = &swing{action: 0x22, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}
+	cb2.tick(33)
+	if cb2.Hits != 1 || !v2.downHit {
+		t.Fatal("DOWN attack missed a downed unit")
+	}
+	a2.sw = &swing{action: 0x22, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}
+	cb2.tick(33)
+	if cb2.Hits != 1 {
+		t.Fatal("second DOWN attack must be refused (+0x1E1)")
+	}
+	// Energy/rush victims are untouchable.
+	cb3, a3, v3 := synthetic(t)
+	v3.action = 0x53
+	a3.sw, a3.action = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 5, done: map[int]bool{}}, 0x1C
+	cb3.tick(33)
+	if cb3.Hits != 0 {
+		t.Fatal("rushing victim was hit")
+	}
+}
+
+func TestHostilityAndTier(t *testing.T) {
+	cb, a, v := synthetic(t)
+	n0 := &cunit{nation: 0}
+	if cb.hostile(a, a) || !cb.hostile(a, v) {
+		t.Fatal("same nation never hostile")
+	}
+	if !hostileNations(0, 1) || !hostileNations(1, 0) || hostileNations(0, 0) {
+		t.Fatal("nation 0 is hostile to every other nation for hits")
+	}
+	if cb.hostile(a, n0) { // 0x5094D0 needs B.nation != 0: a nation-0 shooter cannot hurt
+		t.Fatal("hostile(x, nation0) must be false")
+	}
+	// A nation-0 shooter's arrow does nothing; a friendly arrow neither.
+	sh := &shot{shooter: n0.rec}
+	cb.units[n0.rec] = n0
+	n0.act = &missionActor{}
+	cb.arrowHit(sh, v)
+	if cb.ArrowHits != 0 {
+		t.Fatal("nation-0 shooter hit")
+	}
+	if rules.InvincibilityOnKnockdown(cb.cc, 3, 0) != 0 || rules.InvincibilityOnKnockdown(cb.cc, 4, 0) == 0 {
+		t.Fatal("only GENERAL/KING (tier >= 4) get INVC_DUR")
+	}
+	if rankingID("CAPTAIN") != 3 || rankingID("KING") != 5 || rankingID("ARCHER") != 1 {
+		t.Fatal("ranking ids")
 	}
 }

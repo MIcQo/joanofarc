@@ -26,6 +26,10 @@ type BootOptions struct {
 	MaxTicks uint64 // stop after N simulation ticks (0 = run until closed)
 	LogOut   io.Writer
 
+	// SimSeed/CosmeticSeed fix the RNG streams (0 for both = wall clock seed, as the original).
+	SimSeed      uint32
+	CosmeticSeed uint32
+
 	// M2 static stage preview & one-shot frame capture options.
 	Stage       string
 	Pose        string
@@ -156,6 +160,9 @@ func Boot(opts BootOptions) (*Engine, error) {
 		FS:     fsys,
 		Window: win,
 		Logger: logger,
+
+		SimSeed:      opts.SimSeed,
+		CosmeticSeed: opts.CosmeticSeed,
 	})
 	if err != nil {
 		win.Close()

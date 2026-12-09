@@ -23,7 +23,7 @@ func bootPlay(t *testing.T, mission int, noAI bool) (*Engine, *playSession) {
 	eng, err := Boot(BootOptions{
 		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
 		DataDir:    root, Headless: true, Width: 640, Height: 480,
-		Mission: mission, Play: true, Scheme: "K", NoAI: noAI,
+		Mission: mission, Play: true, Scheme: "K", NoAI: noAI, SimSeed: 7, CosmeticSeed: 7,
 	})
 	if err != nil {
 		t.Fatal(err)

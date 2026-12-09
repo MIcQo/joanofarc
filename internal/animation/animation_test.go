@@ -358,3 +358,20 @@ func TestSkinCPUAndAttachment(t *testing.T) {
 		t.Fatal("NONE must not attach")
 	}
 }
+func TestInSwingVolumeHorizontalOnly(t *testing.T) {
+	h := &HitScript{}
+	h.Range, h.StartHorizontalAngle, h.EndHorizontalAngle = 100, -45, 45
+	at := [3]float32{}
+	if !h.InSwingVolume(at, 0, [3]float32{90, 0, 40}, 0) { // elevated: vertical angles unused
+		t.Error("vertical angle must not reject")
+	}
+	if h.InSwingVolume(at, 0, [3]float32{90, 0, 60}, 0) { // 3D 108 > 100
+		t.Error("3D distance must count")
+	}
+	if !h.InSwingVolume(at, 0, [3]float32{90, 0, 60}, 10) { // weapon range
+		t.Error("weapon range extends the sphere")
+	}
+	if h.InSwingVolume(at, 0, [3]float32{0, 50, 0}, 0) {
+		t.Error("90 degrees is outside the cone")
+	}
+}

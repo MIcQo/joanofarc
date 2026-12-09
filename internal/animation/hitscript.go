@@ -63,6 +63,24 @@ func (h *HitScript) InCone(attacker [3]float32, headingDeg float32, target [3]fl
 	return angleInSpan(bearing, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
 }
 
+// InSwingVolume is the melee test of 0x5048B0 [i4 section 3]: the 3D distance
+// is at most Range+extraRange (weapon range), then only the horizontal cone
+// is checked; the vertical angles are not used.
+func (h *HitScript) InSwingVolume(attacker [3]float32, headingDeg float32, target [3]float32, extraRange float32) bool {
+	dx := float64(target[0] - attacker[0])
+	dy := float64(target[1] - attacker[1])
+	dz := float64(target[2] - attacker[2])
+	r := float64(h.Range) + float64(extraRange)
+	if dx*dx+dy*dy+dz*dz > r*r {
+		return false
+	}
+	if dx == 0 && dy == 0 {
+		return true
+	}
+	bearing := math.Atan2(dy, dx)*180/math.Pi - float64(headingDeg)
+	return angleInSpan(bearing, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
+}
+
 // angleInSpan reports whether angle a (degrees) lies on the counter-clockwise
 // arc from start to end.
 func angleInSpan(a, start, end float64) bool {

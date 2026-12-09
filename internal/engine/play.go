@@ -38,7 +38,8 @@ type playSession struct {
 
 	anims   map[string]*animation.Action
 	current *animation.Action
-	oneShot bool // an attack is playing; return to locomotion when it ends
+	queued  *animation.Action // accepted combo press waiting for END_TIME
+	oneShot bool              // an attack is playing; return to locomotion when it ends
 
 	mouseDown bool
 	cursor    platform.CursorCapturer // nil when the window cannot capture
@@ -297,15 +298,18 @@ func (ps *playSession) tick(dtMs int) {
 		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
 			switch {
 			case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
-				ps.heroAttack(ps.anims["LIGHT"])
+				ps.heroPress(ps.anims["LIGHT"])
 			case f.IsPressed(input.ActHeavyAttack) && ps.anims["HEAVY"] != nil:
-				ps.heroAttack(ps.anims["HEAVY"])
+				ps.heroPress(ps.anims["HEAVY"])
 			}
+			ps.heroQueued()
 			guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot
 			if guard && ps.cb.actionOf(int(ps.recno)) == 0 {
 				ps.setAnim(ps.anims["GUARD"], true)
 			}
 			ps.cb.setGuard(int(ps.recno), guard)
+		} else {
+			ps.queued = nil // hit, down or dead: the chain ends
 		}
 	}
 	// With a free cursor, right-drag orbits the follow camera.
@@ -318,6 +322,36 @@ func (ps *playSession) tick(dtMs int) {
 	ps.cb.tick(dtMs)
 	ps.syncPose()
 	ps.updateCapture()
+}
+
+// heroPress is an attack press [i4 section 6, 0x4367C0]: while an attack
+// plays it is accepted only when START_TIME <= dt < END_TIME of the current
+// action row (dt = ms since the attack started) and is then queued; it starts
+// once dt >= END_TIME. The next row is not looked up by combo string (the
+// chain table is not wired), the pressed clip is replayed.
+func (ps *playSession) heroPress(a *animation.Action) {
+	sw := ps.cb.heroSwing()
+	if sw == nil {
+		ps.heroAttack(a)
+		return
+	}
+	if rules.ComboPressAccepted(ps.hero.anim.ElapsedMs(), sw.rowStart, sw.rowEnd) {
+		ps.queued = a
+	}
+}
+
+// heroQueued starts the queued press once the window has closed or the clip
+// ended.
+func (ps *playSession) heroQueued() {
+	if ps.queued == nil {
+		return
+	}
+	if sw := ps.cb.heroSwing(); sw != nil && ps.hero.anim.ElapsedMs() < sw.rowEnd && !ps.cb.clipDone(ps.cb.get(int(ps.recno))) {
+		return
+	}
+	a := ps.queued
+	ps.queued = nil
+	ps.heroAttack(a)
 }
 
 // heroAttack starts a hero attack clip and its hit resolution (the same swing
@@ -350,7 +384,7 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	if ps.cb.heroLocked() || ps.cb.dead(int(ps.recno)) {
 		return // reacting, down, standing up or dead: no control
 	}
-	if ps.cb.actionOf(int(ps.recno)) == 0x2B {
+	if rules.IsGuarding(ps.cb.actionOf(int(ps.recno))) {
 		return // guarding: stand and block
 	}
 	if ps.oneShot {
