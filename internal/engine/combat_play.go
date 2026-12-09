@@ -1,0 +1,679 @@
+package engine
+
+import (
+	"math"
+	"strconv"
+	"strings"
+
+	"joanofarc/internal/animation"
+	"joanofarc/internal/engine/rng"
+	"joanofarc/internal/physics"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
+	"joanofarc/internal/world"
+)
+
+// combatSim resolves fights (M9): melee hit windows on the attack clips,
+// damage, HP, stability / knock-down / stand-up, death, and arrows. It owns
+// the combat state of every drawn unit and of the hero, independent of the AI
+// runtime (so -no-ai still lets the hero hurt idle enemies). All rolls use the
+// sim RNG in a fixed order: attackers ascending recno, then victims ascending
+// recno, then projectiles in spawn order.
+type combatSim struct {
+	ps    *playSession
+	rng   *rng.LCG
+	dc    rules.DamageConsts
+	cc    rules.CombatConsts
+	arw   resources.ProjectileParams
+	diffD float32
+	// DefChance is BLOCKPER * the _B (== _A) difficulty factor, in percent.
+	DefChance  int
+	AIDifficul float32
+	clock      uint32
+	units      map[int]*cunit
+	order      []int
+	hero       int
+	shots      []*shot
+	local      *world.World // stage-local physics world for knock-back
+
+	Hits, Blocks, Kills, Knockdowns, ArrowHits, Shots int
+}
+
+// swing is one attack clip's hit resolution state.
+type swing struct {
+	action int
+	hit    *animation.HitScript
+	dmg    int // action row DAMAGE column
+	done   map[int]bool
+	prevMs int
+}
+
+type cunit struct {
+	rec      int
+	act      *missionActor // nil for the hero
+	hero     bool
+	nation   int16
+	class    int
+	ranking  int
+	radius   float32
+	height   float32
+	char     *animation.Character
+	anim     *animation.Animator
+	hp, maxH int
+	ep, maxE int
+	str, dex int
+	def      int
+	morale   int
+	lead     int
+	armour   int
+	weapon   int
+	ranged   int
+	tier     int
+
+	stability int
+	stabStamp uint32
+	lock      int32
+	invinc    int32
+	action    int // combat-owned action id; 0 = none
+	flag      int32
+	sw        *swing
+
+	knock    physics.KnockSlot
+	knockDir [2]float32
+}
+
+type shot struct {
+	pr      *physics.Projectile
+	shooter int
+	origin  [3]float32
+	dead    bool
+}
+
+// Fallen-action helpers.
+func isReaction(a int) bool {
+	switch a {
+	case 0x23, 0x26, 0x27, 0x28, rules.ActionStandUp:
+		return true
+	}
+	return false
+}
+
+// hitSet is 0x6512D0: {0x23-0x28, 0x40-0x42, 0x29, 0x2A}.
+func inHitSet(a int) bool {
+	return (a >= 0x23 && a <= 0x28) || (a >= 0x40 && a <= 0x42) || a == 0x29 || a == 0x2A
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(s))
+	return n
+}
+
+func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
+	gp, err := resources.LoadGameplay(e.FS, e.Config.Rules.FixOriginalQuirks)
+	if err != nil {
+		return nil, err
+	}
+	items, _ := resources.LoadItems(e.FS)
+	cb := &combatSim{
+		ps: ps, rng: e.RNG.Sim, units: map[int]*cunit{}, hero: int(ps.recno), AIDifficul: 1, diffD: 1,
+		local: &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}},
+	}
+	cb.dc = rules.DamageConsts{
+		StrDam: gp.StrDam, DexDam: gp.DexDam, DefRat: gp.DefRat, WpDamg: gp.WpDamg, AmrDef: gp.AmrDef,
+		MorNor: gp.MorNor, FAttack: gp.FAttack, FDefend: gp.FDefend, FallS: gp.FallS, FallE: gp.FallE,
+		DistP: gp.DistP, AmrExDef: gp.AmrExDef, SieUDam: gp.SieUDam, BlockAng: gp.BlockAng,
+	}
+	cb.cc = rules.CombatConsts{
+		EgAtkMP: gp.EgAtkMP, EgAtkHP: gp.EgAtkHP, TFallF: gp.TFallF, VFallF: gp.VFallF, FFallR: gp.FFallR,
+		ArrFall: gp.ArrFall, FellDur: gp.FellDur, InvcDur: gp.InvcDur, ChainPro: gp.ChainPro, MaxCom: gp.MaxCom,
+		DefFall: gp.DefFall,
+	}
+	cb.arw = gp.Projectiles["ARW"]
+	const normal = 1 // difficulty level (Normal); the setting is not wired yet
+	cb.diffD = gp.Difficulty.Damage[normal]
+	cb.AIDifficul = gp.Difficulty.AI[normal]
+	cb.DefChance = int(float32(gp.BlockPer) * gp.Difficulty.Block[normal])
+	weaponOf := func(code string) int {
+		if items == nil || code == "" {
+			return 0
+		}
+		d, ok := items.ByCode(code)
+		if !ok {
+			return 0
+		}
+		return d.Damage
+	}
+	add := func(rec int, act *missionActor, def resources.UnitDef, hero bool, nation int16) {
+		r := def.Raw
+		cu := &cunit{
+			rec: rec, act: act, hero: hero, nation: nation, char: nil,
+			class: unitClassID(r["unitclass"]), ranking: rankingID(r["ranking"]),
+			radius: radiusOf(def), height: def.Height,
+			hp: atoi(r["hp"]), ep: atoi(r["ep"]), str: atoi(r["strength"]), dex: atoi(r["dexterity"]),
+			def: atoi(r["defense"]), morale: atoi(r["morale"]), lead: atoi(r["leadership"]),
+			armour: atoi(r["earmorid"]), weapon: weaponOf(r["pweaponid"]), ranged: weaponOf(r["prangeweaponid"]),
+			stability: 100,
+		}
+		if cu.height <= 0 {
+			cu.height = 78
+		}
+		cu.maxH, cu.maxE = cu.hp, cu.ep
+		if cu.ranking >= rules.RankGeneral {
+			cu.tier = 4 // tier (+0x104) mapping is unresolved: generals/kings get INVC_DUR
+		}
+		if hero {
+			cu.char, cu.anim = ps.hero.char, ps.hero.anim
+		} else {
+			cu.char, cu.anim = act.char, act.anim
+		}
+		cb.units[rec] = cu
+		cb.order = append(cb.order, rec)
+		cb.syncRecord(cu)
+	}
+	for _, a := range ps.mp.actors {
+		add(int(a.recno), a, a.unit, false, a.nation)
+	}
+	add(int(ps.recno), nil, ps.hero.unit, true, 2)
+	sortInts(cb.order)
+	return cb, nil
+}
+
+func sortInts(s []int) {
+	for i := 1; i < len(s); i++ {
+		for j := i; j > 0 && s[j] < s[j-1]; j-- {
+			s[j], s[j-1] = s[j-1], s[j]
+		}
+	}
+}
+
+// syncRecord mirrors the stats into the entity record.
+func (cb *combatSim) syncRecord(cu *cunit) {
+	if u, ok := cb.ps.mp.ents.Units.Get(int32(cu.rec)); ok {
+		u.HP, u.BaseMaxHP, u.Energy, u.MaxEnergy = int32(cu.hp), int32(cu.maxH), int32(cu.ep), int32(cu.maxE)
+		u.Defense, u.Morale, u.Leadership, u.ArmorLevel = int16(cu.def), int16(cu.morale), int16(cu.lead), int16(cu.armour)
+		u.ActionID, u.InvincibilityTimer = int16(cu.action), cu.invinc
+	}
+}
+
+func (cb *combatSim) pos(cu *cunit) [3]float32 {
+	if cu.hero {
+		return cb.ps.pos
+	}
+	return cu.act.pos
+}
+
+func (cb *combatSim) heading(cu *cunit) float32 {
+	if cu.hero {
+		return cb.ps.heading
+	}
+	return cu.act.heading
+}
+
+func (cb *combatSim) setPos(cu *cunit, p [3]float32) {
+	if cu.hero {
+		cb.ps.pos = p
+		cb.ps.body.Z = p[2] / physics.UnitsPerMetre
+		cb.ps.placeHero()
+		return
+	}
+	cu.act.pos = p
+	cu.act.place()
+}
+
+// ---- queries ----------------------------------------------------------------
+
+func (cb *combatSim) get(rec int) *cunit { return cb.units[rec] }
+
+// dead is 0x42D0E0.
+func (cb *combatSim) dead(rec int) bool {
+	cu := cb.units[rec]
+	return cu != nil && rules.IsDead(int32(cu.hp), cu.flag)
+}
+
+func (cb *combatSim) alive(cu *cunit) bool { return !rules.IsDead(int32(cu.hp), cu.flag) }
+
+// hostile is the enemy test: different non-zero nations (0x4B6860's relation
+// matrix is not decoded; no alliances are modelled).
+func (cb *combatSim) hostile(a, b *cunit) bool {
+	return a.nation != 0 && b.nation != 0 && a.nation != b.nation
+}
+
+// busy: the unit is in a hit/knock/stand-up/die action owned by combat.
+func (cb *combatSim) busy(rec int) bool {
+	cu := cb.units[rec]
+	return cu != nil && (inHitSet(cu.action) || cu.action == rules.ActionStandUp)
+}
+
+func (cb *combatSim) actionOf(rec int) int {
+	if cu := cb.units[rec]; cu != nil {
+		return cu.action
+	}
+	return 0
+}
+
+func (cb *combatSim) aiControlled(cu *cunit) bool { return !cu.hero }
+
+// relAngle is the bearing of other from cu's facing, degrees -180..180 (CCW+).
+func (cb *combatSim) relAngle(cu, other *cunit) float32 {
+	a, b := cb.pos(cu), cb.pos(other)
+	return wrap180(physics.HeadingTo(a, b) - cb.heading(cu))
+}
+
+// ---- actions ----------------------------------------------------------------
+
+func (cb *combatSim) clip(cu *cunit, movement string) *animation.Action {
+	if cu.char == nil || cu.char.Actions == nil {
+		return nil
+	}
+	if a, ok := cu.char.Actions.Find(animation.ActionKey{Movement: movement}); ok && a.HasClip {
+		return a
+	}
+	return nil
+}
+
+func (cb *combatSim) play(cu *cunit, movement string, loop bool) *animation.Action {
+	a := cb.clip(cu, movement)
+	if a == nil {
+		return nil
+	}
+	cu.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, BlendMs: a.BlendMs()})
+	if cu.hero {
+		cb.ps.current, cb.ps.oneShot = nil, false
+	}
+	return a
+}
+
+// clipDone is 0x5045F0 == 0: the clip finished (or there is none).
+func (cb *combatSim) clipDone(cu *cunit) bool {
+	if _, _, ok := cu.anim.Clip(); !ok {
+		return true
+	}
+	return cu.anim.Finished()
+}
+
+func (cb *combatSim) toIdle(cu *cunit) {
+	cu.action = 0
+	if cu.hero {
+		cb.ps.current = nil
+		return
+	}
+	if a := cu.act; a != nil && a.idle != nil {
+		a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+	}
+}
+
+// BeginSwing starts hit resolution for an attack clip the caller started.
+func (cb *combatSim) beginSwing(rec, action int, act *animation.Action) {
+	cu := cb.units[rec]
+	if cu == nil {
+		return
+	}
+	sw := &swing{action: action, done: map[int]bool{}}
+	if act != nil {
+		sw.hit, sw.dmg = act.Hit, act.Row.Damage
+	}
+	cu.sw, cu.action = sw, action
+}
+
+func (cb *combatSim) endAttack(rec int) {
+	if cu := cb.units[rec]; cu != nil && cu.sw != nil {
+		cu.sw = nil
+		if !inHitSet(cu.action) && cu.action != rules.ActionStandUp {
+			cu.action = 0
+		}
+	}
+}
+
+func (cb *combatSim) setGuard(rec int, on bool) {
+	cu := cb.units[rec]
+	if cu == nil || inHitSet(cu.action) {
+		return
+	}
+	switch {
+	case on && cu.action == 0:
+		cu.action = 0x2B
+	case !on && cu.action == 0x2B:
+		cu.action = 0
+	}
+}
+
+// heroLocked: the hero cannot act (reaction, down, stand-up or dead).
+func (cb *combatSim) heroLocked() bool { return cb.busy(cb.hero) }
+
+// ---- hits -------------------------------------------------------------------
+
+func (cb *combatSim) fighter(cu *cunit, actionDmg int) rules.Fighter {
+	return rules.Fighter{
+		Strength: cu.str, Dexterity: cu.dex, Defense: cu.def, Morale: cu.morale, Armour: cu.armour,
+		WeaponValue: cu.weapon, RangedValue: cu.ranged, ActionDamage: actionDmg,
+		OnPlayerNation:  cu.nation == cb.units[cb.hero].nation,
+		HostileToPlayer: cb.hostile(cu, cb.units[cb.hero]),
+		IsMain:          cu.hero, Combo: 1, LeaderLeadership: -1,
+		ClassSiege: cu.class == rules.ClassSiege,
+	}
+}
+
+func (cb *combatSim) applyDamage(v *cunit, dmg int) {
+	if dmg < 0 {
+		dmg = 0
+	}
+	v.hp -= dmg
+	cb.syncRecord(v)
+}
+
+// requestAction applies the 0x501190 down-state filter; returns false when
+// the request is discarded.
+func (cb *combatSim) requestAllowed(v *cunit, req int) (int, bool) {
+	if !rules.InDownState(v.action) {
+		return req, true
+	}
+	return rules.FilterDownRequest(req, v.lock, cb.aiControlled(v))
+}
+
+func (cb *combatSim) knockDown(v *cunit, from [3]float32, force float32) {
+	if _, ok := cb.requestAllowed(v, rules.ActionKnockDn); !ok {
+		return
+	}
+	if rules.InDownState(v.action) {
+		return
+	}
+	cb.Knockdowns++
+	v.sw = nil
+	v.action = rules.ActionKnockDn
+	v.lock = int32(rules.FellLock(cb.cc, func(n int) int { return int(cb.rng.Range(uint32(n))) }))
+	v.invinc = rules.InvincibilityOnKnockdown(cb.cc, v.tier, v.invinc)
+	v.stability = 0
+	if cb.play(v, "KNOCKDN", false) == nil {
+		cb.play(v, "DNATKED", false)
+	}
+	// Knock-back: horizontal velocity away from the source. [H] speed and
+	// duration are guesses (the original servo scale is undecoded).
+	p := cb.pos(v)
+	dx, dy := p[0]-from[0], p[1]-from[1]
+	if d := float32(math.Hypot(float64(dx), float64(dy))); d > 0 {
+		v.knockDir = [2]float32{dx / d, dy / d}
+	}
+	v.knock = physics.NewKnockSlot([2]float32{3, 3}, 300)
+}
+
+// melee resolves one swing hit of attacker a on victim v.
+func (cb *combatSim) melee(a, v *cunit) {
+	sw := a.sw
+	if rules.Invulnerable(v.invinc, sw.action) {
+		return
+	}
+	rel := cb.relAngle(v, a)
+	if cb.dc.Blocked(v.action, rel) {
+		cb.Blocks++
+		return
+	}
+	// Instant-kill roll (hero enhancer FATAL_KILL bonus, 0 without rings).
+	_ = cb.rng.Range(100)
+	dmg := cb.dc.MeleeDamage(cb.fighter(a, sw.dmg), cb.fighter(v, 0), cb.diffD)
+	cb.Hits++
+	down := rules.InDownState(v.action)
+	if down {
+		if sw.action == 0x22 { // DOWN attack: stand up as soon as DNATKED ends
+			v.lock = rules.DownAttackLock
+		}
+		cb.applyDamage(v, dmg)
+		cb.afterDamage(v, a)
+		return
+	}
+	cb.applyDamage(v, dmg)
+	if cb.afterDamage(v, a) {
+		return
+	}
+	switch {
+	case sw.action >= 0x1E && sw.action <= 0x21 || sw.action == 0x53:
+		if cb.rng.Range(2) == 1 {
+			cb.knockDown(v, cb.pos(a), 0)
+		}
+	default:
+		f, vf := 3000, 500
+		if sw.hit != nil {
+			f, vf = int(sw.hit.AttackForce), int(sw.hit.VerticalAttackForce)
+		}
+		v.stability = rules.StabilityAfterMelee(cb.cc, v.stability, f, vf)
+		if v.stability <= 0 {
+			cb.knockDown(v, cb.pos(a), float32(f))
+			return
+		}
+		cb.react(v, rules.HitReactionAction(rel))
+	}
+}
+
+// afterDamage handles death; returns true when the victim died.
+func (cb *combatSim) afterDamage(v, a *cunit) bool {
+	if cb.alive(v) {
+		return false
+	}
+	cb.Kills++
+	cb.die(v)
+	return true
+}
+
+// die starts the DIE action. A fallen AI unit under the lock refuses DIE and
+// dies at stand-up (0x501190 / 0x7C7AB0, i1 section 1).
+func (cb *combatSim) die(v *cunit) {
+	if _, ok := cb.requestAllowed(v, rules.ActionDie); !ok {
+		return
+	}
+	v.sw, v.knock = nil, physics.KnockSlot{}
+	v.action = rules.ActionDie
+	if cb.play(v, "DIE", false) == nil {
+		v.anim.Advance(0)
+	}
+}
+
+func (cb *combatSim) react(v *cunit, action int) {
+	name := map[int]string{0x23: "ATTACKED", 0x26: "BATTKED", 0x27: "LATTKED", 0x28: "RATTKED"}[action]
+	v.sw = nil
+	v.action = action
+	if cb.play(v, name, false) == nil {
+		cb.play(v, "ATTACKED", false)
+	}
+}
+
+// ---- arrows -----------------------------------------------------------------
+
+// shoot launches an arrow from shooter at target (stage-local frame).
+func (cb *combatSim) shoot(shooter, target int) bool {
+	s, t := cb.units[shooter], cb.units[target]
+	if s == nil || t == nil || s.ranged == 0 {
+		return false
+	}
+	from := physics.LaunchPoint(cb.arw, cb.pos(s))
+	to := cb.pos(t)
+	to[2] += 40
+	l := physics.ArrowLaunch(cb.arw, from, to)
+	cb.shots = append(cb.shots, &shot{pr: physics.NewProjectile("ARW", cb.arw, from, l), shooter: shooter, origin: cb.pos(s)})
+	cb.Shots++
+	return true
+}
+
+func (cb *combatSim) stepShots(dt int) {
+	var nav *world.NavMesh
+	if st := cb.ps.mp.stage; st != nil {
+		nav = st.Nav
+	}
+	ground := func(x, y float32) (float32, bool) {
+		if nav == nil {
+			return 0, false
+		}
+		return nav.GroundHeight(x, y, 1e4), true
+	}
+	for _, sh := range cb.shots {
+		if sh.dead {
+			continue
+		}
+		from, to := sh.pr.Step(int32(dt), ground)
+		bestT, best := float32(2), (*cunit)(nil)
+		for _, rec := range cb.order {
+			v := cb.units[rec]
+			if rec == sh.shooter || !cb.alive(v) {
+				continue
+			}
+			p := cb.pos(v)
+			dx, dy := to[0]-from[0], to[1]-from[1]
+			l2 := dx*dx + dy*dy
+			t := float32(0)
+			if l2 > 0 {
+				t = ((p[0]-from[0])*dx + (p[1]-from[1])*dy) / l2
+			}
+			if t < 0 {
+				t = 0
+			} else if t > 1 {
+				t = 1
+			}
+			cx, cy := from[0]+dx*t-p[0], from[1]+dy*t-p[1]
+			z := from[2] + (to[2]-from[2])*t
+			if cx*cx+cy*cy > v.radius*v.radius {
+				continue
+			}
+			if !physics.CanHitUnit(false, true, 0, v.action, z, p[2], v.height) || z < p[2]-10 {
+				continue
+			}
+			if t < bestT {
+				bestT, best = t, v
+			}
+		}
+		if best != nil {
+			cb.arrowHit(sh, best)
+			sh.dead = true
+			continue
+		}
+		if sh.pr.Landed {
+			sh.dead = true
+		}
+	}
+	keep := cb.shots[:0]
+	for _, s := range cb.shots {
+		if !s.dead {
+			keep = append(keep, s)
+		}
+	}
+	cb.shots = keep
+}
+
+func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
+	a := cb.units[sh.shooter]
+	if a == nil || rules.Invulnerable(v.invinc, 0) {
+		return
+	}
+	p := cb.pos(v)
+	dist := float32(math.Hypot(float64(p[0]-sh.origin[0]), float64(p[1]-sh.origin[1])))
+	dmg := cb.dc.RangedDamage(cb.fighter(a, 0), cb.fighter(v, 0), dist, rules.KindArrow, cb.diffD)
+	cb.ArrowHits++
+	cb.applyDamage(v, dmg)
+	if !cb.alive(v) {
+		cb.Kills++
+		cb.die(v)
+		return
+	}
+	if rules.InDownState(v.action) {
+		return
+	}
+	v.stability = rules.StabilityAfterArrow(cb.cc, v.stability)
+	if v.stability <= 0 {
+		cb.knockDown(v, sh.origin, 0)
+	}
+}
+
+// ---- tick -------------------------------------------------------------------
+
+// tick advances combat by dtMs: timers, stand-up, hit windows, arrows, knock-back.
+func (cb *combatSim) tick(dt int) {
+	cb.clock += uint32(dt)
+	for _, rec := range cb.order {
+		cb.updateUnit(cb.units[rec], dt)
+	}
+	for _, rec := range cb.order { // attackers ascending
+		a := cb.units[rec]
+		if a.sw == nil || inHitSet(a.action) || a.action == rules.ActionStandUp || !cb.alive(a) {
+			continue
+		}
+		cb.resolveSwing(a)
+	}
+	cb.stepShots(dt)
+	cb.stepKnock(dt)
+}
+
+func (cb *combatSim) updateUnit(u *cunit, dt int) {
+	u.invinc = rules.TickInvincibility(u.invinc, int32(dt))
+	if rules.StabilityRegenDue(u.stability, u.stabStamp, cb.clock) {
+		u.stability = rules.StabilityRegen(cb.cc, u.stability, u.action == 0x40 || u.action == 0x41 || u.action == 0x42 || u.action == 0x29, u.def)
+		u.stabStamp = cb.clock
+	}
+	switch {
+	case rules.InDownState(u.action):
+		switch rules.StepDown(&u.lock, int32(dt), cb.clipDone(u), !cb.alive(u), cb.aiControlled(u)) {
+		case rules.DownStandUp:
+			u.stability = 100
+			u.action = rules.ActionStandUp
+			if cb.play(u, "STANDUP", false) == nil {
+				cb.toIdle(u)
+			}
+		case rules.DownDie:
+			u.action = rules.ActionDie
+			cb.play(u, "DIE", false)
+		}
+	case u.action == rules.ActionDie:
+	case !cb.alive(u):
+		cb.die(u) // e.g. the directly controlled hero
+	case isReaction(u.action) && cb.clipDone(u):
+		cb.toIdle(u)
+	case u.sw != nil && u.hero && cb.clipDone(u):
+		cb.endAttack(u.rec)
+	}
+}
+
+func (cb *combatSim) resolveSwing(a *cunit) {
+	sw := a.sw
+	ms := a.anim.ElapsedMs()
+	prev := sw.prevMs
+	sw.prevMs = ms
+	clipMs := 0
+	if _, c, ok := a.anim.Clip(); ok {
+		clipMs = int(c.DurationMs())
+	}
+	hs := sw.hit
+	if hs == nil { // [H] no hit script: a frontal window over the middle of the clip
+		hs = &animation.HitScript{}
+		hs.StartTime, hs.EndTime, hs.Range = clipMs*2/5, clipMs*3/5, 120
+		hs.StartHorizontalAngle, hs.EndHorizontalAngle = -60, 60
+		hs.StartVerticalAngle, hs.EndVerticalAngle = -90, 90
+	}
+	s, e := hs.Window(clipMs)
+	if ms < s || prev > e {
+		return
+	}
+	for _, rec := range cb.order { // victims ascending
+		v := cb.units[rec]
+		if v == a || sw.done[rec] || !cb.alive(v) || !cb.hostile(a, v) {
+			continue
+		}
+		if !hs.InCone(cb.pos(a), cb.heading(a), cb.pos(v)) {
+			continue
+		}
+		sw.done[rec] = true // [H] one hit per victim per swing
+		cb.melee(a, v)
+		if a.sw == nil || inHitSet(a.action) {
+			return
+		}
+	}
+}
+
+func (cb *combatSim) stepKnock(dt int) {
+	for _, rec := range cb.order {
+		u := cb.units[rec]
+		if !u.knock.Active() {
+			continue
+		}
+		vel := u.knock.Step([2]float32{}, float32(dt))
+		p := cb.pos(u)
+		dist := vel[0] * float32(dt) / 1000 * physics.UnitsPerMetre
+		src := [3]float32{p[0] - u.knockDir[0], p[1] - u.knockDir[1], p[2]}
+		cb.setPos(u, physics.KnockBack(cb.local, p, src, dist))
+	}
+}

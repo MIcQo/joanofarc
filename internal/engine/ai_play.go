@@ -28,6 +28,7 @@ import (
 // + local), as in the unit records.
 type aiRuntime struct {
 	ps    *playSession
+	cb    *combatSim
 	rng   *rng.LCG
 	clock uint32 // ms of simulated play time
 	ents  map[int]*aiEnt
@@ -104,8 +105,8 @@ func (e *Engine) loadAINames() []string {
 // newAIRuntime binds the AI to the play session's population.
 func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	rt := &aiRuntime{
-		ps: ps, rng: rng.New(e.RNG.Sim.Seed() ^ 0xA1A1A1A1), ents: map[int]*aiEnt{}, hero: int(ps.recno),
-		defChance: 50, difficulty: 1, Executed: map[int]int{},
+		ps: ps, cb: ps.cb, rng: rng.New(e.RNG.Sim.Seed() ^ 0xA1A1A1A1), ents: map[int]*aiEnt{}, hero: int(ps.recno),
+		defChance: ps.cb.DefChance, difficulty: ps.cb.AIDifficul, Executed: map[int]int{},
 	}
 	names := e.loadAINames()
 	for _, a := range ps.mp.actors {
@@ -185,10 +186,15 @@ func (rt *aiRuntime) Rand(n int) int {
 	}
 	return int(rt.rng.Intn(int32(n)))
 }
-func (rt *aiRuntime) Clock() uint32             { return rt.clock }
-func (rt *aiRuntime) Dead(u int) bool           { return rt.get(u).dead }
-func (rt *aiRuntime) Action(u int) int          { return rt.get(u).action }
-func (rt *aiRuntime) InHitAction(u int) bool    { return false }
+func (rt *aiRuntime) Clock() uint32   { return rt.clock }
+func (rt *aiRuntime) Dead(u int) bool { return rt.get(u).dead }
+func (rt *aiRuntime) Action(u int) int {
+	if a := rt.cb.actionOf(u); a != 0 {
+		return a
+	}
+	return rt.get(u).action
+}
+func (rt *aiRuntime) InHitAction(u int) bool    { return inHitSet(rt.cb.actionOf(u)) }
 func (rt *aiRuntime) InAttackAction(u int) bool { return rt.get(u).attacking }
 func (rt *aiRuntime) TypeName(u int) string     { return rt.get(u).typeName }
 func (rt *aiRuntime) Class(u int) int           { return rt.get(u).class }
@@ -258,23 +264,64 @@ func (rt *aiRuntime) Search(u int, filter string, r int) int {
 	return 0
 }
 
-func (rt *aiRuntime) SetMode(u int, m ai.Mode)              { rt.get(u).mode = m }
-func (rt *aiRuntime) Mode(u int) ai.Mode                    { return rt.get(u).mode }
-func (rt *aiRuntime) SetBehaviour(u int, b string)          { rt.get(u).behaviour = b }
-func (rt *aiRuntime) SetState(u int, s string)              { rt.get(u).state = s }
-func (rt *aiRuntime) Range(u, kind int) int                 { return rules.UnitRange(rt.get(u).class, kind) }
-func (rt *aiRuntime) Queue(u int) *ai.OrderQueue            { return &rt.get(u).queue }
-func (rt *aiRuntime) AtkChance(u int) int                   { return rules.AtkChance(rt.get(u).seed, rt.difficulty) }
-func (rt *aiRuntime) AtkSeed(u int) int                     { return rt.get(u).seed }
-func (rt *aiRuntime) SetAtkSeed(u, v int)                   { rt.get(u).seed = v }
-func (rt *aiRuntime) DefChance(u int) int                   { return rt.defChance }
-func (rt *aiRuntime) TerrainBlocked(u, t int) bool          { return false }
-func (rt *aiRuntime) HeroGateRecno114(u int) int            { return 0 }
-func (rt *aiRuntime) CanDownAttack(u int) bool              { return false }
-func (rt *aiRuntime) DownedEnemyNear(u int) bool            { return false }
-func (rt *aiRuntime) CanEnergyAttack(u int) bool            { return false }
-func (rt *aiRuntime) CanRush(u int) bool                    { return false }
-func (rt *aiRuntime) RefillEnergy(u int)                    {}
+func (rt *aiRuntime) SetMode(u int, m ai.Mode)     { rt.get(u).mode = m }
+func (rt *aiRuntime) Mode(u int) ai.Mode           { return rt.get(u).mode }
+func (rt *aiRuntime) SetBehaviour(u int, b string) { rt.get(u).behaviour = b }
+func (rt *aiRuntime) SetState(u int, s string)     { rt.get(u).state = s }
+func (rt *aiRuntime) Range(u, kind int) int        { return rules.UnitRange(rt.get(u).class, kind) }
+func (rt *aiRuntime) Queue(u int) *ai.OrderQueue   { return &rt.get(u).queue }
+func (rt *aiRuntime) AtkChance(u int) int          { return rules.AtkChance(rt.get(u).seed, rt.difficulty) }
+func (rt *aiRuntime) AtkSeed(u int) int            { return rt.get(u).seed }
+func (rt *aiRuntime) SetAtkSeed(u, v int)          { rt.get(u).seed = v }
+func (rt *aiRuntime) DefChance(u int) int          { return rt.defChance }
+func (rt *aiRuntime) TerrainBlocked(u, t int) bool { return false }
+func (rt *aiRuntime) HeroGateRecno114(u int) int   { return 0 }
+func (rt *aiRuntime) CanDownAttack(u int) bool {
+	cu := rt.cb.get(u)
+	return cu != nil && rt.cb.clip(cu, "DOWNATK") != nil // 0x652AA0 [H: row exists]
+}
+
+// DownedEnemyNear is 0x652820: a hostile unit knocked down (0x40-0x42) within
+// +-90 degrees and 60 units.
+func (rt *aiRuntime) DownedEnemyNear(u int) bool {
+	me := rt.cb.get(u)
+	if me == nil {
+		return false
+	}
+	for _, rec := range rt.cb.order {
+		o := rt.cb.units[rec]
+		if o == me || o.action < 0x40 || o.action > 0x42 || !rt.cb.hostile(me, o) {
+			continue
+		}
+		if d := rt.Dist(u, rec); d*d <= 3600 {
+			if a := rt.cb.relAngle(me, o); a >= -90 && a <= 90 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// CanEnergyAttack is can_energy_attack 0x652C10 (EGATK_MP/EGATK_HP percent costs).
+func (rt *aiRuntime) CanEnergyAttack(u int) bool {
+	cu := rt.cb.get(u)
+	if cu == nil || rt.cb.clip(cu, "ENGATK") == nil {
+		return false
+	}
+	ep, hp := rules.EnergyAttackCost(rt.cb.cc, cu.maxE, cu.maxH, 100)
+	return rules.ScriptCanEnergyAttack(rt.HostileToHero(u), cu.ep, cu.hp, ep, hp)
+}
+
+// CanRush is 0x652B00: hostile-to-hero shortcut, else the row exists.
+func (rt *aiRuntime) CanRush(u int) bool {
+	cu := rt.cb.get(u)
+	return cu != nil && (rt.HostileToHero(u) || rt.cb.clip(cu, "RUSH") != nil)
+}
+func (rt *aiRuntime) RefillEnergy(u int) {
+	if cu := rt.cb.get(u); cu != nil {
+		cu.ep = cu.maxE
+	}
+}
 func (rt *aiRuntime) ScenarioIndex() int                    { return 0 }
 func (rt *aiRuntime) NearestHostileProjectile(u, r int) int { return 0 }
 func (rt *aiRuntime) AimError(u, e int) float32             { return 0 }
@@ -342,9 +389,19 @@ var _ ai.World = (*aiRuntime)(nil)
 // idle unit think (ai.Update). Units with pending orders do not think.
 func (rt *aiRuntime) tick(dtMs int) {
 	rt.clock += uint32(dtMs)
+	for rec, en := range rt.ents {
+		en.dead = rt.cb.dead(rec)
+	}
 	for _, rec := range rt.order {
 		en := rt.ents[rec]
 		if en.dead {
+			continue
+		}
+		if rt.cb.busy(rec) { // executors abort while hit/down/standing up
+			if en.cur != nil {
+				en.queue.Remove(en.cur.ID)
+				en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
+			}
 			continue
 		}
 		en.queue.Expire(rt.clock)
@@ -357,6 +414,8 @@ func (rt *aiRuntime) tick(dtMs int) {
 
 func (rt *aiRuntime) pop(en *aiEnt) {
 	rt.Executed[en.cur.ID]++
+	rt.cb.endAttack(en.rec)
+	rt.cb.setGuard(en.rec, false)
 	en.queue.Remove(en.cur.ID)
 	en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
 	if a := en.act; a != nil && a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
@@ -419,22 +478,71 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 	}
 	o := en.cur
 	switch o.ID {
-	case ai.OrderComboAttack, ai.OrderShoot, ai.OrderDownAttack, ai.OrderEnergyAttack, ai.OrderRushAttack:
+	case ai.OrderShoot:
 		if !en.started {
 			en.started = true
-			combo := ""
-			if o.ID == ai.OrderComboAttack && o.P[0] >= 1 && o.P[0] <= len(comboNames) {
-				combo = comboNames[o.P[0]-1]
-			} else if o.ID != ai.OrderComboAttack {
-				combo = ai.ComboA
+			t := o.P[1]
+			if rt.ents[t] == nil || rt.cb.dead(t) {
+				t = rt.Search(en.rec, ai.FilterEnemy, 0)
 			}
-			if act := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: combo}); act != nil && combo != "" {
+			if t == 0 || !rt.cb.shoot(en.rec, t) {
+				rt.pop(en)
+				return
+			}
+			if act := clipFor(a, animation.ActionKey{Movement: "SHTOUT"}); act != nil {
 				a.mover = nil
 				rt.playClip(en, act, false)
 				en.attacking, en.action = true, aiActionAttack
 				return
 			}
 			rt.pop(en)
+			return
+		}
+		if a.anim.Finished() {
+			rt.pop(en)
+		}
+	case ai.OrderComboAttack, ai.OrderDownAttack, ai.OrderEnergyAttack, ai.OrderRushAttack:
+		if !en.started {
+			en.started = true
+			combo := ai.ComboA
+			if o.ID == ai.OrderComboAttack && o.P[0] >= 1 && o.P[0] <= len(comboNames) {
+				combo = comboNames[o.P[0]-1]
+			}
+			key, action := animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: combo}, 0x1C
+			switch o.ID {
+			case ai.OrderDownAttack:
+				key, action = animation.ActionKey{Movement: "DOWNATK"}, 0x22
+			case ai.OrderEnergyAttack:
+				key, action = animation.ActionKey{Movement: "ENGATK"}, 0x1E
+			case ai.OrderRushAttack:
+				key, action = animation.ActionKey{Movement: "RUSH"}, 0x53
+			}
+			act := clipFor(a, key)
+			if act == nil && o.ID != ai.OrderComboAttack { // missing special row: plain strike
+				key, action = animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: ai.ComboA}, 0x1C
+				act = clipFor(a, key)
+			}
+			if act == nil {
+				rt.pop(en)
+				return
+			}
+			if o.ID == ai.OrderEnergyAttack && action == 0x1E && !rt.HostileToHero(en.rec) {
+				// hostile-to-hero units pay nothing (0x4BCA60)
+				if cu := rt.cb.get(en.rec); cu != nil {
+					ep, hp := rules.EnergyAttackCost(rt.cb.cc, cu.maxE, cu.maxH, 100)
+					if !rules.CanEnergyAttack(cu.ep, cu.hp, ep, hp) {
+						rt.pop(en)
+						return
+					}
+					cu.ep -= ep
+					cu.hp -= hp
+					rt.cb.syncRecord(cu)
+				}
+			}
+			a.mover = nil
+			rt.playClip(en, act, false)
+			rt.cb.beginSwing(en.rec, action, act)
+			en.attacking, en.action = true, aiActionAttack
 			return
 		}
 		if a.anim.Finished() {
@@ -447,6 +555,7 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 				a.mover = nil
 				rt.playClip(en, act, true)
 			}
+			rt.cb.setGuard(en.rec, true)
 		}
 		// Held until the order's deadline expires it.
 	case ai.OrderApproachEnemy, ai.OrderMoveToTarget, ai.OrderMoveToRelative, ai.OrderApproachItem:

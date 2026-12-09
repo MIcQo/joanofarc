@@ -57,6 +57,8 @@ type playSession struct {
 
 	// ai runs the native unit AI for the population (nil with -no-ai).
 	ai *aiRuntime
+	// cb resolves combat (M9): hits, HP, knock-down, death, arrows.
+	cb *combatSim
 	// body is the hero's vertical state (physics.Body, metres) over the nav
 	// ground height.
 	body physics.Body
@@ -161,6 +163,11 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps.setAnim(ps.anims["IDLE"], true)
 	ps.placeHero()
 	ps.body = physics.Body{Z: ps.pos[2] / physics.UnitsPerMetre, OnGround: true}
+	cb, err := e.newCombatSim(ps)
+	if err != nil {
+		return nil, err
+	}
+	ps.cb = cb
 	if !opts.NoAI {
 		ps.ai = e.newAIRuntime(ps)
 	}
@@ -287,13 +294,18 @@ func (ps *playSession) tick(dtMs int) {
 		ps.locomote(input.Intent{}, dtMs)
 	} else if ps.cam.Mode != input.CameraTrack {
 		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
-		switch {
-		case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
-			ps.setAnim(ps.anims["LIGHT"], false)
-			ps.oneShot = true
-		case f.IsPressed(input.ActHeavyAttack) && ps.anims["HEAVY"] != nil:
-			ps.setAnim(ps.anims["HEAVY"], false)
-			ps.oneShot = true
+		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
+			switch {
+			case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
+				ps.heroAttack(ps.anims["LIGHT"])
+			case f.IsPressed(input.ActHeavyAttack) && ps.anims["HEAVY"] != nil:
+				ps.heroAttack(ps.anims["HEAVY"])
+			}
+			guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot
+			if guard && ps.cb.actionOf(int(ps.recno)) == 0 {
+				ps.setAnim(ps.anims["GUARD"], true)
+			}
+			ps.cb.setGuard(int(ps.recno), guard)
 		}
 	}
 	// With a free cursor, right-drag orbits the follow camera.
@@ -303,8 +315,17 @@ func (ps *playSession) tick(dtMs int) {
 	ps.cam.StrafeDrift, ps.cam.MoveAngle = ps.drift, ps.moveAngle
 	ps.cam.Update(&f, ps.pos, ps.heading, dtMs)
 	ps.drift = false
+	ps.cb.tick(dtMs)
 	ps.syncPose()
 	ps.updateCapture()
+}
+
+// heroAttack starts a hero attack clip and its hit resolution (the same swing
+// resolver the AI uses).
+func (ps *playSession) heroAttack(a *animation.Action) {
+	ps.setAnim(a, false)
+	ps.oneShot = true
+	ps.cb.beginSwing(int(ps.recno), 0x1C, a)
 }
 
 func (ps *playSession) captured() bool { return ps.cursor != nil && ps.cursor.CursorCaptured() }
@@ -326,6 +347,12 @@ func (ps *playSession) updateCapture() {
 // or direct control, and picks the locomotion clip.
 func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	ps.hero.anim.Advance(dtMs)
+	if ps.cb.heroLocked() || ps.cb.dead(int(ps.recno)) {
+		return // reacting, down, standing up or dead: no control
+	}
+	if ps.cb.actionOf(int(ps.recno)) == 0x2B {
+		return // guarding: stand and block
+	}
 	if ps.oneShot {
 		if !ps.hero.anim.Finished() {
 			return
