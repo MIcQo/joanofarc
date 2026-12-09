@@ -38,8 +38,10 @@ type playSession struct {
 
 	anims   map[string]*animation.Action
 	current *animation.Action
-	queued  *animation.Action // accepted combo press waiting for END_TIME
-	oneShot bool              // an attack is playing; return to locomotion when it ends
+	queued  byte                 // accepted combo press ('A' light, 'B' heavy) waiting for END_TIME; 0 = none
+	combo   string               // combo string of the attack chain in progress (max 6 letters)
+	actions *animation.ActionSet // hero action table the next combo row is looked up in
+	oneShot bool                 // an attack is playing; return to locomotion when it ends
 
 	mouseDown bool
 	cursor    platform.CursorCapturer // nil when the window cannot capture
@@ -138,6 +140,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	}
 	ps.cursor, _ = e.Window.(platform.CursorCapturer)
 	ps.focused = e.Window.Focused
+	ps.actions = ps.hero.char.Actions
 	for name, k := range heroAnimKeys {
 		if a, ok := ps.hero.char.Actions.Find(k); ok && a.HasClip {
 			ps.anims[name] = a
@@ -298,9 +301,9 @@ func (ps *playSession) tick(dtMs int) {
 		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
 			switch {
 			case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
-				ps.heroPress(ps.anims["LIGHT"])
+				ps.heroPress('A')
 			case f.IsPressed(input.ActHeavyAttack) && ps.anims["HEAVY"] != nil:
-				ps.heroPress(ps.anims["HEAVY"])
+				ps.heroPress('B')
 			}
 			ps.heroQueued()
 			guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot
@@ -309,7 +312,7 @@ func (ps *playSession) tick(dtMs int) {
 			}
 			ps.cb.setGuard(int(ps.recno), guard)
 		} else {
-			ps.queued = nil // hit, down or dead: the chain ends
+			ps.queued, ps.combo = 0, "" // hit, down or dead: the chain ends
 		}
 	}
 	// With a free cursor, right-drag orbits the follow camera.
@@ -324,39 +327,80 @@ func (ps *playSession) tick(dtMs int) {
 	ps.updateCapture()
 }
 
-// heroPress is an attack press [i4 section 6, 0x4367C0]: while an attack
-// plays it is accepted only when START_TIME <= dt < END_TIME of the current
-// action row (dt = ms since the attack started) and is then queued; it starts
-// once dt >= END_TIME. The next row is not looked up by combo string (the
-// chain table is not wired), the pressed clip is replayed.
-func (ps *playSession) heroPress(a *animation.Action) {
+// maxComboLen is the combo string capacity (+0x227.., i4 section 6).
+const maxComboLen = 6
+
+// nextComboRow is the chain lookup of 0x4367C0/0x438820: the STAND/ATTACK row
+// whose COMBO equals the current combo string plus the queued letter, nil when
+// the table has none (the chain ends).
+func nextComboRow(set *animation.ActionSet, combo string, letter byte) *animation.Action {
+	if set == nil || len(combo) >= maxComboLen {
+		return nil
+	}
+	a, ok := set.Find(animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: combo + string(letter)})
+	if !ok || !a.HasClip {
+		return nil
+	}
+	return a
+}
+
+// heroPress is an attack press ('A' light, 'B' heavy) [i4 section 6,
+// 0x4367C0]: with no attack playing it starts the first row of the chain; while
+// an attack plays it is accepted only when START_TIME <= dt < END_TIME of the
+// current action row (dt = ms since the attack started) and is then queued; it
+// starts once dt >= END_TIME, as the row looked up by combo string.
+func (ps *playSession) heroPress(letter byte) {
 	sw := ps.cb.heroSwing()
 	if sw == nil {
-		ps.heroAttack(a)
+		ps.combo = ""
+		ps.startCombo(letter)
 		return
 	}
 	if rules.ComboPressAccepted(ps.hero.anim.ElapsedMs(), sw.rowStart, sw.rowEnd) {
-		ps.queued = a
+		ps.queued = letter
 	}
+}
+
+// startCombo starts the row for combo+letter; no row, no energy for a heavy
+// hit (ENERGY_PT) or a missing clip end the chain.
+func (ps *playSession) startCombo(letter byte) bool {
+	a := nextComboRow(ps.actions, ps.combo, letter)
+	if a == nil {
+		ps.combo = ""
+		return false
+	}
+	if letter == 'B' && a.Row.EnergyPt > 0 {
+		if cu := ps.cb.get(int(ps.recno)); cu != nil {
+			if cu.ep < a.Row.EnergyPt {
+				ps.combo = ""
+				return false
+			}
+			cu.ep -= a.Row.EnergyPt
+		}
+	}
+	ps.combo += string(letter)
+	ps.heroAttack(a)
+	return true
 }
 
 // heroQueued starts the queued press once the window has closed or the clip
 // ended.
 func (ps *playSession) heroQueued() {
-	if ps.queued == nil {
+	if ps.queued == 0 {
 		return
 	}
 	if sw := ps.cb.heroSwing(); sw != nil && ps.hero.anim.ElapsedMs() < sw.rowEnd && !ps.cb.clipDone(ps.cb.get(int(ps.recno))) {
 		return
 	}
-	a := ps.queued
-	ps.queued = nil
-	ps.heroAttack(a)
+	l := ps.queued
+	ps.queued = 0
+	ps.startCombo(l)
 }
 
 // heroAttack starts a hero attack clip and its hit resolution (the same swing
 // resolver the AI uses).
 func (ps *playSession) heroAttack(a *animation.Action) {
+	ps.current = nil // a chained row is a new clip even when the pointer repeats
 	ps.setAnim(a, false)
 	ps.oneShot = true
 	ps.cb.beginSwing(int(ps.recno), 0x1C, a)
@@ -393,6 +437,9 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		}
 		ps.oneShot = false
 		ps.current = nil
+		if ps.queued == 0 {
+			ps.combo = ""
+		}
 	}
 	if wk := ps.mp.walker; wk != nil && wk.moving {
 		if in.Forward == 0 && in.Strafe == 0 && in.TurnDeg == 0 {

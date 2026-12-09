@@ -54,6 +54,13 @@ type Host interface {
 	OrderSkip(u, order int) bool
 }
 
+// SearchHost is an optional Host extension: the full search_for_unit argument
+// list (unit, filter, range, fromLeader, place, angle1, angle2; i4 section 7).
+// Hosts without it get the three-argument SearchForUnit.
+type SearchHost interface {
+	SearchForUnitEx(u int, filter string, rng, fromLeader, place, angle1, angle2 int) int
+}
+
 // BaseHost implements Host with no-ops (queries return 0, units are valid when
 // non-zero, OrderDone and every blocking predicate report "done"). Embed it and override what a test or the engine needs.
 type BaseHost struct{ Now int64 }

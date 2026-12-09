@@ -35,11 +35,12 @@ func Core() (Registry, Predicates) {
 	r := Registry{}
 	// Queries and unit settings shared with the native AI.
 	r.reg("search_for_unit", func(c *Ctx, a Args) (Value, error) {
-		// The original passes six parameters after the unit (args 2..7,
-		// defaults when missing; order beyond 3 undecoded, i3 §6.5): the
-		// extras are accepted and ignored.
+		// (unit, filter, range, fromLeader, place, angle1, angle2), i4 section 7.
 		if !c.Host.UnitValid(a.Int(0)) {
 			return Int(0), nil
+		}
+		if sh, ok := c.Host.(SearchHost); ok {
+			return Int(sh.SearchForUnitEx(a.Int(0), a.Str(1), a.Int(2), a.Int(3), a.Int(4), a.Int(5), a.Int(6))), nil
 		}
 		return Int(c.Host.SearchForUnit(a.Int(0), a.Str(1), a.Int(2))), nil
 	})
