@@ -80,6 +80,23 @@ type ModeFuncs struct {
 	OnExit   func(next Mode)
 	OnUpdate func(dtMS int64, input platform.InputSnapshot)
 	OnRender func(w platform.Window)
+	// OnInput, if set, receives every frame's input poll exactly once, also
+	// on frames that run no simulation tick (key presses and mouse motion are
+	// cleared by each poll, so tick-only handlers would lose them).
+	OnInput func(input platform.InputSnapshot)
+}
+
+// Input forwards a frame's poll to OnInput.
+func (f ModeFuncs) Input(input platform.InputSnapshot) {
+	if f.OnInput != nil {
+		f.OnInput(input)
+	}
+}
+
+// InputHandler is implemented by mode handlers that consume every frame's
+// input (see ModeFuncs.OnInput).
+type InputHandler interface {
+	Input(input platform.InputSnapshot)
 }
 
 func (f ModeFuncs) Enter(prev Mode) {

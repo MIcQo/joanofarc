@@ -1,0 +1,105 @@
+package physics
+
+import (
+	"math"
+
+	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
+)
+
+// DriveInput is a directly controlled unit's movement request for one tick
+// (the engine fills it from input.MoveIntent).
+type DriveInput struct {
+	Forward int     // +1 forward, −1 back
+	Strafe  int     // +1 right, −1 left
+	TurnDeg float32 // heading change, counter-clockwise positive
+	Walk    bool
+}
+
+// DriveResult reports what a drive step did.
+type DriveResult struct {
+	Pos     [3]float32
+	Heading float32
+	Moving  bool
+	Gait    Gait // the speed used (Run, Walk, ShiftBack, ShiftLeft, ShiftRight)
+	Blocked bool // the move was cut short by a wall
+}
+
+// Drive moves a directly controlled unit one tick [H: the original
+// integrator is undecoded (Q2.11); speeds are the unit.res fields in units
+// per tick]: turn first, then move along the heading (forward: RunSpeed, or
+// WalkSpeed with Walk; back: ShiftBackSpeed) or sideways (ShiftLeft/
+// RightSpeed); diagonals use the forward speed. The unit stays on walkable
+// polygons of w: a move that leaves them is retried along x and along y
+// alone (sliding along walls), else dropped. Overlapping cylinders in
+// others push the unit out. ground snaps the height.
+func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float32, in DriveInput, self world.Cylinder, others []world.Cylinder) DriveResult {
+	r := DriveResult{Pos: pos, Heading: heading}
+	r.Heading = float32(math.Mod(float64(heading+in.TurnDeg)+360, 360))
+	if in.Forward == 0 && in.Strafe == 0 {
+		return r
+	}
+	rad := float64(r.Heading) * math.Pi / 180
+	fx, fy := math.Cos(rad), math.Sin(rad)
+	rx, ry := fy, -fx // right of the heading
+	dx := float64(in.Forward)*fx + float64(in.Strafe)*rx
+	dy := float64(in.Forward)*fy + float64(in.Strafe)*ry
+	n := math.Hypot(dx, dy)
+	if n == 0 {
+		return r
+	}
+	switch {
+	case in.Forward > 0 && in.Walk:
+		r.Gait = Walk
+	case in.Forward > 0:
+		r.Gait = Run
+	case in.Forward < 0:
+		r.Gait = ShiftBack
+	case in.Strafe > 0:
+		r.Gait = ShiftRight
+	default:
+		r.Gait = ShiftLeft
+	}
+	speed := float64(Speed(def, r.Gait))
+	step := [2]float64{dx / n * speed, dy / n * speed}
+
+	try := func(sx, sy float64) ([3]float32, bool) {
+		c := [3]float32{pos[0] + float32(sx), pos[1] + float32(sy), pos[2]}
+		if w == nil {
+			return c, true
+		}
+		st := w.StageAt(c[0], c[1])
+		if st == nil || st.Nav == nil {
+			return c, false
+		}
+		lx, ly := st.ToLocal(c[0], c[1])
+		p := st.Nav.FindPolygon(lx, ly, pos[2], 0)
+		if p == nil {
+			return c, false
+		}
+		c[2] = st.Nav.PolyHeight(p, lx, ly)
+		return c, true
+	}
+	next, ok := try(step[0], step[1])
+	if !ok {
+		r.Blocked = true
+		if next, ok = try(step[0], 0); !ok {
+			next, ok = try(0, step[1])
+		}
+	}
+	if !ok {
+		return r
+	}
+	self.X, self.Y, self.Z = next[0], next[1], next[2]
+	for _, o := range others {
+		if sx, sy := self.Separation(o); sx != 0 || sy != 0 {
+			if pushed, ok := try(float64(next[0]-pos[0]+sx), float64(next[1]-pos[1]+sy)); ok {
+				next = pushed
+				self.X, self.Y = next[0], next[1]
+			}
+		}
+	}
+	r.Pos = next
+	r.Moving = next[0] != pos[0] || next[1] != pos[1]
+	return r
+}

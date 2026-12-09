@@ -34,6 +34,16 @@ type Config struct {
 
 	DevFlags DevFlags
 	Rules    rules.Rules
+
+	Controls ControlsConfig
+}
+
+// ControlsConfig selects the DEFAULTK control scheme and stores remapped
+// bindings as input.Bindings override lines ("K.LIGHT_ATTACK=key:2C"). The
+// original keeps its bindings in CONFIG.DAT, whose field map is open (S12 §4).
+type ControlsConfig struct {
+	Scheme   string // K, J or FPS
+	Bindings []string
 }
 
 // DefaultConfig returns a strict-parity Config with sensible window and
@@ -118,7 +128,13 @@ func MarshalTOML(cfg Config) []byte {
 	fmt.Fprintf(&buf, "smooth_render = %t\n", cfg.Rules.SmoothRender)
 	fmt.Fprintf(&buf, "shadow_maps = %t\n", cfg.Rules.ShadowMaps)
 	fmt.Fprintf(&buf, "widescreen_ui = %t\n", cfg.Rules.WidescreenUI)
-	fmt.Fprintf(&buf, "free_resolution = %t\n", cfg.Rules.FreeResolution)
+	fmt.Fprintf(&buf, "free_resolution = %t\n\n", cfg.Rules.FreeResolution)
+
+	fmt.Fprintf(&buf, "[controls]\n")
+	fmt.Fprintf(&buf, "scheme = %s\n", strconv.Quote(cfg.Controls.Scheme))
+	for _, b := range cfg.Controls.Bindings {
+		fmt.Fprintf(&buf, "bind = %s\n", strconv.Quote(b))
+	}
 	return buf.Bytes()
 }
 
@@ -189,6 +205,18 @@ func applyTOMLField(cfg *Config, section, key, val string) error {
 	parseInt := func() (int, error) { return strconv.Atoi(val) }
 
 	switch section + "." + key {
+	case "controls.scheme":
+		s, err := parseTOMLString(val)
+		if err == nil {
+			cfg.Controls.Scheme = s
+		}
+		return err
+	case "controls.bind":
+		s, err := parseTOMLString(val)
+		if err == nil {
+			cfg.Controls.Bindings = append(cfg.Controls.Bindings, s)
+		}
+		return err
 	case "paths.data_dir":
 		s, err := parseTOMLString(val)
 		if err == nil {

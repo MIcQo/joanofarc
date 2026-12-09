@@ -109,6 +109,41 @@ const (
 	KeyF10
 	KeyF11
 	KeyF12
+	// Punctuation, numpad and navigation keys (M3: every DirectInput scancode
+	// named in STD.SET KEYDESC has a Key).
+	KeyMinus
+	KeyEqual
+	KeyLeftBracket
+	KeyRightBracket
+	KeySemicolon
+	KeyApostrophe
+	KeyGraveAccent
+	KeyBackslash
+	KeyComma
+	KeyPeriod
+	KeySlash
+	KeyKP0
+	KeyKP1
+	KeyKP2
+	KeyKP3
+	KeyKP4
+	KeyKP5
+	KeyKP6
+	KeyKP7
+	KeyKP8
+	KeyKP9
+	KeyKPDecimal
+	KeyKPDivide
+	KeyKPMultiply
+	KeyKPSubtract
+	KeyKPAdd
+	KeyPause
+	KeyHome
+	KeyEnd
+	KeyPageUp
+	KeyPageDown
+	KeyInsert
+	KeyDelete
 )
 
 // MouseButton identifies a mouse button.
@@ -144,6 +179,14 @@ func (s InputSnapshot) IsKeyDown(k Key) bool {
 // IsKeyPressed reports whether k transitioned to pressed since the last poll.
 func (s InputSnapshot) IsKeyPressed(k Key) bool {
 	return s.KeysPressed[k]
+}
+
+// CursorCapturer is implemented by windows that can capture the mouse:
+// captured, the cursor is hidden and locked to the window and only relative
+// motion (MouseDX/MouseDY) is reported, for mouse look.
+type CursorCapturer interface {
+	SetCursorCaptured(captured bool)
+	CursorCaptured() bool
 }
 
 // Window abstracts an OS window, OpenGL 3.3 surface, and input poll source.

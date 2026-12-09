@@ -1,14 +1,14 @@
 # S03 — Input and Camera (deep dive, milestone M3)
 
-> Phase 4. Confidence: [C]/[S]/[H]/[?]. **Partial:** input bindings and the RTS-mode resources are established; camera internals are still open (Q2.6, Q2.15).
+> Phase 4, **implemented in M3** (`internal/input`, engine play session; §6). Confidence: [C]/[S]/[H]/[?]. Camera follow tuning (Q2.6), mouse-look rounding (Q2.15) and the `CONFIG.DAT` binding storage remain open.
 
 ## 1. Devices and polling [C]
 DirectInput 8 keyboard and mouse (`0x592380`, failure messages for each). Polled once per frame in the input step (`0x52F930`, a 46-case hotkey dispatcher) between render and update (doc 02 §3.3). Joypad buttons come through the `J_*` columns of `DEFAULTK`.
 
 ## 2. Bindings [C] (`STD.SET` tables)
-- `DEFAULTK` (55 rows): `KEY_ACTION` (display text), `K_KEY` (keyboard scheme, DIK scancode hex), `J_KEY` + `J_JOYPAD` (joypad scheme), `FPS_KEY` + `FPS_MOUSE` (keyboard + mouse scheme; mouse buttons 1/2 = light/heavy attack). The full default map is in doc 03 §3.
+- `DEFAULTK` (55 rows): `KEY_ACTION` (display text), `K_KEY` (keyboard scheme, DIK scancode hex), `J_KEY` + `J_JOYPAD` (joypad scheme), `FPS_KEY` + `FPS_MOUSE` (keyboard + mouse scheme; mouse buttons 1/2 = light/heavy attack). The full default map is in doc 03 §3. **M3 [C]:** 9 rows are section headings or carry no key ("Chain", "Combo Window", "Command Guillaume de Flavy"); every other row maps to one action, 118 bindings over the three schemes. `0` or empty means "none" (e.g. `FPS_KEY 0` + `FPS_MOUSE 1` for light attack). `J_JOYPAD` is hex too: "Center camera" uses button `A` (10). "Center camera on main character" appears twice (joypad row, then `K_KEY 2A` = Shift).
 - `KEYDESC` (115 rows): `DEVICE`, `EVENT` (scancode), `STRING` (key name shown in the remap UI).
-- Remapping: `remapkey.cpp` with the "remap_key_system" interface. The current bindings persist in `CONFIG.DAT` [S] (map via RT3.4).
+- Remapping: `remapkey.cpp` with the "remap_key_system" interface. The current bindings persist in `CONFIG.DAT` [S]; **M3:** the shipped `CONFIG.DAT` does not contain the scancodes as bytes, 16-bit or 32-bit values (the arrow keys' `C8`/`D0`/`CB`/`CD` never occur), so the stored form (indices into `KEYDESC`, a scheme number, …) needs the RT3.4 diff. The Go port keeps remaps in `joa.toml` (`[controls] scheme`, `bind = "K.LIGHT_ATTACK=key:2C"`).
 
 ## 3. Control schemes [S]
 | Scheme | Movement | Facing | Attacks |
@@ -33,8 +33,15 @@ Under the FPS scheme, mouse look is simulation input (it turns the hero), so it 
 
 **RTS command points [C] (Q4.6).** Stored at `0xA5B9F0` (controller `+0x08`). Set to `MAX_COM` (2000) at mission init (`0x456960`). The add-XP routine `0x5229A0` (unit XP at `+0x126`) adds **the same amount** whenever the main character gains XP, capped at `MAX_COM` and skipped when the controller mode `0xA5B9F8` is 4. The value is carried in the profile record (`+0x40`; `0x41C810` reads it, `0x720CA0` stores it). Spending is not a direct write to the global [?], so RT4.5 observes the bar.
 
-## 6. Go mapping (preview)
-An `input` package with an action map loaded from `DEFAULTK` (and later from the user's `CONFIG.DAT`), three schemes, and per-tick snapshots. A `camera` package with third-person follow, RTS and track playback modes.
+## 6. Go implementation (M3)
+- **`platform`:** the key enum now covers every keyboard event `KEYDESC` names (punctuation, numpad, navigation) except the duplicate numpad-Enter and right-Control codes.
+- **`input`:** `Scancode` (DirectInput) ↔ platform key table; `KeyNames` from `KEYDESC`; `Action` (45 actions, stable names); `Bindings` from `DEFAULTK` for schemes K/J/FPS with `Set` (a binding triggers one action per scheme: the previous owner loses it [H]), `Reset`, `Overrides`/`ApplyOverrides`.
+- **Per-tick frames:** `Sampler.Feed` takes each platform poll (full held state; presses accumulate) and `Tick` returns the `Frame` for the tick: held and newly pressed actions, accumulated mouse look (FPS: 0.25°/pixel [H]; optional whole-degree rounding with carry, `RoundLook`, Q2.15), clicks and the cursor. The engine hands every frame's poll to the mode's `OnInput` hook, also on frames that run no tick: each poll clears key presses and mouse motion, so a tick-only reader loses them at 60 fps. `MoveIntent` turns a frame into forward/back, strafe, turn (K: 6°/tick [H]; FPS: mouse) and walk.
+- **Camera:** `Pose` (the original's orbit model), `Camera` with follow mode (yaw offset changed by `,`/`.`, zoom by numpad ±/wheel, centre on Shift/joypad A; pivot and yaw close 25% of the gap per tick; distance 260, pitch 22°, pivot +60 [H: Q2.6]), RTS overview (pans with the movement keys, distance 1400, pitch 55° [H]) and track mode. `TrackPlayer` interpolates every `.cm` field linearly on its raw value (unwrapped `h_dir` turns the long way as authored) and reproduces each key exactly at its frame time; `S2L1.cm`'s 11 keys over 52 s check out.
+- **RTS:** `RTS` (F2 toggle, `Quit` for `quit_rts_mode`), click / Shift-click / box selection of friendly units, hero hotkeys, and `Order`: enemy unit → `RTS_ATTACK_UNIT` (13), item → `RTS_ATTACK_ITEM` (17), ground or a friend → `RTS_MOVE_TO` (12). Orders go to an `OrderSink` (gameplay, M9; may refuse, e.g. for command points); command points are only read through `CommandPoints`.
+- **`physics.Drive`:** direct control for one tick (turn, then forward `RunSpeed`/`WalkSpeed`, back `ShiftBackSpeed`, strafe `ShiftLeft/RightSpeed`), sliding along polygon borders and pushed out of other units' cylinders [H: Q2.11].
+- **Engine (VS1):** `game -mission N -play [-scheme K|J|FPS] [-track name]` (default scheme FPS when `joa.toml` names none; in FPS action mode the cursor is captured for mouse look via `platform.CursorCapturer`, and freed in RTS mode, cut scenes and on focus loss; with a free cursor a right-drag orbits the follow camera): Joan joins the population as the next slot, the player drives her with the bindings (run/walk/back/strafe/idle/guard clips, light/heavy attack one-shots), the follow camera trails her, F2 switches to RTS mode where units are projected for picking, the cursor ray is marched against the ground height, and move orders path-find each selected unit (A* + smoothing + mover). Joypad devices are not polled yet (the J scheme's keyboard hotkeys work).
+- **Tests:** bindings from synthetic and shipped `DEFAULTK`, remap/override round trip, frame folding (taps shorter than a tick, rounding carry), camera modes, track interpolation, RTS selection and order mapping; T1: shipped track keys, the end-to-end VS1 run on Mission 1 (run 150 units in 30 ticks, turn 90° in 15, F2, select Joan, right-click → she stops within 1 unit of the ground point) and the S2L1 cut-scene through the play session.
 
 ## 7. Open questions
-Q2.6, Q2.15, Q4.6.
+Q2.6 (follow distance, height, damping, collision: RT5.4 captures or `camman` reading; the Go values are [H]), Q2.15 (mouse-look rounding; option off by default), the `CONFIG.DAT` binding layout (RT3.4), joypad polling (platform), Q4.6 (spending path; M9).

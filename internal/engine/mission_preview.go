@@ -21,11 +21,24 @@ const maxMissionActors = 400
 // missionActor is one populated unit drawn with its idle animation.
 type missionActor struct {
 	recno   int32
+	unit    resources.UnitDef
+	nation  int16
 	char    *animation.Character
 	mesh    *rendering.SkinnedMesh
 	anim    *animation.Animator
 	model   mgl32.Mat4
 	palette [][16]float32
+
+	// Stage-local position and heading; mover is set while an RTS order runs.
+	pos       [3]float32
+	heading   float32
+	mover     *physics.Mover
+	idle, run *animation.Action
+}
+
+// place rebuilds the model matrix from pos and heading.
+func (a *missionActor) place() {
+	a.model = mgl32.Translate3D(a.pos[0], a.pos[1], a.pos[2]).Mul4(mgl32.HomogRotate3DZ(mgl32.DegToRad(a.heading)))
 }
 
 // missionPreview is the M7 visual check: the units of a campaign step placed
@@ -39,6 +52,9 @@ type missionPreview struct {
 	env    *world.Environment
 
 	walker *walker
+
+	orderTick  uint64
+	orderAccum int
 }
 
 // walker moves the -actor along a route on the tick cadence.
@@ -55,6 +71,7 @@ type walker struct {
 }
 
 type unitAssets struct {
+	def  resources.UnitDef
 	char *animation.Character
 	mesh *rendering.SkinnedMesh
 	err  error
@@ -119,6 +136,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 			ua = &unitAssets{}
 			cache[code] = ua
 			def, found := units.ByCode(code)
+			ua.def = def
 			if !found {
 				ua.err = fmt.Errorf("not in unit.res")
 			} else if ua.char, ua.err = assets.LoadCharacter(def, ""); ua.err == nil {
@@ -141,12 +159,20 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		u, _ := mp.ents.Units.Get(sp.Recno)
 		lx, ly := st.ToLocal(u.X, u.Y)
 		ma := &missionActor{
-			recno: sp.Recno,
-			char:  ua.char,
-			mesh:  ua.mesh,
-			anim:  animation.NewAnimator(ua.char.Rig),
-			model: mgl32.Translate3D(lx, ly, u.Z).Mul4(mgl32.HomogRotate3DZ(mgl32.DegToRad(u.Heading))),
+			recno:   sp.Recno,
+			unit:    ua.def,
+			nation:  u.NationID,
+			char:    ua.char,
+			mesh:    ua.mesh,
+			anim:    animation.NewAnimator(ua.char.Rig),
+			pos:     [3]float32{lx, ly, u.Z},
+			heading: u.Heading,
+			idle:    idle,
 		}
+		if run, ok := ua.char.Actions.Find(animation.ActionKey{Position: "STAND", Movement: "RUN"}); ok && run.HasClip {
+			ma.run = run
+		}
+		ma.place()
 		ma.anim.Play(idle.Library, idle.Clip, animation.PlayOptions{Loop: true})
 		// Desynchronise the idles deterministically by slot number.
 		ma.anim.Advance(int(sp.Recno*137) % 2000)
@@ -217,6 +243,9 @@ func (mp *missionPreview) startWalk(ap *actorPreview, unit resources.UnitDef, go
 	ap.chain = []*animation.Action{run}
 	ap.anim.Play(run.Library, run.Clip, animation.PlayOptions{Loop: true, BlendMs: run.BlendMs()})
 	mp.walker = wk
+	if e == nil {
+		return nil
+	}
 	e.Logger.Info("M7 walk route",
 		"from", fmt.Sprintf("%.0f,%.0f,%.0f", from[0], from[1], from[2]),
 		"to", fmt.Sprintf("%.0f,%.0f,%.0f", goal[0], goal[1], gz),
@@ -232,9 +261,7 @@ func (mp *missionPreview) startWalk(ap *actorPreview, unit resources.UnitDef, go
 // advance runs dtMs of preview time: idles, the walker (on 33/33/34 ms
 // ticks) and the day cycle.
 func (mp *missionPreview) advance(dtMs int) {
-	for _, a := range mp.actors {
-		a.anim.Advance(dtMs)
-	}
+	mp.advanceUnits(dtMs)
 	wk := mp.walker
 	if wk == nil {
 		return
@@ -265,4 +292,77 @@ func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.Render
 		out = append(out, a.mesh.Planes("unit", a.model, a.palette)...)
 	}
 	return out
+}
+
+// advanceUnits animates the populated units and runs their RTS orders.
+func (mp *missionPreview) advanceUnits(dtMs int) {
+	for _, a := range mp.actors {
+		a.anim.Advance(dtMs)
+	}
+	mp.stepOrders(dtMs)
+}
+
+// stepOrders moves units with running RTS orders on the tick cadence.
+func (mp *missionPreview) stepOrders(dtMs int) {
+	mp.orderAccum += dtMs
+	nav := mp.stage.Nav
+	ground := func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }
+	for {
+		step := int(TickDeltaMS(mp.orderTick))
+		if mp.orderAccum < step {
+			return
+		}
+		mp.orderAccum -= step
+		mp.orderTick++
+		for _, a := range mp.actors {
+			if a.mover == nil {
+				continue
+			}
+			if a.mover.Step(ground) {
+				a.mover = nil
+				a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+			} else {
+				a.heading = a.mover.Heading
+			}
+			if a.mover != nil {
+				a.pos = a.mover.Pos
+			}
+			a.place()
+		}
+	}
+}
+
+// orderMove plans a route for actor a to the stage-local goal and starts it.
+func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
+	nav := mp.stage.Nav
+	start := nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
+	if start == nil {
+		start = nav.NearestPolygon(a.pos[0], a.pos[1])
+	}
+	r := nav.FindPath(start, a.pos[0], a.pos[1], a.pos[2], goal[0], goal[1], goal[2], world.DefaultSearch)
+	r.Smooth(2 * a.unit.CylinderRadius)
+	speed := physics.Speed(a.unit, physics.Run)
+	if speed <= 0 {
+		speed = 5
+	}
+	a.mover = &physics.Mover{Pos: a.pos, Heading: a.heading, Speed: speed}
+	a.mover.FollowRoute(r)
+	if a.mover.Arrived() {
+		a.mover = nil
+		return false
+	}
+	if a.run != nil {
+		a.anim.Play(a.run.Library, a.run.Clip, animation.PlayOptions{Loop: true, BlendMs: a.run.BlendMs()})
+	}
+	return true
+}
+
+// actorByRecno finds a drawn unit.
+func (mp *missionPreview) actorByRecno(rec int32) *missionActor {
+	for _, a := range mp.actors {
+		if a.recno == rec {
+			return a
+		}
+	}
+	return nil
 }

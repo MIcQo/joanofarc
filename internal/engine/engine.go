@@ -39,6 +39,9 @@ type Engine struct {
 	Clock *Clock
 	Modes *ModeFSM
 	RNG   *rng.Streams
+	// FrameSeq counts input polls; per-tick handlers use it to consume one
+	// frame's input once although catch-up ticks share the snapshot.
+	FrameSeq uint64
 
 	// Runtime gating flags mirroring sys+0x0C, sys+0x0D, sys+0x10, sys+0x11
 	// (doc 01 §8.1; exact alt-tab/minimize semantics tracked in Q1.9).
@@ -163,10 +166,17 @@ func (e *Engine) StepFrame(dt time.Duration) {
 	}
 
 	input := e.Window.PollEvents()
+	e.FrameSeq++
 	e.Active = input.Focused
 	if input.CloseRequested || e.Window.ShouldClose() || input.IsKeyPressed(platform.KeyEscape) {
 		e.QuitRequested = true
 		e.Window.SetShouldClose(true)
+	}
+
+	if e.Active && !e.Suspended {
+		if ih, ok := e.Modes.Handler().(InputHandler); ok {
+			ih.Input(input)
+		}
 	}
 
 	ticks := e.Clock.Accumulate(dt)

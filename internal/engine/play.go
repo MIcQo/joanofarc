@@ -1,0 +1,418 @@
+package engine
+
+import (
+	"fmt"
+
+	"github.com/go-gl/mathgl/mgl32"
+
+	"joanofarc/internal/animation"
+	"joanofarc/internal/entities"
+	"joanofarc/internal/input"
+	"joanofarc/internal/physics"
+	"joanofarc/internal/platform"
+	"joanofarc/internal/rendering"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
+)
+
+// playSession is VS1 "walk the stage": the -actor hero driven by the player
+// through the DEFAULTK bindings, the follow camera, F2 RTS mode with
+// selection and path-found move orders, and optional .cm track playback.
+type playSession struct {
+	pv     *stagePreview
+	mp     *missionPreview
+	hero   *actorPreview
+	recno  int32
+	scheme input.Scheme
+
+	bindings *input.Bindings
+	sampler  *input.Sampler
+	cam      *input.Camera
+	rts      *input.RTS
+
+	pos     [3]float32 // stage-local feet position
+	heading float32
+
+	anims   map[string]*animation.Action
+	current *animation.Action
+	oneShot bool // an attack is playing; return to locomotion when it ends
+
+	mouseDown bool
+	cursor    platform.CursorCapturer // nil when the window cannot capture
+	focused   func() bool
+	fbW, fbH  int
+
+	// Orders counts RTS orders issued (by task id), for tests and logging.
+	Orders map[int]int
+	// Ticks counts simulation ticks processed.
+	Ticks int
+}
+
+var heroAnimKeys = map[string]animation.ActionKey{
+	"IDLE":  {Position: "STAND", Movement: "IDLE"},
+	"RUN":   {Position: "STAND", Movement: "RUN"},
+	"WALK":  {Position: "STAND", Movement: "WALK"},
+	"BACK":  {Position: "STAND", Movement: "MOVE_B"},
+	"LEFT":  {Position: "STAND", Movement: "MOVE_L"},
+	"RIGHT": {Position: "STAND", Movement: "MOVE_R"},
+	"GUARD": {Position: "STAND", Movement: "GUARD1"},
+	"LIGHT": {Position: "STAND", Movement: "ATTACK", Combo: "A"},
+	"HEAVY": {Position: "STAND", Movement: "ATTACK", Combo: "B"},
+}
+
+func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, error) {
+	if pv.mission == nil || pv.actor == nil {
+		return nil, fmt.Errorf("engine: -play needs -mission and an -actor")
+	}
+	std, err := resources.LoadSTDSet(e.FS)
+	if err != nil {
+		return nil, err
+	}
+	bind, unknown := input.FromDefaultK(std.DefaultK)
+	if len(unknown) > 0 {
+		e.Logger.Warn("DEFAULTK rows without an action", "rows", unknown)
+	}
+	if err := bind.ApplyOverrides(e.Config.Controls.Bindings); err != nil {
+		return nil, err
+	}
+	schemeName := opts.Scheme
+	if schemeName == "" {
+		schemeName = e.Config.Controls.Scheme
+	}
+	if schemeName == "" {
+		// Unconfigured: keyboard + mouse (WASD, mouse look). The original's
+		// default scheme is stored in CONFIG.DAT (layout open, S03 §2).
+		schemeName = "FPS"
+	}
+	scheme, ok := input.SchemeByName(schemeName)
+	if !ok && schemeName != "" {
+		return nil, fmt.Errorf("engine: unknown control scheme %q (K, J or FPS)", schemeName)
+	}
+	ps := &playSession{
+		pv: pv, mp: pv.mission, hero: pv.actor, scheme: scheme, bindings: bind,
+		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
+		anims: map[string]*animation.Action{}, Orders: map[int]int{},
+	}
+	ps.sampler.RoundLook = false
+	ps.cursor, _ = e.Window.(platform.CursorCapturer)
+	ps.focused = e.Window.Focused
+	for name, k := range heroAnimKeys {
+		if a, ok := ps.hero.char.Actions.Find(k); ok && a.HasClip {
+			ps.anims[name] = a
+		}
+	}
+	if ps.anims["IDLE"] == nil || ps.anims["RUN"] == nil {
+		return nil, fmt.Errorf("engine: %s lacks STAND/IDLE or STAND/RUN", ps.hero.unit.Code)
+	}
+	p := ps.hero.model.Col(3)
+	ps.pos = [3]float32{p[0], p[1], p[2]}
+	ps.heading = opts.ActorHeading
+	if nav := ps.mp.stage.Nav; nav != nil {
+		ps.pos[2] = nav.GroundHeight(ps.pos[0], ps.pos[1], ps.pos[2]+200)
+	}
+	// The hero joins the population as the next unit (French).
+	o := ps.mp.stage.Origin
+	ps.recno = ps.mp.ents.Units.Add(entities.Unit{NationID: 2, X: o[0] + ps.pos[0], Y: o[1] + ps.pos[1], Z: ps.pos[2], Heading: ps.heading})
+	ps.rts.Heroes[input.ActHero1] = ps.recno
+	ps.setAnim(ps.anims["IDLE"], true)
+	ps.placeHero()
+
+	if opts.Track != "" {
+		tracks, err := resources.LoadCM(e.FS, "map/"+ps.mp.world.MapDir+"/"+ps.mp.stage.Node.Name+".cm")
+		if err != nil {
+			return nil, fmt.Errorf("engine: -track: %w", err)
+		}
+		var found bool
+		for _, t := range tracks {
+			if t.TrackName == opts.Track {
+				ps.cam.PlayTrack(input.NewTrackPlayer(t))
+				found = true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("engine: track %q not in %s.cm", opts.Track, ps.mp.stage.Node.Name)
+		}
+	}
+	ps.cam.Update(&input.Frame{}, ps.pos, ps.heading, 0)
+	ps.syncPose()
+	e.Logger.Info("VS1 play session",
+		"hero", ps.hero.unit.Code, "recno", ps.recno, "scheme", scheme.String(),
+		"pos", fmt.Sprintf("%.0f,%.0f,%.0f", ps.pos[0], ps.pos[1], ps.pos[2]),
+		"track", opts.Track,
+		"controls", controlsHelp(scheme),
+	)
+	return ps, nil
+}
+
+func (ps *playSession) setAnim(a *animation.Action, loop bool) {
+	if a == nil || a == ps.current {
+		return
+	}
+	ps.current = a
+	ps.hero.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, BlendMs: a.BlendMs()})
+}
+
+func (ps *playSession) placeHero() {
+	ps.hero.model = mgl32.Translate3D(ps.pos[0], ps.pos[1], ps.pos[2]).Mul4(mgl32.HomogRotate3DZ(mgl32.DegToRad(ps.heading)))
+	ps.hero.groundZ = ps.pos[2]
+	if u, ok := ps.mp.ents.Units.Get(ps.recno); ok {
+		o := ps.mp.stage.Origin
+		u.X, u.Y, u.Z, u.Heading = o[0]+ps.pos[0], o[1]+ps.pos[1], ps.pos[2], ps.heading
+	}
+}
+
+func (ps *playSession) syncPose() {
+	p := ps.cam.Pose
+	ps.pv.pose = rendering.Pose{PivotX: p.X, PivotY: p.Y, PivotZ: p.Z, HDirDeg: p.HDir, VDirDeg: p.VDir, RollDeg: p.Roll, Distance: p.Dist}
+}
+
+func controlsHelp(s input.Scheme) string {
+	common := "F2 RTS mode (click/drag select, right-click move; arrows pan), numpad +/- or wheel zoom, ,/. rotate camera, Esc quit"
+	switch s {
+	case input.SchemeFPS:
+		return "WASD move/strafe, mouse turns (cursor captured), Shift walk, mouse 1/2 light/heavy attack, E defend; " + common
+	default:
+		return "arrows move and turn, Q/W light/heavy attack, E defend, Shift centre camera, right-drag orbit camera; " + common
+	}
+}
+
+// feed hands one frame's input poll to the sampler (every frame, also
+// frames without a simulation tick).
+func (ps *playSession) feed(in platform.InputSnapshot) {
+	ps.sampler.Feed(in)
+	if d, ok := in.MouseDown[platform.MouseLeft]; ok {
+		ps.mouseDown = d
+	}
+}
+
+// tick runs one 30 Hz simulation step.
+func (ps *playSession) tick(dtMs int) {
+	ps.Ticks++
+	f := ps.sampler.Tick()
+	if ps.cam.Mode == input.CameraTrack {
+		if tp := ps.cam.Track(); tp != nil && tp.Done() {
+			ps.cam.SetMode(input.CameraFollow)
+		}
+	}
+	if f.IsPressed(input.ActRTSToggle) && ps.cam.Mode != input.CameraTrack {
+		ps.rts.Toggle()
+		if ps.rts.Active {
+			ps.cam.SetMode(input.CameraRTS)
+		} else {
+			ps.cam.SetMode(input.CameraFollow)
+		}
+	}
+
+	if ps.rts.Active {
+		units, pick := ps.screenPick(&f)
+		if o, ok := ps.rts.Update(&f, ps.mouseDown, units, pick, ps); ok {
+			ps.Orders[o.Task]++
+		}
+		ps.locomote(input.Intent{}, dtMs)
+	} else if ps.cam.Mode != input.CameraTrack {
+		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
+		switch {
+		case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
+			ps.setAnim(ps.anims["LIGHT"], false)
+			ps.oneShot = true
+		case f.IsPressed(input.ActHeavyAttack) && ps.anims["HEAVY"] != nil:
+			ps.setAnim(ps.anims["HEAVY"], false)
+			ps.oneShot = true
+		}
+	}
+	// With a free cursor, right-drag orbits the follow camera.
+	if ps.cam.Mode == input.CameraFollow && f.RightDown && !ps.captured() {
+		ps.cam.YawOffset -= f.MouseDX * 0.25
+	}
+	ps.cam.Update(&f, ps.pos, ps.heading, dtMs)
+	ps.syncPose()
+	ps.updateCapture()
+}
+
+func (ps *playSession) captured() bool { return ps.cursor != nil && ps.cursor.CursorCaptured() }
+
+// updateCapture locks the cursor for FPS mouse look in action mode and frees
+// it for RTS selection, cut scenes and when the window loses focus.
+func (ps *playSession) updateCapture() {
+	if ps.cursor == nil {
+		return
+	}
+	want := ps.scheme == input.SchemeFPS && !ps.rts.Active && ps.cam.Mode != input.CameraTrack
+	if ps.focused != nil && !ps.focused() {
+		want = false
+	}
+	ps.cursor.SetCursorCaptured(want)
+}
+
+// locomote moves the hero for one tick: an RTS move order (the hero's mover)
+// or direct control, and picks the locomotion clip.
+func (ps *playSession) locomote(in input.Intent, dtMs int) {
+	ps.hero.anim.Advance(dtMs)
+	if ps.oneShot {
+		if !ps.hero.anim.Finished() {
+			return
+		}
+		ps.oneShot = false
+		ps.current = nil
+	}
+	if wk := ps.mp.walker; wk != nil && wk.moving {
+		if in.Forward == 0 && in.Strafe == 0 && in.TurnDeg == 0 {
+			nav := ps.mp.stage.Nav
+			if wk.mover.Step(func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }) {
+				wk.moving = false
+			}
+			ps.pos, ps.heading = wk.mover.Pos, wk.mover.Heading
+			ps.placeHero()
+			if wk.moving {
+				ps.setAnim(ps.anims["RUN"], true)
+			} else {
+				ps.setAnim(ps.anims["IDLE"], true)
+			}
+			return
+		}
+		wk.moving = false // the player took over
+	}
+	var others []world.Cylinder
+	for _, a := range ps.mp.actors {
+		dx, dy := a.pos[0]-ps.pos[0], a.pos[1]-ps.pos[1]
+		if dx*dx+dy*dy < 200*200 {
+			others = append(others, world.Cylinder{X: a.pos[0], Y: a.pos[1], Z: a.pos[2], Radius: radiusOf(a.unit), Height: 78})
+		}
+	}
+	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+	r := physics.Drive(w, ps.hero.unit, ps.pos, ps.heading,
+		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, TurnDeg: in.TurnDeg, Walk: in.Walk},
+		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others)
+	ps.pos, ps.heading = r.Pos, r.Heading
+	ps.placeHero()
+	switch {
+	case !r.Moving && in.Forward == 0 && in.Strafe == 0:
+		ps.setAnim(ps.anims["IDLE"], true)
+	case r.Gait == physics.Walk && ps.anims["WALK"] != nil:
+		ps.setAnim(ps.anims["WALK"], true)
+	case r.Gait == physics.ShiftBack && ps.anims["BACK"] != nil:
+		ps.setAnim(ps.anims["BACK"], true)
+	case r.Gait == physics.ShiftLeft && ps.anims["LEFT"] != nil:
+		ps.setAnim(ps.anims["LEFT"], true)
+	case r.Gait == physics.ShiftRight && ps.anims["RIGHT"] != nil:
+		ps.setAnim(ps.anims["RIGHT"], true)
+	default:
+		ps.setAnim(ps.anims["RUN"], true)
+	}
+}
+
+func radiusOf(def resources.UnitDef) float32 {
+	if def.CylinderRadius > 0 {
+		return def.CylinderRadius
+	}
+	return 15
+}
+
+// localStage is the stage seen in stage-local coordinates (origin 0), so
+// physics can work in the renderer's frame.
+func localStage(s *world.Stage) *world.Stage {
+	c := *s
+	c.Origin = [2]float32{0, 0}
+	return &c
+}
+
+// IssueOrder executes RTS orders (input.OrderSink). Move orders path-find each
+// selected unit to the point; attack orders move to the target (combat is M9).
+func (ps *playSession) IssueOrder(o input.OrderRequest) bool {
+	n := 0
+	for _, rec := range o.Units {
+		if rec == ps.recno {
+			if err := ps.mp.startWalk(ps.hero, ps.hero.unit, [2]float32{o.Point[0], o.Point[1]}, nil); err == nil {
+				ps.mp.walker.ap.chain = nil
+				n++
+			}
+			continue
+		}
+		if a := ps.mp.actorByRecno(rec); a != nil && ps.mp.orderMove(a, o.Point) {
+			n++
+		}
+	}
+	return n > 0
+}
+
+// screenPick projects units and finds the ground under the cursor.
+func (ps *playSession) screenPick(f *input.Frame) ([]input.ScreenUnit, input.Pick) {
+	w, h := ps.fbW, ps.fbH
+	if w <= 0 || h <= 0 {
+		w, h = 1024, 768
+	}
+	cam := rendering.NewCamera(ps.pv.pose, w, h)
+	vp := cam.ViewProj()
+	eye := cam.EyePosition()
+	var units []input.ScreenUnit
+	add := func(rec int32, pos [3]float32, friendly bool) {
+		center := mgl32.Vec3{pos[0], pos[1], pos[2] + 40}
+		x, y, ok := project(vp, center, w, h)
+		if !ok {
+			return
+		}
+		d := center.Sub(eye).Len()
+		units = append(units, input.ScreenUnit{Recno: rec, X: x, Y: y, Radius: float32(h) * 40 / d, Depth: d, Friendly: friendly, Pos: pos})
+	}
+	add(ps.recno, ps.pos, true)
+	for _, a := range ps.mp.actors {
+		add(a.recno, a.pos, a.nation == 2)
+	}
+	ground, onMap := ps.groundUnder(cam, float32(f.CursorX), float32(f.CursorY), w, h)
+	return units, input.PickAt(float32(f.CursorX), float32(f.CursorY), units, nil, ground, onMap)
+}
+
+func project(vp mgl32.Mat4, p mgl32.Vec3, w, h int) (float32, float32, bool) {
+	c := vp.Mul4x1(p.Vec4(1))
+	if c[3] <= 0 {
+		return 0, 0, false
+	}
+	nx, ny := c[0]/c[3], c[1]/c[3]
+	return (nx + 1) / 2 * float32(w), (1 - ny) / 2 * float32(h), true
+}
+
+// groundUnder marches the cursor ray against the stage's ground height.
+func (ps *playSession) groundUnder(cam rendering.Camera, x, y float32, w, h int) ([3]float32, bool) {
+	nav := ps.mp.stage.Nav
+	if nav == nil {
+		return [3]float32{}, false
+	}
+	inv := cam.ViewProj().Inv()
+	nx, ny := 2*x/float32(w)-1, 1-2*y/float32(h)
+	near := inv.Mul4x1(mgl32.Vec4{nx, ny, -1, 1})
+	far := inv.Mul4x1(mgl32.Vec4{nx, ny, 1, 1})
+	if near[3] == 0 || far[3] == 0 {
+		return [3]float32{}, false
+	}
+	a := near.Vec3().Mul(1 / near[3])
+	b := far.Vec3().Mul(1 / far[3])
+	dir := b.Sub(a)
+	length := dir.Len()
+	if length == 0 {
+		return [3]float32{}, false
+	}
+	dir = dir.Mul(1 / length)
+	above := func(t float32) bool {
+		p := a.Add(dir.Mul(t))
+		return p[2] > nav.GridHeight(p[0], p[1])
+	}
+	const step = 16
+	prev := float32(0)
+	for t := float32(step); t <= length; t += step {
+		if !above(t) {
+			lo, hi := prev, t
+			for i := 0; i < 20; i++ {
+				mid := (lo + hi) / 2
+				if above(mid) {
+					lo = mid
+				} else {
+					hi = mid
+				}
+			}
+			p := a.Add(dir.Mul(hi))
+			return [3]float32{p[0], p[1], nav.GroundHeight(p[0], p[1], p[2])}, true
+		}
+		prev = t
+	}
+	return [3]float32{}, false
+}

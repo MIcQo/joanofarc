@@ -1,0 +1,222 @@
+package engine
+
+import (
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"joanofarc/internal/input"
+	"joanofarc/internal/platform"
+)
+
+func keys(down ...platform.Key) platform.InputSnapshot {
+	s := platform.InputSnapshot{KeysDown: map[platform.Key]bool{}, KeysPressed: map[platform.Key]bool{}, MouseDown: map[platform.MouseButton]bool{}, Focused: true}
+	for _, k := range down {
+		s.KeysDown[k] = true
+	}
+	return s
+}
+
+// TestPlayWalkTheStage is the VS1 check on Mission 1 (T1): Joan runs and
+// turns under the K scheme without leaving the walkable polygons, F2 enters
+// RTS mode, a click selects her and a right-click on the ground issues an
+// RTS_MOVE_TO order that she path-finds to.
+func TestPlayWalkTheStage(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	eng, err := Boot(BootOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
+		DataDir:    root, Headless: true, Width: 1024, Height: 768,
+		Mission: 1, Play: true, Actor: "JOAN_OF_ARC", Scheme: "K",
+		Pose: "8200,4950,0,0,25,0,500",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	ps := eng.preview.play
+	if ps == nil {
+		t.Fatal("no play session")
+	}
+	step := func(in platform.InputSnapshot, n int) {
+		for i := 0; i < n; i++ {
+			ps.feed(in)
+			ps.tick(33)
+		}
+	}
+	start := ps.pos
+	step(keys(platform.KeyUp), 30)
+	moved := math.Hypot(float64(ps.pos[0]-start[0]), float64(ps.pos[1]-start[1]))
+	if moved < 100 || ps.current != ps.anims["RUN"] {
+		t.Fatalf("running 30 ticks moved %.0f units (RunSpeed 5/tick)", moved)
+	}
+	nav := ps.mp.stage.Nav
+	if nav.FindPolygon(ps.pos[0], ps.pos[1], ps.pos[2], 0) == nil {
+		t.Fatalf("hero left the walkable polygons at %v", ps.pos)
+	}
+	step(keys(platform.KeyLeft), 15)
+	if math.Abs(float64(ps.heading-90)) > 1e-3 {
+		t.Fatalf("heading after 15 ticks of turning = %v, want 90", ps.heading)
+	}
+	step(keys(), 2)
+	if ps.current != ps.anims["IDLE"] {
+		t.Fatal("standing still must play IDLE")
+	}
+	// Camera follows behind the hero.
+	if ps.cam.Mode != input.CameraFollow || math.Abs(float64(ps.pv.pose.PivotX-ps.pos[0])) > 60 {
+		t.Fatalf("follow camera pivot %v vs hero %v", ps.pv.pose, ps.pos)
+	}
+
+	// F2 → RTS mode.
+	f2 := keys()
+	f2.KeysPressed[platform.KeyF2] = true
+	step(f2, 1)
+	if !ps.rts.Active || ps.cam.Mode != input.CameraRTS {
+		t.Fatal("F2 did not enter RTS mode")
+	}
+	// Click on Joan.
+	units, _ := ps.screenPick(&input.Frame{})
+	var hx, hy float32
+	for _, u := range units {
+		if u.Recno == ps.recno {
+			hx, hy = u.X, u.Y
+		}
+	}
+	click := keys()
+	click.MouseX, click.MouseY = float64(hx), float64(hy)
+	click.MouseDown[platform.MouseLeft] = true
+	step(click, 1)
+	release := keys()
+	release.MouseX, release.MouseY = float64(hx), float64(hy)
+	release.MouseDown[platform.MouseLeft] = false
+	step(release, 1)
+	if sel := ps.rts.Selection(); len(sel) != 1 || sel[0] != ps.recno {
+		t.Fatalf("selection = %v, want hero %d", sel, ps.recno)
+	}
+	// Right-click on the ground 150 px right of her.
+	rc := keys()
+	rc.MouseX, rc.MouseY = float64(hx+150), float64(hy)
+	rc.MouseDown[platform.MouseRight] = true
+	_, pick := ps.screenPick(&input.Frame{CursorX: rc.MouseX, CursorY: rc.MouseY})
+	if !pick.OnMap {
+		t.Fatal("no ground under the cursor")
+	}
+	step(rc, 1)
+	up := keys()
+	up.MouseDown[platform.MouseRight] = false
+	if ps.Orders[input.TaskRTSMoveTo] != 1 || ps.mp.walker == nil {
+		t.Fatalf("orders = %v", ps.Orders)
+	}
+	for i := 0; i < 300 && ps.mp.walker.moving; i++ {
+		step(up, 1)
+	}
+	d := math.Hypot(float64(ps.pos[0]-pick.Ground[0]), float64(ps.pos[1]-pick.Ground[1]))
+	t.Logf("ran %.0f units in 30 ticks; RTS move to (%.0f, %.0f) ended %.1f units away (route reached=%v)",
+		moved, pick.Ground[0], pick.Ground[1], d, ps.mp.walker.route.Reached)
+	if ps.mp.walker.route.Reached && d > 2 {
+		t.Fatalf("hero stopped %.1f units from the ordered point", d)
+	}
+}
+
+// TestPlayCutSceneTrack plays S2L1's joan_cut_scene_1 (campaign step 3 =
+// SCENARIO_02) through the play session: the camera pose equals the keys.
+func TestPlayCutSceneTrack(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	eng, err := Boot(BootOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
+		DataDir:    root, Headless: true, Width: 640, Height: 480,
+		Mission: 3, Stage: "S2L1", Play: true, Actor: "JOAN_OF_ARC", Track: "joan_cut_scene_1",
+		Pose: "1900,1200,0,0,25,0,500",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	ps := eng.preview.play
+	tp := ps.cam.Track()
+	if tp == nil || ps.cam.Mode != input.CameraTrack {
+		t.Fatal("track not playing")
+	}
+	k0 := tp.Track.Keyframes[0]
+	if ps.pv.pose.PivotX != k0.X || ps.pv.pose.HDirDeg != k0.HDir || ps.pv.pose.Distance != k0.CamDist {
+		t.Fatalf("start pose %+v, key 0 %+v", ps.pv.pose, k0)
+	}
+	// Run to the second key's time on the 33/33/34 cadence.
+	k1 := tp.Track.Keyframes[1]
+	for tick := uint64(0); tp.TimeMs < float64(k1.FrameTimeMS); tick++ {
+		ps.feed(keys())
+		ps.tick(int(TickDeltaMS(tick)))
+	}
+	if tp.TimeMs == float64(k1.FrameTimeMS) && (ps.pv.pose.PivotX != k1.X || ps.pv.pose.HDirDeg != k1.HDir) {
+		t.Fatalf("pose at key 1 = %+v, key %+v", ps.pv.pose, k1)
+	}
+	t.Logf("track %s: key 1 at %.0f ms, clock %.0f ms, pose h_dir %.2f (key %.2f)", tp.Track.TrackName, k1.FrameTimeMS, tp.TimeMs, ps.pv.pose.HDirDeg, k1.HDir)
+}
+
+// TestPlayInputBetweenTicksAndCapture: a key pressed on a frame that runs no
+// simulation tick still acts on the next tick (the poll clears presses), the
+// default scheme is FPS with the cursor captured for mouse look, mouse motion
+// turns the hero, and RTS mode frees the cursor (T1).
+func TestPlayInputBetweenTicksAndCapture(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	eng, err := Boot(BootOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
+		DataDir:    root, Headless: true, Width: 1024, Height: 768,
+		Mission: 1, Play: true, Pose: "8200,4950,0,0,25,0,500",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	ps := eng.preview.play
+	hw := eng.Window.(*platform.HeadlessWindow)
+	if ps.scheme != input.SchemeFPS {
+		t.Fatalf("default scheme = %v, want FPS", ps.scheme)
+	}
+	run := func(in platform.InputSnapshot, dt time.Duration) {
+		hw.EnqueueInput(in)
+		eng.StepFrame(dt)
+	}
+	// Let the mode switch to the play mode and settle.
+	for i := 0; i < 3; i++ {
+		run(keys(), 34*time.Millisecond)
+	}
+	if !hw.CursorCaptured() {
+		t.Fatal("FPS action mode must capture the cursor")
+	}
+	// Mouse look: 40 px right at 0.25°/px turns 10° clockwise.
+	h0 := ps.heading
+	look := keys()
+	look.MouseDX = 40
+	run(look, time.Millisecond) // no tick this frame
+	run(keys(), 34*time.Millisecond)
+	if d := wrapDeg(ps.heading - h0); math.Abs(float64(d+10)) > 1e-3 {
+		t.Fatalf("mouse look turned %v°, want −10", d)
+	}
+	// F2 tapped on a tick-less frame.
+	f2 := keys()
+	f2.KeysPressed[platform.KeyF2] = true
+	run(f2, time.Millisecond)
+	ticks := ps.Ticks
+	run(keys(), 34*time.Millisecond)
+	if ps.Ticks == ticks || !ps.rts.Active {
+		t.Fatal("F2 pressed between ticks was lost")
+	}
+	if hw.CursorCaptured() {
+		t.Fatal("RTS mode must free the cursor")
+	}
+}
+
+func wrapDeg(d float32) float32 {
+	return float32(math.Mod(float64(d)+540, 360) - 180)
+}

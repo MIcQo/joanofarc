@@ -51,6 +51,13 @@ type BootOptions struct {
 	// -actor along a path-found route.
 	Mission int
 	WalkTo  string
+
+	// M3 / VS1: Play drives the -actor with the player's controls (needs
+	// -mission); Scheme overrides the configured control scheme (K, J, FPS);
+	// Track plays a .cm camera track of the stage first.
+	Play   bool
+	Scheme string
+	Track  string
 }
 
 // Boot loads configuration, resolves optional VFS/overlays, opens the platform

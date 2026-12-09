@@ -237,3 +237,46 @@ func TestShippedProjectileFamilies(t *testing.T) {
 		}
 	}
 }
+
+func TestDriveSlidesAndCollides(t *testing.T) {
+	w := oneStage() // walkable x 1000…1400, y 0…200, ground 7
+	def := resources.UnitDef{WalkSpeed: 3, RunSpeed: 5, ShiftBackSpeed: 1, ShiftLeftSpeed: 1, ShiftRightSpeed: 2}
+	self := world.Cylinder{Radius: 15, Height: 78}
+	r := Drive(w, def, [3]float32{1100, 100, 0}, 0, DriveInput{Forward: 1}, self, nil)
+	if r.Pos != [3]float32{1105, 100, 7} || r.Gait != Run || !r.Moving {
+		t.Fatalf("run = %+v", r)
+	}
+	r = Drive(w, def, r.Pos, 0, DriveInput{Forward: 1, Walk: true}, self, nil)
+	if r.Pos[0] != 1108 || r.Gait != Walk {
+		t.Fatalf("walk = %+v", r)
+	}
+	r = Drive(w, def, r.Pos, 0, DriveInput{Forward: -1}, self, nil)
+	if r.Pos[0] != 1107 || r.Gait != ShiftBack {
+		t.Fatalf("back = %+v", r)
+	}
+	// Heading 0 (+X): strafe right is −Y.
+	r = Drive(w, def, r.Pos, 0, DriveInput{Strafe: 1}, self, nil)
+	if r.Pos[1] != 98 || r.Gait != ShiftRight {
+		t.Fatalf("strafe = %+v", r)
+	}
+	r = Drive(w, def, r.Pos, 0, DriveInput{TurnDeg: -10}, self, nil)
+	if r.Heading != 350 || r.Moving {
+		t.Fatalf("turn = %+v", r)
+	}
+	// Running diagonally into the y = 200 wall slides along x.
+	r = Drive(w, def, [3]float32{1100, 198, 7}, 45, DriveInput{Forward: 1}, self, nil)
+	if !r.Blocked || r.Pos[1] != 198 || r.Pos[0] <= 1100 {
+		t.Fatalf("slide = %+v", r)
+	}
+	// Straight into the x = 1400 end: blocked, stays.
+	r = Drive(w, def, [3]float32{1398, 100, 7}, 0, DriveInput{Forward: 1}, self, nil)
+	if !r.Blocked || r.Pos != [3]float32{1398, 100, 7} || r.Moving {
+		t.Fatalf("wall = %+v", r)
+	}
+	// Another unit right ahead pushes back out of its cylinder.
+	other := world.Cylinder{X: 1130, Y: 100, Z: 7, Radius: 15, Height: 78}
+	r = Drive(w, def, [3]float32{1100, 100, 7}, 0, DriveInput{Forward: 1}, self, []world.Cylinder{other})
+	if r.Pos[0] != 1100 {
+		t.Fatalf("collision push = %+v", r)
+	}
+}

@@ -221,7 +221,7 @@ Clip names map to the action tables' `UPPERNAME` columns, case-insensitively (`F
 ## 10. Configuration, profile and saves (S12)
 | File | Mode | Structure | Conf. |
 |------|------|-----------|-------|
-| `CONFIG.DAT` | raw | **Exactly 2,821 bytes** (`0xB05`). The game checks `GetFileSize == 0xB05` (the Phase 1 "version code" is really this size check) and then reads one packed settings struct. Field map: S12 §4. | [C] size / [?] fields |
+| `CONFIG.DAT` | raw | **Exactly 2,821 bytes** (`0xB05`). The game checks `GetFileSize == 0xB05` (the Phase 1 "version code" is really this size check) and then reads one packed settings struct. Field map: S12 §4. Key bindings are not stored as raw DirectInput scancodes (S03 §2, M3). | [C] size / [?] fields |
 | `SAVE\Player.dat` | raw (no record prefixes) | `profile[0x48]` (contains stale heap pointers), `name[0x20]`, `i32 nChars`, `code[0x20] × nChars`, then per-character records and inventories (S12 §5) | [C] prefix, round-trip validated |
 | `SAVE\*.SAV` | record mode | 11 framed header records (`"RSav"`, id, **save time UTC and local FILETIMEs**, 2 bytes, build stamp, in-game time of day (minutes), 128-byte save name, mission number, flag), then 20 body sections each preceded by the framed marker `0x2FACEBEE`, and a final marker. Section owners (all 20 identified), primitive encodings and fixed-section schemas: S12 §3. | [C] container, round-trip validated; only 6 of 20 sections (≈2% of the bytes) are schema-parsed so far |
 | `SAVE\*.BMP` | — | Save preview, 512×256×24 | [C] |

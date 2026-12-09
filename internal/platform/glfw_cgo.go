@@ -25,6 +25,7 @@ type glfwWindow struct {
 	hasMousePos      bool
 	scrollX, scrollY float64
 	focused          bool
+	captured         bool
 }
 
 // NewWindow creates a GLFW 3.3 window with an OpenGL 3.3 core context and
@@ -190,6 +191,32 @@ func (g *glfwWindow) PollEvents() InputSnapshot {
 	g.scrollX, g.scrollY = 0, 0
 	return snap
 }
+
+// SetCursorCaptured hides and locks the cursor for mouse look (GLFW
+// CURSOR_DISABLED, with raw motion where supported) or releases it.
+func (g *glfwWindow) SetCursorCaptured(captured bool) {
+	if g.captured == captured {
+		return
+	}
+	g.captured = captured
+	if captured {
+		g.win.SetInputMode(glfw.CursorMode, glfw.CursorDisabled)
+		if glfw.RawMouseMotionSupported() {
+			g.win.SetInputMode(glfw.RawMouseMotion, glfw.True)
+		}
+	} else {
+		if glfw.RawMouseMotionSupported() {
+			g.win.SetInputMode(glfw.RawMouseMotion, glfw.False)
+		}
+		g.win.SetInputMode(glfw.CursorMode, glfw.CursorNormal)
+	}
+	// The cursor position jumps when the mode changes: drop that motion.
+	g.hasMousePos = false
+	g.mouseDX, g.mouseDY = 0, 0
+}
+
+// CursorCaptured reports whether the cursor is captured.
+func (g *glfwWindow) CursorCaptured() bool { return g.captured }
 
 func (g *glfwWindow) Clear(r, gCol, b, a float32) {
 	gl.ClearColor(r, gCol, b, a)
@@ -379,6 +406,72 @@ func mapGLFWKey(k glfw.Key) Key {
 		return KeyF11
 	case glfw.KeyF12:
 		return KeyF12
+	case glfw.KeyMinus:
+		return KeyMinus
+	case glfw.KeyEqual:
+		return KeyEqual
+	case glfw.KeyLeftBracket:
+		return KeyLeftBracket
+	case glfw.KeyRightBracket:
+		return KeyRightBracket
+	case glfw.KeySemicolon:
+		return KeySemicolon
+	case glfw.KeyApostrophe:
+		return KeyApostrophe
+	case glfw.KeyGraveAccent:
+		return KeyGraveAccent
+	case glfw.KeyBackslash:
+		return KeyBackslash
+	case glfw.KeyComma:
+		return KeyComma
+	case glfw.KeyPeriod:
+		return KeyPeriod
+	case glfw.KeySlash:
+		return KeySlash
+	case glfw.KeyKP0:
+		return KeyKP0
+	case glfw.KeyKP1:
+		return KeyKP1
+	case glfw.KeyKP2:
+		return KeyKP2
+	case glfw.KeyKP3:
+		return KeyKP3
+	case glfw.KeyKP4:
+		return KeyKP4
+	case glfw.KeyKP5:
+		return KeyKP5
+	case glfw.KeyKP6:
+		return KeyKP6
+	case glfw.KeyKP7:
+		return KeyKP7
+	case glfw.KeyKP8:
+		return KeyKP8
+	case glfw.KeyKP9:
+		return KeyKP9
+	case glfw.KeyKPDecimal:
+		return KeyKPDecimal
+	case glfw.KeyKPDivide:
+		return KeyKPDivide
+	case glfw.KeyKPMultiply:
+		return KeyKPMultiply
+	case glfw.KeyKPSubtract:
+		return KeyKPSubtract
+	case glfw.KeyKPAdd:
+		return KeyKPAdd
+	case glfw.KeyPause:
+		return KeyPause
+	case glfw.KeyHome:
+		return KeyHome
+	case glfw.KeyEnd:
+		return KeyEnd
+	case glfw.KeyPageUp:
+		return KeyPageUp
+	case glfw.KeyPageDown:
+		return KeyPageDown
+	case glfw.KeyInsert:
+		return KeyInsert
+	case glfw.KeyDelete:
+		return KeyDelete
 	default:
 		return KeyUnknown
 	}

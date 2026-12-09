@@ -11,7 +11,8 @@ type HeadlessWindow struct {
 	closed      bool
 	device      *NullRenderDevice
 
-	queue []InputSnapshot
+	queue    []InputSnapshot
+	captured bool
 
 	// Diagnostics incremented on each call for test assertions.
 	PollCalls  int
@@ -124,3 +125,9 @@ func (h *HeadlessWindow) Close() {
 func (h *HeadlessWindow) Closed() bool {
 	return h.closed
 }
+
+// SetCursorCaptured records the capture state (no real cursor).
+func (h *HeadlessWindow) SetCursorCaptured(captured bool) { h.captured = captured }
+
+// CursorCaptured reports the recorded capture state.
+func (h *HeadlessWindow) CursorCaptured() bool { return h.captured }

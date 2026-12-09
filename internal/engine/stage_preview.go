@@ -23,6 +23,7 @@ type stagePreview struct {
 	weather rendering.WeatherOverride
 	actor   *actorPreview   // M5: optional animated character (-actor)
 	mission *missionPreview // M7: populated units (-mission)
+	play    *playSession    // M3/VS1: player control (-play)
 }
 
 // refreshActors hands the populated units and the -actor to the scene.
@@ -58,6 +59,9 @@ func (pv *stagePreview) advanceActors(dtMs int) {
 func (e *Engine) attachStagePreview(opts BootOptions) error {
 	if opts.Stage == "" && opts.Mission == 0 {
 		return nil
+	}
+	if opts.Play && opts.Actor == "" {
+		opts.Actor = "JOAN_OF_ARC"
 	}
 	if e.FS == nil {
 		return fmt.Errorf("engine: -stage %q requires a mounted game data directory (-data or JOA_DATA_DIR)", opts.Stage)
@@ -155,6 +159,23 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = p[0], p[1], p[2]+actorPivotHeight
 		}
 	}
+	if opts.Play {
+		ps, err := e.startPlay(pv, opts)
+		if err != nil {
+			return err
+		}
+		pv.play = ps
+		ps.fbW, ps.fbH = e.Window.FramebufferSize()
+		// Warm-up (-anim-ms) with no input, e.g. to capture a cut-scene frame.
+		for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
+			dt := int(TickDeltaMS(tick))
+			pv.mission.advanceUnits(dt)
+			ps.tick(dt)
+			elapsed += dt
+		}
+	} else if opts.Scheme != "" || opts.Track != "" {
+		return fmt.Errorf("engine: -scheme and -track need -play")
+	}
 	pv.refreshActors()
 
 	e.Logger.Info("loaded M2 static stage preview",
@@ -195,13 +216,26 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		OnEnter: func(_ Mode) {
 			e.Logger.Info("interactive M2 stage preview active (WASD/Arrows move, Q/E rotate, R/F pitch, Z/X or wheel zoom, RMB drag orbit, 1-4 time-of-day, F12 save 512x256 BMP, Esc quit)")
 		},
+		OnInput: func(in platform.InputSnapshot) {
+			if pv.play != nil {
+				pv.play.feed(in)
+			}
+		},
 		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
+			if pv.play != nil {
+				pv.mission.advanceUnits(int(dtMS))
+				pv.play.tick(int(dtMS))
+				return
+			}
 			pv.updateCamera(float32(dtMS)/1000.0, in, e)
 			pv.advanceActors(int(dtMS))
 		},
 		OnRender: func(w platform.Window) {
 			pv.refreshActors()
 			fbW, fbH := w.FramebufferSize()
+			if pv.play != nil {
+				pv.play.fbW, pv.play.fbH = fbW, fbH
+			}
 			cam := rendering.NewCamera(pv.pose, fbW, fbH)
 			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, 1.0/30.0, pv.minute, pv.weather, e.Rules); err != nil {
 				e.Logger.Error("stage render error", "err", err)
