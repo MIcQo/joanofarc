@@ -35,7 +35,7 @@
 1. `DynArrayB` semantics are part of the save format (§2).
 2. Packed struct images are written to saves. Every persisted struct needs an explicit byte layout (codec tables), never `unsafe` casts.
 3. `CONFIG.DAT` must be exactly 2,821 bytes (S12 §4).
-4. The default Go loop advances once per variable-duration frame with a nominal 2 ms minimum period. Select `-fixed-tick 30` for the accumulator and its 33/33/34 ms clock cadence (doc 07 §4).
+4. The default Go loop (original variable-timestep, verified by [i5](../ghidra/i5-loop-verify.md)) advances once per variable-duration frame; the limiter waits only the remainder of the 2 ms period after the frame's work, and window events are pumped before frame work. Select `-fixed-tick 30` for the accumulator and its 33/33/34 ms clock cadence (doc 07 §4).
 5. Two RNG streams with the original algorithm (§3): gameplay (`Sim`) and cosmetic.
 
 ## 6. Open questions & M1 implementation status
@@ -50,4 +50,4 @@
 - **`GlobalMemoryStatus` (Q1.7):** called once in `0x420EA0`, result never read. Do not implement a RAM probe.
 - **Config bytes (Q1.5):** "`sys+0x9C/9D/9E`" are CONFIG-struct fields at base `0xA57FB8` (shadows `0xA58054`, water reflection `0xA58055`, bump water `0xA58056`), not sys fields. Only shadows has a UI (`0x74A700`); reflection 2 needs a hand-edited CONFIG.DAT. Defaults by CPU MHz and validation: doc 06 §2.
 
-**Go status (`internal/engine`):** `Engine.Run` pumps events before the default variable-step frame and waits for the remaining part of its 2 ms limiter period. Clocks start at a wall-time-derived millisecond value and advance while the window is inactive. `FrameUpdater` can read real and scaled delta. `SetPaused` sets scale to zero and restores the previous speed on resume. World handlers must check `Paused()`. The fixed mode uses the 30 Hz accumulator, and `-synthetic-clock` supplies virtual time in either mode. See [i5](../ghidra/i5-loop-verify.md) for the loop audit.
+**Go status (`internal/engine`):** `Engine.Run` pumps events before the default variable-step frame and waits for the remaining part of its 2 ms limiter period. Clocks start at a wall-time-derived millisecond value and advance while the window is inactive. `FrameUpdater` can read real and scaled delta through `FrameInfo` (`RealDTMS` sys+0x2E clamped to 0..1000, `ScaledDTMS` sys+0x36, `RealTimeMS`, `GameTimeMS`, `SpeedFactorK`, which nothing reads, like the original). `SetPaused` sets scale to zero (game clock frozen, real clock running) and restores the previous speed on resume. The first frame waits the limiter period before running, so frame 1 does not see dt 0 or a zero clock stamp (i5 D1). World handlers must check `Paused()`. The fixed mode uses the 30 Hz accumulator, and `-synthetic-clock` supplies virtual time in either mode. See [i5](../ghidra/i5-loop-verify.md) for the loop audit.

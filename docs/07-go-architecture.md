@@ -17,7 +17,7 @@
 | Window, context, input devices | **GLFW 3.3** via `github.com/go-gl/glfw/v3.3/glfw` (CGO) | Mature; keyboard, mouse (raw motion for mouse-look), gamepad mappings; Windows/Linux/macOS |
 | 3D API | **OpenGL 3.3 core** via `github.com/go-gl/gl/v3.3-core/gl` | Covers every feature in doc 06: depth-stencil (z-pass shadow volumes), render-to-texture (water reflection, save preview), GLSL ports of the NVLink fragments, S3TC/DXT textures (`EXT_texture_compression_s3tc`), instancing for batched actors |
 | Math | `github.com/go-gl/mathgl/mgl32` | Standard vector/matrix types; the D3D row-vector convention is converted once at the data boundary (doc 06 §2a) |
-| Audio | **OpenAL Soft** through a small **in-repo CGO binding** (`internal/platform/al`, ~25 functions) | Same model as the original (sources, buffers, listener, min/max distance, roll-off, streaming queues). Stereo assets play as 2D sources and mono as 3D, matching the data rule in S10 §3.1. A tiny own binding avoids unmaintained third-party wrappers |
+| Audio | **OpenAL Soft** through a small **in-repo CGO binding** (`internal/platform/al`, ~25 functions) | Same model as the original (sources, buffers, listener, min/max distance, roll-off, streaming queues). Stereo assets play as 2D sources and mono as 3D, matching the data rule in S10 §3.1. A tiny own binding avoids unmaintained third-party wrappers. **Go status (M10):** the device sits behind `platform.Device` with a recording fake for tests; the shipped backend is `internal/platform/openal_device_darwin.go` (system OpenAL framework via CGO, macOS only); the Windows and Linux OpenAL Soft backends are pending |
 | Rejected | Ebitengine (no depth buffer or general 3D pipeline); WebGPU (immature in Go today) | Both stay possible later behind `render.Device` (§5) |
 
 **CGO is accepted.** Windows (MSVC-free: MinGW-w64) is the first target; Linux and macOS (OpenGL 4.1 core profile covers 3.3) follow. The renderer and audio device sit behind interfaces, so a no-CGO backend (SDL3 via `purego`) can be added without touching game code.
@@ -46,9 +46,10 @@ src/
     platform/        window+GL context (glfw), input devices, audio device (al); the only CGO packages
     format/          byte-exact codecs, one package per format family (S04 and doc 04):
       res/ dbf/ text/ (Key:value, Create{}) mesh/ (smo, am1, am2, am3) level/ (gri, pln, pfd, por, stg)
-      light/ (day, lgt, sca) font/ (fin) image/ (dds, tga, bmp) wave/ (WAVE.RES) script/ (sce lexer/parser/AST + the 407-entry built-in table: `internal/format/script`) mapmarker/ (`.MAP` minimap markers)
+      light/ (day, lgt, sca) font/ (fin) image/ (dds, tga, bmp) wave/ (PCM WAV clips from `WAVE.RES` and voice RES entries) script/ (sce lexer/parser/AST + the 407-entry built-in table: `internal/format/script`) mapmarker/ (`.MAP` minimap markers)
     resources/       S04: VFS over the install dir (case-insensitive, Windows-1252 names) + media cache; typed
-                     catalogues (STD.SET, INTERFAC.SET, GAMEPLAY.RES, item.res, unit.res) and asset loading/caching
+                     catalogues (STD.SET, INTERFAC.SET, GAMEPLAY.RES, item.res, unit.res) and asset loading/caching;
+                     M10 banks: `SoundBank` (`WAVE.RES`), `VoiceBank` (per-scenario voice RES, ids 0x4001+), `.stg` stage sound triggers, music decode from the media cache
     rendering/       S02: device abstraction, scene/sectors/anti-portals, pass order, materials, GLSL permutations,
                      lighting stages, shadows, water, particles, render-to-texture, 2D batcher
     animation/       S05: skeletons, clip sampling, blend, skinning palettes, attachments, hit scripts
@@ -59,8 +60,8 @@ src/
       script/        script VM (AST interpreter, 407 built-ins registered by name, WAIT continuations)
     ai/              S09: native AI (unit-type dispatch, task handlers, order queue); imports only rules (wired into engine play mode via `engine/ai_play.go`)
     input/           S03: bindings (DEFAULTK table + CONFIG.DAT), actions, camera control, RTS selection
-    audio/           S10: sound table, 2D/3D voices, variants, music director, ambience channels, streaming
-    ui/              S11: interfaces, INTERFAC.SET sprites, fonts, text, popups, minimap; 1024×768 virtual canvas
+    audio/           S10 (M10 done): `System` (SOUND-row play, `WF_RANDMAX` variants, 0x800 event queue, footsteps, stage triggers, voices) over `platform.Mixer` (12 SFX slots, music, 3 env sources, OpenAL device on macOS), music `Director` (8 s fades, battle hysteresis) and `EnvDirector` (5 s fades)
+    ui/              S11: interfaces, INTERFAC.SET sprites, fonts, text, popups, minimap (`ui/minimap`), dialog captions (`ui/caption.go`); 1024×768 virtual canvas
     savecompat/      S12: .SAV / Player.dat / CONFIG.DAT schemas, byte-exact read/write, preview BMP
     rules/           parity vs enhancement switches (§9)
   pkg/               (empty at first) only game-agnostic code that proves stable may move here later
@@ -83,7 +84,7 @@ The spec's suggested names map as: `engine` → `internal/engine`; `rendering` �
 | `world` | `resources`, `entities`, `rules`, `engine/rng` (weather rolls on `Sim`) |
 | `physics` | `world`, `entities`, `resources`, `rules`, `engine/rng` |
 | `input` | `resources` (bindings), `platform` (devices). Command points are **not** in `input`; they live in `gameplay` (doc 08 M3/M9) |
-| `audio` | `resources`, `platform`, `engine/rng` (variant choice on `Cosmetic`, music track choice on `Sim` when triggered in the tick) |
+| `audio` | `resources`, `platform`, `engine/rng`. It imports no `format/*` (decoded PCM crosses as the `resources.PCM` alias) and no simulation package; the engine feeds it the listener, the situation and the posted action sounds. `gameplay` may import `audio` (edge allowed, unused so far). Track choice uses a cosmetic-stream LCG [H] so it cannot shift combat determinism |
 | `rendering` | `resources`, `platform`, `rules`. It **never imports `entities`, `world`, `animation` or `gameplay`**: it consumes plain draw-data types defined in `rendering` (meshes, instances, bone palettes, lights, 2D sprites) that `engine` fills each frame |
 | `ui` | `resources`, `rendering` (2D batcher types only), `rules` |
 | `ai` (`internal/ai`) | `rules` only. Handlers talk to the world through a small `ai.World` interface that `engine`/`gameplay` implement; enforced by `tests/arch/import_rules_test.go` |
@@ -132,7 +133,7 @@ Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned b
 | `gameplay/script` | Parser and built-in metadata in `format/script`. The VM handles persistent cursors, typed results and `WAIT` continuations. Core, unit and world registries dispatch through the engine host interfaces. The VM keeps execution state in memory. Scenario fields are available to the save mapping. | [S08 §9](subsystems/S08-scenario-scripting.md#9-go-status) |
 | `gameplay/ai` | unit-type dispatch, task handlers (engage, attack routine with the 50/30/90 × `_A` chance, group/place), orders 1–22 queued with timeouts | S09 §4 |
 | `animation` | clip sampling (affine keys, ms), `BLEND_TIME` cross-fades, action tables (`UPPERFILE`/`UPPERNAME`), hit scripts (`animscr.res`), bone-name attachments, GPU palettes in a uniform buffer | S05 |
-| `audio` | `SOUND` table (2D for stereo data, 3D for mono, variants by trailing number), music director (types N/B/M/C/W/G/endings, 8 s fades, battle hysteresis), ambience by time and weather, `WAVE.RES` bank | S10 |
+| `audio` | `SOUND` table (2D for stereo data, 3D for mono, variants `unit.id % WF_RANDMAX` over `SOUND_CODE`-sorted rows), 12-slot mixer, action-row sounds, footsteps, stage sound triggers, voice RES, music director (types N/B/M/C/W/G/endings, 8 s fades, battle hysteresis), ambience by time and weather, `WAVE.RES` bank | S10 (done, M10) |
 | `ui` | screen FSM, popups (deferred), sprite atlas tables, grid and `.fin` fonts, 1024×768 layouts, minimap | S11 |
 | `input` | `DEFAULTK` bindings, mouse-look, RTS selection and command points, camera modes and `.cm` tracks | S03 |
 
@@ -179,7 +180,7 @@ Milestone **numbers** stay tied to the deep dives (M*n* = S*n*, `00-plan.md` §2
 8. **M8a** script VM: lexer/AST, expression semantics, `WAIT` continuations, and the **core query/spawn/task built-ins** used by native AI and mission set-up (`search_for_unit`, `set_unit_mode`, `get_unit_range`, `give_task`, …).
 9. **M9** combat and AI (**done 2026-12-09**: `internal/engine/combat_play.go` over `rules/damage.go`, AI driven from `engine/ai_play.go`; gaps in doc 10 Q4.19-Q4.23).
 10. **M8b** the remaining campaign built-ins (cut scenes, dialogue, economy, UI hooks).
-11. **M10** audio.
+11. **M10** audio (**done 2026-12-09**: `internal/audio`, `platform/mixer*.go`, resources banks; gaps Q1.18-Q1.22).
 12. **M11** UI.
 13. **M12** savecompat.
 14. **M13** compatibility and parity campaign.

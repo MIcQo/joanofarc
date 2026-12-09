@@ -1,4 +1,4 @@
-# FACTS - verified fact index for joan.exe (g1..g9, h1..h7, i1..i6)
+# FACTS - verified fact index for joan.exe (g1..g9, h1..h7, i1..i7)
 
 Format: `- <fact incl. exact constants> | <addr(s)> | [C|S|H|U] | <report>#<section>`.
 C = confirmed in code, S = strong inference, H = hypothesis/unclear, U = unresolved/open.
@@ -70,6 +70,15 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - Pause sets game speed to zero while real time keeps advancing. The quit-confirm flag is a separate update gate | 0x42F930,0x4E5FC0 | C | i5#Q5
 - Timer audit found no timeBeginPeriod request. Effective runtime timer granularity remains unmeasured | 0x591050 | S | i5#Q2,D9
 - Go defaults to the variable-step loop and exposes real and scaled delta via FrameUpdater. Fixed 30 Hz and synthetic time are opt-in | internal/engine/engine.go | C | i5#Go-follow-up
+- Frame dt = timeGetTime() difference of consecutive frame-top stamps (integer ms, unsigned compare: negative/wrapped -> 1000); no timeBeginPeriod, so real dt is quantised by the OS timer | 0x591050,0x499960 | C/S | i5#Q2,Q3
+- Clocks are seeded with the absolute timeGetTime() (never 0; code tests stamp 0 as 'unset', e.g. 0x437ED0 ctl+0xA8) and the limiter waits before frame 1; Go seeds from wall time and waits the same way | 0x499960,0x437ED0 | C | i5#D1
+- Limiter wait = max(0, 2 - (now - lastStamp)); 0x58AB10 zeroes the lag accumulator so no catch-up and no frame skipping | 0x58AA90,0x58AB10 | C | i5#Q4
+- All window messages drain before any frame work (PeekMessage loop with continue); a frame runs only on MsgWaitForMultipleObjectsEx WAIT_TIMEOUT | 0x499960 | C | i5#Q1
+- k = min(5, dt/1000*30) (dt 0 -> 1.0) stored at sys+0x40 has no reader found; unused in Go too | 0x499960 | S | i5#Q3,D6
+- Pause = SetSpeed(0.0) 0x42F930: scaled step +0x36 = 0 freezes game clock DAT_A500BA while real clock keeps running; 0x4E5FC0 skips the world block when speed==0, sys+0x151!=0, DAT_A500C2==5; UI per-frame code still runs. WM_CLOSE (+0x151) does not stop clocks | 0x42F930,0x4E5FC0 | C | i5#Q5
+- Logic receives integer ms: DAT_A500B6 real dt, DAT_A500BE scaled dt, DAT_A500BA game clock; only rigid-body physics 0x6AD660 sub-steps; no fixed 30 Hz tick exists anywhere | 0x4E5FC0,0x6AD660 | C | i5#Q7
+- Update order 0x4E5FC0: real/game timers, world block (0x476BB0 ... 0x471620 script VM, 0x63C650), mission block, 0x5634E0 camera then 0x6AD660 physics, UI blocks, then always 0x6E4A20,0x6D1980, then 0x470F80,0x4E6FE0 (music director) when not paused by +0x151 | 0x4E5FC0 | C | i5#Q8
+- Go loop differences D1-D5 of i5 (clock seed, limiter remainder, event pump order, speed-0 pause, scaled dt) are fixed in Engine.Run/SetPaused/FrameInfo; D6-D10 are accepted | internal/engine | C | i5#differences
 
 ## Movement / controller
 
@@ -303,8 +312,8 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - Hostile-to-player difficulty factor applied inside 0x5104F0/0x510BF0 (not 0x509950) when 0x5094D0(attacker,mainChar); table index DAT_A57FC2 | 0x5094D0 | C | i4#1
 - Pierce (the 100-pierce in D): ang=0x505960(attacker), t=trunc(ang); attacker action 0x22 -> random(50..100) (0x590690(0x32,100), range inclusivity S); else |t|<=45 -> 0, |t|<=135 -> 20, else 40 | 0x504F30-0x504F99 | C | i4#1
 - Post-damage: AI attack chance unit+0x2DF += 10 (melee and event 0x4000) / 5 (arrow) when damage!=0 and victim is AI (+0x102!=0) | 0x509950 | C | i4#1
-- Block (corrects g5 'block chance'): blocked iff victim action is exactly 0x2B or 0x2D (NOT 0x2C) and -BLOCKANG<=ang<=BLOCKANG (int 70, inclusive); NO block roll (BLOCKPER only used by AI to enter guard); effects: sound slot 5 of hit script row DEFEND, fx GUARD (arrows GUARDARR), victim action 0x2D, no damage/stability/reaction, returns 0 | 0x5048B0 | C | i4#1
-- Hit sound: before damage on non-blocked path 0x41B640(hitScriptId,model+0x18,slot 4,victim); slot 4 hit, slot 5 block, name `none` = silent | 0x41B640 | C | i4#1
+- Block (corrects g5 'block chance'): blocked iff victim action is exactly 0x2B or 0x2D (NOT 0x2C) and -BLOCKANG<=ang<=BLOCKANG (int 70, inclusive); NO block roll (BLOCKPER only used by AI to enter guard); effects: fx GUARD (arrows GUARDARR), victim action 0x2D, no damage/stability/reaction, returns 0 | 0x5048B0 | C | i4#1
+- 0x41B640(hitScriptId,model+0x18,slot,victim) spawns PARTICLE EMITTERS for the hit/block effect; it is NOT a sound player (its SoundScriptName is `none`). CORRECTS i4#1 'hit sound slot 4 / block slot 5', which was wrong. Combat sound = the attacker's action-row SOUND/SOUND2 columns posted at action start by 0x50DB80 (see i7 facts) | 0x41B640,0x50DB80 | C | i7#4 corrects i4#1
 - 0x5048B0 gates (0 = no hit): dead attacker/victim; victim==attacker; victim in 0x1E-0x21,0x53,0x4F-0x52 untouchable; downed victim (0x40-0x42,0x4E,0x29) and attacker not 0x22 needs model and refused when attacker's combo letter is 'A'; attacker 0x22 vs non-down -> 0; invincibility +0x1DD>0 (except 0x22); 0x22 and victim +0x1E1 set -> 0; active flag +0x2ED; hostility 0x4B6860!=0; range+cone. Event level: +0x1FD!=0 -> nothing; +0x2E1!=0 -> ignored (except 0x200) unless +0x358 | 0x5048B0,0x75D540 | C | i4#1
 - Instant-kill roll: attacker has equipment and random(100)<enh[0x14] -> damage=victim HP (+0x135); the RNG draw happens for every attacker (all have equipment) | 0x509950 | C | i4#1
 - Reactions order in 0x75D540 (event 1): set AI targets; if +0x2E1==0: attacker 0x1E-0x21/0x53 -> random(2)==1 -> 0x509000(0) knock-down; attacker 0x1C/0x49 -> flinch by angle (0x23/0x27/0x28/0x26) + turn victim; ANY other attacker action (0x1D,0x08,0x19,0x46,0x22) = no flinch; stability step runs for ALL attacker actions | 0x75D540 | C | i4#2
@@ -327,6 +336,13 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - search_for_unit(unit,filter,range,fromLeader,place,angle1,angle2) 0x6517C0->0x54B480: range 0 -> 1600; letters T target, L leader in range, E hostile+mask&1+not class 8+LOS 0x560D80, S hostile structure (class 8 mask&0x40), P main char only, F friends 0x5095E0, O units with +0x86!=0; ANY other first letter incl K accepts every living unit of any nation in range (corrects h3 'K unresolved'); second letter P = inside place param5, K/G/C no effect so "EK"=="EGC"=="E" | 0x54B480 | C | i4#7
 - search tail: fromLeader -> leader as centre; angle1 reject |0x505960|>angle1, angle2 reject |0x505B50|>angle2 (0 off); grid candidates capped by range (<200:2,<1000:5,<2000:10,<3000:20,else 100); first E pass keeps current target 96%; selection by unit+0x16B: 1 NEAREST, 2 WEAKEST, 3 tier, 4 class priority, 5 ranking priority (51%/81% re-roll rules, see report) | 0x54B480 | C | i4#7
 - Citizen flee direction operand order | | U | i4#7
+- i6: `is_died` = action +0x215 == 0x2A (0x653C60); `is_in_danger` runs 0x4FD980(0) (health-ratio and inventory-use helper), runtime value of 0xA3CD24 unread | 0x653C60,0x652A40 | C/U | i6#findings
+- i6: `get_distance` = 3-D vector length truncated to int, -1 for an invalid unit (0x65B800); `get_rotation` = relative-angle helper 0x505960 -> 0x505A00, 0 for invalid inputs; sign vs Go axes unconfirmed | 0x65B800,0x652EE0 | C/U | i6#findings
+- i6: scenario count timers at 0xA59171/75/79: setters clear and return 1, getters return the raw counter, display divides by 1000 (0x6DF180); increment schedule unread | 0x659910-0x6599E0 | C/U | i6#findings
+- i6: `get_key_string` = case-insensitive action lookup + live controller binding (0x65E0A0->0x4CB5B0); recruit lookup returns the one-based row number (0x4CAD00) | 0x65E0A0,0x4CAD00 | C | i6#findings
+- i6: inventory removal 0x65CB20->0x5101C0->0x498970->0x458430: quantity < 1 removes all matches, else one unit per matching entry up to the quantity | 0x458430 | C | i6#findings
+- i6: place bounds record at +0x3A (0x60D5F0 tests 3 min + 3 max), item position +0x56 (0x41FF50), unit region ref +0x335 (0x4FED00; 0 gates regional counts), place +0x1DE compared by 0x653CA0 | 0x49C240,0x60D5F0,0x4FED00 | C | i6#findings
+- i6: spoken-dialog timing = result of audio call 0x58C190 stored by 0x63B830; fixed cut-scene and modal durations (0x6CB9E0,0x6CAD50,0x6CC6A0) unread | 0x63B830 | C/U | i6#findings
 
 ## Saves / config
 
@@ -487,6 +503,35 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - Minimap icons: sprite lookup FUN_00620B40 case-insensitive (fcamp,e_camp,fcastle,e_castle,ftown,e_town,fbarrack,fpotion,fweapon,ironmill,sawmill,workshop,siege); static 0x6349B0(x,y,layer 9|10,quad,rot,0,0,1.0) rotation=(-w-180) deg (type 2: (-w-180)*pi/180 - r*90*pi/180 ...[truncated; see report] | 0x6349B0,0x72E480 | C | i2#1.5
 - Open i2 map: minires+0x21/0x25/0x29/0x2D values (0x71B6A0 from INTERFAC tile table), zone+0x44/+0x48 assumed 0 | | U | i2#1.6
 
+## Audio (i7; M10 implemented in internal/audio, platform/mixer*.go, resources banks)
+
+- Library: OpenAL via device name "DirectSound3D" (0x5A0330, alcOpenDevice 0x7A9420); errors disable the sound system. Distance model 0x454000(CFG+0x43 ? 2 : 0): 2 = AL_LINEAR_DISTANCE_CLAMPED, 0 = AL_NONE; doppler factor 0, velocity 343.0 (doppler off). DirectSound/MCI/mixer = legacy | 0x5A0330,0x454000 | C | i7#1
+- Source defaults (ctor 0x59F340): pitch 1, gain 1, ref 1000, max 1e7, rolloff 1, cones 360 deg; per-play overrides ref = MIN_DIST, max = MAX_DIST, rolloff = ROLLOFF, loop = LOOP_FLAG bit0, SOURCE_RELATIVE 0 (music 1), position in world units, no velocity/direction; SOUND MIN/MAX_PITCH, DELAY_BEG/END and SPEED_INDE have no reader | 0x59F340,0x59F700 | C | i7#1,#3
+- Listener per frame from camera (0x5A0110 via 0x5634E0): at=(cos p cos y, cos p sin y, -sin p), up=(sin p cos y, sin p sin y, cos p), position = block.pos - dist*at; listener gain 1 (0x4CF290 sets v*0.01) | 0x5A0110 | C | i7#1
+- 12 SFX slots (0x4CF690 i=1..12, stride 0x18), 1 music source, 3 env sources; slot free when AL_BUFFERS_QUEUED < 1 (0x45F450) | 0x4CF690,0x45F450 | C | i7#1
+- Steal: only the positional path 0x4C0680 -> 0x493340 stops the slot whose source is farthest from the listener (ties -> later slot); 0x4CF0F0/0x4950A0/0x4CEEF0 fail (return 0) when no slot is free | 0x493340,0x4C0680 | C | i7#1
+- Duplicate skip 0x4D00E0: an active slot with equal position and state != AL_STOPPED suppresses the new play (only when entry+0x2A == 0); range cull when entry+0x1F radius != 0 and |listener - pos| > radius | 0x4D00E0,0x4C0680 | C | i7#1
+- No 2D/3D flag: 2D sounds use the listener position (0x4CF0F0, 0x4CEEF0) with the row's profile; stereo rows carry 10000/15000/1 so they are unattenuated; 0x4CF0F0 returns 0 in game mode 12 | 0x4CF0F0 | C | i7#1
+- Effects bank RESOURCE\WAVE.RES, key _strupr(WAVE_FILE) exact strcmp (0x4D0A60->0x59EF00), lazy load per SOUND row into one AL buffer (rec+0x8B), plain PCM, no streaming | 0x4D0A60,0x4D09C0 | C/S | i7#2
+- SOUND record stride 0x8F (loader 0x4D0DE0): code +6, wave +0x37, WF_RANDMAX +0x68 (max(v,1)), GAIN +0x69, MIN_PITCH +0x6D, MAX_PITCH +0x71, MIN_DIST +0x75, MAX_DIST +0x79, ROLLOFF +0x7D, SOUNDTIME +0x81 (int), LOOP bit0 / SPEED_INDE bit2 at +0x85, DELAY_BEG +0x86, DELAY_END +0x88, MAIN_CHAR +0x8A, buffer ptr +0x8B | 0x4D0DE0 | C | i7#3
+- Gain = CFG sfx volume (+0x41) * GAIN * 0.01; 0x45F6B0(v) re-volumes every active slot to v*0.01 WITHOUT the row GAIN; env players use env volume * GAIN * 0.01 (0x4CEEF0) | 0x45F6B0,0x4CEEF0 | C | i7#3
+- Unit action sounds 0x50DB80(unit,actionRec,flag): actionRec +0x76 = SOUND id (-99 = terrain footstep mode, test 0x4D14C0), +0x7A footstep prefix, +0x83 delay ms; posts event 0x4EEF00(0x800,4,soundId,...,pos,cullRadius=MAX_DIST,t=now+delay); MAIN_CHAR rows play only for the main character; variant = id + int16(unit.id) % WF_RANDMAX | 0x50DB80,0x4EEF00 | C | i7#4
+- COMBAT SOUND SOURCE: the action row SOUND/SOUND2 columns (with SOUNDTIME1/2 delays) are posted at action start through 0x50DB80; there is no separate hit/block/hurt/death sound path. 0x41B640 spawns particle emitters only (SoundScriptName `none`); the earlier 'hit-script slot 4/5 sound' claim (i4#1, FACTS combat, i7 first draft) is wrong | 0x50DB80,0x41B640 | C | i7#4 (corrected)
+- Ranged action 0x33/0x38 sounds post only when the target body kind (0x42D0A0 +0x118) is 4,5,6,9,10 or 12, else when a hit target (+0x1C1) of kind 0xB exists; semantics of the kinds unread | 0x50DB80 | C/H | i7#4
+- Footsteps (id -99, main character only, DAT_00A5B9F8 != 4): row code = actionRec+0x7A prefix + "_" + WATER (unit z < water level 0x469D10) | WET (raining 0x41BF10(1)) | GRASS (terrain texture name contains "grass") | SNOW ("snow") | GROUND; no variant offset; cooldown SOUNDTIME ms < now - unit+0x1D6 (land) / +0x1D0 (water); prefixes TS_JOAN, TS_WALKL ... come from the action table | 0x50DB80,0x4D1220 | C | i7#4
+- TRIGGER_PLAY_SOUND (0x800) and TRIGGER_PLAY_AMB_SOUND (0x1000) are stage .stg CreateTrigger blocks (0x44E5F0 -> 0x450EA0 posts persistent events), NOT animation clips; other trigger types: ATTACK 1, ARROW_ATTACK 2, FADEOUT 4, FADEIN 8, THROW 0x10, GATE 0x20, STONE_ATTACK 0x40, FOG 0x80, PLAY_ANIMATION 0x100, EXPLOSIVE_ARROW 0x2000, KEG 0x4000. 0x1000 consumer not located | 0x44E5F0,0x450EA0,0x494DC0 | C/H | i7#4 (corrected)
+- Dialog voice: dialog +0x340 SOUND id played once via 0x4CF0F0 at first show (+0x342 played flag), stopped by 0x63B390 -> 0x4CECD0 on close; speech-script CSV timing 0x4D1770/0x4D1BE0 | 0x63B5E0,0x4D1770 | C | i7#4
+- Voice bank: RESOURCE\<name>.RES (0x638E60), entry names = dialogue line ids; records stride 0x93 (SOUND rec + 4) with hash = atoi(name) at +0x8F, sorted by hash (binary search 0x6391C0), ids 0x4001 + index, WF_RANDMAX 1, gain 1.0, stereo 2D; loaded 0x639560 from 0x63F580, freed 0x639030 | 0x639560,0x6391C0 | C/S | i7#2,#4
+- `set_dialog_voice` is built-in 322 in the Go table (321 is `dialog_text`); the voice key is atoi(arg+1) of the '[0014N]...' dialog text; handler address not located by name xref | 0x661E10 | C/S | i7#4 (corrected)
+- No play_sound/stop_sound built-in exists; scripts reach sound only through voices and stage triggers. `set_attention_call_message_voice` and `set_music_side_environment_enable` (a1e6c4) exist, handlers unread (side one-shot toggle [H]) | 0xA1A250 | S/H | i7#4
+- Music director 0x4E6FE0: type 3 in modes 0,1,3,15, stop in mode 12; in mission default 1, 2 on battle (0x4CD840()+0x1AE == 3, enemy within _DAT_009CFC2C = 69 via 0x54B480, or hero combat), 8 church (place type +0x25 == 4 && +0x47), 6/7 game over/won (DAT_00A59298 2/1), 9/10 ending (0x6D1EF0, DAT_00A57ECB); UI flag 0x6E8D20 stops and plays type 3 | 0x4E6FE0 | C | i7#5
+- Music switching: B -> N needs battle false for > 8000 ms (DAT_00A5D0E4); otherwise 0x59B330(2) starts an 8000 ms fade-out (gain = vol*0.01*remaining/8000 per frame, 0x59B1C0); new tracks start at full gain; won/lost skip the wait; ended tracks restart (loop) | 0x59B330,0x59B1C0 | C | i7#5
+- Track chooser 0x4B3940(type,E_TYPE|scenario,scenario): MUSIC rows stride 0x68 (TYPE +0x64, E_TYPE +0x60, STARTSCE/ENDSCE shorts +0x5C/+0x5E), uniform random (0x590540) among matches; 0x4B3C70(4, clockMinutes) picks the E loop by STARTMIN +0x54 / ENDMIN +0x58 f32 window (wraps when end <= start). Music files MUSIC\<FILENAME> (0x59AE60), WMA via WMF (0x684650), streamed | 0x4B3940,0x4B3C70,0x59AE60 | C | i7#5
+- Ambience: 3 env channels (DAT_00A5CFA0/A4/A8), 5000 ms fades (_DAT_009CFC34), channel 0 E loop by clock minute/rain, channel 1 one-shots after random(0..30000)+30000 ms, channel 2 battle ambience (E_TYPE 6/7/8/9); exact choices not fully read | 0x586xxx | C/H | i7#5
+- Option offsets: music CFG+0x3A (77) 0x59B150 v*0.01; env +0x3C (39) 0x586620; voice +0x3E (100, no reader; voices use the sfx volume); sfx +0x41 (100); 3D +0x43 (1). Focus loss mutes (volumes to 0, 0x603EB0) and restores (0x603F20), not pause | 0x603EB0,0x603F20 | C | i7#6
+- Movies (WMV via WMF) play their own audio inside the decoder; no sync code in the audio layer | | S | i7#7
+- Open i7: footstep terrain/rain/church inputs in Go (terrain texture, water level, rain, place type not exposed), 0x1000 ambient handler, ranged 0x33/0x38 body-kind gate, block action (0x2D) re-trigger sound, music from media cache only (no WMA path), env channel details | | H/U | i7#8
+
 ## Known-open items (pointers)
 
 - Open h1: 0x42D270 modal, 0x43C5C0 mounted set, hero+0x213==1 meaning (i1 says jump), 0x4384E0 ease step, 0x42D690 alt gait, 0x5045F0 heroVal -> h1#8
@@ -495,3 +540,4 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - Open h7: fog colour per-term constants, height fog, per-widget RS of ~80 0x633500 call sites, full-screen fade/damage tint quad, particle quad orientation (FollowCamera 0..3, SelfRotation) and vertex layout in 0x67FAF0, select*.SMO materials -> h7#7
 - Open i2 map: minires+0x21/0x25/0x29/0x2D values (0x71B6A0 from INTERFAC tile table), zone+0x44/+0x48 assumed 0 -> i2#1.6
 - Open after i6: knock direction sign (0x505960 vs Go relAngle), energy-attack posting and damage window, citizen flee direction -> i4#2/#3/#7, i6#findings
+- Open i7: M10 [H] items (footstep terrain/rain/church inputs, 0x1000 ambient handler, ranged 0x33/0x38 gate, block action unchanged, music from media cache only) -> i7#8, Q1.18-Q1.22

@@ -1,6 +1,7 @@
 # S10 — Audio (deep dive, milestone M10)
 
-> Phase 3 (banks and tables) + Phase 4B (stereo/3D rule, random variants, §3.1; device roles and music, §3.2).
+> Phase 3 (banks and tables) + Phase 4B (stereo/3D rule, random variants, §3.1; device roles and music, §3.2) + Ghidra i7 (original sound system, §3.3) + **M10 implemented 2026-12-09** (§4).
+> **Corrections from i7:** `0x41B640` spawns particle emitters (not a sound player); combat sound is the action row `SOUND`/`SOUND2` columns posted at action start through `0x50DB80`; `TRIGGER_PLAY_SOUND` / `TRIGGER_PLAY_AMB_SOUND` are stage `.stg` `CreateTrigger` blocks, not animation clips; `set_dialog_voice` is built-in 322 in the Go table (321 is `dialog_text`) and its key is `atoi(arg+1)` of the `[0014N]...` dialog text.
 
 ## 1. Sources [C]
 | Source | Container | Content |
@@ -14,7 +15,7 @@
 ## 2. Tables [C]
 - `SOUND` (505 rows): `SOUND_CODE` → `WAVE_FILE` (bank entry name), `WF_RANDMAX` (number of variants, byte at record `+0x68`; **deterministic per unit, not random**, §3.1), `GAIN`, `MIN_PITCH`, `MAX_PITCH`, `MIN_DIST`, `MAX_DIST`, `ROLLOFF` (OpenAL distance model), `SOUNDTIME`, `LOOP_FLAG`, `SPEED_INDE` (independent of game speed [S]), `DELAY_BEG`/`DELAY_END` (random start delay [S]), `MAIN_CHAR` (only for the controlled hero [S]).
 - `MUSIC` (42 rows): `CODE`, `FILENAME`, `TYPE`, `STARTMIN`/`ENDMIN` (in-game minute window), `STARTSCE`/`ENDSCE` (scenario range), `E_TYPE` (environment type).
-- Action tables reference sounds per action (`SOUND`/`SOUND1` with time offsets).
+- Action tables reference sounds per action (`SOUND`/`SOUND1`, `SOUND2` with `SOUNDTIME` delays); `SOUND_TIME` -1 marks a terrain footstep row (§3.3).
 - Terrain footstep sets `TS_*` (`TS_JOAN`, `TS_WALKL`, `TS_SIDEL`, `TS_JUMP`).
 - `GAMEPLAY.RES {MUSIC}[BATTLE_R]=1500`.
 
@@ -87,15 +88,40 @@
 
 The music-player strings `MusicCookingContest*`, `MusicRestaurant%d` (`0x4A9D40`) belong to an unrelated title on the same engine and are dead in this game [S].
 
-## 4. Go mapping
+### 3.3 Original sound system (i7, `docs/ghidra/i7-audio.md`) [C] unless tagged
+- **API:** OpenAL opened by device name `DirectSound3D`; doppler off (factor 0, velocity 343); distance model `AL_LINEAR_DISTANCE_CLAMPED` when `CONFIG+0x43` ("3D Sound", default 1), else none. Per play: ref distance `MIN_DIST`, max distance `MAX_DIST`, rolloff `ROLLOFF`, looping `LOOP_FLAG`, not source-relative, position in world units, no velocity or direction. `MIN_PITCH`/`MAX_PITCH`, `DELAY_BEG`/`DELAY_END` and `SPEED_INDE` have no reader. Listener per frame from the camera block (`0x5A0110`).
+- **Slots:** 12 SFX slots, 1 music source, 3 environment sources. Only the positional queue player `0x4C0680` steals (the slot whose source is farthest from the listener, ties to the later slot); the 2D players fail when no slot is free (and fail in game mode 12). Duplicate suppression: an active slot at the same position (not stopped) skips the new play. Range cull by the event's radius (`MAX_DIST`).
+- **Gain:** `sfx volume (CFG+0x41) * GAIN * 0.01`; a volume change re-volumes every active slot to `v*0.01` without the row `GAIN`. Voices use the sfx volume (`CFG+0x3E` has no reader). Focus loss sets music/env/sfx volumes to 0 and restores them (not a pause).
+- **Action sounds** (`0x50DB80`, called at action start): the action row's `SOUND` id (`+0x76`) and delay (`+0x83`), variant `id + int16(unit.id) % WF_RANDMAX`, `MAIN_CHAR` rows only for the controlled hero; posted as a delayed event `0x800` at the unit position with cull radius `MAX_DIST`. **This is the only combat sound path** (hit, block, hurt, death, battle cries are `SOUND` ids in action rows; there is no separate hit-script sound). `0x41B640` spawns particle emitters only.
+- **Footsteps:** `SOUND` id -99 (`SOUND_TIME` -1): row code = action prefix (`TS_JOAN`, `TS_WALKL`, ...) + `_` + `WATER` (unit below water height), else `WET` (raining), else `GRASS`/`SNOW` (terrain texture name contains it), else `GROUND`. Main character only; cooldown `SOUNDTIME` ms against the per-unit land/water stamps (`unit+0x1D6` / `+0x1D0`); no variant offset.
+- **Stage triggers:** `TRIGGER_PLAY_SOUND` (0x800) and `TRIGGER_PLAY_AMB_SOUND` (0x1000) are `CreateTrigger` blocks in the stage `.stg` (`0x44E5F0` -> `0x450EA0`), posted as persistent events at the trigger position with its radius. The 0x1000 consumer was not located [H].
+- **Voices:** `RESOURCE\<script>.RES` per scenario; entries are dialogue line ids; records get ids `0x4001 + index` after sorting by `atoi(name)`. `set_dialog_voice(dialog, "[0014N]text")` resolves line `atoi(arg+1)`; the dialog's voice plays once when it first shows and stops when it closes. Stereo 2D at the listener, un-attenuated.
+- **Music:** director rules as in §3.2 (types, 8000 ms fades, 8000 ms battle hysteresis, church in place type 4, battle radius 69). Option offsets: music `CFG+0x3A` (77), environment `+0x3C` (39), sfx `+0x41` (100), 3D `+0x43` (1). Ambience: three channels with 5000 ms fades, one-shots after `random(0..30000) + 30000` ms.
 
-`internal/format/wave` decodes 8-bit and 16-bit mono or stereo PCM. `joa-tools dump wave <file> [entry]` reports clip metadata. `joa-tools play-wave <file.wav>` plays a standalone clip on macOS with CGO enabled. The platform backend uses the system OpenAL framework and releases the source, buffer, context and device when playback finishes or the caller cancels it.
+## 4. Go mapping (M10 implemented 2026-12-09; original-driven)
 
-Interactive play with `-mission-script` also plays authored dialog clips. Put the WAV in the `-override` directory and pass its VFS path to `DIALOG("set_dialog_voice", lineId, "voice/guide.wav")` after creating the dialog. The clip loads and plays off the frame loop. Closing or replacing the dialog cancels its clip. Headless runs and captures stay silent. Script wait timing still follows the VM's simulated dialog duration.
+The port follows i7 rather than a cue map of its own. Gaps are listed at the end of the section.
 
-`internal/resources/stdset.go` sorts `SOUND` by `SOUND_CODE` (case-insensitive) and exposes `SoundRow.ID` and `WFRandMax`. Connecting those rows, bank lookup, action events and spatial parameters to playback remains open.
+| Layer | Package | Role |
+|-------|---------|------|
+| Decoder | `internal/format/wave` | 8- and 16-bit mono/stereo PCM WAV (`Parse`); `joa-tools dump wave`, `joa-tools play-wave` (macOS CGO) |
+| Banks | `internal/resources/sound_bank.go`, `stage_triggers.go`, `music_decode.go`, `stdset.go` | `SoundBank` over `Resource/WAVE.RES` (upper-cased exact-key lookup, lazy decode, cached); `VoiceBank` over `Resource/<script>.RES` (ids `0x4001+index` sorted by `atoi(name)`, `Find(LineID(arg))`); `LoadStageTriggers` parses `.stg` `CreateTrigger` blocks (sound types, position, radius, code); `DecodeMusic` reads the ADR-002 Ogg conversion through the VFS media layer; `STDSet` sorts `SOUND` by code and exposes `SoundByID/SoundByCode/SoundVariant` |
+| Mixer | `internal/platform/mixer.go`, `mixer_fake.go`, `openal_device_darwin.go`, `openal_device_stub.go` | 12 SFX slots (`FreeSlot`, `FarthestSlot`, `ActiveAt`), music source, 3 env sources; linear-clamped or no distance model from the 3D option; gain `sfx * rowGain * 0.01`; volume change re-volumes slots without the row gain; mute on focus loss; listener from the camera (`ListenerFromCamera`). OpenAL device on macOS (system framework, CGO); a recording fake device for tests; the stub returns no device elsewhere |
+| System | `internal/audio/system.go` | `System.PostActionSound` (`0x50DB80`: variant rule, `MAIN_CHAR`, delay, terrain footsteps with the `SOUNDTIME` cooldown), the delayed `0x800` event queue (`0x4C0680`: due order, range cull, duplicate-position skip, steal-farthest), persistent stage triggers (`AddTrigger`), `PlayVoice`/`StopVoice` (2D at the listener) |
+| Directors | `internal/audio/music.go`, `env.go` | `Situation.Desired` (types N/B/M/C/G/W/9/10), `Director` with 8000 ms fade-out and 8000 ms battle hysteresis, `ChooseTrack` (uniform random by type, scenario range and `E_TYPE`), `ChooseEnvLoop` (clock window, wraps midnight), `EnvDirector` with 3 channels and 5000 ms fades |
+| Engine | `internal/engine/audio_runtime.go`, `audio_play.go`, `dialog_voice.go` | `AudioRuntime` (nil-safe; silent for headless runs, captures and missing devices), CONFIG.DAT audio options (`+0x3A/+0x3C/+0x41/+0x43`), stage trigger registration per play session, per-tick `updateAudio` (hero footsteps, listener, battle test within radius 69, directors); combat posts the action row sound at action start (`combat_play.go` `play`) |
 
-OpenAL Soft (ADR-001) is the planned game backend, with per-sound distance settings from the `SOUND` table. Music and video use the ADR-002 conversion cache.
+- **Dialog voices:** `set_dialog_voice` (id 322) stores the argument on the dialog. The voice plays once when the dialog first shows and stops when it closes. A key such as `[0014N]text` resolves line 14 in the scenario voice RES. An argument ending in `.wav` is kept as a mod hook: the clip is read from the VFS override directory, decoded with `format/wave` and played through the same voice slot.
+- **Determinism:** the audio clock follows the game clock and event order is by due time; track choice uses a cosmetic-stream LCG so it cannot shift combat determinism [H].
+- **Tests:** `internal/audio` (variants, `MAIN_CHAR`, delayed events, duplicates and cull, footsteps, directors, fades, hysteresis, data tests against the install), `platform/mixer_test.go` (distance model, steal rules, gain, volume, mute), `resources/sound_bank_test.go`, `engine/audio_play_test.go`, `engine/dialog_voice_test.go`. See doc 09 §4.
+
+**Open [H] items (doc 10 Q1.18-Q1.22):**
+- Footstep inputs: the world layer does not yet expose the terrain texture, water height, rain state or place type at the unit, so `footEnv` always yields `GROUND`; rain and church inputs to the directors are likewise unwired.
+- The `0x1000` (`TRIGGER_PLAY_AMB_SOUND`) consumer was not located; both trigger kinds are treated alike.
+- The ranged `0x33`/`0x38` target body-kind gate of `0x50DB80` is not reproduced (ranged sounds always post).
+- Blocking (action `0x2D`) re-triggers no extra sound beyond its action row, unchanged from the original reading.
+- Music comes only from the media cache (`joa-import` Ogg conversion); without it the directors run silently. Ambience channel choices beyond the structure are [H] (rain selects `E_TYPE R`, the city flag is unwired).
+- Movies (Mode 14, the media stream player) are not implemented; headless runs and captures stay silent.
 
 ## 5. Open questions
-~~Q1.14~~ (resolved, §3.2; confirm the `0xA57FF8` option via RT3.4), ~~Q3.2~~ (resolved, §3.1: `baseIdx + unitId % WF_RANDMAX` over sorted `SOUND_CODE` rows), ~~Q3.15~~ (resolved, §3.1).
+~~Q1.14~~ (resolved, §3.2; confirm the `0xA57FF8` option via RT3.4), ~~Q3.2~~ (resolved, §3.1: `baseIdx + unitId % WF_RANDMAX` over sorted `SOUND_CODE` rows), ~~Q3.15~~ (resolved, §3.1). Open: Q1.18-Q1.22 (M10 [H] items, §4).

@@ -23,7 +23,7 @@
 | AI | 18 unit-type dispatch, task table, orders 1–22, engage/attack/group handlers (attack chance 50/30/90 × `_A`, combo `A`/`AA`, strafing) | S09 §4 |
 | Scripting | grammar, C-like precedence, `&&` short-circuit only inside expressions, condition-level split, `int/int → float`, per-tick driver, built-ins by name; VM state **not** saved (stage and flags live in section 4) | S08 |
 | Entities | recno slot arrays with a **LIFO** free list and `0xEEEEEEEE` filler; unit record field map (position, heading, HP/EP, XP, defense, action, …); items/facilities polymorphic writers | S01 §2, S06, S12 §3.5 |
-| Audio | OpenAL primary; stereo = 2D, mono = 3D; variant naming; `MUSIC` table and director rules (8 s fades, battle hysteresis, time-of-day ambience) | S10 |
+| Audio | OpenAL (device `DirectSound3D`, linear-clamped distance model, doppler off, 12 SFX slots, steal-farthest); stereo = 2D, mono = 3D; variants `unit.id % WF_RANDMAX` over sorted rows; combat sound = action-row `SOUND`/`SOUND2` posted at action start (`0x41B640` is a particle spawner); footsteps by terrain suffix; stage `.stg` sound triggers; voice RES ids `0x4001+`; `MUSIC` director (8 s fades, battle hysteresis, ambience). **Implemented in Go (M10)** | S10, i7 |
 | UI data | screen inventory and flow, `INTERFAC.SET` sprite atlases, grid fonts vs `.fin` fonts (glyph record decoded), 800×600 tables dead | S11 |
 | Foundation | RNG (`seed·0x15A4E35 + 1`, 32-bit semantics, two instances), marker-file switches, integer-ms clocks | S01 |
 | Saves | header, 20 section owners, all 20 schemas, `Player.dat` grammar (dense heroes), container dimensions, `CONFIG.DAT` option map, preview writer | S12 |
@@ -45,7 +45,8 @@ Question register (doc 10): of 68 tracked questions, **21 resolved, 9 mostly res
 
 ## 3b. Ghidra pass results (`docs/ghidra/g1`–`g9`, wave 2 `h5`–`h7`)
 A headless decompilation pass of `joan.exe` resolved most of §3 and corrected earlier inferences. Main corrections [C] unless noted:
-- **Loop:** variable-timestep ~500 Hz always; the 30 fps limiter and catch-up are dead (g2). Go defaults to variable steps and offers fixed 30 Hz for deterministic tests.
+- **Loop:** variable-timestep ~500 Hz always; the 30 fps limiter and catch-up are dead (g2). Go defaults to variable steps (audited in i5: wall-time clock seeding, 2 ms limiter remainder, speed-0 pause, real and scaled dt) and offers fixed 30 Hz for deterministic tests.
+- **Script audit (i6) and audio (i7):** `is_died`, `get_distance`, `get_rotation`, count timers, inventory removal and the hostility byte (Q4.15) are decoded; the original sound system is specified (S10 §3.3) and implemented in Go as M10. Corrections: `0x41B640` spawns particle emitters (not sounds), sound triggers live in stage `.stg` files, `set_dialog_voice` is built-in 322. Five [H] audio items stay open (Q1.18-Q1.22).
 - **Movement and physics:** a rigid-body-style integrator exists (`0x6AD660`); speeds are m/s, positions in metres ×46.1, time is real ms, velocity-servo with no acceleration phase (g3). Camera zoom clamp is 80..350 (g4).
 - **Script VM (S08):** persistent per-block cursors (not re-run from the top), `WAIT` runs its body once then polls predicates, run codes 1/0/2/-1, global `pause_script` deadline `0xA6A254`, `init{}` re-runs after load, `argClass` is the result type (1 int / 2 float / 3 string, 12 non-int entries), ACTION verbs share the built-in table with parse-time name resolution (`SPECIALn` = 100+n), operator −0x2E is pow and there is no `%`, training mode is unreachable.
 - **UI (S11):** `sys+0x151` is a dead flag; the real pause is game speed 0 with one saved speed; hotkey dispatcher `0x6F5A70` pages 1–7 with toggle and direct switch; action ids are DEFAULTK row + 1 (controller `0x430480` reads actions 4–7 = forward/back/left/right); mission draw order and the HUD, F1, ingame-menu and main-menu coordinates are extracted; `.map` records are 164 bytes (world maps 162).
@@ -59,8 +60,8 @@ A headless decompilation pass of `joan.exe` resolved most of §3 and corrected e
 - **Saves (ADR-003, accepted):** byte-exact `.SAV`, `Player.dat` and `CONFIG.DAT`, read and write. `internal/savecompat` reads and writes snapshot DTOs, and `engine` maps live state to and from them.
 - **Packages:** `engine`, `platform`, `format/*` (10 codec families), `resources`, `rendering`, `animation`, `entities`, `world`, `physics`, `gameplay` (+ `script`, `ai`), `input`, `audio`, `ui`, `savecompat`, `rules`, with an explicit import-rule table checked in CI. `rendering` never imports simulation packages.
 - **Core rules:**
-  - a fixed 30 Hz tick with k = 1 and ≤ 5 catch-up ticks;
-  - integer-ms clocks stepped 33/33/34;
+  - the original variable-timestep loop is the default; a fixed 30 Hz tick with k = 1 and ≤ 5 catch-up ticks is the opt-in deterministic mode (`-fixed-tick 30`);
+  - integer-ms clocks (stepped 33/33/34 in the fixed mode);
   - bit-exact RNG in two streams (`Sim`, `Cosmetic`);
   - FMA-fenced float math;
   - parity by default, with every deviation an opt-in rule (`FixOriginalQuirks`, `SmoothLightStages`, `SmoothRender`, `ShadowMaps`, `WidescreenUI`).
@@ -76,8 +77,8 @@ A headless decompilation pass of `joan.exe` resolved most of §3 and corrected e
 7. **M3** input and camera → **VS1 "walk the stage"**
 8. **M8a** script VM and core built-ins (**done 2026-12-09**: `format/script`, `gameplay/script`, 34 core built-ins at M8a)
 9. **M9** combat and AI → **VS2 "a fight"** (**done 2026-12-09**, play mode; gaps Q4.19-Q4.23)
-10. **M8b** mission built-ins and script-driven population
-11. **M10** audio and movies
+10. **M8b** mission built-ins and script-driven population (**partly done 2026-12-09**: about 240 of 407 built-ins, `-mission-script`; guesses [H])
+11. **M10** audio and movies (**audio done 2026-12-09**; the movie player is pending)
 12. **M11** UI and credits → **VS3 "Mission 1 playable"**
 13. **M12** save compatibility → **VS4 "campaign + saves"**
 14. **M13** compatibility and parity campaign → 1.0

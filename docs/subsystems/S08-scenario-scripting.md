@@ -1,7 +1,7 @@
 # S08 — Gameplay and Scenario Scripting (deep dive, milestone M8)
 
 > Phase 4. Confidence: [C]/[S]/[H]/[?]. Grammar validated by spike `src/tools/spikes/script` on **all 35 `.sce` files and all 18 `unitAI.res` scripts**.
-> **Go status (M8a and M8b):** the VM and engine hosts are implemented. See §9 for live integration and verification gaps.
+> **Go status (M8a done, M8b partly done 2026-12-09):** the VM, about 240 of the 407 built-ins and the engine hosts are implemented; `-mission-script` runs a user-authored script as the population source. See §9 for the status table, guesses [H], remaining built-ins and verification gaps.
 > **Ghidra pass (`docs/ghidra/g1-script-vm.md`, authoritative):** resume semantics, `argClass`, ACTION resolution, operator -0x2E and training mode are now resolved [C]; corrections are marked "Ghidra" below.
 
 ## 1. Components [C]
@@ -126,6 +126,20 @@ M8a added the VM and core handlers. M8b adds roughly 240 handlers for units, tea
 - `builtins_units.go` operates through `UnitHost`. The engine adapter in `units_host.go` reads and writes entity records and stores inventory, gates, walls and related state in side tables. Their gameplay effects still need consumers.
 - `engine/spawn.go` uses a recording host to obtain the controlled character's starting pose, with a literal reader as fallback. The default play path populates from map objects. Use `-mission-script <VFS path>` with `-mission N -play -actor CODE` to run a user-authored script. Put the script under an `-override` directory and pass its path relative to that directory. The script receives terrain places and creates the unit population, including the selected actor on its first pass. The same host advances with subsequent play ticks.
 - The VM now keeps an include's `exit` local, uses 1-based 32-bit flag banks and backs up all four banks. Unit position and direction results follow the i3 corrections. The current VM uses its own seeded RNG. Extended search arguments reach a `SearchHost` when supplied. See [Q4.19](../10-unresolved-questions.md#phase-4--gameplay) for host and VM follow-up.
+
+### M8b status (2026-12-09)
+
+| Item | State |
+|------|-------|
+| Registered built-ins | about 240 of 407 (`builtins_world.go`: objectives, dialogs, timed cut scenes, timers, economy, UI requests; `builtins_units.go`: units, teams, items, goals, camera requests). The shipped scripts use 262 distinct `FUNC` ids plus 4 `DIALOG` ids, so coverage of shipped content is high but not proven complete by a tool |
+| Not registered | about 167 ids, for example `is_all_attached`, `get_item_rotation`, `is_unit_parked`, `set_attention_call_message_voice`, `set_music_side_environment_enable`; they log once and return the zero value |
+| Hosts | `engine/world_host.go` (clock, count timers, `WorldState`) and `engine/units_host.go` (entity records plus side tables for gates, walls, inventory and related state, `UnitTypeInfo`) |
+| Script-driven population | `engine/mission_script.go` (`-mission-script <VFS path>` with `-mission N -play -actor CODE`): the script runs once over terrain places and creates the units, including the actor; the host advances with play ticks; combat reads live relation and nation changes (`mission_diplomacy_test.go`) |
+| Dialog voice | `set_dialog_voice` is built-in 322 in the Go table (321 is `dialog_text`); the argument key is `atoi(arg+1)` of the `[0014N]...` text, resolved in the scenario voice RES by the audio runtime (S10 §3.3, §4) |
+| Audited by i6 | hostility byte (Q4.15), `is_died`, `get_distance` (3-D length), `get_rotation`, count timers, inventory-removal quantity, key-string and recruit lookups, place, item and region offsets (`docs/ghidra/i6-script-audit.md`); some Go defaults still differ (next table) |
+| Open [U] | cut-scene and modal durations, the count-timer increment schedule, `is_in_danger` threshold, rotation sign, omitted-quantity handling for inventory removal |
+
+**Guesses [H] in the code** (each is a documented stand-in until Ghidra or a capture settles it): dialog, modal and buy/briefing/letter timeouts (`CutMoveMs`, `CutFadeMs`, `ModalMs`), the three count timers advancing with the host clock, recruit ids allocated in request order, the two-argument inventory removal quantity 1, `get_key_string` falling back to the action name, the common `0x2443` query mask for known unit types, single-region unit data, place extents derived from map footprints, and the timed camera-path stand-in. The VM's own seeded RNG is also a deviation from the shared simulation RNG (Q4.19).
 
 ### Provisional host behavior
 
