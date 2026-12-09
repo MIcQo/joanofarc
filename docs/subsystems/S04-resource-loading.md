@@ -69,12 +69,14 @@ Per hero: `JOANUP`, `JEANUP`, `LAHIREUP`, `ALENUP`, `ORLEANUP`, `ARTHURUP`, `CHA
 
 ## 5. Lookup semantics [S]
 - Every record is found by **string code**, resolved once at load time to an integer id or **recno** (1-based record numbers, as used by scripts: `unit_code_to_id`, `item_code_to_id`).
-- RES13/RES38 lookups are by exact entry name. Case-sensitivity of entry-name matching is **[?]** (Q3.7): names in the files are upper-case for RES13 and mixed case for RES38 (`0037`, `S1L1_STG`, `DEFAULT`, `ARROW`).
+- RES13/RES38 lookups are an **exact, case-sensitive `strcmp`** **[C]** (Q3.7, Ghidra g9): binary search over an index sorted at open time (RES13 `0x59CA60`, entry stride 0xD; RES38 `0x59BE20`, stride 0x26), never `_stricmp`. The on-disk directory is not sorted (122 inversions in `WAVE.RES`). **Callers normalise keys to upper case** (`_strupr`, `0x7B1800`; e.g. `0x4D0A60` upper-cases `SOUND.WAVE_FILE` before `0x59EF00`): `WAVE.RES` stores `HITMACEMAN5` while `STD.SET` has `HitMaceMan5` (222 of 505 rows differ in case, 0 case-insensitively). Other RES callers were not individually audited for key normalisation.
+- `SOUND` ids are the **1-based position after sorting by `SOUND_CODE`** (ASCII case-insensitive; loader `0x4D0DE0`, comparator `0x4D1400`), not file order; variants depend on this (S10 §3.1).
 - The texture directory resolves a bare texture name (e.g. `EnglishCamp3Wall01.bmp`, `fang`) against the texture folders. The search order between `TEXTURE\`, `TEXTUREL\` and `TEXTUREH\` depends on the quality setting [H].
 
 ## 6. Encodings and file system (confirmed in Phase 3)
 - Identifier columns in all 221 DBF tables are ASCII **[C] (spike `dbf`)**. Display-text columns may contain Windows-1252 (`DEFAULTK.KEY_ACTION` "…Orléans").
-- Text assets are Windows-1252 + CRLF.
+- Text assets are Windows-1252 + CRLF. **`.sce` scripts are Windows-1252** **[C]** (146 high bytes in 35 files, all inside string literals, e.g. `Orléans`, `Étienne de Vignolles`); the script reader performs no conversion, so Go decodes literals with `charmap.Windows1252`, not UTF-8. Save descriptions and section 4/20 strings are Windows-1252 too (S12); `Player.dat` names and character codes are ASCII.
+- **Formats the engine never loads [C]:** `.X` (d3dxof; no call reaches the D3DX mesh code, no `.x` data), `TFAnimation` FLC/FLI decoder (dead code, `ilib\flc.cpp`), `.AMT` (cache gated by three never-set flags `0xA6768C/0xA67688/0xA67690`), `.NOD` (no loader). Do not implement them (S05 §1).
 - Case-insensitive VFS rule: doc 02 §9.3.
 
 ## 7. Go mapping (input for doc 07)
@@ -97,5 +99,6 @@ Per hero: `JOANUP`, `JEANUP`, `LAHIREUP`, `ALENUP`, `ORLEANUP`, `ARTHURUP`, `CHA
 | Every `SOUND.WAVE_FILE` and every action-table `UPPERFILE`/`SCRIPT` resolves to an existing entry/file | Phase 4 (cross-reference spike) |
 
 ## 9. Open questions & M4 implementation status
+- **Go status (Ghidra g9 follow-up):** `internal/resources/stdset.go` builds the `SOUND` catalogue with ids = sorted-by-`SOUND_CODE` position (`SoundRow.ID`) and keeps `WFRandMax`. **TODO:** audit that `res.Container` lookups from game-supplied names upper-case ASCII-only (Q3.7 allowed `EntryFold`); decode `.sce` literals as Windows-1252 when the script loader lands (S08).
 - **M4 implemented:** `internal/format/image` (DDS DXT1/3/5 + cube maps + mipmaps + uncompressed A8R8G8B8/A4R4G4B4, TGA Type 2/10, BMP 8/24/32-bit + 24-bit writer, stdlib PNG/JPEG), `internal/resources` (typed catalogues for `STD.SET` 140 tables including both action-table column variants, `INTERFAC.SET` 81 tables, `GAMEPLAY.RES` with exact S09 §1 per-key `atoi`/`atof` typing and `_B` parity quirk, `item.res`, `unit.res`, `animscr.res`, `.scr` steps, `TextureLoader` with doc 06 §6 quality search order and `#M` masks, thread-safe `Cache` + 2-worker `Streamer` with tick-boundary `PollReady()`, ADR-002 `MediaManifest`), and `cmd/joa-import` (ADR-002 FFmpeg conversion + pure-Go `oggvorbis`/`mpeg` verification).
-- **Questions:** ~~Q3.1~~ (resolved, implemented in `TextureQuality.SearchDirs()`), Q3.7 (both exact `Entry` and case-insensitive `EntryFold` supported in `format/res`; catalogues index codes case-insensitively), Q1.2 (TFAnimation, low priority), Q1.8 (lineage, low priority). See doc 10.
+- **Questions:** ~~Q3.1~~ (resolved, implemented in `TextureQuality.SearchDirs()`), ~~Q3.7~~ (resolved: engine is case-sensitive with upper-cased keys; both exact `Entry` and case-insensitive `EntryFold` supported in `format/res`; catalogues index codes case-insensitively), ~~Q1.2~~ (resolved: TFAnimation is dead FLC code), Q1.8 (lineage, low priority). See doc 10.

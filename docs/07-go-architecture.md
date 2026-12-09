@@ -57,7 +57,7 @@ src/
     physics/         S07: movement integration, projectiles (ballistic solver), knock-back
     gameplay/        S08/S09: scenario steps and objectives, triggers, economy/progression, combat formulas
       script/        script VM (AST interpreter, 407 built-ins registered by name, WAIT continuations)
-      ai/            unit-type dispatch, task handlers, orders
+    ai/              S09: native AI (unit-type dispatch, task handlers, order queue); imports only rules (implemented, not yet wired into engine)
     input/           S03: bindings (DEFAULTK table + CONFIG.DAT), actions, camera control, RTS selection
     audio/           S10: sound table, 2D/3D voices, variants, music director, ambience channels, streaming
     ui/              S11: interfaces, INTERFAC.SET sprites, fonts, text, popups, minimap; 1024×768 virtual canvas
@@ -68,7 +68,7 @@ src/
   tools/spikes/      Phase 3–5 validators; each one retires when its internal/format package lands
   docs/
 ```
-The spec's suggested names map as: `engine` → `internal/engine`; `rendering` → `internal/rendering`; `audio`, `input`, `animation`, `entities`, `world`, `physics`, `resources` → same names; `gameplay` → `internal/gameplay` (with `script/` and `ai/`).
+The spec's suggested names map as: `engine` → `internal/engine`; `rendering` → `internal/rendering`; `audio`, `input`, `animation`, `entities`, `world`, `physics`, `resources` → same names; `gameplay` → `internal/gameplay` (with `script/`); the AI is its own top-level `internal/ai` package.
 
 **Dependency rules** (enforced in CI by an import-graph check; "A → B" means A may import B; anything not listed is forbidden):
 
@@ -86,7 +86,8 @@ The spec's suggested names map as: `engine` → `internal/engine`; `rendering` �
 | `audio` | `resources`, `platform`, `engine/rng` (variant choice on `Cosmetic`, music track choice on `Sim` when triggered in the tick) |
 | `rendering` | `resources`, `platform`, `rules`. It **never imports `entities`, `world`, `animation` or `gameplay`**: it consumes plain draw-data types defined in `rendering` (meshes, instances, bone palettes, lights, 2D sprites) that `engine` fills each frame |
 | `ui` | `resources`, `rendering` (2D batcher types only), `rules` |
-| `gameplay` (+ `script`, `ai`) | `entities`, `world`, `physics`, `animation`, `audio`, `resources`, `rules`, `engine/rng` |
+| `ai` (`internal/ai`) | `rules` only. Handlers talk to the world through a small `ai.World` interface that `engine`/`gameplay` implement; enforced by `tests/arch/import_rules_test.go` |
+| `gameplay` (+ `script`) | `entities`, `world`, `physics`, `animation`, `audio`, `resources`, `rules`, `engine/rng` (and `ai`) |
 | `savecompat` | `format/*` only. It reads and writes **snapshot DTOs** (plain structs mirroring each `.SAV` section and `Player.dat`/`CONFIG.DAT`) and knows nothing about live subsystems |
 | `engine` | everything above. It owns the loop, maps live subsystem state ↔ `savecompat` snapshots (sys/calendar, battle and scenario state, controller, triggers, light stage/weather, HUD and message log), and assembles render draw data |
 | `cmd/*` | `engine` (game), or `format`/`resources`/`savecompat` (tools) |
@@ -103,6 +104,7 @@ Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned b
   - **`rng.Cosmetic`**: everything that may run at render rate or depend on settings (particles, grass, render-side effects, audio variant choice when triggered outside the tick).
 
   Frame rate, `-nosound` or graphics options therefore never perturb the gameplay stream. Replays record the `Sim` seed plus per-tick input.
+- **Ghidra correction (g2) [C].** The original loop is a variable-timestep loop at about 500 Hz (`sys+0x18` is always 1; the 30 fps limiter and catch-up are dead code). The fixed 30 Hz loop above is a **deliberate deviation**; a 1:1 mode is optional (`Config.HighFPSLimit` is not user-reachable in the original). World pause is **game speed = 0** with a single saved speed (`internal/ui` `Pause`, S11 §2.1), not `sys+0x151`, which is dead.
 - **Config.** Go settings live in a TOML file in the user config directory. `CONFIG.DAT` is imported/exported byte-exactly through `savecompat` (2,821 bytes). Marker files (`*.SYS`) map to `devflags`.
 
 ## 5. Rendering (`internal/rendering`, S02/doc 06)
@@ -127,7 +129,7 @@ Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned b
 | `world` | stage chain (`scenario_0N.scr` → world → stage), terrain build from `.gri` (height `int16(p8:p7)`, texture layers, holes), nav mesh from `.pfd` with A* (generation stamps, sorted open list, narrow-polygon rule), weather | S07 |
 | `physics` | unit movement (walk/run/shift speeds from `unit.res`), ballistic projectile solver (46.1 u/m, g·GL, 0.2 s lob retries), knock-back | S07 §4.1 |
 | `gameplay` | effective `GAMEPLAY.RES` constants (atoi/atof per key), damage formulas, difficulty, XP/command points, items/enhancer combine rules, scenario timers and end conditions | S09, S06 §3.1, 05 |
-| `gameplay/script` | AST interpreter with the original's precedence and short-circuit rules, `WAIT` continuations per script instance, 407 built-ins registered by name and implemented in usage order (262 FUNC + 4 DIALOG used by content). VM state is **not** saved; stage and flags live in the battle object (S08 §3) | S08 |
+| `gameplay/script` | AST interpreter with the original's precedence and short-circuit rules, persistent per-block cursors with run codes 1/0/2/-1 and `WAIT` kick-off-once-then-poll-predicates (resume inside nested `if` bodies; Ghidra g1), 407 built-ins registered by name with an explicit `ResultType` (int/float/string) and implemented in usage order (262 FUNC + 4 DIALOG used by content). VM state is **not** saved; after load the script is re-parsed and `init{}` re-runs; stage and flags live in the battle object (S08 §3) | S08 |
 | `gameplay/ai` | unit-type dispatch, task handlers (engage, attack routine with the 50/30/90 × `_A` chance, group/place), orders 1–22 queued with timeouts | S09 §4 |
 | `animation` | clip sampling (affine keys, ms), `BLEND_TIME` cross-fades, action tables (`UPPERFILE`/`UPPERNAME`), hit scripts (`animscr.res`), bone-name attachments, GPU palettes in a uniform buffer | S05 |
 | `audio` | `SOUND` table (2D for stereo data, 3D for mono, variants by trailing number), music director (types N/B/M/C/W/G/endings, 8 s fades, battle hysteresis), ambience by time and weather, `WAVE.RES` bank | S10 |

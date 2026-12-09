@@ -62,6 +62,7 @@ Parity runs use `rules` all **off** (doc 07 §9). Enhancement rules get their ow
 ### 3.5 Compatibility tests (L4)
 - Retail samples (`SAVE\*.SAV`, `Player.dat`, `CONFIG.DAT`) load in Go and round-trip byte-exactly (T1).
 - **Go-written `Player.dat` → original:** a fresh profile, and a progressed profile with inventory, command points and at least one secondary hero (dense hero array), load cleanly in the original's profile selection and carry into the next mission (T4).
+- **Go-written fresh saves** must exercise the wave-2 rules: section 6 `count 0`, section 12 `slotCount 0` and trailer 0, place stale pointers 0 with `+0x1DE`/link short consistent, territory unused shape slots 0, trigger f32 args (never residue), names as ANSI bytes; each is a T4 load-in-original item.
 - **Go-written preview `.BMP` → original:** the 512×256 24-bit preview displays correctly in the original's load menu, with correct orientation (bottom-up rows), row stride and BGR channel order. Header-only checks miss these (T4).
 - **Go → original**: for each mission, a fresh Go game is saved at three points (start, mid-mission, before the end). Each save is copied into a scratch install of the original and loaded. The tester plays 30 s and saves again; the original's save is loaded back into Go, and the sections are diffed with `joa-tools savediff` (T4).
 - `CONFIG.DAT` written by Go loads in the original with the same options (RT3.4 field map).
@@ -88,6 +89,19 @@ Parity runs use `rules` all **off** (doc 07 §9). Enhancement rules get their ow
 | M11 | T3 | per-screen captures; menu navigation bot; font metrics (space advance) |
 | M12 | T1, T2, T4 | all-section round-trips; split replays (save → load → continue) to completion; fresh-save synthesis loads in the original per mission; Go `Player.dat` and preview `.BMP` accepted by the original |
 | M13 | all | full campaign bots; fan-patch matrix; performance and platform matrix |
+
+### 4.0 Wave-2 coverage notes (h5/h6/h7)
+| Area | Pinned by | Status |
+|---|---|---|
+| Save sections 6/8/12, territory residue, trigger f32 | `internal/savecompat/sections_h6_test.go` (`TestH6RetailSectionsRoundTrip` on the retail samples when `JOA_DATA_DIR` has them, `TestH6Synthetic`) | T1, byte-exact; the fresh-save-loads-in-original check stays T4 |
+| `CONFIG.DAT` option map and defaults | `TestConfigOptionDefaults` (every `ConfigOptions` default, 0x44 block, slider math) | T0 |
+| Per-pass materials (particle `0x10025/0x10065/0x10075`, sky, cloud, UI, text, cursor), pass key | `rendering/material_test.go` `TestPassMaterialTables` | T0 |
+| Fog distance state machine, ZBIAS -> polygon offset, shadow clear values | `TestFogDistance`, `TestShadowZBiasAndClear` (null device records `SetPolygonOffset`) | T0 |
+| AM2 effect scheduling and colour byte truncation | `animation/effects_test.go` (`TestEffectsForClip`, `TestColourByte`) | T0 |
+Not yet covered: particle quad orientation and the fog colour from the scatter stage (need L3 captures, RT5.x), polygon-offset scale versus the original's ZBIAS (L3 shadow captures), AM2 effects driving real emitters (T2 once wired), the `0x5C8360` morph normal bug (only visible in flag/grass captures).
+
+### 4.1 Ghidra-derived constants (note)
+The constants and rules recovered in the Ghidra pass (`docs/ghidra/`: physics speeds in m/s and ×46.1, camera zoom 80..350, save-section layouts, `argClass`/run codes/`SPECIALn` = 100+n, pause and hotkey page rules, `.map` 164/162-byte records) are **pinned by unit tests** in the packages that implement them (`internal/physics`, `internal/input`, `internal/savecompat`, `internal/format/...`, `internal/engine`). Each new constant lands with a test citing its address; script VM and `internal/ui` items must do the same (L0/L1 tier, no game data needed unless a sample is cited).
 
 ## 5. Fan patch handling (S13 §4)
 The reference install contains a 2026 third-party patch (`d3d8.dll`, `joan_patch.ini`, `joan_patch.log`). It is **not** original behaviour and is never a parity target. However, its documented settings describe original behaviours worth verifying **without** the patch [H until verified]:

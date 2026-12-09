@@ -148,7 +148,8 @@ entry 0x7B71E6 (CRT startup: heap, TLS, I/O, command line, env, C++ static const
                                             (2,821 bytes). 0xB05 is a size check, not a version code (Phase 3, S12 §4).
         If missing/invalid:       set defaults (4 groups) and
                                   0x45C8C0  calibrate CPU clock (QPC + 100 ms Sleep)
-     3. GlobalMemoryStatus        memory-size probe (quality / cache decisions [H])
+     3. GlobalMemoryStatus        0x420EA0: result is DISCARDED, never read (only call site); no RAM-based
+                                  quality decision. Low/high choice comes from CONFIG.DAT (CPU-MHz default). [C, Ghidra g2]
      4. System init               0x4D6C50 → 0x603710
         ├─ create window          0x5A1BD0 / 0x4D6E00  class "JoanOfArc", title "Wars & Warriors: Joan of Arc"
         └─ 0x6037F0 subsystem bring-up:
@@ -163,7 +164,7 @@ entry 0x7B71E6 (CRT startup: heap, TLS, I/O, command line, env, C++ static const
             ├─ 3D scene/plane system 0x631850
             ├─ DirectInput keyboard + mouse 0x592380
             └─ mouse cursor / 2D buffers 0x493EB0, 0x596DB0
-     5. Post-init: depth-stencil surface 1024x1024 (only when the config byte at 0xA58055 == 2),
+     5. Post-init: depth-stencil surface 1024x1024 (only when the config byte at 0xA58055 == 2; that byte has no options UI, so level 2 needs a hand-edited CONFIG.DAT [C]),
         512x256 render-target texture, game-data init 0x479720
         (purpose of both offscreen surfaces: Q1.10; candidates are shadow/reflection/glow passes [H])
      6. 0x479720 → 0x42CA90: request mode 14 (logo movies), then MAIN LOOP 0x499960
@@ -181,17 +182,21 @@ A classic Win32 "idle-time game loop" with a frame limiter:
 3. **Frame (on timeout):**
    - Read the high-resolution timer and update the CPU-usage profiler.
    - **Apply any pending game-mode change** (deferred state switch, see §8.1).
-   - If active and the frame is due, **render** (`0x4D48F0`), **process input / hotkeys** (`0x52F930`), then post-input work (`0x4D8560`).
+   - If active (`+0x0C != 0 && +0x0D == 0`; the "frame due" test `0x58ACB0` is always true) **render** (`0x4D48F0`), **process input / hotkeys** (`0x52F930`), then post-input work (`0x4D8560`).
    - Compute the elapsed time `dt` in ms (`timeGetTime`), **clamped to 1000 ms**. During cut-scene recording, `dt` is fixed at 33 ms.
    - Compute a **speed factor** `k = dt / 1000 × 30`, so 1.0 means one 30 Hz tick. It is clamped: values above 5.0 are set to 5.0. Accumulate the game clock.
-   - If active, run the **logic update** (`0x4E5FC0`) and count logic frames.
-   - **Present** (`0x603AF0`, only in frames that rendered): if the flag at `0xA526FB` is set (device ready [H]), call `0x5FF0E0`. That function calls `IDirect3DDevice8::Present(NULL, NULL, NULL, NULL)` (vtable `+0x3C`) and advances a back-buffer index modulo the swap-chain length **[C]**. Then an optional video-capture frame grab (`0x4D7F80`, when capture is on).
-   - **Latency consequence [C] order / [S] effect:** the back buffer is drawn *before* that frame's input and update, but presented *after* them. The image on screen therefore reflects the world state from the previous update: about one frame (≈33 ms at 30 fps) between update and display, in addition to the swap chain.
+   - If active (`0x58AC80` always true, `+0x0C != 0 && +0x0D == 0`), run the **logic update** (`0x4E5FC0`) and count logic frames.
+   - **Present** (`0x603AF0`, only in frames that rendered): if the flag at `0xA526FB` is set (**[C]** D3D wrapper object base `0xA52420` +0x2DB = "device created and initialised": set at end of `0x5F6620`, cleared only in device release `0x5F6770`; Reset does not touch it), call `0x5FF0E0`. That function calls `IDirect3DDevice8::Present(NULL, NULL, NULL, NULL)` (vtable `+0x3C`) and advances a back-buffer index modulo the swap-chain length **[C]**. Then an optional video-capture frame grab (`0x4D7F80`, when capture is on).
+   - **Latency consequence [C] order / [S] effect:** the back buffer is drawn *before* that frame's input and update, but presented *after* them. The image on screen therefore reflects the world state from the previous update: about one frame (≈2 ms in the real 500 fps configuration, see §6.1) between update and display, in addition to the swap chain.
 
 ### 6.1 Frame limiter (`0x58A830`, `0x58AA90`, `0x58AB10`) **[C]**
-- Configured with a **target rate of 30 frames/s** (≈33 ms period) when `sys+0x18 == 0`, and **500 frames/s** when it is non-zero **[C]** (disassembly at `0x49998B–0x4999CF`). The meaning of the flag is [H]: an "unlimited"/benchmark option.
+- **[C, Ghidra g2 Q1.6] `sys+0x18` is ALWAYS 1.** `0x603710` (system init, called from `0x4D6C50`) executes `*(byte*)(this+0x18) = 1`, the only write to that field; nothing in the options UI or CONFIG.DAT touches it. The `0x499960` start `if (sys+0x18 == 0) limiter(30,30,1,t) else limiter(500,500,0,t)` therefore always takes the **500 fps** branch; the 30 fps branch is dead code (the earlier reading "30 fps unless the flag is set" and the "benchmark option" guess were wrong). The same flag selects the D3D SwapEffect in `0x5F6C00` (0 = DISCARD(1), else FLIP(2)) with PresentationInterval IMMEDIATE, so it means "FLIP swap + 500 Hz limiter". Present-parameters block there: BackBufferCount 1, MultiSample 0, Windowed 0, EnableAutoDepthStencil 1.
+- **Limiter math:** `periodA = 1000/fpsA` (integer): 33 ms for 30, **2 ms for 500**. Fields: `[0]` flag (1 for the 30 config, 0 for the 500 config), `[5]` set selector = 0, `[6]` last time. Wait timeout (`0x58AA90`) = 0 if `[8] >= 1`, else `max(0, period - (now - last))`. **Frame-end `0x58AB10` zeroes the lag accumulator `[7]`**, so `0x58ACB0` (render due) and `0x58AC80` (logic due) are always true: **no frame skipping and no catch-up**. Every `MsgWaitForMultipleObjectsEx` timeout (about every 2 ms, `timeGetTime` resolution, no `timeBeginPeriod`) runs input, render, update and present with the measured `dt`.
+- **Time values:** `k = dt/1000.0 * 30.0`, clamped to 5.0; `dt == 0` gives `k = 1.0` exactly. `+0x2E = dt` (clamped 1000; fixed 33 ms during video capture, `DAT_00A3A30C`). Scaled dt `+0x36 = (int)(dt * float[+0x44])` (time-scale multiplier, init 1.0 in `0x4D6C50`); `+0x2A += dt`, `+0x32 += +0x36`. `dt` and `k` are computed every iteration even while inactive (clock keeps accumulating while minimised; the clamp keeps the first frame after reactivation at `k <= 5.0`).
 - Measures the actual frame rate once per second (shown in the debug overlay as "Frame Rate").
-- Implication: **gameplay is variable-timestep scaled to a 30 Hz baseline**, not a fixed-step simulation. Movement and timers use `k` (or `dt`). This matters for faithful reimplementation (doc 05 / 09).
+- Implication: **gameplay is a pure variable-timestep loop at roughly 500 Hz with `k` scaled to a 30 Hz baseline**, not a fixed-step simulation and not a 30 Hz limiter. Movement and timers use `k` (or `dt`). This matters for faithful reimplementation (doc 05 / 09).
+
+**Go status (`internal/engine`):** implemented: deferred mode FSM with exit/enter ordering, `Active`/`Suspended` gating, dt clamp. Still deviates deliberately: the Go sim runs at a fixed **30 Hz** (accumulator, up to 5 catch-up ticks, 33/33/34 ms clocks) with decoupled render, not the original 500 Hz variable-timestep loop; `Config.HighFPSLimit` is documented as always-true in the original and not user-reachable. A 1:1 mode would need a 2 ms period, no skipping, `k = clamp(dt*0.03, 5)`, `dt == 0 -> k = 1`. Mode names in `mode.go` follow the table in §8.1 (modes 2 and 11 are dead).
 
 ---
 
@@ -232,11 +237,12 @@ Labels come from embedded source-file names (`__FILE__`), unique strings, and AP
 
 | Offset | Type | Meaning |
 |--------|------|---------|
-| `+0x0C` | byte | "active / has focus" gate for rendering and logic [S] |
-| `+0x0D` | byte | Suspend flag (blocks render/update) [H] |
+| `+0x0C` | byte | "App is active"; written only by `WM_ACTIVATEAPP` (`0x5A1E20`, `+0x0C = (byte)wParam`) [C] |
+| `+0x0D` | byte | Suspend flag: exact mirror of active (set by deactivate `0x603EB0`, cleared by activate `0x603F20`) [C] |
 | `+0x10` | byte | **Quit requested** [C] |
-| `+0x11` | byte | Force-render-once flag [S] |
-| `+0x18` | byte | Selects the 30 fps or 500 fps frame-limiter configuration [C] |
+| `+0x11` | byte | Force-render flag, set on `WM_PAINT`, on activate and once before the loop (`0x42CABC`); effectively never needed since `0x58ACB0` is always true [C] |
+| `+0x0F` / `+0x12` | byte | Initialised OK / inside `WM_DESTROY` [C] |
+| `+0x18` | byte | **Always 1** (set in `0x603710`): 500 fps limiter config + D3DSWAPEFFECT_FLIP [C] |
 | `+0x22` / `+0x26` | int | Logic-frame / render-frame counters [C] |
 | `+0x2A`, `+0x32` | int | Accumulated real-time clock / scaled game clock (ms) [S] |
 | `+0x2E` | int | Frame delta `dt` in ms, clamped to 1000 [C] |
@@ -245,21 +251,30 @@ Labels come from embedded source-file names (`__FILE__`), unique strings, and AP
 | `+0x3B` | byte | Previous game mode [C] |
 | `+0x3C` | byte | **Requested game mode** (deferred switch, applied at the next frame) [C] |
 | `+0x40` | float | **Speed factor** `k` (1.0 at 30 Hz, max 5.0) [C] |
-| `+0x151` | byte | Game paused (skips world update; menus still update) [S] |
+| `+0x44` | float | Time-scale multiplier (init 1.0); `+0x36 = (int)(dt * float[+0x44])` [C] |
+| `+0x151` | byte | "Paused": set by **`WM_CLOSE`** (`0x4D7EF0` writes `0xA501D9 = 1`, no `DefWindowProc`) and by game code. While set `0x4D48F0` renders nothing and `0x4E5FC0` runs only the quit-confirm popups; the close button and Alt+F4 therefore raise a quit confirm instead of closing [C] |
 
-**Game modes** (`+0x3A`). The handler at `0x499540` calls `exit(old)`, updates the fields, then calls `enter(new)` **[C]**:
+**Window procedure chain [C]:** `0x4D7D60` -> `0x4D7EF0` -> `0x603E20` -> `0x5A1E20`. `0x603E20`: `WM_SYSCOMMAND` `SC_MONITORPOWER` (0xF170) -> `ShowWindow(SW_MINIMIZE)`; `WM_INPUTLANGCHANGEREQUEST` -> 0. `0x5A1E20`: `WM_CREATE` stores hwnd, `WM_DESTROY` runs vtbl[0] then `PostQuitMessage`, `WM_PAINT` sets `+0x11`, `WM_ACTIVATEAPP` as above; `WM_ACTIVATE` is not handled. **Deactivate** (`0x603EB0`): `+0x0D = 1`, music and sfx volume 0, voices paused (`0x49C080(0)`, `0x63C6D0(0)`), DirectInput unacquired. **Activate** (`0x603F20`): `+0x0D = 0`, D3D `Reset` (`0x5FF4A0`) if `TestCooperativeLevel == D3DERR_DEVICENOTRESET`, input re-acquired, volumes restored from config bytes `0xA57FF2` (music) / `0xA57FF4` (sfx), voices resumed.
+
+**Frame gates [C] (`0x499960`):** render block iff `+0x0C != 0 && +0x0D == 0 && (0x58ACB0() || +0x11)`; it contains `0x4D48F0` render, `++renderFrames`, `+0x11 = 0`, input `0x52F930`, `0x4D8560`. Update `0x4E5FC0` iff `0x58AC80() && +0x0C && !+0x0D`. Present iff `+0x0C && !+0x0D && rendered`. `GetMessage` returning 0 sets quit (`+0x10`).
+
+**Game modes** (`+0x3A`) **[C, Ghidra g2 Q1.1]**. Setter `0x4D7E70` writes only `+0x3C`. The loop applies it before render: `if (+0x3C != +0x3A) 0x499540(+0x3C)`. `0x499540(new)` runs the **exit** handler of the old mode, and if `old != new` sets `+0x3B = +0x3A; +0x3A = new; +0x3C = new`, then runs the **enter** handler of the new mode. Enter runs even when `new == old` when `0x499540` is called directly. Direct (immediate) callers: shutdown `0x4D6DA3` -> `(0)`, `0x751750` -> `(0xC)`, `0x720CA0` (in-game menu) -> `(0xD)`. Setter callers only ever pass {0xE, 0xF, 1, 3, 9, 0xC}. Render handler is selected by a switch in `0x4D48F0`, input by the `0x52F930` jump table at `0x530BD0`, update by `0x4E5FC0`.
 
 | Value | Meaning | Conf. |
 |-------|---------|-------|
-| 1 | Requested from a single call site; no enter/exit handler | [?] |
-| 2 | Loading / initialization screen (`special`, `len03a` assets) | [H] |
-| 3 | **Main menu** (menu slide-in/out animations, save list, scenario dir) | [S] |
-| 4–8 | Enter/exit handlers are empty, so these are unused/legacy states | [C] (empty) |
-| 9 | **In mission** (full world simulation and in-game UI) | [S] |
-| 11, 13 | Small handlers, purpose not yet identified | [?] |
-| 12 | **Scenario loading screen** (`SL_BG1`, `SL_COM` assets) | [S] |
-| 14 | **Logo/intro movies** (`MOVIE\ENLIGHT.WMV`, `TREVOR`); the initial mode at boot | [S] |
-| 15 | **Credits** (`credits*` images and masks) | [S] |
+| 0 | Boot value; `499540(0)` at shutdown runs only the exit of the current mode | [C] |
+| 1 | **Return-to-menu hop**: no enter/exit/render; its input handler `0x47B7C0` requests mode 3. Lasts one frame | [C] |
+| 2 | **Dead debug sample scene**: enter `0x4797A0` builds world "sampleW" from `map\sample.pfd` with `test\sky_mesh.SMO`; exit `0x47B2B0`. Never requested anywhere | [C] |
+| 3 | **Main menu** (render `0x47B830`, input `0x405231`, update `0x70ACB0`, `0x751750`, `0x73DB40`, `0x6E5280`) | [C] |
+| 4–8, 10 | Enter/exit/render empty: unused/legacy | [C] |
+| 9 | **In mission** (render `0x44C800`, input `0x40774D`, huge mission update block; no enter/exit handler, setup happens in the loaders) | [C] |
+| 11 | **Dead "skip to mission" stub**: enter sets `*0xA58F90 = 1`, exit clears it and calls `0x42FEF0`; input requests 9. Never requested | [C] |
+| 12 | **Scenario loading screen** (enter `0x755E30` loads `SL_BG1`, `SL_COM` and one of 8 per-mission pictures; state machine `0x75F180` ends in state 8 with `setter(9)`). Load kind `obj+0x8F`: 0 new, 1 load save, 2 transition | [C] |
+| 13 | **Next-mission transition stub**: enter/exit set/clear `*0xA58F90`; entered only by the immediate switch from the in-game menu (`0x720CA0`, kind 2); its input `0x755D80` calls `0x41CC80(DAT_00A58FA7+1,1,1)` and requests 12 | [C] (role: strong inference) |
+| 14 | **Logo/intro movies** (`MOVIE\ENLIGHT.WMV`, `TREVOR`); initial mode at boot (`0x42CA90`); on finish -> 1 | [C] |
+| 15 | **Credits** (`credits*` images and masks); end -> 3 | [C] |
+
+Transition graph: 14 -> 1 -> 3; 3 -> 12 (start/continue/load) or 15 (credits); 12 -> 9 (state 8); 9 -> 3 (end-of-mission fade) or -> 12 (restart/reload) or -> 13 (next mission, immediate) -> 12 or -> 15 (ending states END_GOOD_7 / END_BAD_7). Hotkey `0x74` in `0x52F930` -> 12 (loads mission+1).
 
 ### 8.2 Frame-limiter object **[C]**
 Holds: target fps A and B with their periods (1000/fps), the active-set selector, last-frame timestamp, accumulated lag, a "frame due" flag, and a one-second fps counter.

@@ -9,7 +9,7 @@
 - **Byte order:** little-endian everywhere. Integers are 32-bit unless stated. Floats are IEEE-754 32-bit.
 - **Structs are packed** (no alignment padding). This was observed both in memory (doc 01 §8.1) and on disk.
 - **Strings** in binary files are fixed-width, NUL-padded fields. **A string that fills its field has no terminator** (e.g. the 20-byte mesh texture name `EnglishCamp3Wall01.b`, cut short of `.bmp`).
-- **Text files** use CRLF line endings and Windows-1252 (doc 02 §9.2). Identifier keys are ASCII (validated). Display-text fields may contain Windows-1252 characters, e.g. `DEFAULTK.KEY_ACTION` = "Command the Bastard of Orléans".
+- **Text files** use CRLF line endings and Windows-1252 (doc 02 §9.2). Identifier keys are ASCII (validated). Display-text fields may contain Windows-1252 characters, e.g. `DEFAULTK.KEY_ACTION` = "Command the Bastard of Orléans". **Ghidra g9 [C]:** the 35 `.sce` scripts are Windows-1252 too (146 high bytes: `0xE9` ×116, `0xC9` ×6, `0xE8` ×7, `0xEA` ×5, `0x91/0x92` curly quotes, `0x96` en dash, all inside string literals); the script reader does no code-page conversion, so Go must decode with `charmap.Windows1252`, never as UTF-8. Save-file strings (descriptions, section 4/20 text) are Windows-1252 as well; profile names and character codes are ASCII.
 - **File names** are case-insensitive, with inconsistent extension casing (doc 02 §9.3).
 
 ## 2. Index containers
@@ -21,7 +21,7 @@ u16 count
 struct { char name[9]; u32 offset; } entry[count + 1]   // name ≤ 8 chars + NUL
 payload bytes...
 ```
-Invariants: `entry[0].offset == 2 + 13·(count+1)`; offsets are non-decreasing; `entry[count].offset == file size` (a sentinel entry whose name is ignored). Payload *i* spans `[offset_i, offset_{i+1})`. Lookup is by name (code: `ilib\resx`/`reslx`/`gameset`).
+Invariants: `entry[0].offset == 2 + 13·(count+1)`; offsets are non-decreasing; `entry[count].offset == file size` (a sentinel entry whose name is ignored). Payload *i* spans `[offset_i, offset_{i+1})`. Lookup is by name (code: `ilib\resx`/`reslx`/`gameset`). **Lookup is an exact, case-sensitive `strcmp`** [C, Ghidra g9]: binary search over an index sorted at open time (RES13 `0x59CA60`, stride 0xD = 9-byte name + i32 ordinal; RES38 `0x59BE20`, stride 0x26 = 34-byte name + i32 ordinal; the on-disk directory itself is not sorted, 122 inversions in `WAVE.RES`). **Callers pass upper-cased keys** (`_strupr`, `0x7B1800`; `WAVE.RES` names are upper case while `SOUND.WAVE_FILE` is mixed case: 222 of 505 rows differ in case, 0 case-insensitively). Go: `Container.Entry` exact match is faithful; for game-supplied names upper-case the key ASCII-only (or use `EntryFold`), never Unicode folding.
 
 ### 2.2 RES38: "resource bank" container **[C] validated**
 Used by 31 files: `item\item.res`, `item\dropitem.res`, `Resource\dropitem.res` (two different files with the same name), `sellitem.res`, `DynGrass.res`, `XDynGras.res`, `unit\unit.res`, `recruit.res`, `Resource\animscr.res`, `texteff.res`, `WAVE.RES`, `A_WAVE1/2.RES`, `Resource\SnL1_tactic/finish.RES` (voice), `map\scenarioN\scenarioN.res`, `script\unit\unitAI.res`.
@@ -91,7 +91,7 @@ ParticleSystem " name " 1.00
       TextureNumber, TexturePeriod, RChange, NumParticles, TimeDelay, Loop,
       Initial Velocity/Size/Color, "Fade So At t Color/Size/Velocity = ..." keyframes }  ... }
 ```
-`random(a,b)` appears wherever a scalar or vector component is allowed (bounds keep their order; `random(10,-5)` occurs). Keys with spaces (`Initial Velocity`, `Fade So At 0.30 Size`) are part of the grammar; the exporter writes `//// Color N` comments with each channel's key count (two hand-written files, `AttackSword.txt` and `Snow.txt`, lack them; `watersplash.txt` was edited after export). One `ParticleSystem` per file, 567 event sequences in all. The blend modes are D3D blend enums [S]. Parser: `internal/format/text` (M7); simulation model: `internal/world/particles` [H].
+`random(a,b)` appears wherever a scalar or vector component is allowed (bounds keep their order; `random(10,-5)` occurs). Keys with spaces (`Initial Velocity`, `Fade So At 0.30 Size`) are part of the grammar; the exporter writes `//// Color N` comments with each channel's key count (two hand-written files, `AttackSword.txt` and `Snow.txt`, lack them; `watersplash.txt` was edited after export). One `ParticleSystem` per file, 567 event sequences in all. The blend modes are D3D blend enums [C, h7]: across the 266 files the pairs are **5/2** (SRCALPHA/ONE) in 191, **5/6** (SRCALPHA/INVSRCALPHA) in 53 and **5/7** (SRCALPHA/DESTALPHA) in 22 (render states `0x10025/0x10065/0x10075`, doc 06 §6b); `ColorOp`/`AlphaOp` keys occur in no file; `FollowCamera` = 0/1/2/3 in 127/404/19/17 sequences. Parser: `internal/format/text` (M7); simulation model: `internal/world/particles` [H].
 
 ### 4.6 Scenario scripts `.sce` **[C] surface**
 A C-like script language (`INT` variables, `init {}`, `if/else`, `exit`, `FUNC("name", …)`, `ACTION(...)`, `DIALOG`, `CAMERA`, `SCRIPT("file")`, `WAIT{…}`, `//` comments). Grammar and VM: **S08** (Phase 4).
@@ -113,6 +113,7 @@ The line id matches the voice-bank entry names in `Resource\SnL1_*.RES` (`0037`,
 ## 5. Audio **[C]**
 - **All sound effects and speech are RIFF WAVE PCM** (format tag 1) inside RES38 banks. `WAVE.RES` (503 sounds): 22.05 kHz mono 16-bit (234), 11.025 kHz stereo 16-bit (234), 44.1 kHz mono 16-bit (35). `A_WAVE1.RES`: 22.05 kHz mono (10) plus one 11.025 kHz 8-bit. Voice banks `SnL1_tactic/finish.RES`: 11.025 kHz stereo 16-bit.
 - The `SOUND` table (505 rows) maps codes to `WAVE_FILE` names, gain, pitch range, min/max distance, roll-off, loop flag and delay window (S10).
+- **Variants [C, Ghidra g9 Q3.2]:** `WF_RANDMAX` (byte at record `+0x68`, `max(v,1)`) selects `soundIndex = baseIndex + unitId % WF_RANDMAX` over the table **sorted by `SOUND_CODE`** (ASCII case-insensitive; id = 1-based sorted position), *not* by incrementing a trailing number in `WAVE_FILE`. 3 rows have `WF_RANDMAX > 1` (`HIT_H` 5, `HIT_L` 4, `HIT_MACE` 12; all variant rows exist). Details: S10 §3.1.
 - **Music:** 40 `music\*.wma` (ASF container, `30 26 B2 75…` GUID header). **Movies:** `movie\*.wmv` (ASF). Decoding: ADR-002.
 
 ## 6. Meshes and animation (S05)
@@ -164,7 +165,7 @@ bone[nBones] { i32 index (== position); char name[50]; i32 nChildren; i32 child[
 ```
 3ds Max Biped naming (`Bip01`, `Bip01 Pelvis`, `Bip01 Spine` …). Validated: child indices are always greater than the parent's index (topological order).
 
-### 6.4 `.AM2`: animation clip library **[C] validated (key streams: all 357 files; trailer: 351/357)**
+### 6.4 `.AM2`: animation clip library **[C] validated (key streams and trailer: all 357 files)**
 ```
 i32 nBones; i32 nClips; i32 reserved(0); f32 totalTimeMs
 clip[nClips] { char name[50]; f32 flags(=0 so far); f32 startMs; f32 endMs; }   ; clips placed on one timeline with 1000 ms gaps
@@ -172,24 +173,53 @@ track[nBones] {                                   ; one per skeleton bone, in .A
   i32 nKeys
   key[nKeys] { f32 timeMs; f32 m[3][4]; }         ; 52 bytes; row-major 3×4 affine: rows = [r0 r1 r2 | t]
 }
-optional effect trailer (to EOF):
-  (nothing) | i32 0 | i32 1, i32 k, entry[k+1]{ i32 flag; i32 x }, effect[#entries with flag==1]{ i32; char script[50]; i32; u8 }
+trailer (grammar exact, Ghidra g9 Q3.3: reader `0x5B5350`, writer `0x5B4FE0`; parses all 357 files with 0 leftover bytes):
+  loop: i32 tag                       ; 0 = end (EOF also reads as 0); any other tag value (not 1) is skipped
+    tag 1: i32 N                      ; per-MATERIAL track count of the model (not bones/clips; N == nBones in only 94 files)
+           N × { i32 nC; nC × { f32 t; f32 c0; f32 c1; f32 c2 }     ; colour keys (RGB), 16 B each
+                 i32 nA; nA × { f32 t; f32 a } }                    ; alpha keys, 8 B each
+           i32 nE; nE × effect(59 B) { f32 timeMs; i32 ref; char script[50]; u8 flag }
+                                      ; ref: file -1 is held as -999 in memory; script = pscript name ("JoanAAAA.txt")
+  Variants in the shipped set: 197 files `tag 1 … tag 0`, 76 files a bare `tag 0` (4 B), 84 files no trailer (EOF right after the tracks).
 ```
-Validated **[C]**: key times never decrease (2,134,315 keys in all files; 2,132,313 outside the six deviant-trailer files) and all values are finite. **Keys are model-space bone transforms** applied to column vectors (p' = R·p + t, t = M[:,3]); no hierarchy composition (S05 §3a, M5). **Keys are general affine transforms, not pure rotations:** 99.2% are orthonormal, 0.46% are uniformly scaled, and 0.35% have non-uniform scale or shear (flags, carts, breaking walls, `Flavy`, `lordscales`). Playback must therefore interpolate full matrices (or decompose into TRS with shear), not just quaternions.
-Effect scripts referenced: `weapon_heal.txt`, `exparrowfire.txt`, … (13 distinct, `script\pscript\`). Six files deviate from the trailer grammar (`Joan_AAAA`, `watersplash` carry timed float pairs; `LC_g3_door`, `nd_door`, `paris_watergate`, `bur_heavy_inf_capt#2` are shorter): Q3.3 (trailer only).
+Validated **[C]**: key times never decrease (2,134,315 keys in all files) and all values are finite. **Keys are model-space bone transforms** applied to column vectors (p' = R·p + t, t = M[:,3]); no hierarchy composition (S05 §3a, M5). **Keys are general affine transforms, not pure rotations:** 99.2% are orthonormal, 0.46% are uniformly scaled, and 0.35% have non-uniform scale or shear (flags, carts, breaking walls, `Flavy`, `lordscales`). Playback must therefore interpolate full matrices (or decompose into TRS with shear), not just quaternions.
+Effect scripts referenced: `weapon_heal.txt`, `exparrowfire.txt`, … (13 distinct, `script\pscript\`). **Corrects the earlier 'six deviant files' claim [C]:** `Joan_AAAA` and `watersplash` are simply the first files with non-empty per-material alpha keys (`N=1, nC=0, nA=4, nE=1`, file ends after the effect record, no tag 0); `LC_g3_door`, `nd_door`, `paris_watergate`, `bur_heavy_inf_capt#2` have no trailer or a bare `tag 0`. The old `entry[k+1]{flag,x}` reading was a mis-parse of `(nC,nA)` pairs plus `nE`. Semantics [C, Ghidra h6 Q3.19]: per material every frame, colour keys are linearly interpolated (clamped to first/last key) and stored as bytes `(int)(v*255.0f)` (truncation; keys are `{t,r,g,b}`), alpha keys `{t,a}` likewise into byte 3 of the material ARGB; a non-empty alpha track sets the material to alpha-blended (`+0x40 = 2`, flags `|= 0x100`). Effects are consumed by `0x5ABE30` at clip start: walked in file order, stop at the first `time > clipEnd`, fire iff `clipStart <= time <= clipEnd`, particle script looked up case-insensitively in `script\pscript\*.txt` (unknown = skipped), scheduled `int(time - clipStart)` ms after the clip start and **expiring 5000 ms later**, attached to bone `ref` (through the optional animdef bone remap) or world-positioned for `ref -1` (held as -999). Effects therefore **fire once, not per frame**. Only `Joan_AAAA` and `watersplash` carry non-empty records (S05 §3d). **Go status:** `internal/format/mesh` `ParseAM2` implements this grammar (trailer kinds none / tag0-only / tag1 with optional terminator, byte-exact marshal); `internal/animation/effects.go` (`EffectsForClip`, `ColourByte`) implements the consumer rules above but is not yet wired to the animator/particles; material colour/alpha key playback is needed only for `watersplash` and `Joan_AAAA`.
 Clip names map to the action tables' `UPPERNAME` columns, case-insensitively (`F_IDLE`, `f_run`, `h_engatk`, …) [C, M5]. `LC_g3_door`, `nd_door` and `paris_watergate` also ship a well-formed copy with a lower-case `.am2` extension; the truncated copies are the `.AM2` ones.
 
-### 6.5 Morph, node and texture-animation formats **[?]** (headers only, S05)
-| Ext | Files | First fields (observed) | Interpretation |
-|-----|-------|-------------------------|----------------|
-| `.MDA` | 17 | `1, 121, 48, 59, …` then floats | Morph (vertex) animation data: count, vertices, frames? |
-| `.MA` | 15 | `11, f32 366.67, name "english_flag2"[…], 33, 33, …` | Morph-animation clip list |
-| `.AMT` | 16 | `3, 0, 1, 0, 0, 16, 0, f32 0.7071…` | Texture/UV animation (matrices) [H] |
-| `.NOD` | 46 | `13, (3, 0xE0, 0x66), (5, 0x106, 0x7C), …` | Node/attachment hierarchy for buildings [H] |
+### 6.5 Morph, node and texture-animation formats **[C] layouts (Ghidra g9 Q3.4) / [S] field meaning**
+Little-endian, read order confirmed in the loaders; shipped morph assets: flags (`Eng_Flag`, `Fre_flag`), grass (`Grass*`), `joan_hi.mda`. Users: `en3d\actor.cpp` (`0x5ADF50`/`0x5AE0C0`, one morph object per actor model) and `en3d\morph`.
+
+**`.MDA` (17 files)** — morph target data, loader `0x5C6820` (".MDA" at `0x9D95FC`, "Error loading Morph Data : %1s"; a second reader `0x5C9B10` appends frames from another `.MDA` to an existing morph):
+```
+i32 nObjects
+nObjects × { i32 nVertsInObject            ; running vertex offset accumulates this
+             i32 nMorphed                  ; vertices that move
+             nMorphed × { i32 vertexIndex; f32 basePos[3]; f32 baseNormal[3] } }     ; 28 B
+i32 nFrames
+nFrames × { char name[50]
+            nObjects × { i32 count; count × { i32 vertexIndex; f32 pos[3]; f32 normal[3]; f32 v3[3]; f32 v4[3] } } }   ; 52 B
+```
+Observed head `1, 121, 48, 59, floats…` = 1 object, 121 verts, 48 morphed, first index 59. An optional 4×4 transform is applied to positions (`point_transform`) and directions (`vector_transform`). The 3rd/4th vec3 (zeroed first so absent vertices read 0) are **loaded and transformed but never used by the runtime** [C/medium-high, h6 Q3.20] (probably authoring-tool tangent/binormal deltas); the morph blend `0x5C8360` has an original bug computing the normal delta from the position array (S05 §3d).
+
+**`.MA` (15 files)** — morph animation, loader `0x5CAE80` (".MA" at `0x9D9630`, "Error loading Morph Animation : %1s"):
+```
+i32 nTracks; f32 durationMs                ; stored at +0x0C (e.g. 366.67)
+nTracks × { char frameName[50]             ; looked up in the .MDA frame list (1-based, 0x5C90A0)
+            if found: i32 nKeys; nKeys × { f32 time; f32 weight } }
+```
+If the name is not found, the key block is not consumed (the stream desyncs); shipped data never triggers it.
+
+**`.AMT` (16 files) — unused [C].** Precompiled animation cache (`0x5B2AA0`/`0x5B23D0`/`0x5B3100`): header ints (bone-count check), per bone `i32 count` + `count × 0x20-byte` keys, then the same trailer as `.AM2` (`0x5B5350`). It is read only if `DAT_00A6768C != 0` (and the `.AMT` is newer than the source) and written to `ANIM_TMP\` only if `DAT_00A67688 != 0`; these flags (and `0xA67690`) have no writers, so the shipped game never reads or writes `.AMT`. Not texture/UV animation as earlier hypothesised. Go: ignore.
+
+**`.NOD` (46 files) — no loader [C].** No ".NOD" literal exists in the executable (only "CreateNode" at `0x9D8124`); the files are unused editor output. Go: ignore.
+
+**Dead code, never implement [C/S]:** `TFAnimation_*` (`0x5A93F0`..`0x5A9980`, wrappers in `ilib\flc.cpp`) is an FLC/FLI (Autodesk Animator) decoder with no callers and no `.flc`/`.fli` data (videos are `.wmv`). **`.X`/d3dxof is not used**: no call reaches the D3DX mesh/xof code (`0x775000–0x790000`) and no `.x` file or `xof 0` header exists.
+
+**Go status:** `internal/format/mesh` has `ParseMDA`/`ParseMA` (`mda.go`) with the layouts above; wiring into flags/grass is M7 work.
 
 ## 7. Level binaries (S07)
 
-**Terrain pipeline [C] (stage loader `0x4F2F80`):** for each stage, `MAP\<stage>` + `.PFD`, `.POR`, `.STG` (or the `_STG` entry of `scenarioN.res`), `.GRI`, `.cm`, `.trk` are opened. Terrain comes from **`.GRI`**: the loader builds per-cell records (0x54 bytes) and terrain meshes from it (`0x4F6EB0` → `0x55B720`). **`.PLN` is an optional precompiled cache**, loaded instead only if a flag (`0xA0B6AC`) is set, the `.PLN` exists, **and** it is newer than the `.GRI` (file-time comparison). Only S1 and S3 ship `.PLN` files.
+**Terrain pipeline [C] (stage loader `0x4F2F80`):** for each stage, `MAP\<stage>` + `.PFD`, `.POR`, `.STG` (or the `_STG` entry of `scenarioN.res`), `.GRI`, `.cm`, `.trk` are opened. Terrain comes from **`.GRI`**: the loader builds per-cell records (0x54 bytes) and terrain meshes from it (`0x4F6EB0` → `0x55B720`). **`.PLN` is an optional precompiled cache**, loaded instead if the `.PLN` exists, parses (else "invalid pln format" and fall back), **and** is newer than the `.GRI` (`CompareFileTime`). The guarding flag `0xA0B6AC` has one reader and no writer and its static initial value is 1, so it is **constant 1 [C, Ghidra g9 Q3.14]**: a valid, newer `.PLN` is always preferred; otherwise the terrain is built from `.GRI`. Only S1 and S3 ship `.PLN` files (stale caches). The nav mesh probes `MAP\<dir><name>m.PFD` as an optional second mesh; none ships, so the second pointer aliases the first (one mesh per stage; ignore `m.PFD`).
 
 | File | Structure | Conf. |
 |------|-----------|-------|
@@ -221,9 +251,9 @@ Clip names map to the action tables' `UPPERNAME` columns, case-insensitively (`F
 ## 10. Configuration, profile and saves (S12)
 | File | Mode | Structure | Conf. |
 |------|------|-----------|-------|
-| `CONFIG.DAT` | raw | **Exactly 2,821 bytes** (`0xB05`). The game checks `GetFileSize == 0xB05` (the Phase 1 "version code" is really this size check) and then reads one packed settings struct. Field map: S12 §4. Key bindings are not stored as raw DirectInput scancodes (S03 §2, M3). | [C] size / [?] fields |
+| `CONFIG.DAT` | raw | **Exactly 2,821 bytes** (`0xB05`): a **raw dump of the options object at `0xA57FB8`, bytes `[0,0xB05)`** (writer `0x45A9F0→0x45AD80`, reader `0x45AAF0→0x45ADC0`; file offset == object offset). Accepted only if `GetFileSize == 0xB05`, else defaults (`0x459E30`) and the first-run flag. Loader zeroes `+0x14..+0x16` after reading. Layout: scalar options `+0x00..+0xB3` (profile name `+0x17` char[21], profile index `+0x2E`, difficulty `+0x0A`, tooltip level `+0x37`, audio volumes `+0x3A` music / `+0x3C` environmental / `+0x41` sound (`+0x3E` dead), 3D sound `+0x43`, input method `+0x6B`, mouse sensitivity `+0x6F` f32, invert `+0x73`, riding mode `+0x74`, melee auto-target `+0x75`, riding camera angle `+0x76` f32 (degrees; **not** FOV), resolution `+0x82/+0x86/+0x8A/+0x8E` = 1024/768/32/60, Draw Distance `+0x98`, shadow level `+0x9C`, water reflection `+0x9D`, bump water `+0x9E`, grass `+0x9F/+0xA0/+0xA4`, gamma ramp `+0xA8/+0xAC/+0xB0` f32), `+0xB4` u8 "use stored bindings", then **`+0xB5`: 55 × 0x30-byte key-binding entries** (0xA50 B; only per-entry bytes `+0x22`,`+0x23` (u8) and `+0x24/+0x28/+0x2C` (u32) are restored, bytes `+0..0x21` are stale and ignored). Every option with an options-menu widget is mapped (Ghidra h5, S12 §4a); only unwidgeted HUD/aux bytes remain at their `0x45A010` defaults. Full map: S12 §4/§4a. | [C] size, layout and all widget-backed options / [?] meaning of unwidgeted aux bytes (keep defaults) |
 | `SAVE\Player.dat` | raw (no record prefixes) | `profile[0x48]` (contains stale heap pointers), `name[0x20]`, `i32 nChars`, `code[0x20] × nChars`, then per-character records and inventories (S12 §5) | [C] prefix, round-trip validated |
-| `SAVE\*.SAV` | record mode | 11 framed header records (`"RSav"`, id, **save time UTC and local FILETIMEs**, 2 bytes, build stamp, in-game time of day (minutes), 128-byte save name, mission number, flag), then 20 body sections each preceded by the framed marker `0x2FACEBEE`, and a final marker. Section owners (all 20 identified), primitive encodings and fixed-section schemas: S12 §3. | [C] container, round-trip validated; only 6 of 20 sections (≈2% of the bytes) are schema-parsed so far |
+| `SAVE\*.SAV` | record mode | 11 framed header records = the save-slot descriptor (size 0x1A7): `"RSav"` magic (`0x76615352`, the only header check in the loader), `\0SAV` = flags byte + first 3 path chars (`slot+2` bit 0x80 rejects the load), **save time UTC and local FILETIMEs**, game-mode byte (`sys+0x3A`, 9 in-mission), `sys+0x3B` byte (0x0C), **game-day number** (`0x00223A26` = 1429-04-29; *not* a build stamp), in-game time of day (minutes), 128-byte Windows-1252 description, mission number, autosave-flag byte; then 20 body sections each preceded by the framed marker `0x2FACEBEE` (markers are never validated by the loader), and a final marker. Section owners, primitive encodings and all 20 section schemas: S12 §3 (wave 2, h6: sections 6/8/12 grammars with writers `0x483130/0x47FE80/0x482EA0` and readers `0x4831C0/0x47FF50/0x482F70`; section 18 `0xE0` records contain uninitialised stack residue in unused shape slots; section 19 `+0x13/+0x17/+0x1B/+0x1F` are f32 coordinates; names are raw ANSI, S12 §3.7/§5a). | [C] container, round-trip validated, all 20 section grammars verified by exact consumption of the 3 samples |
 | `SAVE\*.BMP` | — | Save preview, 512×256×24 | [C] |
 
 ## 10a. Rendering data (Phase 5; S02, doc 06) **[C]**
@@ -252,13 +282,13 @@ Clip names map to the action tables' `UPPERNAME` columns, case-insensitively (`F
 | `Create…` / `Key : value` / `.por` / pscript / `*EX.res` | [C] | S07/S08/S02 | Phase 4 |
 | WAV in banks | [C] | S10 | ✅ (format survey) |
 | `.SMO`, `.AM1`, `.AM3` | [C] | [C] vertex field order (invariants) · [S] material blocks | ✅ all files + invariants |
-| `.AM2` | [C] keys · [S] trailer (351/357) | [C] affine keys | ✅ all files |
-| `.MDA/.MA/.AMT/.NOD` | [?] | [?] | Q3.4 (deferred, secondary) |
+| `.AM2` | [C] keys · [C] trailer (exact grammar, 357/357) | [C] affine keys | ✅ all files |
+| `.MDA/.MA` | [C] layouts (§6.5) | [S] | Q3.4 resolved; `.AMT` unused, `.NOD` no loader |
 | `.PLN` (cache), `.gri` (terrain), `.pfd` (navigation) | [C] | [C] height, [S] other planes / [S] `.pfd` records | ✅ all files |
 | `.map` (markers) | [S] | [S] | Q3.5 (deferred, secondary) |
 | `.fin` | [C] | [S] glyph fields | ✅ all files |
 | `I_CURSOR.RES`, `pal_std.res`, `.txr` | [S]/[H] | [?] | Q3.6 (deferred, secondary) |
-| `CONFIG.DAT` | [C] size | [?] fields | ✅ size |
+| `CONFIG.DAT` | [C] size + raw-dump layout | [C] all widget-backed options (h5), [?] unwidgeted aux bytes | ✅ size, S12 §4/§4a |
 | `Player.dat` | [C] prefix | [?] rest | ✅ round-trip |
-| `.SAV` | [C] container + 6 sections | [?] 14 sections | ✅ round-trip |
+| `.SAV` | [C] container + 20 sections | [C] all 20 (Ghidra g6) | ✅ round-trip; Go codec S12 §8 |
 | DDS/TGA/BMP/WMA/WMV | standard | — | survey |

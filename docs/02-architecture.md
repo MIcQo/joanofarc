@@ -54,7 +54,8 @@ Evidence: about 119 `__FILE__` strings anchor ≈375 functions to their source f
 
 ### 3.2 Game-mode state machine **[C]**
 - Current mode at `sys+0x3A`, previous at `+0x3B`, requested at `+0x3C`. Requests are applied at the start of the next frame by `0x499540`, which calls `exit(old)` and then `enter(new)`.
-- Modes: 3 Main menu · 9 **Mission** · 12 Scenario loading · 14 Logo movies (boot) · 15 Credits · 2/11/13 secondary screens [?] · 4–8 unused.
+- Modes **[C, Ghidra g2]**: 1 one-frame return-to-menu hop (input requests 3) · 3 Main menu · 9 **Mission** · 12 Scenario loading · 13 next-mission transition stub (entered only by an *immediate* `0x499540(0xD)` from the in-game menu; requests 12 for mission+1) · 14 Logo movies (boot) · 15 Credits · **2 (debug sample scene) and 11 (skip-to-mission stub) are dead, never requested** · 4–8 and 10 unused. Direct `0x499540` calls (shutdown, `0x751750`->12, `0x720CA0`->13) re-run exit and enter even when new == old. Full table and graph: doc 01 §8.1.
+- Active/suspend **[C]**: `sys+0x0C` = app active (`WM_ACTIVATEAPP` only), `+0x0D` = its exact mirror (suspend); render/update/present run only while `+0x0C && !+0x0D`. `WM_CLOSE` sets paused (`+0x151`) and raises the quit confirm instead of closing.
 
 ### 3.3 One frame **[C]** order / **[S]** subsystem names
 
@@ -84,14 +85,14 @@ main loop tick (frame due)
 │   ├─ MAIN-MENU UI update (mode 3)
 │   ├─ always: message boxes, cursor
 │   └─ sound (0x470F80) and music/video streaming (0x4E6FE0)
-└── PRESENT        0x603AF0   (only in frames that rendered, and only when the flag at 0xA526FB is set)
+└── PRESENT        0x603AF0   (only in frames that rendered, and only when the flag at 0xA526FB is set; that is the D3D wrapper's "device created and initialised" flag, base 0xA52420 +0x2DB)
                               → 0x5FF0E0: IDirect3DDevice8::Present(NULL,NULL,NULL,NULL), rotate back-buffer index
                               then optional video-capture grab 0x4D7F80
 ```
 
 **Key properties:**
-- The simulation is **variable-step**, scaled by `k` relative to a 30 Hz reference, and the frame limiter aims at 30 fps (doc 01 §6.1) **[C]**.
-- The order is **Render → Input → Update → Present** **[C]**. The frame presented at the end of tick *N* was drawn before update *N*, so the display lags the simulation by one tick (≈33 ms), plus the swap-chain depth [S]. Cursor and overlay drawing happen inside the render step (`0x4D48F0`), not in Present [S]. A reimplementation that wants identical input feel should keep the same order. One that wants lower latency may update before rendering (record the choice in doc 07).
+- The simulation is **variable-step**, scaled by `k` relative to a 30 Hz reference, and the frame limiter is in fact the **500 fps (2 ms) configuration**, always (`sys+0x18` is always 1; the 30 fps branch is dead code), with no frame skipping or catch-up (doc 01 §6.1) **[C]**: the loop is a pure variable-timestep loop at roughly 500 Hz, with `k` scaled to the 30 Hz baseline.
+- The order is **Render → Input → Update → Present** **[C]**. The frame presented at the end of tick *N* was drawn before update *N*, so the display lags the simulation by one loop iteration (≈2 ms in the real 500 Hz configuration; ≈33 ms only if run at 30 Hz as the Go port does), plus the swap-chain depth [S]. Cursor and overlay drawing happen inside the render step (`0x4D48F0`), not in Present [S]. A reimplementation that wants identical input feel should keep the same order. One that wants lower latency may update before rendering (record the choice in doc 07).
 
 ## 4. Data-driven design: content pipeline **[C]**
 
@@ -177,7 +178,7 @@ Rough function counts: game layer ≈ 4,800 · UI ≈ 1,900 · engine/library �
 
 ### 8.1 Fixed-tick vs. render-rate boundary (proposed for the Go rewrite)
 
-Rationale: the original runs one logic update per rendered frame, capped at 30 fps. Many rules are **counted in frames**, so they are only correct at 30 Hz. Examples: idle-change chance 1%/frame (`IDLE_CC`), blocked-path waits of 5–30 frames (`INIT_W_C`/`MAX_W_C`), and possibly climb idle `CLB_IDLE=20` (unit unknown, Q2.12).
+Rationale: the original runs one logic update per rendered frame (about 500 per second in the shipped configuration, with motion scaled by `k` against a 30 Hz baseline; Ghidra g2 showed the "30 fps cap" is dead code). Many rules are **counted in frames**, so they are only correct at 30 Hz. Examples: idle-change chance 1%/frame (`IDLE_CC`), blocked-path waits of 5–30 frames (`INIT_W_C`/`MAX_W_C`), and possibly climb idle `CLB_IDLE=20` (unit unknown, Q2.12).
 
 | Runs at the **fixed 30 Hz logic tick** | Runs at **render rate** (interpolated or purely visual) |
 |----------------------------------------|----------------------------------------------------------|
@@ -189,6 +190,8 @@ Rationale: the original runs one logic update per rendered frame, capped at 30 f
 | Frame-counted probabilities and waits (idle 1%/frame, repath 5–30 frames) | UI animations (menu and button slides, fades) and cursor |
 | Morale, XP, gold, command points, day-cycle stage changes | 3D audio listener position (from the interpolated camera) |
 | Random number generation (to keep runs replayable) | Debug overlay |
+
+**Go status:** `internal/engine` implements the fixed 30 Hz tick (accumulator, <=5 catch-up ticks, 33/33/34 ms clocks), deferred mode FSM and `Active`/`Suspended` gating. The 30 Hz default is a deliberate deviation from the original 500 Hz variable-step loop.
 
 Validation (doc 09): at a steady 30 fps the Go tick must reproduce the original frame-for-frame order of events. Below 30 fps the original scales per-frame motion by `k` (≤5×). The Go version runs multiple ticks instead. The difference is accepted, but must be documented.
 

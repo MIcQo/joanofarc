@@ -29,6 +29,7 @@ Every `format/*` package and every spike has exactly one owning milestone (the "
 Size is a rough relative estimate in **ideal engineer-weeks** for one experienced Go developer. Treat it as a planning aid, not a commitment; doc 09 adds test effort inside each milestone.
 
 ### M1 — Engine core (S01) · ~4 weeks
+> **Ghidra update:** the original loop is variable-timestep at ~500 Hz (30 fps limiter dead, `docs/ghidra/g2-engine.md`); the fixed 30 Hz loop stays as a documented deviation, with a 1:1 mode optional.
 - **Depends on:** nothing.
 - **Inputs:** doc 01 §5–9, doc 02 §3, S01, S04 §2, S12 §2, doc 07 §3–4.
 - **Deliverables:** `internal/engine` (fixed 30 Hz loop with ≤ 5 catch-up ticks, integer-ms clocks 33/33/34, deferred game-mode FSM, devflags from `*.SYS`, slog logging); `engine/rng` (bit-exact LCG, `Sim` + `Cosmetic`); `resources/vfs` (case-insensitive, Windows-1252, read-only install + user dirs + media overlay); `format/res`, `format/dbf`, `format/text` promoted from the spikes; `platform` window + GL context + input devices; `cmd/game` boots to a blank window and `cmd/joa-tools validate` checks an install. Repository hygiene: `src/.gitignore` (local captures in `tests/testdata-local/`, binaries, caches, copies of game files) is in place, created during Phase 8 already.
@@ -61,7 +62,8 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Deliverables:** `rendering` device (GL 3.3), state cache, scene with sectors and anti-portals, the original pass order, GLSL permutations from the NVLink fragment vocabulary (transform, lights, fog incl. height fog, scattering, clip plane, skin), terrain from `.gri` (height `int16(p8:p7)`, layers, holes, vertex RGB), static meshes (`.SMO`), sky/clouds, light stages (`.day` → `common.lgt`/`.sca`, `special.*`), hard stage switches, z-pass stencil shadows, water levels 0/1/2 + EMBM, 512×256 save-preview render, 2D batcher, 1024×768 virtual canvas. **Self-contained static scene for captures:** loads static scene geometry from `.stg` (sectors), `.gri` (terrain) and `.por` (anti-portals) without gameplay entities; a static camera that evaluates a pose or a single `.cm` keyframe; and a headless **frame-capture command** (`cmd/joa-tools render-pose --stage … --pose …`, also `cmd/game -capture`). **Particles and grass rendering:** billboard/particle plane types and the dynamic-grass renderer (generation from terrain planes, distance alpha). Their simulation lands in M7.
 - **Codecs & spikes retired:** `format/light` (`.day`, `.lgt`, `.sca`), `format/level` (`.gri`, `.pln`, `.por`, `.stg`), `format/mesh` (`.smo`) (retires spike `render`).
 - **Acceptance:** terrain geometry equals `.PLN` reference vertices (spike rule); screenshot comparison per light stage at fixed poses, produced by the capture command (doc 09); water and shadow options reproduce RT5.1/RT5.3 captures.
-- **Closes:** Q5.4 (texture stages, by capture), Q2.13 remainder (FOV, up-axis; RT5.4), Q3.18 if possible.
+- **Ghidra update (wave 2, h7):** Q5.7/Q5.8 are closed by decompilation: per-pass render states for sky, clouds, sun/moon, flares, particles (pairs 5/2, 5/6, 5/7), trails, markers, glows, health bars, UI, text and cursor; pass key `material+0x40` (1 opaque, 2 transparent); clear values (z 1.0, stencil 0, colour = fog colour on vertex-shader HW; per-light shadow pass stencil 1); vertex linear fog formulas; ZBIAS 1 = RS 47 -> `glPolygonOffset(-1,-1)` [scale H]; RS `0xF` dead; light stages snap at load (`0x4A5630`) and blend linearly over `Duration` at runtime (`0x4A7F70`). **Go status:** `rendering/passes.go` and `material.go` implement the builders, `FogDistance`, clear constants and polygon offset (`platform.SetPolygonOffset`); remaining M2 work is wiring the combine tables to shaders, the scatter-derived fog colour, and capture comparison.
+- **Closes:** Q5.4 (texture stages, by capture), Q5.7/Q5.8 (wave 2), Q2.13 remainder (FOV, up-axis; RT5.4), Q3.18 if possible.
 - **Risks:** largest single milestone. GLSL port of scattering and EMBM looks; driver differences. Mitigation: capture-based comparison, rules switches for fallbacks.
 
 ### M5 — Animation and skinning (S05) · ~4 weeks
@@ -70,7 +72,8 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Deliverables:** `.AM1/.AM2/.AM3` runtime (affine key sampling in ms), `BLEND_TIME` cross-fades, action tables (`UPPERFILE`/`UPPERNAME`, `START_TIME`/`END_TIME`), hit scripts (`animscr.res`), bone-name attachments (`bip01 R/L Hand`, named nodes), GPU skinning with uniform-buffer palettes (≥ 133 bones), morph targets if needed (Q3.4).
 - **Codecs & spikes retired:** `format/mesh` (`.am1`, `.am2`, `.am3`) (retires spike `mesh`).
 - **Acceptance:** sampled bone matrices equal reference keys at key times; the hit window and cone tests match `animscr.res`; visual check of combos against captures.
-- **Closes:** Q2.17 remainder (mount socket, layering), Q3.4 (`.MDA`/`.MA`/`.AMT`/`.NOD` if any shipped asset needs them), Q3.12.
+- **Ghidra update (wave 2, h6):** no mount socket exists (rider and horse share one skeleton in the `.AM3`); AM2 effects fire once at clip start (file-order walk, window `[start,end]`, +5 s expiry) and alpha/colour bytes are `(int)(v*255)`; MDA 3rd/4th vec3 unused; `0x5C8360` normal-blend bug documented (S05 §3d). **Go status:** `animation/effects.go` (`EffectsForClip`, `ColourByte`) done and tested; wiring into the animator and particle scheduler is open.
+- **Closes:** Q2.17 remainder (mount socket: none; layering: none), Q3.4 (`.MDA`/`.MA`/`.AMT`/`.NOD` if any shipped asset needs them), Q3.12.
 - **Risks:** blend curve shape [S], resolved by captures.
 
 ### M7 — World, navigation, collision (S07) · ~5 weeks
@@ -96,6 +99,7 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Codecs & spikes retired:** `format/script` (`.sce`, `unitAI.res`) (retires spike `script`).
 - **Acceptance:** all 35 `.sce` and 18 `unitAI.res` scripts parse; expression semantics tests from S08 §2.1; per-tick traces of Mission 1's first minutes match the reference model.
 - **Closes:** Q2.1 (with RT4.4), Q4.3, Q4.4, Q4.7.
+- **Ghidra update (g1):** Q2.1, Q4.3, Q4.4, Q4.7 and Q2.7 are already **resolved by decompilation**; RT4.4 is optional. Build to the spec in S08 §2.1/§2.3/§3: persistent cursors with run codes 1/0/2/-1, `WAIT` poll-only-after-first-entry (11 blocking FUNC ids + `give_order`), global `pause_script` deadline, `init{}` re-run after load, `ResultType` instead of `argClass`, ACTION names resolved at parse time (`SPECIALn` = 100+n), operator −0x2E = pow (no `%`), training mode unreachable.
 
 ### M9 — Combat and AI (S09) · ~5 weeks → **VS2**
 - **Depends on:** M8a, M5, M7.
@@ -122,7 +126,8 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Deliverables:** screen FSM and popups (deferred), every interface in S11 §1, sprite tables, grid and `.fin` fonts (space advance from `m3` to confirm), text and message log, minimap (`MINIINFO`), HUD, armory/workshop/barracks/shop, options (graphics options mapped to `0xA58054–56` semantics), save/load menu with previews. **Mode 14 presentation** (fullscreen movie quad, skip handling, sequencing logo movies → main menu) and **Mode 15 credits** (credits interface and scroll, `CREDITS` sprite table, ending music types 9/10).
 - **Codecs & spikes retired:** `format/font` (`.fin`; grid fonts are code tables) (retires spike `font`).
 - **Acceptance:** per-screen screenshot comparison on the 1024×768 canvas; full navigation of menus by an automated UI script.
-- **Closes:** Q4.8 (widget model), Q4.9 (coordinates, per screen), Q2.7.
+- **Closes:** Q4.9 (coordinates, per screen), Q1.5 (options widgets).
+- **Ghidra update (g8):** Q4.8 (modal rules) and Q2.7 are resolved; the spec is S11 §2.1 (speed-0 pause with one saved speed, hotkey dispatcher pages 1–7, action id = DEFAULTK row + 1), §7.1 (draw order and extracted coordinates for HUD, F1 panel, ingame menu and main menu; ~25 interfaces remain) and §9 (`.map` records). `sys+0x151` must not be used as a pause.
 - **Risks:** the UI is ≈20% of the original code; the largest effort after the renderer. Mitigation: per-screen capture-driven work.
 
 ### M12 — Save compatibility (S12) · ~7 weeks → **VS4**
@@ -131,7 +136,9 @@ Size is a rough relative estimate in **ideal engineer-weeks** for one experience
 - **Codecs & spikes retired:** the remaining `savecompat` sections plus `Player.dat`/`CONFIG.DAT` (retires spike `sav`).
 - **Acceptance:** byte-exact round-trip on every available sample; **a save of a game started fresh in Go loads and plays in the original** (each mission at least once); load → play 10 s → save → load in the original (manual compatibility runs, doc 09).
 - **Closes:** Q2.8, Q3.8, Q3.9, Q3.11, Q1.4 (with RT3.4), the remaining 7 opaque sections.
-- **Risks:** opaque sections (3, 4, 11, 14, 18, 19, 20). Mitigation: shadows keep them exact until each is decoded.
+- **Ghidra update (g6):** Q2.8, Q3.8, Q3.9, Q3.11 and most of Q1.4 are resolved by decompilation (all 7 section writers/readers, auto-save naming, header checks, `CONFIG.DAT` field map in `docs/ghidra/g6-saves-config.md`); the input-side physics constants (m/s speeds, ×46.1 metres-to-units, real-ms velocity servo; `g3-movement.md`) change the M7 numbers.
+- **Ghidra update (wave 2, h6/h5):** sections 6/8/12 grammars and writers (`0x483130/0x47FE80/0x482EA0`) are exact; territory residue words are uninitialised stack residue (write 0 in unused slots); trigger `+0x14/+0x18` are f32 coordinates; names are raw ANSI; the `CONFIG.DAT` option map covers every options-menu widget (S12 §4a). **Go status:** `savecompat/sections_h6.go` (news/place/throw-item, territory, trigger) and `config.go` (`ConfigOptions`, defaults, slider math) with `sections_h6_test.go`. **Left for M12:** a Go-written fresh save loading in the original, news record body, preview BMP writer.
+- **Risks:** opaque sections (3, 4, 11, 14, 18, 19, 20). Mitigation: shadows keep them exact until each is decoded (all 20 grammars are now known).
 
 ### M13 — Compatibility and parity campaign (S13) · ~4 weeks + continuous
 - **Depends on:** all.

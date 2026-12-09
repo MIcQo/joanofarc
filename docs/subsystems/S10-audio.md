@@ -12,7 +12,7 @@
 | `movie\*.wmv` | ASF/WMV | Videos with sound → ADR-002 |
 
 ## 2. Tables [C]
-- `SOUND` (505 rows): `SOUND_CODE` → `WAVE_FILE` (bank entry name), `WF_RANDMAX` (number of random variants [S]), `GAIN`, `MIN_PITCH`, `MAX_PITCH`, `MIN_DIST`, `MAX_DIST`, `ROLLOFF` (OpenAL distance model), `SOUNDTIME`, `LOOP_FLAG`, `SPEED_INDE` (independent of game speed [S]), `DELAY_BEG`/`DELAY_END` (random start delay [S]), `MAIN_CHAR` (only for the controlled hero [S]).
+- `SOUND` (505 rows): `SOUND_CODE` → `WAVE_FILE` (bank entry name), `WF_RANDMAX` (number of variants, byte at record `+0x68`; **deterministic per unit, not random**, §3.1), `GAIN`, `MIN_PITCH`, `MAX_PITCH`, `MIN_DIST`, `MAX_DIST`, `ROLLOFF` (OpenAL distance model), `SOUNDTIME`, `LOOP_FLAG`, `SPEED_INDE` (independent of game speed [S]), `DELAY_BEG`/`DELAY_END` (random start delay [S]), `MAIN_CHAR` (only for the controlled hero [S]).
 - `MUSIC` (42 rows): `CODE`, `FILENAME`, `TYPE`, `STARTMIN`/`ENDMIN` (in-game minute window), `STARTSCE`/`ENDSCE` (scenario range), `E_TYPE` (environment type).
 - Action tables reference sounds per action (`SOUND`/`SOUND1` with time offsets).
 - Terrain footstep sets `TS_*` (`TS_JOAN`, `TS_WALKL`, `TS_SIDEL`, `TS_JUMP`).
@@ -26,7 +26,19 @@
 
 ### 3.1 Phase 4B cross-check [C] data
 - **Stereo ⇔ 2D.** All 234 `SOUND` rows whose `WAVE.RES` data is stereo (`CRITATT`, `CRITKILL`, the `RTS_*` barks, …) use `MIN_DIST` 10000 / `MAX_DIST` 15000 / `ROLLOFF` 1, i.e. effectively un-attenuated. Positional profiles (100/1500 ×126, 100/5000 ×17, 70/5000, 80/4000, …) all use mono data (109 more mono rows also use 10000/15000). **Go rule: play stereo assets as 2D (listener-relative) sources and mono assets as 3D sources.** OpenAL's "stereo is not spatialised" behaviour then matches the original's intent, and no downmix is needed (Q3.15 resolved).
-- **Random variants (Q3.2).** `WF_RANDMAX` is stored as `max(value, 1)` (`0x4893C0`) at record `+0x68` by the `SOUND` loader `0x4D0DE0`. 502 rows have 1. In the other 3, the variants are the `WAVE_FILE` name with its **trailing number incremented** (`HITMACEMAN5`…`8`, `64-SWORDHITHEAVYARMOR2`…`6`). `HIT_MACE` declares 12 but only `CLOTHANDMETAL1`…`4` exist (data bug). The engine's choice and its missing-file behaviour are [?]: Go should pick uniformly among the variants that exist and log the gap.
+- **Variant selection (Q3.2, resolved by Ghidra g9) [C].** `WF_RANDMAX` is stored as `max(value, 1)` (`0x4893C0`) at record `+0x68` (record stride 0x8F) by the `SOUND` loader `0x4D0DE0`. 502 rows have 1. **The old "increment the trailing number of `WAVE_FILE`" reading is wrong.** The loader qsorts the rows (`0x4D1400` → `0x7C07B0`) by `SOUND_CODE`, ASCII case-insensitive (letters folded to lower case, so `_` sorts after digits and before letters), then assigns the **1-based sorted position as the sound id**. The unit/actor action sound player `0x50DB80` (two identical sites) does:
+  ```
+  idx = actionRecord.soundIndex                       ; SOUND id
+  if WF_RANDMAX(idx) > 1:  idx += int16(unit.id) % WF_RANDMAX      ; unit.id = *param_1 (int16 at +0)
+  ```
+  so a given unit always plays the same variant, and the variants are the **next consecutive rows of the sorted table**, whatever their `WAVE_FILE`. In the shipped data:
+  | base row (sorted id) | `WF_RANDMAX` | offset → row → `WAVE_FILE` |
+  |---|---|---|
+  | `HIT_H` (89) | 5 | +0 `HIT_H` 64-SwordHitHeavyArmor2, +1 `HIT_H2` …Armor3, +2 `HIT_H3` …Armor4, +3 `HIT_H4` …Armor5, +4 `HIT_H5` …Armor6 |
+  | `HIT_L` (94) | 4 | +0 `HIT_L` HitMaceMan5, +1 `HIT_L2` …6, +2 `HIT_L3` …7, +3 `HIT_L4` …8 |
+  | `HIT_MACE` (98) | 12 | +0 `HIT_MACE` ClothAndMetal1, +1 `HIT_MACE10` MetalCloth2, +2 `HIT_MACE11` MetalCloth3, +3 `HIT_MACE12` MetalCloth4, +4 `HIT_MACE2` ClothAndMetal2, +5 `HIT_MACE3` ClothAndMetal3, +6 `HIT_MACE4` ClothAndMetal4, +7 `HIT_MACE5` ClothMetal1, +8 `HIT_MACE6` ClothMetal2, +9 `HIT_MACE7` ClothMetal3, +10 `HIT_MACE8` ClothMetal4, +11 `HIT_MACE9` MetalCloth1 |
+
+  The order inside `HIT_MACE` is by sorted code (`HIT_MACE10` right after `HIT_MACE`). **All 12 `HIT_MACE` variants exist as rows and every `WAVE_FILE` resolves in `WAVE.RES`: there is no "missing file" data bug**, so no gap logging is needed. Variant rows each carry `WF_RANDMAX` 1 and identical gain/pitch/dist. The only readers of `+0x68` are the two sites above; water/step sounds, direct plays and sounds played by `SOUND_CODE` (scripts, UI) apply no variant offset. The same condition honours `MAIN_CHAR` (`rec+0x8A == 0 || mainCharId == unitId`). Lazy load: `0x4D0A60` → `0x59EF00("RESOURCE\WAVE.RES", _strupr(name))` (bank lookup is case-sensitive with upper-cased keys, S04 §5); the `WAVE_FILE` text is passed through a printf-style formatter (`0x4D0B10`), none of the 505 values contains `%`. Confidence: formula and sort confirmed-by-code; that `*param_1` is the unit id is strong inference (it is compared with the main-character id `0xA5B9E8` in the same condition).
 - `SOUND` columns (loader field order): `SOUND_CODE`, `WAVE_FILE`, `WF_RANDMAX`, `GAIN`, `MIN_PITCH`, `MAX_PITCH`, `MIN_DIST`, `MAX_DIST`, `ROLLOFF`, `SOUNDTIME`, `LOOP_FLAG` (Y/N), `SPEED_INDE` (Y/N), `DELAY_BEG`, `DELAY_END`, `MAIN_CHAR` (Y/N).
 - Device roles and music rules: §3.2.
 
@@ -76,7 +88,9 @@
 The music-player strings `MusicCookingContest*`, `MusicRestaurant%d` (`0x4A9D40`) belong to an unrelated title on the same engine and are dead in this game [S].
 
 ## 4. Go mapping (preview)
+**Go status:** `internal/resources/stdset.go` already sorts `SOUND` by `SOUND_CODE` (case-insensitive) and exposes `SoundRow.ID` (1-based sorted position) and `WFRandMax`. **TODO (audio not implemented):** `variantRow = baseRow + unitID % max(WFRandMax,1)` when `WFRandMax > 1` (unit action path only; honour `MAIN_CHAR`), bank lookup with ASCII-upper-cased `WAVE_FILE`; remove any trailing-number/gap-logging logic from plans.
+
 WAV PCM decoding in pure Go (trivial). OpenAL Soft (ADR-001) with the per-sound distance model taken from the `SOUND` table. Music and video through the ADR-002 conversion cache.
 
 ## 5. Open questions
-~~Q1.14~~ (resolved, §3.2; confirm the `0xA57FF8` option via RT3.4), Q3.2 (mostly resolved, §3.1: trailing-number increment; selection code [?]), ~~Q3.15~~ (resolved, §3.1).
+~~Q1.14~~ (resolved, §3.2; confirm the `0xA57FF8` option via RT3.4), ~~Q3.2~~ (resolved, §3.1: `baseIdx + unitId % WF_RANDMAX` over sorted `SOUND_CODE` rows), ~~Q3.15~~ (resolved, §3.1).

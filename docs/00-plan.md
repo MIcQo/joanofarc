@@ -1,6 +1,7 @@
 # 00 — Master Plan
 
 > Governs every document in `src/docs/`. Updated 2026-12-08.
+> **Ghidra pass (2026-12):** headless decompilation results live in `docs/ghidra/` (g1–g9) and are authoritative where they contradict earlier inference; see doc 11 §3b.
 > Confidence tags used everywhere: **[C]** confirmed · **[S]** strong inference · **[H]** hypothesis · **[?]** unknown.
 
 ## 1. Phase ↔ document alignment
@@ -74,7 +75,7 @@ IDs `RTp.n` (p = phase). "User" checks need someone at the keyboard. The analyst
 | RT4.1 | **User:** damage table: with Joan (known sword level) fight one known enemy type at Easy and at Very hard; note the HP lost per hit on both sides (debug overlay or HP bars, F11) | pending user | Expected from S09 §3 with the effective constants: armour-only defense; ×0.7 vs ×2.0 on enemy damage only. |
 | RT4.2 | **User:** count enemy blocks per 20 of Joan's light attacks at Easy and at Very hard | pending user | Expected ≈25% vs ≈100% (S09 §2). If very different, the block-chance interpretation is wrong. |
 | RT4.3 | Analyst + user: AI task log, i.e. a test copy of a mission script that logs `get_curr_task` of nearby enemies (scratch copy of the install, never the original) | pending | Confirms the per-task decision rules (Q2.2). |
-| RT4.4 | Analyst + user: WAIT semantics. Same scratch-copy approach, with a counter printed before and after a `WAIT{ FUNC("pause_script", n) }` | pending | Settles re-entry vs. resume (Q2.1). |
+| RT4.4 | Analyst + user: WAIT semantics. Same scratch-copy approach, with a counter printed before and after a `WAIT{ FUNC("pause_script", n) }` | **superseded** | Q2.1 resolved by decompilation (Ghidra g1): persistent cursors, WAIT polls predicates. Optional confirmation only. |
 | RT4.5 | **User:** in RTS mode, watch the command-point bar for 60 s idle and while issuing orders; note values | pending user | Q4.6 (consumption constants are dead, so what changes the bar?). |
 | RT4.6 | **User:** walk Joan ≈10 m, turn, and save twice ≈5 s apart (`SAVE\` copies into `src/tests/testdata-local/`) | pending user | Q4.5 (velocity, movement state, order fields of the unit record) |
 | RT5.1 | **User (scratch copy):** set water option `0xA58055` to 0 / 1 / 2 and bump `0xA58056` on/off through the options menu; screenshot the same water view | pending user | Q5.2 confirmation; reflection vs env-map look |

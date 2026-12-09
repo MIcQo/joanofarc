@@ -6,8 +6,8 @@
 | Topic | Where |
 |-------|-------|
 | Process lifetime, startup order, V3D slot mechanism | doc 01 §5 |
-| Main loop, frame limiter (30/500 fps), speed factor, Render→Input→Update→Present | doc 01 §6, doc 02 §3.3 |
-| Game-mode state machine (deferred switch) | doc 01 §8.1, doc 02 §3.2 |
+| Main loop, frame limiter (always the 500 fps / 2 ms config; the 30 fps branch is dead), speed factor, Render→Input→Update→Present | doc 01 §6, doc 02 §3.3 |
+| Game-mode state machine (deferred switch plus immediate switches; modes 2 and 11 dead) | doc 01 §8.1, doc 02 §3.2 |
 | Memory manager (`Mem`, poisoning), `DynArray`/`DynArrayB` | doc 01 §8.3, §9; §2 below |
 | File class: record mode, primitives, raw vs record files | S12 §2 |
 | In-memory reader (`FileMem`) used by mesh loaders | S04 §2 |
@@ -35,9 +35,19 @@
 1. `DynArrayB` semantics are part of the save format (§2).
 2. Packed struct images are written to saves. Every persisted struct needs an explicit byte layout (codec tables), never `unsafe` casts.
 3. `CONFIG.DAT` must be exactly 2,821 bytes (S12 §4).
-4. The simulation runs at a fixed 30 Hz, k = 1 per tick, with up to 5 catch-up ticks per frame and integer-ms clocks stepped 33/33/34 (doc 07 §4). Rendering is decoupled.
+4. (Go design, a deliberate deviation from the original's ~500 Hz variable-step loop, doc 01 §6.1) The simulation runs at a fixed 30 Hz, k = 1 per tick, with up to 5 catch-up ticks per frame and integer-ms clocks stepped 33/33/34 (doc 07 §4). Rendering is decoupled.
 5. Two RNG streams with the original algorithm (§3): gameplay (`Sim`) and cosmetic.
 
 ## 6. Open questions & M1 implementation status
 - **M1 implemented:** `internal/engine` (fixed 30 Hz accumulator with ≤ 5 catch-up ticks, 33/33/34 integer-ms clocks, deferred game-mode FSM, `*.SYS` devflags, TOML config, `log/slog`), `internal/engine/rng` (bit-exact Borland LCG + `Sim`/`Cosmetic` streams), `internal/rules` (parity defaults), `internal/resources/vfs` (case-insensitive, Windows-1252, read-only install + overlays + user dirs), `internal/format/{res,dbf,text}` (retiring spikes `res` and `dbf`), `internal/platform` (GLFW 3.3 + OpenGL 3.3 core under `cgo` build tag, headless window for non-CGO tests), `cmd/game`, `cmd/joa-tools validate|dump`, and `tests/arch` (doc 07 §3 import-rule check).
-- **Carried forward (non-blocking for M1):** Q1.1 (modes 1, 2, 11, 13 preserved as `Mode` constants in `internal/engine/mode.go`), Q1.6 (500 fps flag noted as `Config.HighFPSLimit`), Q1.7 (`GlobalMemoryStatus`, low priority), Q1.9 (`Active`/`Suspended`/`ForceRenderOnce` flags wired in `Engine.StepFrame` pending runtime alt-tab check).
+- **Carried forward (non-blocking for M1):** Q1.1, Q1.6, Q1.7, Q1.9 (all resolved by Ghidra, see §7).
+
+## 7. Ghidra findings (g2-engine) [C]
+- **Frame limiter (Q1.6):** `sys+0x18` is written once, always to 1, in `0x603710`, so the loop always uses the **500 fps** limiter (period `1000/500` = 2 ms) and D3DSWAPEFFECT_FLIP. The 30 fps branch is dead. Frame end (`0x58AB10`) zeroes the lag accumulator, so render-due and logic-due are always true: no skipping, no catch-up. `k = dt/1000*30` clamped to 5.0, `dt == 0` gives `k = 1.0`, `dt` clamped to 1000 ms (33 ms during capture); scaled `dt` `+0x36 = (int)(dt * float[+0x44])` (time scale, init 1.0).
+- **Modes (Q1.1):** setter `0x4D7E70` writes `+0x3C`; the loop applies it before render via `0x499540` (exit old, `prev = cur`, `cur = new`, enter new; direct calls re-run exit/enter even if new == old). Roles: 1 one-frame return-to-menu hop (input requests 3), 2 dead debug sample scene (`sampleW`), 11 dead skip-to-mission stub, 13 next-mission transition stub entered only by an immediate `0x499540(0xD)` (requests 12 for mission+1), 4-8/10 unused, 9 has no enter/exit. Full table in doc 01 §8.1.
+- **Active/suspend (Q1.9):** `+0x0C` active (only `WM_ACTIVATEAPP`), `+0x0D` its exact mirror (suspend), `+0x11` force-render (WM_PAINT, activate, pre-loop; never really needed), `+0x10` quit, `+0x12` in WM_DESTROY, `+0x0F` init OK, `+0x151` paused (set by `WM_CLOSE`, which shows a quit confirm instead of closing). Render/update/present run only while `+0x0C && !+0x0D`. Deactivate mutes music/sfx to 0, pauses voices, unacquires input; activate restores volumes (config `0xA57FF2`/`0xA57FF4`), D3D Reset if `DEVICENOTRESET`, re-acquires input. `dt`/`k` keep being computed while inactive.
+- **Present gate (Q1.11):** `0xA526FB` = D3D wrapper (base `0xA52420`) `+0x2DB`, "device created and initialised": set at end of `0x5F6620`, cleared only in `0x5F6770`; Reset does not touch it. Go: nothing needed.
+- **`GlobalMemoryStatus` (Q1.7):** called once in `0x420EA0`, result never read. Do not implement a RAM probe.
+- **Config bytes (Q1.5):** "`sys+0x9C/9D/9E`" are CONFIG-struct fields at base `0xA57FB8` (shadows `0xA58054`, water reflection `0xA58055`, bump water `0xA58056`), not sys fields. Only shadows has a UI (`0x74A700`); reflection 2 needs a hand-edited CONFIG.DAT. Defaults by CPU MHz and validation: doc 06 §2.
+
+**Go status (`internal/engine`):** `mode.go` carries the mode constants (renames to `ModeReturnToMenu`, `ModeSampleScene`, `ModeSkipToMission`, `ModeNextMissionHop` per g2), the deferred FSM and `Active`/`Suspended` gating in `Engine.StepFrame` (`ForceRenderOnce` must not bypass inactive/suspended). Deviations: fixed **30 Hz** default with accumulator instead of the original 500 Hz variable-step loop (`Config.HighFPSLimit` is always-true in the original, not user-reachable; a 1:1 mode would use a 2 ms period, no skipping); fixed config defaults (shadows 3, reflection 1, bump 1) instead of CPU-MHz defaults.

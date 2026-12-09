@@ -12,7 +12,7 @@
 |-------|-----|
 | `SAVE\Mission1-AutoSave.SAV`, `Mission2-AutoSave.SAV`, `joan0000.SAV` (+ `.BMP`) | Golden byte-exact round-trip (S12), and later "Go-written save loads in the original" checks |
 | `SAVE\Player.dat` (3,418 B; an earlier empty 114-byte version was observed) | Profile round-trip; empty-profile grammar |
-| `CONFIG.DAT` (2,821 B) | Size rule; field map by diffing (S12 §4) |
+| `CONFIG.DAT` (2,821 B) | Size rule; raw-dump field map (S12 §4); remaining unknown enums by one-option diffs (RT3.4) |
 | All 1,228 `.SMO` / 588 `.AM1` / 944 `.AM3` / 221 DBF / 34 containers | Format regression (spikes) |
 
 ## 3. Spike suite (Phases 3–5)
@@ -27,10 +27,14 @@
 | `font` | `.fin` |
 | `script` | `.sce` / `unitAI.res` grammar; built-in names vs the exe table |
 | `render` | `.pso`, `.nvo`, `.day`/`.lgt`/`.sca` cross-references |
-| `sav` | `.SAV` byte-identical round-trip; 13/20 sections schema-validated (93–95% of bytes); `Player.dat` fully validated to EOF (3,418 B, `ParseProfileFull`); `CONFIG.DAT` size. Diagnostics (`DIAG=1`): unit-record diff, section sizes |
+| `sav` | `.SAV` byte-identical round-trip; 13/20 sections schema-validated in the spike (93–95% of bytes) — the other 7 (3, 4, 11, 14, 18, 19, 20) were verified by an independent parser in Ghidra g6 (exact consumption of all 3 samples) and are implemented in Go (below); `Player.dat` fully validated to EOF (3,418 B, `ParseProfileFull`); `CONFIG.DAT` size. Diagnostics (`DIAG=1`): unit-record diff, section sizes |
+
+### Go status and TODO (Ghidra g6/g9)
+- `internal/savecompat` `TestRoundTrip` target is 20/20 sections (sections 3, 4, 11, 14, 18, 19, 20 added in `sections_misc.go`; tests in `sections_misc_test.go`), plus `ConfigDat` round-trip of the 2,821-byte layout and auto-save naming (`names.go`). Test traps worth pinning: the section-4 second-string bug (`BuggyStr2` must reproduce the retail bytes), section 14's 4-byte counts vs `Player.dat`'s 2-byte counts, header day-number = date record `+8`, `.sce` decoded as Windows-1252, `WAVE.RES` lookups with upper-cased keys, `SOUND` ids from the `SOUND_CODE`-sorted order (`HIT_MACE` offsets 0..11), AM2 trailer parse of all 357 files with 0 leftover bytes.
+- **TODO (needs the original running, T4):** load Go-written fresh saves in the original (zeroed residue words in section 18, `+0x6E`/pointer-flag bytes, `slot+2` flags, section-4 padding), and verify the `sys+0x3B`/trigger `+0x14/+0x18` assumptions; RT3.4 for the unknown `CONFIG.DAT` enums.
 
 ## 3.1 Runtime checks (register in 00-plan §3.2)
-RT3.1, RT3.2 (done); RT3.3 (two saves ≈10 s apart), RT3.4 (`CONFIG.DAT` one-option diffs), RT4.1 (damage table Easy vs Very hard), RT4.2 (block frequency), RT4.3/RT4.4 (scratch-copy script mods; resume semantics), RT4.5 (command-point bar), RT4.6 (walk-and-save unit diff). Outputs go to `src/tests/testdata-local/` (git-ignored). The original install is never modified.
+RT3.1, RT3.2 (done); RT3.3 (two saves ≈10 s apart; Section 1 `+0x3C` is wall-clock `time()`, `+0x40` accumulated seconds), RT3.4 (`CONFIG.DAT` one-option diffs against the S12 §4 table), RT4.1 (damage table Easy vs Very hard), RT4.2 (block frequency), RT4.3/RT4.4 (scratch-copy script mods; resume semantics), RT4.5 (command-point bar), RT4.6 (walk-and-save unit diff). Outputs go to `src/tests/testdata-local/` (git-ignored). The original install is never modified.
 
 ## 3.2 Rendering parity
 Screenshot comparison at fixed camera poses, reproduced from saves taken at the moment of capture (RT5.4; the developer pose-dump key is gated by a debug byte). One capture per light stage of `common.lgt` and per graphics option level. Compare the Go renderer (`joa-tools render-pose`) against the captures by SSIM per region; UI on the 1024×768 virtual canvas (doc 09 §3.4).

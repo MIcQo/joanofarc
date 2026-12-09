@@ -7,10 +7,10 @@
 ## 1. Architecture summary
 - **Binary** [C]: 32-bit Windows PE built with Visual C++ 6 (build 8168), incremental linking, no RTTI. Source tree `D:\ww\{ilib, elib, en2d, en3d, uti3d, interfac}` plus game modules. The engine lineage is Enlight's Seven Kingdoms library (recno arrays, `DynArrayB`, RES containers, dBase tables, and even leftover diplomacy strings) (doc 01).
 - **Platform** [C]: Direct3D 8 fullscreen at **exactly 1024×768**, no vsync; DirectInput 8; OpenAL (+ legacy DirectSound/MCI paths); Windows Media Format for `.wma`/`.wmv`; statically linked D3DX8, zlib 1.1.3, libpng 1.0.5, libjpeg; a swappable V3D math DLL; NVIDIA NVLink for vertex-shader assembly (doc 01, doc 06, S10).
-- **Runtime** [C]: one main thread plus two asset-streaming workers. Each frame runs Render → Input → Update → Present with a 30 fps limiter and a speed factor k = dt·30/1000 (≤ 5). A deferred game-mode state machine drives logo movies (14), menu (3), loading (12), mission (9) and credits (15) (doc 01 §6–8, doc 02 §3).
+- **Runtime** [C]: one main thread plus two asset-streaming workers. Each frame runs Render → Input → Update → Present; the **shipped game always uses the 500 fps limiter (variable timestep, ~2 ms), the 30 fps branch is dead code** (Ghidra g2; the earlier "30 fps limiter, k = dt·30/1000" description is superseded). A deferred game-mode state machine drives logo movies (14), menu (3), loading (12), mission (9) and credits (15) (doc 01 §6–8, doc 02 §3).
 - **Data-driven** [C]: 221 dBase tables in two RES containers drive units, actions, sounds, music, UI sprites and fonts. `GAMEPLAY.RES` holds the balance constants, text `Key : value` and `Create{}` files describe maps and items, and 35 mission scripts (`.sce`) are run by a 407-built-in script VM (doc 04, S04, S08).
-- **World** [C]: maps are 1024-unit scene sectors on 64-unit grids. Terrain comes from `.gri` (16 per-vertex planes; height `int16(p8:p7)`), navigation from `.pfd` polygons with A*, and occlusion from `.por` anti-portals. Lighting uses named day stages that hard-switch, with Rayleigh/Mie atmospheric scattering. Stencil shadow volumes use the z-pass method (S07, doc 06).
-- **Persistence** [C]: `.SAV` = 189-byte header + 20 marker-separated sections of record-mode data. `Player.dat` is raw-mode, and `CONFIG.DAT` must be exactly 2,821 bytes. 13 of 20 sections and 100% of `Player.dat` are schema-validated, and all samples round-trip byte-for-byte (S12).
+- **World** [C]: maps are 1024-unit scene sectors on 64-unit grids. Terrain comes from `.gri` (16 per-vertex planes; height `int16(p8:p7)`), navigation from `.pfd` polygons with A*, and occlusion from `.por` anti-portals. Lighting uses named day stages (snap at mission load, linear `Duration` blend at runtime), with Rayleigh/Mie atmospheric scattering. Stencil shadow volumes use the z-pass method (S07, doc 06).
+- **Persistence** [C]: `.SAV` = 189-byte header + 20 marker-separated sections of record-mode data. `Player.dat` is raw-mode, and `CONFIG.DAT` must be exactly 2,821 bytes. all 20 section grammars (13 validated by full parsers at the time of the spike, the rest by exact consumption of the samples) and 100% of `Player.dat` are schema-known, and all samples round-trip byte-for-byte (S12).
 
 ## 2. Confirmed systems (what is known well enough to implement)
 | System | Key confirmed facts | Where |
@@ -18,7 +18,7 @@
 | Containers and tables | RES13/RES38, dBase III, Windows-1252, case-insensitive names | doc 04 §1–4, S04 |
 | Meshes and animation | `.SMO` v500, skinned `.AM1`, skeleton `.AM3`, `.AM2` 3×4 affine keys in ms; GPU palette c(17+3b); `BLEND_TIME` cross-fades; `UPPERFILE`/`UPPERNAME` = clip references; hit scripts (`animscr.res`) | doc 04 §6, S05 |
 | Terrain, navigation, occlusion | `.gri` plane semantics (height exact vs `.PLN`), `.pfd` polygons/portals, A* with narrow-polygon rule, `.por` anti-portals; 46.1 units = 1 m; heading 0° = +X toward +Y | S07, doc 06 §2a |
-| Rendering | device and present model, pass order, NVLink fragment vocabulary and link lists, `ps.1.0` clip shaders, hard-switch light/scatter stages incl. weather overrides, z-pass stencil shadows, water levels 0/1/2 + EMBM, 512×256 save preview, texture quality search order, LH projection with row vectors | doc 06, S02 |
+| Rendering | device and present model, pass order, NVLink fragment vocabulary and link lists, `ps.1.0` clip shaders, light/scatter stages (load-time snap, runtime linear blend) incl. weather overrides, z-pass stencil shadows, water levels 0/1/2 + EMBM, 512×256 save preview, texture quality search order, LH projection with row vectors | doc 06, S02 |
 | Combat | effective constants (atoi truncation: `DEF_RAT` 0, `DEX_DAM` 1; `*_B` keys never read), melee and ranged formulas with exact term order, combo level, block ±70°, energy cost, difficulty factors, enhancer effect table and combine rules | S09, S06 §3.1, 05 |
 | AI | 18 unit-type dispatch, task table, orders 1–22, engage/attack/group handlers (attack chance 50/30/90 × `_A`, combo `A`/`AA`, strafing) | S09 §4 |
 | Scripting | grammar, C-like precedence, `&&` short-circuit only inside expressions, condition-level split, `int/int → float`, per-tick driver, built-ins by name; VM state **not** saved (stage and flags live in section 4) | S08 |
@@ -26,7 +26,7 @@
 | Audio | OpenAL primary; stereo = 2D, mono = 3D; variant naming; `MUSIC` table and director rules (8 s fades, battle hysteresis, time-of-day ambience) | S10 |
 | UI data | screen inventory and flow, `INTERFAC.SET` sprite atlases, grid fonts vs `.fin` fonts (glyph record decoded), 800×600 tables dead | S11 |
 | Foundation | RNG (`seed·0x15A4E35 + 1`, 32-bit semantics, two instances), marker-file switches, integer-ms clocks | S01 |
-| Saves | header, 20 section owners, 13 schemas, `Player.dat` grammar (dense heroes), container dimensions, preview writer | S12 |
+| Saves | header, 20 section owners, all 20 schemas, `Player.dat` grammar (dense heroes), container dimensions, `CONFIG.DAT` option map, preview writer | S12 |
 
 Question register (doc 10): of 68 tracked questions, **21 resolved, 9 mostly resolved, 11 in progress, 27 open**, plus 26 resolved review entries. **No open question blocks the start of implementation**. Each is triaged in doc 10 (*Triage at the end of analysis*): **A** needs a user runtime check (8 groups), **B** is closed by code reading at its milestone, **C** is low priority (8 questions, likely irrelevant).
 
@@ -34,14 +34,24 @@ Question register (doc 10): of 68 tracked questions, **21 resolved, 9 mostly res
 | Area | What is missing | Plan to close |
 |------|-----------------|---------------|
 | Character movement integration | acceleration, turning, slope handling (Q2.11) | RT4.6 capture + code reading at the start of M7 |
-| UI widget model and layout | anchor/origin, blending, `#M` overlays, modal stacking (Q4.8); per-screen coordinates (Q4.9) | capture-driven work per screen in M11; the fan-patch log names the interface classes |
-| Seven opaque save sections | sections 3, 4, 11, 14, 18, 19, 20 (Q2.8) | M12 must decode their framing and loader-checked fields for fresh saves (section 4 fully) |
+| UI widget model and layout | anchor/origin, blending, `#M` overlays; per-screen coordinates for ~25 interfaces (Q4.9; modal rules Q4.8 resolved by Ghidra) | capture-driven work per screen in M11; the fan-patch log names the interface classes |
+| Fresh-save acceptance | all 20 grammars are known (Q2.8 resolved); remaining: a Go-written fresh save must load in the original (T4), news record body | M12 manual compatibility runs |
 | Secondary AI handlers | `RETREAT`, `FLEE`, RTS and type-specific handlers, `SHIFT` codes, range kinds (Q4.10) | M9 code reading |
-| Fixed-function texture stages | per-plane-type stage setup, terrain layer combine (Q5.4) | frame capture of the original (scratch copy) in M2 |
+| Fixed-function texture stages | per-pass states are resolved (Q5.4, Q5.7 via h7); remaining: wiring combine tables to shaders, fog colour constants, particle quad orientation | L3 captures in M2 |
 | Camera details | default FOV, up-axis sign, follow tuning (Q2.13 remainder, Q2.6), mouse-look rounding (Q2.15) | RT5.4, captures with the fan patch disabled |
-| Script runtime details | `WAIT` resume semantics (Q2.1/RT4.4), `argClass` (Q4.3), `ACTION` verb resolution (Q4.4) | M8a, RT4.4 on a scratch copy |
-| `CONFIG.DAT` field map | option ↔ byte mapping (Q1.4) | RT3.4 diffs |
+| Script runtime details | resolved by Ghidra (Q2.1, Q4.3, Q4.4, Q4.7, Q2.7); only the load-menu rebuild caller and the `give_order` predicate remain | M8a builds to S08 |
+| `CONFIG.DAT` field map | resolved for all widget-backed options (h5); only unwidgeted aux bytes remain (keep defaults) | none needed |
 | Minor/legacy | modes 1/2/11/13, 500 fps mode, TFAnimation, `.MDA/.MA/.AMT/.NOD`, `S3L1_2.PLN` stale cache, space-glyph advance [H] | at the milestones that touch them; several may prove unused |
+
+## 3b. Ghidra pass results (`docs/ghidra/g1`–`g9`, wave 2 `h5`–`h7`)
+A headless decompilation pass of `joan.exe` resolved most of §3 and corrected earlier inferences. Main corrections [C] unless noted:
+- **Loop:** variable-timestep ~500 Hz always; the 30 fps limiter and catch-up are dead (g2). The Go fixed 30 Hz loop is a deliberate deviation.
+- **Movement and physics:** a rigid-body-style integrator exists (`0x6AD660`); speeds are m/s, positions in metres ×46.1, time is real ms, velocity-servo with no acceleration phase (g3). Camera zoom clamp is 80..350 (g4).
+- **Script VM (S08):** persistent per-block cursors (not re-run from the top), `WAIT` runs its body once then polls predicates, run codes 1/0/2/-1, global `pause_script` deadline `0xA6A254`, `init{}` re-runs after load, `argClass` is the result type (1 int / 2 float / 3 string, 12 non-int entries), ACTION verbs share the built-in table with parse-time name resolution (`SPECIALn` = 100+n), operator −0x2E is pow and there is no `%`, training mode is unreachable.
+- **UI (S11):** `sys+0x151` is a dead flag; the real pause is game speed 0 with one saved speed; hotkey dispatcher `0x6F5A70` pages 1–7 with toggle and direct switch; action ids are DEFAULTK row + 1 (controller `0x430480` reads actions 4–7 = forward/back/left/right); mission draw order and the HUD, F1, ingame-menu and main-menu coordinates are extracted; `.map` records are 164 bytes (world maps 162).
+- **Saves and config (g6):** the 7 opaque `.SAV` sections, auto-save naming, header checks and the `CONFIG.DAT` field map are decoded; options and graphics defaults in g2.
+- **Wave 2 (h5/h6/h7) [C unless tagged]:** sections 6/8/12 have exact grammars (writers `0x483130/0x47FE80/0x482EA0`; the g6 addresses were the readers); territory `0x77xxxxxx` words are uninitialised stack residue and trigger `+0x14/+0x18` are f32 coordinates; names are raw ANSI; **every options-menu widget maps to a `CONFIG.DAT` byte** (`+0x76` is the riding camera angle, not FOV; `+0x3A/+0x3C/+0x41` music/environment/sound volume). AM2 effects fire once at clip start (5 s expiry), alpha/colour bytes are `(int)(v*255)`, there is no mount socket (rider and horse share one `.AM3` skeleton), MDA's 3rd/4th vec3 are unused, and `0x5C8360` has a normal-blend bug. Rendering: no separate particle/UI pipeline, pass key `material+0x40` (1 opaque, 2 transparent), particle blends 5/2 5/6 5/7, clear colour = fog colour, vertex linear fog formulas, ZBIAS 1 -> `glPolygonOffset(-1,-1)` [scale H], RS `0xF` unused, light stages snap at load and **blend linearly over `Duration` at runtime** (this corrects the earlier "hard switch" claim). Go: `savecompat`, `rendering/passes.go`, `animation/effects.go` implement these.
+- **Still open:** coordinates of ~25 interfaces, AI secondary handlers, `DAT_00a500c2` meaning.
 
 ## 4. Recommended Go architecture (doc 07)
 - **Stack (ADR-001, accepted):** GLFW 3.3 + OpenGL 3.3 core (`go-gl`), `mathgl`, and a small in-repo CGO binding to OpenAL Soft. CGO is confined to `internal/platform`.
@@ -77,7 +87,7 @@ Each milestone has deliverables, acceptance tests, the questions it must close, 
 ## 6. Major risks
 | Risk | Why it matters | Mitigation |
 |------|----------------|------------|
-| Byte-exact saves (ADR-003 c) | seven sections are still opaque; fresh Go saves must load in the original | decode framing and loader-checked fields early in M12; shadows for round-trips; manual exchange runs per mission |
+| Byte-exact saves (ADR-003 c) | all grammars are known, but fresh Go saves must still load in the original (not yet proven) | write deterministic fillers (S12 §3.5a), manual exchange runs per mission |
 | UI scale (≈20% of the original code) | many screens with hard-coded 1024×768 layouts, unknown widget model | capture-driven per-screen work, a 1024×768 virtual canvas, interface class names from the fan-patch log |
 | Undecoded behaviour (movement, secondary AI, `WAIT` resume) | gameplay feel and mission flow | RT captures scheduled at milestone start; replay and trace tests |
 | Visual parity of the renderer | scattering, EMBM water, stencil shadows, texture-stage combines | headless captures vs reference screenshots per light stage and option level; rules fallbacks |
