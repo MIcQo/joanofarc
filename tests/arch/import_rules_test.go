@@ -33,11 +33,12 @@ var allowedInternal = map[string][]string{
 	"internal/audio":      {"internal/resources", "internal/platform", "internal/engine/rng"},
 	"internal/rendering":  {"internal/resources", "internal/platform", "internal/rules"},
 	"internal/ui":         {"internal/resources", "internal/rendering", "internal/rules"},
-	"internal/gameplay":   {"internal/entities", "internal/world", "internal/physics", "internal/animation", "internal/audio", "internal/resources", "internal/rules", "internal/engine/rng"},
+	"internal/gameplay":   {"internal/format", "internal/ai", "internal/entities", "internal/world", "internal/physics", "internal/animation", "internal/audio", "internal/resources", "internal/rules", "internal/engine/rng"},
 	"internal/savecompat": {"internal/format"},
 	"internal/engine": {
 		"internal/engine/rng",
 		"internal/rules",
+		"internal/ai",
 		"internal/format",
 		"internal/resources",
 		"internal/platform",

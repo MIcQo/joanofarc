@@ -57,7 +57,7 @@ src/
     physics/         S07: movement integration, projectiles (ballistic solver), knock-back
     gameplay/        S08/S09: scenario steps and objectives, triggers, economy/progression, combat formulas
       script/        script VM (AST interpreter, 407 built-ins registered by name, WAIT continuations)
-    ai/              S09: native AI (unit-type dispatch, task handlers, order queue); imports only rules (implemented, not yet wired into engine)
+    ai/              S09: native AI (unit-type dispatch, task handlers, order queue); imports only rules (wired into engine play mode via `engine/ai_play.go`)
     input/           S03: bindings (DEFAULTK table + CONFIG.DAT), actions, camera control, RTS selection
     audio/           S10: sound table, 2D/3D voices, variants, music director, ambience channels, streaming
     ui/              S11: interfaces, INTERFAC.SET sprites, fonts, text, popups, minimap; 1024×768 virtual canvas
@@ -87,9 +87,9 @@ The spec's suggested names map as: `engine` → `internal/engine`; `rendering` �
 | `rendering` | `resources`, `platform`, `rules`. It **never imports `entities`, `world`, `animation` or `gameplay`**: it consumes plain draw-data types defined in `rendering` (meshes, instances, bone palettes, lights, 2D sprites) that `engine` fills each frame |
 | `ui` | `resources`, `rendering` (2D batcher types only), `rules` |
 | `ai` (`internal/ai`) | `rules` only. Handlers talk to the world through a small `ai.World` interface that `engine`/`gameplay` implement; enforced by `tests/arch/import_rules_test.go` |
-| `gameplay` (+ `script`) | `entities`, `world`, `physics`, `animation`, `audio`, `resources`, `rules`, `engine/rng` (and `ai`) |
+| `gameplay` (+ `script`) | `format` (script AST from `format/script`), `entities`, `world`, `physics`, `animation`, `audio`, `resources`, `rules`, `engine/rng` (and `ai`) |
 | `savecompat` | `format/*` only. It reads and writes **snapshot DTOs** (plain structs mirroring each `.SAV` section and `Player.dat`/`CONFIG.DAT`) and knows nothing about live subsystems |
-| `engine` | everything above. It owns the loop, maps live subsystem state ↔ `savecompat` snapshots (sys/calendar, battle and scenario state, controller, triggers, light stage/weather, HUD and message log), and assembles render draw data |
+| `engine` | everything above (including `ai`). It owns the loop, maps live subsystem state ↔ `savecompat` snapshots (sys/calendar, battle and scenario state, controller, triggers, light stage/weather, HUD and message log), and assembles render draw data |
 | `cmd/*` | `engine` (game), or `format`/`resources`/`savecompat` (tools) |
 
 Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned by `engine`, `gameplay`, `world`/lighting and `ui` (S12 §3.1). Keeping `savecompat` at the bottom and putting the mapping in `engine` avoids an upward dependency and keeps the byte-exact codec testable on its own.
