@@ -52,6 +52,7 @@ func main() {
 		walkTo      = flag.String("walk-to", "", "stage-local x,y: path-find and run the -actor there (needs -mission)")
 		play        = flag.Bool("play", false, "VS1: control the -actor (default JOAN_OF_ARC) on the -mission stage: arrows/WASD, F2 RTS mode")
 		scriptPath  = flag.String("mission-script", "", "VFS path to a script that creates the play population (needs -mission and -play)")
+		noScript    = flag.Bool("no-mission-script", false, "with -play: do not run the mission's own script; populate from the .uni map objects only")
 		scheme      = flag.String("scheme", "", "control scheme for -play: K (keyboard), J (joypad) or FPS (keyboard+mouse); default from joa.toml")
 		hud         = flag.Bool("hud", false, "draw the original in-mission HUD (M11) over -play")
 		noAI        = flag.Bool("no-ai", false, "disable the native unit AI in -play")
@@ -117,14 +118,15 @@ func main() {
 		AnimMs:       *animMs,
 		ActorHeading: float32(*heading),
 
-		Mission:       *mission,
-		WalkTo:        *walkTo,
-		Play:          *play,
-		HUD:           *hud,
-		MissionScript: *scriptPath,
-		Scheme:        *scheme,
-		Track:         *track,
-		NoAI:          *noAI,
+		Mission:         *mission,
+		WalkTo:          *walkTo,
+		Play:            *play,
+		HUD:             *hud,
+		MissionScript:   *scriptPath,
+		NoMissionScript: *noScript,
+		Scheme:          *scheme,
+		Track:           *track,
+		NoAI:            *noAI,
 	}
 
 	// Only override config booleans when explicitly supplied on the command line.

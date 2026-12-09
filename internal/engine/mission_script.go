@@ -35,7 +35,6 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 		return nil, err
 	}
 	m := &missionScript{unitsHost: host, path: path, changes: make(map[int32]bool), log: log}
-	m.seedPlaces(w)
 	cfg := gscript.Config{Host: m, Seed: seed, Log: log}
 	for _, f := range cfgs {
 		f(&cfg)
@@ -57,6 +56,15 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 		cfg.State = dvm.State()
 	}
 	m.driver = gscript.Driver{VM: gscript.New(sc, cfg), Paused: paused}
+	// The .UNI pass (0x558890) runs inside the loader before the first script
+	// pass, so recnos 1..N are the map units and init{} continues at N+1.
+	// A script authored on its own (-mission-script over a mission it does not
+	// belong to) supplies its own population, so only the places are seeded.
+	if step := w.Step; step != nil && strings.EqualFold(strings.SplitN(resources.ScriptBaseName(path), "_", 2)[0], resources.ScriptBaseName(step.ScriptFileName)) {
+		host.SeedMission(w)
+	} else {
+		host.seedPlaces(w)
+	}
 	if err := m.tick(0); err != nil {
 		return nil, err
 	}
@@ -92,11 +100,7 @@ func (m *missionScript) captionText() string {
 	if state.Cut.Skip || len(state.Dialogs) == 0 {
 		return ""
 	}
-	dialog := state.Dialogs[len(state.Dialogs)-1]
-	if m.Clock() >= dialog.End {
-		return ""
-	}
-	return dialog.Text
+	return state.Dialogs[len(state.Dialogs)-1].Text // shown until the script deletes it
 }
 
 func (m *missionScript) selectHero(code string) (*entities.Unit, error) {

@@ -173,19 +173,20 @@ func (r rec) cstr(o, n int) string {
 
 // Unit record offsets used here (S06 section 2 and the handler decompiles).
 const (
-	uNation     = 0x02 // i16
-	uPlace      = 0x04 // i16 parking place (is_unit_parked)
-	uPos        = 0x0E // f32 x,y,z
-	uHeading    = 0x1E // f32 (set_unit_degree 0x50ABD0)
-	uCanProcess = 0x2E // u8
-	uControl    = 0x2F // u8: set_team_control_flag stores (arg == 0)
-	uHideCmd    = 0x30 // u8
-	uTeam       = 0x31 // i16 team id
-	uTeamPtr    = 0x33 // u32 pointer-as-flag: unit is a team leader
-	uLeader     = 0x37 // i16 leader recno
-	uJoinFlag   = 0x39 // i16 (set 1 when its team was dissolved)
-	uType       = 0x3B // i16
-	uName       = 0x3D // char[0x40]
+	uNation     = 0x02  // i16
+	uPlace      = 0x04  // i16 parking place (is_unit_parked)
+	uSpawned    = 0x102 // i16 1 for every spawned unit, 0 for the main character (0x558A60, 0x655150, 0x658F70)
+	uPos        = 0x0E  // f32 x,y,z
+	uHeading    = 0x1E  // f32 (set_unit_degree 0x50ABD0)
+	uCanProcess = 0x2E  // u8
+	uControl    = 0x2F  // u8: set_team_control_flag stores (arg == 0)
+	uHideCmd    = 0x30  // u8
+	uTeam       = 0x31  // i16 team id
+	uTeamPtr    = 0x33  // u32 pointer-as-flag: unit is a team leader
+	uLeader     = 0x37  // i16 leader recno
+	uJoinFlag   = 0x39  // i16 (set 1 when its team was dissolved)
+	uType       = 0x3B  // i16
+	uName       = 0x3D  // char[0x40]
 	uTier       = 0x104
 	uRetreat    = 0x114
 	uStateFlag  = 0x120

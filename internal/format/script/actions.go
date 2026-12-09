@@ -29,15 +29,16 @@ var taskNames = map[string]int{
 	"LARGE_WEAPON_PUSH": 15, "RTS_ATTACK_ITEM": 17, "DEFEND_UNIT": 18,
 }
 
-// OrderID resolves a give_order name (0x4BBBC0, case-sensitive); unknown is 0.
-func OrderID(name string) int { return orderNames[name] }
+// OrderID resolves a give_order name (0x4BBBC0 compares with 0x7C07B0, which
+// folds case); unknown is 0.
+func OrderID(name string) int { return orderNames[strings.ToUpper(name)] }
 
-// TaskID resolves a give_task/give_team_task name (0x4E4610). The 17 named
-// compares are case-sensitive; the fallback is case-insensitive: a name
+// TaskID resolves a give_task/give_team_task name (0x4E4610). Every compare
+// uses 0x7C07B0, which is case-insensitive (i8 5.2), so "none"/"Idle" work: a name
 // containing SPECIAL gives 100 + atoi(name+7), so SPECIAL1..5 are 101..105.
 // Unknown names give 0.
 func TaskID(name string) int {
-	if id, ok := taskNames[name]; ok {
+	if id, ok := taskNames[strings.ToUpper(name)]; ok {
 		return id
 	}
 	u := strings.ToUpper(name)
@@ -69,9 +70,13 @@ var builtinByName = func() map[string]*Builtin {
 	return m
 }()
 
-// Lookup finds a built-in by exact (case-sensitive) name.
+// Lookup finds a built-in by name; the call parser's lookup (0x661E10) uses
+// 0x7C07B0, which folds case.
 func Lookup(name string) (*Builtin, bool) {
 	b, ok := builtinByName[name]
+	if !ok {
+		b, ok = builtinByName[strings.ToLower(name)]
+	}
 	return b, ok
 }
 

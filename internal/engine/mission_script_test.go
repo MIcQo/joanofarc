@@ -148,11 +148,13 @@ func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
 	}
 	ps := eng.preview.play
 	m := ps.mp.script
-	dialog := m.State().Dialogs[0]
-	m.Advance(int(dialog.End - m.Clock()))
+	if len(m.State().Dialogs) == 0 {
+		t.Fatal("authored dialog missing")
+	}
+	m.State().Dialogs = nil // the script closes it (del_dialog / a new dialog)
 	eng.Modes.Handler().Render(eng.Window)
 	if len(dev.Textures) != initialTextures {
-		t.Fatal("caption texture retained after the dialogue timed out")
+		t.Fatal("caption texture retained after the dialogue closed")
 	}
 	starts := fake.StartsOf(0)
 	if len(starts) != 1 || len(fake.Clips) != 1 || len(fake.Clips[0].Samples) != 1 || fake.Clips[0].Samples[0] != 0x1234 {

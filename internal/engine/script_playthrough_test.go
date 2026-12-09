@@ -3,7 +3,9 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"sync"
 	"testing"
 
 	"joanofarc/internal/resources/vfs"
@@ -39,13 +41,27 @@ func TestScenarioScriptPlaythrough(t *testing.T) {
 	if miss := UnregisteredBuiltins(); len(miss) != 0 {
 		t.Errorf("%d built-ins have no handler: %v", len(miss), miss)
 	}
+	// Scripts are independent worlds: run them concurrently, then judge in order.
+	type pair struct{ a, b ScriptReport }
 	var reps []ScriptReport
 	for _, opts := range []PlaythroughOptions{
 		{Minutes: minutes, Seed: 1}, {Minutes: minutes, Seed: 1, Oracle: true}, {Minutes: minutes, Seed: 1, ForceWin: true},
 	} {
-		for _, sp := range scripts {
-			a := RunScriptPlaythrough(fsys, sp, opts)
-			b := RunScriptPlaythrough(fsys, sp, opts)
+		runs := make([]pair, len(scripts))
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, runtime.NumCPU())
+		for i, sp := range scripts {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				runs[i] = pair{RunScriptPlaythrough(fsys, sp, opts), RunScriptPlaythrough(fsys, sp, opts)}
+			}()
+		}
+		wg.Wait()
+		for i, sp := range scripts {
+			a, b := runs[i].a, runs[i].b
 			if a.Err != "" || a.Panic != "" {
 				t.Errorf("%s (%s): error %q panic %q", sp, opts.Mode(), a.Err, a.Panic)
 			}
@@ -58,6 +74,19 @@ func TestScenarioScriptPlaythrough(t *testing.T) {
 			reps = append(reps, a)
 		}
 	}
+	checkS7L1(t, reps)
+	for _, mode := range []string{"plain", "oracle", "force"} {
+		reached, total := 0, 0
+		for _, r := range reps {
+			if r.Mode == mode {
+				total++
+				if r.EndReached() {
+					reached++
+				}
+			}
+		}
+		t.Logf("mode=%s end conditions reached: %d/%d scripts", mode, reached, total)
+	}
 	out := os.Getenv("JOA_SCRIPT_REPORT")
 	if out == "" {
 		out = filepath.Join(t.TempDir(), "script-coverage.txt")
@@ -69,4 +98,37 @@ func TestScenarioScriptPlaythrough(t *testing.T) {
 	defer f.Close()
 	WriteScriptCoverage(f, reps, UnregisteredInScripts(fsys, scripts))
 	t.Logf("coverage report: %s", out)
+}
+
+// checkS7L1: with the .uni pass seeding the map units and the wipe black hold
+// of the cut scene (state 7) modelled, S7L1 no longer stalls on its
+// WAIT{ is_cut_scene_status_black_screen } after end_cut_scene_2(0,1): the
+// entry script runs through its cut scenes (millions of calls instead of the
+// ~1.8k it made before) and passes the del_unit / change_camera steps hidden
+// behind the black frame.
+func checkS7L1(t *testing.T, reps []ScriptReport) {
+	t.Helper()
+	found := false
+	for _, r := range reps {
+		if r.Script != "script/scenario/S7L1.sce" {
+			continue
+		}
+		found = true
+		if n := sum(r.Calls); r.Mode == "plain" && n < 100000 {
+			t.Errorf("%s (%s): only %d built-in calls, the script is stalled", r.Script, r.Mode, n)
+		}
+		if r.Mode == "plain" {
+			for _, name := range []string{"start_cut_scene_2", "end_cut_scene_2", "is_cut_scene_status_black_screen", "del_unit"} {
+				if r.Calls[name] == 0 {
+					t.Errorf("%s never called %s", r.Script, name)
+				}
+			}
+		}
+		if r.Mode == "force" && !r.EndReached() {
+			t.Errorf("%s (force): the win path did not run", r.Script)
+		}
+	}
+	if !found {
+		t.Error("S7L1.sce not in the report")
+	}
 }

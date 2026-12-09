@@ -29,7 +29,7 @@ func TestDialogVoiceOverridePlaysOncePerDialogAndStopsOnClose(t *testing.T) {
 	fake := platform.NewFakeDevice()
 	rt := newAudioRuntime(platform.NewMixer(fake, true), voiceTable{}, nil, nil, nil, rng.New(1), slog.Default())
 	v := newDialogVoice(rt, func(string) ([]byte, error) { return dialogWAV(), nil }, slog.Default())
-	state := &gscript.WorldState{Dialogs: []gscript.Dialog{{ID: 1, Voice: "voice.wav", End: 10}}}
+	state := &gscript.WorldState{Dialogs: []gscript.Dialog{{ID: 1, Voice: "voice.wav"}}}
 	v.sync(state, 0)
 	v.sync(state, 20) // text timeout must not replay or cancel it
 	if n := len(fake.Starts); n != 1 || !fake.Busy(0) {
@@ -39,7 +39,7 @@ func TestDialogVoiceOverridePlaysOncePerDialogAndStopsOnClose(t *testing.T) {
 		t.Fatalf("voice params = %+v, want the 10000/15000 stereo-voice profile", fake.Starts[0].Params)
 	}
 	// A second dialog starts its own clip while the first is still open.
-	state.Dialogs = append(state.Dialogs, gscript.Dialog{ID: 2, Voice: "other.wav", End: 40})
+	state.Dialogs = append(state.Dialogs, gscript.Dialog{ID: 2, Voice: "other.wav"})
 	v.sync(state, 20)
 	if len(fake.Starts) != 2 {
 		t.Fatalf("starts = %d, want a clip per dialog", len(fake.Starts))

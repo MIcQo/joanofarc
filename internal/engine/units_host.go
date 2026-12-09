@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"joanofarc/internal/entities"
+	fscript "joanofarc/internal/format/script"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
@@ -25,8 +26,19 @@ type unitsHost struct {
 	utypes *entities.UnitTypeTable
 	items  *resources.ItemCatalogue
 
-	// main is the controlled hero (DAT_00A5B9E8); CharMove is DAT_00A5B9F8.
-	main     int
+	// main is the controlled hero as the play session selected it; the script's
+	// set_main_character (DAT_00A47C36, WorldState.Main[1]) takes precedence.
+	// CharMove is DAT_00A5B9F8.
+	main   int
+	seeded bool
+	// epoch advances once per script tick; synced[recno] == epoch+1 means the
+	// record's raw shadow already holds this tick's typed fields (Rec only
+	// re-packs a unit once a tick: scripts walk every unit many times a tick).
+	epoch  uint32
+	synced []uint32
+	// Placed holds the .uni Task/Range of the map units (0x558A60 gives them an
+	// initial task order, 0x4E4520); the AI reads it when it takes over.
+	Placed   map[int]PlacedTask
 	CharMove int
 	// Hooks the play session can fill in; nil = defaults.
 	OnQuitRTS func()
@@ -71,10 +83,24 @@ func putU32(b []byte, o int, v uint32) {
 	b[o], b[o+1], b[o+2], b[o+3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24)
 }
 
-// SeedMission populates units and places from the world's stage files:
-// names (+0x3D), team ids (the .uni Group) and ranking tiers go through the
-// same code the built-ins use, so teams and leaders exist before the script.
+// PlacedTask is the .uni Task and Range of a map unit.
+type PlacedTask struct {
+	Task  int // 0x4E4610 task id, 0 = none
+	Name  string
+	Range int
+}
+
+// SeedMission is the .UNI pass of the mission load (0x558890 per node, before
+// the script's first pass): units in .WOR node order then file order get the
+// recnos 1..N, places follow, and the script's add_unit continues at N+1.
+// Names (+0x3D), team ids (the .uni Group), ranking tiers, +0x102 = 1, level,
+// treasure (+0x1C5/+0x1C7) and the initial task go through the same code the
+// built-ins use, so teams and leaders exist before the script. It runs once.
 func (h *unitsHost) SeedMission(w *world.World) {
+	if h.seeded {
+		return
+	}
+	h.seeded = true
 	spawns := w.Populate(h.ents, h.utypes)
 	for _, sp := range spawns {
 		u, ok := h.ents.Units.Get(sp.Recno)
@@ -84,14 +110,55 @@ func (h *unitsHost) SeedMission(w *world.World) {
 		u.SyncToRaw()
 		h.initUnit(u, sp.Placement.UnitFile)
 		copyName(u.Raw[:], 0x3D, sp.Placement.Name)
+		h.initPlaced(u, sp.Placement)
 		u.SyncFromRaw()
 		tier := 0
 		if sp.Type != nil {
 			tier = rankingID(sp.Type.Def.Raw["ranking"])
 		}
 		gscript.SeedUnitTeam(h, int(sp.Recno), tier, sp.Placement.Group)
+		h.SetLevel(int(sp.Recno), levelOr1(sp.Placement.UnitLevel))
+		if t := fscript.TaskID(sp.Placement.Task); t != 0 {
+			if h.Placed == nil {
+				h.Placed = map[int]PlacedTask{}
+			}
+			h.Placed[int(sp.Recno)] = PlacedTask{Task: t, Name: sp.Placement.Task, Range: sp.Placement.Range}
+			h.GiveTask(int(sp.Recno), t, [5]int{sp.Placement.Range}, false)
+		}
 	}
 	h.seedPlaces(w)
+}
+
+func levelOr1(l int) int {
+	if l < 1 {
+		return 1
+	}
+	return l
+}
+
+// initPlaced writes the .uni treasure: the item type (by code) into +0x1C5 and
+// its level into +0x1C7; TreasureLevel -1 (or unset) takes the item's default
+// level (0x4A36C0 / item record +0x36).
+func (h *unitsHost) initPlaced(u *entities.Unit, pl resources.UnitPlacement) {
+	if pl.Treasure == "" || strings.EqualFold(pl.Treasure, "none") {
+		return
+	}
+	id := h.ItemTypeID(pl.Treasure)
+	if id == 0 {
+		return
+	}
+	lvl := pl.TreasureLevel
+	if lvl < 0 {
+		lvl = h.ItemTypeInfo(id).MinLevel
+	}
+	putU16(u.Raw[:], 0x1C5, uint16(id))
+	putU16(u.Raw[:], 0x1C7, uint16(lvl))
+}
+
+// Advance moves the script clock and starts a new record-sync epoch.
+func (h *unitsHost) Advance(dtMs int) {
+	h.epoch++
+	h.WorldHost.Advance(dtMs)
 }
 
 func (h *unitsHost) seedPlaces(w *world.World) {
@@ -119,6 +186,7 @@ func (h *unitsHost) seedPlaces(w *world.World) {
 
 // initUnit fills the type-derived fields of a unit record.
 func (h *unitsHost) initUnit(u *entities.Unit, code string) {
+	putU16(u.Raw[:], 0x102, 1) // every spawned unit; set_main_character clears it for the hero
 	ut, ok := h.utypes.ByCode(code)
 	if !ok {
 		return
@@ -228,7 +296,13 @@ func (h *unitsHost) Rec(t gscript.Table, n int) []byte {
 	switch t {
 	case gscript.TabUnit:
 		if u, ok := h.ents.Units.Get(r); ok {
-			u.SyncToRaw() // typed fields (position, HP) may have moved
+			if n >= len(h.synced) {
+				h.synced = append(h.synced, make([]uint32, n+1-len(h.synced)+64)...)
+			}
+			if n >= 0 && h.synced[n] != h.epoch+1 {
+				u.SyncToRaw() // typed fields (position, HP) may have moved since the last tick
+				h.synced[n] = h.epoch + 1
+			}
 			return u.Raw[:]
 		}
 	case gscript.TabItem:
@@ -446,7 +520,12 @@ func (h *unitsHost) SetLevel(u, level int) bool {
 	return false
 }
 
-func (h *unitsHost) MainUnit() int { return h.main }
+func (h *unitsHost) MainUnit() int {
+	if m := h.State().Main[1]; m != 0 {
+		return m
+	}
+	return h.main
+}
 
 func (h *unitsHost) CurrOrder(u int) int {
 	if h.OrderOf != nil {
@@ -466,3 +545,21 @@ func (h *unitsHost) QuitRTSMode() {
 }
 
 func (h *unitsHost) SellListID(code string) int { return 0 }
+
+// ParkUnit is 0x4C2540, the parking-slot claim of a place: slot (1-based) of
+// place records unit at place +0x192+slot*4 and the unit's +4 (place recno) and
+// +6 (slot) fields, which is_unit_parked (0x65D560) reads. In the original the
+// place AI (0x4BDF90, via 0x45E620) makes the claim as units gather; that AI is
+// not ported, so only the play/AI code or tests call this.
+func (h *unitsHost) ParkUnit(place, slot, unit int) bool {
+	pl, ok := h.ents.Places.Get(int32(place))
+	u, uok := h.ents.Units.Get(int32(unit))
+	if !ok || !uok || slot < 1 {
+		return false
+	}
+	putU32(pl.Raw[:], 0x192+slot*4, uint32(unit))
+	putU16(u.Raw[:], 0x04, uint16(place))
+	putU16(u.Raw[:], 0x06, uint16(slot))
+	u.SyncFromRaw()
+	return true
+}

@@ -230,10 +230,11 @@ func bearing(c *Ctx, u int, ur rec, tx, ty float64) float64 {
 		return 0
 	}
 	rel := math.Atan2(ty-uy, tx-ux)*180/math.Pi - c.Host.UnitDir(u)*180/math.Pi
-	for rel > 180 {
+	// 0x505A00 wraps once each way (> 180 -> -360, < -180 -> +360).
+	if rel > 180 {
 		rel -= 360
 	}
-	for rel < -180 {
+	if rel < -180 {
 		rel += 360
 	}
 	return rel

@@ -19,24 +19,31 @@ import (
 // predicates read the same state with the deterministic completion rules
 // documented on the constants below.
 
-// Deterministic completion rules (the original waits on UI/animation state
-// that the port does not have; these ms values are the port's own, [H]).
+// Port-side constants (the original's values are noted where known).
 const (
 	// CutMoveMs is how long a moving cut-scene camera state (1 and 3) lasts
-	// before it settles in state 2; CutFadeMs is the end (fade-out) phase.
+	// before it settles in state 2. The original plays the cut_scene_move
+	// template track, whose key times are not extracted [H].
 	CutMoveMs = 1000
-	CutFadeMs = 500
 	// CameraPathMs is the duration of a start_cut_scene_camera path (the
-	// original plays a named path asset of unknown length).
+	// original plays a named path asset of unknown length) [H].
 	CameraPathMs = 3000
-	// ModalMs is how long the buy / brief / letter interfaces stay open when no
-	// player closes them (the original waits for input).
-	ModalMs = 3000
-	// DialogMinMs and DialogMsPerChar give a dialog's display time. The
-	// original runs for the voice-over length (0x63B830 compares an elapsed
-	// counter against a sound-length callback); text length is the stand-in.
-	DialogMinMs     = 2000
+	// DialogMsPerChar is the typewriter rate of unvoiced dialogs. The original
+	// reveals text at a float rate of the dialog manager (+2) on the real
+	// clock and finishes when the progress reaches strlen(text) (0x63B830);
+	// the rate itself is unresolved, this is the port's old value [H].
 	DialogMsPerChar = 60
+	// WipeWidth is the screen width of the cut-scene wipe (DAT_A4885C) and the
+	// assumed width of the captured cut_scene_texture [S].
+	WipeWidth = 1024
+	// WipeBlackHoldMs is the black hold of the wipe, state 7: it ends when the
+	// hold is longer than 749 ms (0x6CA660).
+	WipeBlackHoldMs = 749
+	// WipeDivisor is the wipe speed divisor (0x5DC): the wipe crosses
+	// (texW+W) pixels in 1.5 s.
+	WipeDivisor = 1500
+	// FadeRate is the plain cut-scene fade, alpha per second (+-128).
+	FadeRate = 128
 	// AttentionMs is the on-screen time of attention_call_message texts.
 	AttentionMs = 5000
 	// MaxEndConditions is the capacity of the end-condition table (0x471E20).
@@ -67,7 +74,7 @@ type Dialog struct {
 	Text    string
 	Voice   string
 	Start   int64
-	End     int64 // display ends here unless skipped or closed
+	Done    bool // +0x334: text fully shown / voice finished (FinishDialog)
 	Choices []string
 	Choice  int // 1-based selected choice, 0 = none yet
 	HasRect bool
@@ -96,15 +103,49 @@ type AttentionMsg struct {
 	Until int64
 }
 
-// CutScene is the cut-scene record behind the existing core predicates.
+// CutScene is the cut-scene object behind the predicates (0x6CA170 layout:
+// +4 active, +5/+6 wipe flags, +0xB alpha, +0xF state, +0x13 camera move,
+// +0x34 wipe offset, +0x36 state timestamp, +0x3F closing).
 type CutScene struct {
 	Active    bool  // ctl+0x744 (0x4725F0)
 	Busy      bool  // cutsceneObj+4
-	State     int   // cutsceneObj+0xF (0 none, 1/3 moving, 2 settled, 4/8 ending, 7 black)
-	Until     int64 // when a moving/ending state settles
+	State     int   // cutsceneObj+0xF: 0 idle, 1/3 camera moving, 2 on, 4 plain end fade, 6/8 wipe, 7 black hold
+	Until     int64 // when a moving camera state settles
 	Skip      bool  // DAT_A5D3C0
 	Aux       bool  // DAT_A5D3BF
 	CameraEnd int64 // start_cut_scene_camera path end
+
+	Wipe       bool    // the cut scene was started/ended with the wipe flag (+5/+6)
+	Closing    bool    // +0x3F: the wipe is closing (offset falls) rather than opening
+	CamMove    bool    // +0x13: a camera track follows the wipe
+	Alpha      float64 // +0xB, 0..255 (255 = full black in state 7)
+	WipeOffset int     // +0x34
+	TexW       int     // width of the captured frame (+0x3C)
+	StateStart int64   // +0x36: clock when state 7 began
+	Clock      int64   // clock up to which the machine has run
+}
+
+// BlackOverlay is what a renderer draws over the frame: the wipe edge position
+// and the black alpha (0..1). Visible is false when nothing is drawn.
+type BlackOverlay struct {
+	Visible bool
+	Alpha   float64
+	Offset  int // wipe edge, 0..WipeWidth screen pixels (state 6/8); 0 in state 7
+}
+
+// Overlay returns the full-screen black quad of the current cut-scene state:
+// state 7 is fully black; in the wipe states the covered part is the screen
+// minus the offset (a plain black quad stands in for the captured frame).
+func (c *CutScene) Overlay() BlackOverlay {
+	switch c.State {
+	case 7:
+		return BlackOverlay{Visible: true, Alpha: 1}
+	case 6, 8:
+		return BlackOverlay{Visible: true, Alpha: 1, Offset: c.WipeOffset}
+	case 4:
+		return BlackOverlay{Visible: c.Alpha > 0, Alpha: c.Alpha / 255}
+	}
+	return BlackOverlay{}
 }
 
 // UnitFlags is per-unit state written by scripts (unit record +0x2E5..+0x2EB,
@@ -175,8 +216,10 @@ type WorldState struct {
 	CharMoveDetectBlock                       bool
 	ScenarioName, ScenarioDesc                string
 	MusicSideEnv                              bool
-	Main                                      [3]int // set_main_character (1 = player hero, 2 = second)
-	Ending                                    int    // show_ending, -1 none
+	Main                                      [3]int  // set_main_character (1 = player hero, 2 = second)
+	PlayerNation                              int     // DAT_A57FAE: nation slot of the main character
+	CameraHeading                             float64 // camera slot 0 heading (radians) set by set_main_character
+	Ending                                    int     // show_ending, -1 none
 	GameOverMsg                               string
 	InGame                                    bool
 	LetterReadOnce                            bool
@@ -217,8 +260,72 @@ type WorldState struct {
 	// WallHP is set_wall_hp: the int at +0xC6 of the wall object, by item recno.
 	WallHP map[int]int
 
-	// Modal UI open until these battle-clock times (0 = never opened).
-	BuyUntil, TitleUntil, BriefUntil, LetterUntil int64
+	// Modal interfaces. The original closes them when the player does
+	// (0x653C20, 0x65EEA0, 0x65F950); ManualClose says a UI that calls
+	// CloseBuy/CloseBrief/CloseLetter and ChooseDialog/FinishDialog is
+	// attached. Without it (harness, tests) they are dismissed on the next
+	// clock step after opening and dialogs reveal at DialogMsPerChar.
+	ManualClose        bool
+	Buy, Brief, Letter Modal
+	// TitleUntil is the end of the title screen on the game clock: total ms
+	// of the script call (0x761630: gone when start+total < now).
+	TitleUntil int64
+}
+
+// Modal is one player-closed interface.
+type Modal struct {
+	Open  bool
+	Since int64
+}
+
+func (w *WorldState) modalOpen(m *Modal, now int64) bool {
+	if m.Open && !w.ManualClose && now > m.Since {
+		m.Open = false
+	}
+	return m.Open
+}
+
+// BuyOpen, BriefOpen and LetterOpen are the WAIT predicates' reads.
+func (w *WorldState) BuyOpen(now int64) bool    { return w.modalOpen(&w.Buy, now) }
+func (w *WorldState) BriefOpen(now int64) bool  { return w.modalOpen(&w.Brief, now) }
+func (w *WorldState) LetterOpen(now int64) bool { return w.modalOpen(&w.Letter, now) }
+
+// CloseBuy, CloseBrief and CloseLetter are what the UI calls when the player
+// closes the interface.
+func (w *WorldState) CloseBuy()    { w.Buy.Open = false }
+func (w *WorldState) CloseBrief()  { w.Brief.Open = false }
+func (w *WorldState) CloseLetter() { w.Letter.Open = false }
+
+// FinishDialog marks a dialog finished (the voice ended, or the UI's typewriter
+// reached the end of the text); id 0 marks every open dialog.
+func (w *WorldState) FinishDialog(id int) {
+	for i := range w.Dialogs {
+		if id == 0 || w.Dialogs[i].ID == id {
+			w.Dialogs[i].Done = true
+		}
+	}
+}
+
+// ChooseDialog records the player's choice (1-based) of a choice dialog.
+func (w *WorldState) ChooseDialog(id, choice int) {
+	for i := range w.Dialogs {
+		if w.Dialogs[i].ID == id && choice >= 1 && choice <= len(w.Dialogs[i].Choices) {
+			w.Dialogs[i].Choice = choice
+			w.Dialogs[i].Done = true
+		}
+	}
+}
+
+// dialogFinished is +0x334. A voiced dialog under a UI ends with its voice
+// (FinishDialog); otherwise the text reveals at DialogMsPerChar from Start.
+func (w *WorldState) dialogFinished(d *Dialog, now int64) bool {
+	if d.Done {
+		return true
+	}
+	if d.Voice != "" && w.ManualClose {
+		return false
+	}
+	return now-d.Start >= int64(DialogMsPerChar*len(d.Text))
 }
 
 // NewWorldState returns an empty world state (in-game, no ending, no dialogs).
@@ -260,14 +367,16 @@ func (w *WorldState) event(now int64, kind, text string, args ...int) {
 	w.Events = append(w.Events, UIEvent{Clock: now, Kind: kind, Text: text, Args: args})
 }
 
-// resolve settles timed cut-scene transitions at time now.
+// resolve runs the cut-scene machine of 0x6CA660 up to time now, in steps of
+// at most 34 ms (the per-tick delta), so the result does not depend on how
+// often it is asked.
 func (w *WorldState) resolve(now int64) {
 	c := &w.Cut
 	if !c.Busy {
 		return
 	}
 	if c.Skip && c.State != 7 {
-		if c.State == 4 || c.State == 8 {
+		if c.State == 4 {
 			*c = CutScene{Skip: c.Skip, Aux: c.Aux, CameraEnd: c.CameraEnd}
 			return
 		}
@@ -275,61 +384,127 @@ func (w *WorldState) resolve(now int64) {
 			c.State = 2
 		}
 	}
-	if (c.State == 1 || c.State == 3) && now >= c.Until {
-		c.State = 2
+	for c.Busy && c.Clock < now {
+		dt := now - c.Clock
+		if dt > 34 {
+			dt = 34
+		}
+		c.Clock += dt
+		c.step(int(dt))
 	}
-	if (c.State == 4 || c.State == 8) && now >= c.Until {
-		*c = CutScene{Skip: c.Skip, Aux: c.Aux, CameraEnd: c.CameraEnd}
+	if c.Busy && c.Clock < now {
+		c.Clock = now
+	}
+}
+
+// step is one 0x6CA660 update with scaled step dt (ms); c.Clock is the clock
+// at the end of the step.
+func (c *CutScene) step(dt int) {
+	switch c.State {
+	case 1, 3: // camera track, then the cut scene is on
+		if c.Clock >= c.Until {
+			c.State = 2
+		}
+	case 4: // plain fade out: alpha -= dt*128/1000, 30 ms when the step is >= 1000
+		d := dt
+		if d >= 1000 {
+			d = 30
+		}
+		c.Alpha -= float64(d) * FadeRate / 1000
+		if c.Alpha <= 0 {
+			*c = CutScene{Skip: c.Skip, Aux: c.Aux, CameraEnd: c.CameraEnd}
+		}
+	case 6, 8:
+		move := int(uint32((c.TexW+WipeWidth)*dt) / WipeDivisor)
+		if c.Closing {
+			c.WipeOffset -= move
+		} else {
+			c.WipeOffset += move
+		}
+		switch {
+		case c.Closing && c.WipeOffset <= -c.TexW && c.State == 6: // covered: black hold
+			c.State, c.StateStart, c.Alpha = 7, c.Clock, 255
+		case c.Closing && c.WipeOffset <= -c.TexW: // state 8 opened again: the cut scene is on
+			c.Closing = false
+			c.finishOpen()
+		case !c.Closing && c.WipeOffset >= WipeWidth && c.State == 8: // end wipe covered the screen
+			c.State, c.StateStart, c.Alpha = 7, c.Clock, 255
+		case !c.Closing && c.WipeOffset >= WipeWidth: // state 6 opened: the cut scene is over
+			*c = CutScene{Skip: c.Skip, Aux: c.Aux, CameraEnd: c.CameraEnd}
+		}
+	case 7: // black hold, then the wipe reverses
+		if c.Clock-c.StateStart > WipeBlackHoldMs {
+			if c.Closing {
+				c.State, c.WipeOffset = 8, WipeWidth
+			} else {
+				c.State, c.WipeOffset = 6, -1
+			}
+		}
+	}
+}
+
+// finishOpen ends the opening wipe: camera track (state 1) or settled (2).
+func (c *CutScene) finishOpen() {
+	if c.CamMove {
+		c.State, c.Until = 1, c.Clock+CutMoveMs
+	} else {
+		c.State = 2
 	}
 }
 
 // CutStateAt is the cut-scene state byte (0x65AFB0).
 func (w *WorldState) CutStateAt(now int64) int { w.resolve(now); return w.Cut.State }
 
-// startCut is 0x6CB9E0/0x6CAD50: refused while a cut scene runs; move=false
-// settles in state 2 at once, move=true runs the camera track first.
-func (w *WorldState) startCut(now int64, move bool) bool {
+// startCut is 0x6CB9E0/0x6CAD50: refused while a cut scene runs. Without the
+// wipe flag it settles in state 2 at once (move=false) or runs the camera
+// track first; with it (last argument 1) the screen wipes to black first:
+// state 6, hold in state 7 for at least 750 ms, state 8 opens onto the scene.
+func (w *WorldState) startCut(now int64, move, wipe bool) bool {
 	w.resolve(now)
 	if w.Cut.Busy {
 		return false
 	}
-	w.Cut.Busy, w.Cut.Active = true, true
-	if move {
+	w.Cut = CutScene{Skip: w.Cut.Skip, Aux: w.Cut.Aux, CameraEnd: w.Cut.CameraEnd, Busy: true, Active: true, Clock: now, CamMove: move}
+	switch {
+	case wipe:
+		c := &w.Cut
+		c.Wipe, c.Closing, c.TexW = true, true, WipeWidth
+		c.State, c.WipeOffset = 6, WipeWidth
+	case move:
 		w.Cut.State, w.Cut.Until = 1, now+CutMoveMs
-	} else {
+	default:
 		w.Cut.State = 2
 	}
 	return true
 }
 
-// endCut is 0x6CC6A0: needs a running cut scene; it fades out (state 8) and
-// clears when the fade ends.
-func (w *WorldState) endCut(now int64) bool {
+// endCut is 0x6CC6A0: needs a running cut scene. With the wipe flag it wipes
+// to black (state 8 rising), holds (7), then opens (6) and the cut scene is
+// over; otherwise it fades out at 128 alpha/s (state 4).
+func (w *WorldState) endCut(now int64, wipe bool) bool {
 	w.resolve(now)
-	if !w.Cut.Busy {
+	c := &w.Cut
+	if !c.Busy {
 		return false
 	}
-	w.Cut.State, w.Cut.Until = 8, now+CutFadeMs
+	c.Clock = now
+	if wipe {
+		c.Wipe, c.Closing, c.TexW = true, false, WipeWidth
+		c.State, c.WipeOffset = 8, -c.TexW
+	} else {
+		c.State, c.Alpha = 4, 255
+	}
 	return true
 }
 
+// dialogsDone is 0x63D7B0: every open dialog has finished.
 func (w *WorldState) dialogsDone(now int64) bool {
-	for _, d := range w.Dialogs {
-		if now < d.End && !w.Cut.Skip {
+	for i := range w.Dialogs {
+		if !w.dialogFinished(&w.Dialogs[i], now) {
 			return false
 		}
 	}
 	return true
-}
-
-func (w *WorldState) pruneDialogs(now int64) {
-	k := w.Dialogs[:0]
-	for _, d := range w.Dialogs {
-		if now < d.End {
-			k = append(k, d)
-		}
-	}
-	w.Dialogs = k
 }
 
 // WorldAPI gives the built-ins their state. BaseHost allocates one; an engine
@@ -568,8 +743,24 @@ func registerWorld(r Registry, p Predicates) {
 	})
 	ret1("change_mission_gold_to_real_gold", func(c *Ctx, a Args, w *WorldState) { w.GoldRealConverted = true }) // 0x659B80
 	ret1("set_main_character", func(c *Ctx, a Args, w *WorldState) {                                             // 0x658F70
-		if k := a.Int(1); k == 1 || k == 2 {
-			w.Main[k] = a.Int(0)
+		k, u := a.Int(1), a.Int(0)
+		if k != 1 && k != 2 {
+			return
+		}
+		w.Main[k] = u // slot 1: DAT_A47C36, slot 2: DAT_A5B9EC
+		if k != 1 {
+			return
+		}
+		// Slot 1 also: unit +0x102 = 0 (every spawned unit has 1, the hero 0),
+		// the player nation DAT_A57FAE = unit +2, and camera slot 0 reset to
+		// the unit heading (+0x1A).
+		if uh, ok := c.Host.(UnitHost); ok {
+			if r := unitRec(uh, u); r != nil {
+				r.s16(uSpawned, 0)
+				w.PlayerNation = r.i16(uNation)
+				w.CameraHeading = c.Host.UnitDir(u)
+				uh.Touch(TabUnit, u)
+			}
 		}
 	})
 	get("get_main_character", func(w *WorldState) int { return w.Main[1] }) // 0x659060
@@ -832,7 +1023,12 @@ func registerWorld(r Registry, p Predicates) {
 		if a.Str(0) == "" {
 			return Int(0), nil
 		}
-		return Int(ws(c).Names[a.Str(0)]), nil
+		for n, rec := range ws(c).Names { // 0x7C07B0 is case-insensitive
+			if strings.EqualFold(n, a.Str(0)) {
+				return Int(rec), nil
+			}
+		}
+		return Int(0), nil
 	})
 	r.reg("search_recruit_list_by_code", func(c *Ctx, a Args) (Value, error) { // 0x65B7C0 -> 0x4CAD00
 		code := a.Str(0)
@@ -880,11 +1076,7 @@ func registerWorld(r Registry, p Predicates) {
 		w.Dialogs = w.Dialogs[:0] // 0x63D150: a new dialog closes all open ones
 		w.NextDialog++
 		txt := a.Str(1)
-		dur := DialogMsPerChar * len(txt)
-		if dur < DialogMinMs {
-			dur = DialogMinMs
-		}
-		d := Dialog{ID: w.NextDialog, Unit: a.Int(0), Text: txt, Start: t, End: t + int64(dur), Choices: choices}
+		d := Dialog{ID: w.NextDialog, Unit: a.Int(0), Text: txt, Start: t, Choices: choices}
 		if len(a) >= 6 { // argc 6/7: a screen rectangle after the text
 			d.HasRect = true
 			d.Rect = [4]int{a.Int(2), a.Int(3), a.Int(4), a.Int(5)}
@@ -938,19 +1130,23 @@ func registerWorld(r Registry, p Predicates) {
 		return w.dialogsDone(t) || !w.Cut.Active || w.Cut.Skip
 	}
 	p[0x13C] = dlgDone
-	p[0x13F] = func(c *Ctx, a Args) bool { // 0x63D860: until the choice is made (auto-first after the display time)
+	p[0x13F] = func(c *Ctx, a Args) bool { // 0x63D860: until the player clicked a choice
 		w, t := ws(c), now(c)
 		for i := range w.Dialogs {
 			if w.Dialogs[i].ID != a.Int(0) && len(a) > 0 {
 				continue
 			}
-			if t >= w.Dialogs[i].End || w.Cut.Skip {
-				if w.Dialogs[i].Choice == 0 && len(w.Dialogs[i].Choices) > 0 {
-					w.Dialogs[i].Choice = 1
+			if d := &w.Dialogs[i]; d.Choice == 0 && len(d.Choices) > 0 {
+				// With a UI the click calls ChooseDialog; the harness picks
+				// the first choice once the text has been shown.
+				if w.Cut.Skip || (!w.ManualClose && w.dialogFinished(d, t)) {
+					d.Choice = 1
+				} else {
+					return false
 				}
 			}
 		}
-		return dlgDone(c, a)
+		return true
 	}
 
 	// ---- attention messages ----
@@ -979,15 +1175,18 @@ func registerWorld(r Registry, p Predicates) {
 	})
 
 	// ---- cut scenes ----
-	r.reg("start_cut_scene", startCut)                                                                       // 0x649920 case 0x128 -> 0x65AEF0 / 0x65AE60
-	r.reg("start_cut_scene_2", startCut)                                                                     // case 0x129 (same handlers)
-	r.reg("end_cut_scene", func(c *Ctx, a Args) (Value, error) { return Bool(ws(c).endCut(now(c))), nil })   // 0x65AFF0 -> 0x6CC6A0
-	r.reg("end_cut_scene_2", func(c *Ctx, a Args) (Value, error) { return Bool(ws(c).endCut(now(c))), nil }) // same handler
-	r.reg("set_cut_scene_flag", func(c *Ctx, a Args) (Value, error) {                                        // 0x65ADE0
+	r.reg("start_cut_scene", startCut)              // 0x649920 case 0x128 -> 0x65AEF0 / 0x65AE60
+	r.reg("start_cut_scene_2", startCut)            // case 0x129 (same handlers)
+	endCut := func(c *Ctx, a Args) (Value, error) { // 0x65AFF0 (camFlag, wipeFlag) -> 0x6CC6A0(now, -128.0, camFlag, wipeFlag)
+		return Bool(ws(c).endCut(now(c), len(a) > 1 && a.Int(1) == 1)), nil
+	}
+	r.reg("end_cut_scene", endCut)
+	r.reg("end_cut_scene_2", endCut)                                  // same handler
+	r.reg("set_cut_scene_flag", func(c *Ctx, a Args) (Value, error) { // 0x65ADE0
 		if a.Int(0) == 1 {
-			return Bool(ws(c).startCut(now(c), false)), nil
+			return Bool(ws(c).startCut(now(c), false, false)), nil
 		}
-		return Bool(ws(c).endCut(now(c))), nil
+		return Bool(ws(c).endCut(now(c), false)), nil
 	})
 	r.reg("get_cut_scene_flag", func(c *Ctx, a Args) (Value, error) { return Bool(ws(c).Cut.Active), nil }) // 0x65B130
 	r.reg("change_camera_in_cut_scene", func(c *Ctx, a Args) (Value, error) {                               // 0x65B030 / 0x65B070 -> 0x6CD720 / 0x6CCF00
@@ -1021,16 +1220,16 @@ func registerWorld(r Registry, p Predicates) {
 			return Int(0), nil
 		}
 		w := ws(c)
-		w.BuyUntil = now(c) + ModalMs
+		w.Buy = Modal{Open: true, Since: now(c)}
 		w.event(now(c), "BUY", "", a.Int(0), a.Int(1))
 		return Int(1), nil
 	})
 	ret1("show_scenario_brief", func(c *Ctx, a Args, w *WorldState) { // 0x65EE60
-		w.BriefUntil = now(c) + ModalMs
+		w.Brief = Modal{Open: true, Since: now(c)}
 		w.event(now(c), "BRIEF", "")
 	})
 	ret1("show_letter_interface", func(c *Ctx, a Args, w *WorldState) { // 0x65F910
-		w.LetterUntil = now(c) + ModalMs
+		w.Letter = Modal{Open: true, Since: now(c)}
 		w.LetterReadOnce = true
 		w.event(now(c), "LETTER", "", a.Int(0))
 	})
@@ -1047,7 +1246,10 @@ func startCut(c *Ctx, a Args) (Value, error) {
 	if len(a) <= 7 && !c.Host.UnitValid(a.Int(2)) {
 		return Int(0), nil // 0x6CB9E0: the unit form needs a valid target unit
 	}
-	if !w.startCut(t, a.Int(1) != 0) {
+	// The last argument 1 starts the screen wipe (0x6CB9E0 / 0x6CAD50); the
+	// 5-argument short form ends in an angle expression, not a flag.
+	wipe := len(a) >= 6 && a.Int(len(a)-1) == 1
+	if !w.startCut(t, a.Int(1) != 0, wipe) {
 		return Int(0), nil
 	}
 	w.Camera = append(w.Camera, CameraCmd{Clock: t, Name: c.Call.Name, Args: argStrings(a)})

@@ -142,12 +142,12 @@ func TestStatements(t *testing.T) {
 }
 
 func TestTaskIDs(t *testing.T) {
-	for n, w := range map[string]int{"FOLLOW_UNIT": 10, "DEFEND_UNIT": 18, "RTS_ATTACK_ITEM": 17, "SPECIAL1": 101, "special5": 105, "nonsense": 0, "follow_unit": 0} {
+	for n, w := range map[string]int{"FOLLOW_UNIT": 10, "DEFEND_UNIT": 18, "RTS_ATTACK_ITEM": 17, "SPECIAL1": 101, "special5": 105, "nonsense": 0, "follow_unit": 10} {
 		if g := TaskID(n); g != w {
 			t.Errorf("%s: %d want %d", n, g, w)
 		}
 	}
-	if OrderID("SPECIAL_MOVEMENT") != 22 || OrderID("x") != 0 {
+	if OrderID("SPECIAL_MOVEMENT") != 22 || OrderID("x") != 0 || OrderID("special_movement") != 22 {
 		t.Fatal("order ids")
 	}
 }

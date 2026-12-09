@@ -9,6 +9,7 @@ import (
 
 	"joanofarc/internal/animation"
 	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
@@ -80,6 +81,22 @@ func (e *Engine) loadMissionWorld(opts *BootOptions) (*world.World, *world.Stage
 	w, err := world.LoadMission(e.FS, opts.Mission)
 	if err != nil {
 		return nil, nil, err
+	}
+	// A mission with a script runs script-driven by default: the .UNI pass
+	// (recnos 1..N) and then the script's init{} (hero and companions), as the
+	// original loader does (i8 Q1). The map-object path remains for
+	// -no-mission-script and when the script does not spawn the -actor.
+	if opts.Play && opts.MissionScript == "" && !opts.NoMissionScript && w.Step != nil && w.Step.ScriptFileName != "" {
+		code := opts.Actor
+		if code == "" {
+			code = "JOAN_OF_ARC"
+		}
+		path := gscript.ScenarioPath(w.Step.ScriptFileName)
+		if _, err := e.FS.ReadFile(path); err == nil {
+			if _, _, ok := vmStart(e.FS, w.Step.ScriptFileName, code); ok {
+				opts.MissionScript = path
+			}
+		}
 	}
 	var st *world.Stage
 	if opts.Stage != "" {

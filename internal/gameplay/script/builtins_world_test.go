@@ -120,7 +120,7 @@ func TestWorldDialogWait(t *testing.T) {
 	if id, _ := vm.Var("d"); id.I != 1 {
 		t.Fatalf("dialog id %d", id.I)
 	}
-	h.Now += DialogMinMs + 1
+	h.Now += DialogMsPerChar*int64(len("[0001N]Hello there")) + 1
 	vm.Tick()
 	if v, _ := vm.Var("after"); v.I != 1 {
 		t.Fatal("dialog must complete after its display time")
@@ -229,5 +229,184 @@ func TestWorldDigestStable(t *testing.T) {
 	b.Gold = 6
 	if a.Digest() == b.Digest() {
 		t.Fatal("digest ignores state")
+	}
+}
+
+// 0x6CA660: the wipe start closes in state 6 (1.5 s), holds black in state 7
+// for at least 750 ms and opens in state 8 to the settled state 2; the end
+// wipe goes 8, 7, 6 and clears the cut scene.
+func TestCutSceneWipeBlackHold(t *testing.T) {
+	h := &fakeHost{}
+	w := h.World()
+	if !w.startCut(h.Now, false, true) {
+		t.Fatal("start refused")
+	}
+	if w.Cut.State != 6 || !w.Cut.Active {
+		t.Fatalf("after start state %d", w.Cut.State)
+	}
+	var seen []int
+	var t7, t7end int64
+	for i := 0; i < 400 && w.Cut.State != 2; i++ {
+		h.Now += 33
+		w.resolve(h.Now)
+		if n := len(seen); n == 0 || seen[n-1] != w.Cut.State {
+			seen = append(seen, w.Cut.State)
+		}
+		if w.Cut.State == 7 {
+			if t7 == 0 {
+				t7 = h.Now
+			}
+			t7end = h.Now
+		}
+	}
+	if len(seen) != 4 || seen[0] != 6 || seen[1] != 7 || seen[2] != 8 || seen[3] != 2 {
+		t.Fatalf("states %v", seen)
+	}
+	if w.Cut.State != 2 {
+		t.Fatalf("wipe never settled: %d", w.Cut.State)
+	}
+	if hold := t7end - t7; hold < 700 || hold > 800 {
+		t.Fatalf("black hold %d ms, want about 750", hold)
+	}
+	if t7-0 < 1450 || t7-0 > 1600 {
+		t.Fatalf("closing wipe took %d ms, want about 1500", t7)
+	}
+	if !w.endCut(h.Now, true) {
+		t.Fatal("end refused")
+	}
+	seen = nil
+	for i := 0; i < 400 && w.Cut.Busy; i++ {
+		h.Now += 33
+		w.resolve(h.Now)
+		if n := len(seen); n == 0 || seen[n-1] != w.Cut.State {
+			seen = append(seen, w.Cut.State)
+		}
+	}
+	if w.Cut.Active || w.Cut.Busy || w.Cut.State != 0 {
+		t.Fatalf("end wipe left state %d active=%v", w.Cut.State, w.Cut.Active)
+	}
+	if len(seen) < 3 || seen[0] != 8 || seen[1] != 7 || seen[2] != 6 {
+		t.Fatalf("end states %v", seen)
+	}
+}
+
+// S7L1's pattern: end_cut_scene_2(0,1), WAIT on the black screen, then wait for
+// the cut scene to be over. The wait is released by state 7, not at once.
+func TestCutSceneBlackScreenWait(t *testing.T) {
+	src := `{
+		INT black INT done
+		FUNC("start_cut_scene_2", 1, 0, 3, 200, 90, 1)
+		WAIT { FUNC("is_cut_scene_status_black_screen") }
+		black = 1
+		FUNC("end_cut_scene_2", 0, 1)
+		WAIT { FUNC("is_cut_scene_status_black_screen") }
+		WAIT { FUNC("is_cut_scene_finished") }
+		done = 1
+	}`
+	h := &fakeHost{}
+	vm := New(parse(t, src, nil), Config{Host: h})
+	vm.Tick()
+	if v, _ := vm.Var("black"); v.I != 0 {
+		t.Fatal("black-screen wait must block during the closing wipe")
+	}
+	for i := 0; i < 600; i++ {
+		h.Now += 33
+		vm.Tick()
+		h.World().resolve(h.Now)
+		if v, _ := vm.Var("done"); v.I == 1 {
+			break
+		}
+	}
+	if v, _ := vm.Var("black"); v.I != 1 {
+		t.Fatal("black-screen wait never released")
+	}
+	if v, _ := vm.Var("done"); v.I != 1 || h.CutsceneActive() {
+		t.Fatalf("cut scene never finished (state %d)", h.CutState())
+	}
+}
+
+// A cut scene postpones the end-of-mission sequence (ctl+0x744).
+func TestCutSceneWipeGatesEndConditions(t *testing.T) {
+	w := NewWorldState()
+	w.EndCount = 1
+	w.EndCond[0] = EndCondition{Type: EndPrimary, Finish: 1, Enabled: 1, DescSet: true}
+	w.startCut(0, false, true)
+	w.UpdateEndConditions(10, nil)
+	w.UpdateEndConditions(20000, nil)
+	if w.Result != ResultRunning {
+		t.Fatal("mission ended during a cut scene")
+	}
+	for now := int64(20000); now < 26000; now += 33 {
+		w.UpdateEndConditions(now, nil)
+		if w.Cut.State == 2 {
+			w.endCut(now, true)
+		}
+	}
+	if w.Result != ResultWon {
+		t.Fatalf("result %d after the wipe cut scene ended", w.Result)
+	}
+}
+
+func TestCutSceneOverlay(t *testing.T) {
+	c := CutScene{State: 7}
+	if o := c.Overlay(); !o.Visible || o.Alpha != 1 {
+		t.Fatalf("%+v", o)
+	}
+	if (&CutScene{State: 2}).Overlay().Visible {
+		t.Fatal("settled cut scene draws nothing")
+	}
+}
+
+func TestModalsClosedByPlayer(t *testing.T) {
+	for _, call := range []string{`FUNC("show_scenario_brief")`, `FUNC("show_letter_interface", 1)`, `FUNC("start_buy_interface", 2, 3)`} {
+		h := &fakeHost{}
+		h.World().ManualClose = true
+		vm := New(parse(t, `{ INT after WAIT { `+call+` } after = 1 }`, nil), Config{Host: h})
+		vm.Tick()
+		h.Now += 600000
+		vm.Tick()
+		if v, _ := vm.Var("after"); v.I != 0 {
+			t.Fatalf("%s: no timer may close it", call)
+		}
+		h.World().CloseBuy()
+		h.World().CloseBrief()
+		h.World().CloseLetter()
+		vm.Tick()
+		if v, _ := vm.Var("after"); v.I != 1 {
+			t.Fatalf("%s: closing must release the wait", call)
+		}
+	}
+}
+
+func TestDialogsNeverTimeOutWithAUI(t *testing.T) {
+	src := `{ INT after FUNC("set_cut_scene_flag", 1) WAIT { DIALOG("add_dialog", 5, "hello") } after = 1 }`
+	h := &fakeHost{}
+	h.World().ManualClose = true
+	vm := New(parse(t, src, nil), Config{Host: h})
+	vm.Tick()
+	if len(h.World().Dialogs) != 1 {
+		t.Fatal("dialog not opened")
+	}
+	// A voiced dialog under a UI waits for its voice; an unvoiced one for the typewriter.
+	h.World().Dialogs[0].Voice = "v.wav"
+	h.Now += 600000
+	vm.Tick()
+	if v, _ := vm.Var("after"); v.I != 0 {
+		t.Fatal("voiced dialog must wait for FinishDialog")
+	}
+	h.World().FinishDialog(1)
+	vm.Tick()
+	if v, _ := vm.Var("after"); v.I != 1 {
+		t.Fatal("finished dialog must release")
+	}
+}
+
+func TestFacilityNameCaseInsensitive(t *testing.T) {
+	h := &fakeHost{}
+	h.World().Names["Main_Gate"] = 7
+	vm := New(parse(t, `{ INT a a = FUNC("search_facility_by_name", "main_GATE") }`, nil), Config{Host: h})
+	vm.Tick()
+	if v, _ := vm.Var("a"); v.I != 7 {
+		t.Fatalf("a = %d", v.I)
 	}
 }

@@ -87,12 +87,15 @@ func ListScenarioScripts(fsys *vfs.FS) []string {
 }
 
 // RunScriptPlaythrough loads script scriptPath through the script-driven
-// population path (places seeded, the script creates every unit), then ticks
-// the VM with the engine hosts for up to opts.Minutes of simulated time.
-// Blocking WAITs settle by themselves: the host clock moves 33/33/34 ms a tick,
-// so pause_script, dialogs (text-length timeout), titles, briefs, letters and
-// cut scenes expire on their documented durations. Nothing plays the mission,
-// so a script that waits for units to fight or walk stays blocked there.
+// population path (the .UNI pass seeds the map units as recnos 1..N and the
+// places, then the script's first pass continues at N+1), then ticks the VM
+// with the engine hosts for up to opts.Minutes of simulated time. Blocking
+// WAITs settle by themselves: the host clock moves 33/33/34 ms a tick, so
+// pause_script, titles and the cut-scene wipe (1.5 s, 750 ms black hold, 1.5 s)
+// follow the original timings, while dialogs (typewriter) and the brief, buy
+// and letter interfaces, which the player closes, are dismissed on the next
+// tick (the harness has no UI). Nothing plays the mission, so a script that
+// waits for units to fight or walk stays blocked there.
 func RunScriptPlaythrough(fsys *vfs.FS, scriptPath string, opts PlaythroughOptions) (rep ScriptReport) {
 	if opts.Minutes <= 0 {
 		opts.Minutes = 30
