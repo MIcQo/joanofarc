@@ -248,7 +248,7 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 				pv.play.fbW, pv.play.fbH = fbW, fbH
 			}
 			cam := rendering.NewCamera(pv.pose, fbW, fbH)
-			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, 1.0/30.0, pv.minute, pv.weather, e.Rules); err != nil {
+			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.minute, pv.weather, e.Rules); err != nil {
 				e.Logger.Error("stage render error", "err", err)
 			}
 		},

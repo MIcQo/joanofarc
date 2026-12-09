@@ -23,8 +23,14 @@ type BootOptions struct {
 	LogLevel   string
 
 	Headless bool   // use platform.HeadlessWindow instead of GLFW/OpenGL
-	MaxTicks uint64 // stop after N simulation ticks (0 = run until closed)
-	LogOut   io.Writer
+	MaxTicks uint64 // stop after N frames/ticks (0 = run until closed)
+	// FixedTick selects the deterministic fixed 30 Hz step (-fixed-tick 30)
+	// instead of the original variable-timestep loop.
+	FixedTick bool
+	// Time injects the loop's clock (nil = wall clock); a *SyntheticTime
+	// runs the original loop deterministically without real waiting.
+	Time   TimeSource
+	LogOut io.Writer
 
 	// SimSeed/CosmeticSeed fix the RNG streams (0 for both = wall clock seed, as the original).
 	SimSeed      uint32
@@ -163,6 +169,8 @@ func Boot(opts BootOptions) (*Engine, error) {
 
 		SimSeed:      opts.SimSeed,
 		CosmeticSeed: opts.CosmeticSeed,
+		FixedTick:    opts.FixedTick,
+		Time:         opts.Time,
 	})
 	if err != nil {
 		win.Close()

@@ -50,7 +50,7 @@ type playSession struct {
 
 	// Orders counts RTS orders issued (by task id), for tests and logging.
 	Orders map[int]int
-	// Ticks counts simulation ticks processed.
+	// Ticks counts simulation steps (frames) processed.
 	Ticks int
 
 	// scenario is the scenario index (DAT_00A58FA7); RTS needs >= 5 unless
@@ -265,7 +265,8 @@ func (ps *playSession) feed(in platform.InputSnapshot) {
 	}
 }
 
-// tick runs one 30 Hz simulation step.
+// tick runs one simulation step of dtMs game milliseconds: one rendered frame
+// of the original loop (about 2 ms) or one fixed 33/33/34 ms tick.
 func (ps *playSession) tick(dtMs int) {
 	ps.Ticks++
 	if ps.ai != nil {
@@ -444,7 +445,7 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	if wk := ps.mp.walker; wk != nil && wk.moving {
 		if in.Forward == 0 && in.Strafe == 0 && in.TurnDeg == 0 {
 			nav := ps.mp.stage.Nav
-			if wk.mover.Step(func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }) {
+			if wk.mover.StepDT(func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }, dtMs) {
 				wk.moving = false
 			}
 			ps.pos, ps.heading = wk.mover.Pos, wk.mover.Heading
@@ -482,9 +483,9 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		}
 	}
 	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
-	r := physics.Drive(w, ps.hero.unit, ps.pos, ps.heading,
+	r := physics.DriveDT(w, ps.hero.unit, ps.pos, ps.heading,
 		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, Walk: in.Walk},
-		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others)
+		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others, dtMs)
 	// Vertical: the hero rides the physics body (gravity + ground snap,
 	// 0x6A45A0); Drive's snapped height is the ground under the new xy.
 	ps.pos, ps.heading = r.Pos, r.Heading

@@ -29,11 +29,11 @@ type Config struct {
 	Window platform.WindowConfig
 
 	LogLevel string
-	// HighFPSLimit selects the original's loop (variable timestep, 2 ms
-	// period). In the original sys+0x18 is ALWAYS 1 (0x603726), not
-	// user-reachable [C g2 Q1.6]; it is off by default only because the Go
-	// fixed 30 Hz + catch-up loop is the deliberate deviation.
-	HighFPSLimit bool
+	// FixedTick selects the deterministic fixed 30 Hz step (with catch-up)
+	// instead of the original's loop (variable timestep, 2 ms limiter period,
+	// sys+0x18 always 1 [C g2 Q1.6]). Off by default: the original loop is
+	// the default; the fixed step is for tests, capture and headless runs.
+	FixedTick bool
 
 	DevFlags DevFlags
 	Rules    rules.Rules
@@ -113,7 +113,7 @@ func MarshalTOML(cfg Config) []byte {
 
 	fmt.Fprintf(&buf, "[engine]\n")
 	fmt.Fprintf(&buf, "log_level = %s\n", strconv.Quote(cfg.LogLevel))
-	fmt.Fprintf(&buf, "high_fps_limit = %t\n\n", cfg.HighFPSLimit)
+	fmt.Fprintf(&buf, "fixed_tick = %t\n\n", cfg.FixedTick)
 
 	fmt.Fprintf(&buf, "[devflags]\n")
 	fmt.Fprintf(&buf, "mixed_vp = %t\n", cfg.DevFlags.MixedVP)
@@ -286,11 +286,16 @@ func applyTOMLField(cfg *Config, section, key, val string) error {
 			cfg.LogLevel = s
 		}
 		return err
-	case "engine.high_fps_limit":
+	case "engine.fixed_tick":
 		v, err := parseBool()
 		if err == nil {
-			cfg.HighFPSLimit = v
+			cfg.FixedTick = v
 		}
+		return err
+	case "engine.high_fps_limit":
+		// Superseded by fixed_tick (the original loop is now the default);
+		// accepted and ignored so old config files still load.
+		_, err := parseBool()
 		return err
 	case "devflags.mixed_vp":
 		v, err := parseBool()

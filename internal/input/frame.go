@@ -6,7 +6,8 @@ import (
 	"joanofarc/internal/platform"
 )
 
-// Frame is the action state for one 30 Hz simulation tick. Input that
+// Frame is the action state for one simulation step (a rendered frame of the
+// original loop, or a fixed 30 Hz tick). Input that
 // arrives between ticks is folded into the next frame, so a key tapped and
 // released within one tick still counts as pressed (doc 02 §8.1: input is
 // simulation input and is snapshotted per tick).
@@ -66,8 +67,11 @@ type Sampler struct {
 	InvertPitch bool
 	// RoundLook truncates each tick's look to whole degrees (yaw = ftol(dx*k)).
 	// DEVIATION: the original truncates per rendered frame and discards the
-	// remainder; at 30 Hz that would swallow slow mouse motion, so the
-	// sub-degree remainder is carried to the next tick. On by default.
+	// remainder. At 30 Hz that would swallow slow mouse motion and at the
+	// original loop's ~500 fps (a few pixels, well under a degree, per frame)
+	// it would swallow nearly all of it, so the sub-degree remainder is carried
+	// to the next frame at any rate: the total turn depends on the total mouse
+	// travel, not on the frame rate. On by default.
 	RoundLook bool
 
 	cur               Frame

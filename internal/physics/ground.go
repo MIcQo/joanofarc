@@ -45,10 +45,14 @@ type Body struct {
 	OnGround bool
 }
 
-// Step advances the vertical state by dt seconds over ground height gh.
+// Step advances the vertical state by dt seconds over ground height gh. The
+// integration is exact for constant gravity (z += vz*dt + g*dt^2/2), like the
+// original's substep integrator [C 0x6A8060], so a fall covers the same
+// height in the same time at any frame length.
 func (b *Body) Step(gh, gLevel, dt float32) {
-	b.VZ += GravityForce(gLevel) * dt
-	b.Z += b.VZ * dt
+	g := GravityForce(gLevel)
+	b.Z += b.VZ*dt + g*dt*dt/2
+	b.VZ += g * dt
 	b.Z, b.VZ, b.OnGround = GroundSnap(b.Z, b.VZ, gh)
 }
 

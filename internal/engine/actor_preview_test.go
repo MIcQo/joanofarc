@@ -70,6 +70,7 @@ func TestActorPreviewJoanCombo(t *testing.T) {
 		Width:      64,
 		Height:     48,
 		Headless:   true,
+		FixedTick:  true,
 		MaxTicks:   60, // 2 s: F_ATKA (583 ms) and the next actions follow each other
 		Actor:      "JOAN_OF_ARC",
 		Action:     "ATTACK/A,ATTACK/AA,ATTACK/AAA",

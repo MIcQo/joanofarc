@@ -226,11 +226,27 @@ func (m *Mover) Remaining() [][3]float32 {
 	return m.path[m.next:]
 }
 
-// Step advances one tick: the unit moves toward the next waypoint by at most
-// Speed units and lands exactly on it when it is closer than that (one-tick
-// arrival clamp, no chaining through waypoints), faces its direction of travel
-// and snaps to the ground. It returns true when the route is finished.
-func (m *Mover) Step(ground GroundFunc) bool {
+// Step advances one nominal 33 ms tick (StepDT with DefaultTickMs).
+func (m *Mover) Step(ground GroundFunc) bool { return m.StepDT(ground, DefaultTickMs) }
+
+// TickScale returns dtMs relative to the nominal tick (DefaultTickMs): the
+// factor that turns a per-tick speed or turn rate into a per-frame one.
+func TickScale(dtMs int) float32 { return float32(dtMs) / DefaultTickMs }
+
+// StepDT advances dtMs of game time: the unit moves toward the next waypoint
+// by at most Speed*dtMs/33 units and lands exactly on it when it is closer than
+// that (arrival clamp, no chaining through waypoints), faces its direction of
+// travel and snaps to the ground. Speed and TurnRate are per nominal 33 ms
+// tick, so any frame time (2 ms at the original's 500 fps, or 33/34 ms) covers
+// the same distance per second. The heading snap/stall of SnapTurn costs one
+// call, as in the original's per-frame mover. It returns true when the route
+// is finished.
+func (m *Mover) StepDT(ground GroundFunc, dtMs int) bool {
+	if dtMs < 0 {
+		dtMs = 0
+	}
+	k := float64(TickScale(dtMs))
+	speed := float64(m.Speed) * k
 	if !m.Arrived() {
 		wp := m.path[m.next]
 		dx, dy := float64(wp[0]-m.Pos[0]), float64(wp[1]-m.Pos[1])
@@ -239,7 +255,7 @@ func (m *Mover) Step(ground GroundFunc) bool {
 		if d > 0 {
 			target := HeadingTo(m.Pos, wp)
 			if m.TurnRate > 0 {
-				m.Heading = TurnToward(m.Heading, target, m.TurnRate)
+				m.Heading = TurnToward(m.Heading, target, m.TurnRate*float32(k))
 			} else if h, snapped := SnapTurn(m.Heading, target); snapped {
 				// [C: 0x52DAA0] heading snaps, walk velocity is zeroed and the
 				// unit does not move this tick.
@@ -248,12 +264,12 @@ func (m *Mover) Step(ground GroundFunc) bool {
 		}
 		if m.Stalled {
 			// no movement this tick
-		} else if d <= float64(m.Speed) {
+		} else if d <= speed {
 			m.Pos[0], m.Pos[1] = wp[0], wp[1]
 			m.next++
 		} else {
-			m.Pos[0] += float32(dx / d * float64(m.Speed))
-			m.Pos[1] += float32(dy / d * float64(m.Speed))
+			m.Pos[0] += float32(dx / d * speed)
+			m.Pos[1] += float32(dy / d * speed)
 		}
 	}
 	if ground != nil {

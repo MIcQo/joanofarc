@@ -82,6 +82,7 @@ func TestEngineRunHeadlessMaxTicks(t *testing.T) {
 		Logger:       NewLogger(&logBuf, "info"),
 		SimSeed:      1,
 		CosmeticSeed: 2,
+		FixedTick:    true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +146,6 @@ func TestActivateAppMirrorsSuspend(t *testing.T) {
 
 func TestOriginalLoopOneUpdatePerFrameClampedDT(t *testing.T) {
 	cfg := DefaultConfig()
-	cfg.HighFPSLimit = true
 	eng, win := newTestEngine(t, cfg)
 	win.EnqueueInput(platform.InputSnapshot{Focused: true})
 	var dts []int64

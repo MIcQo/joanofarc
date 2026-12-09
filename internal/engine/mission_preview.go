@@ -52,20 +52,15 @@ type missionPreview struct {
 	env    *world.Environment
 
 	walker *walker
-
-	orderTick  uint64
-	orderAccum int
 }
 
-// walker moves the -actor along a route on the tick cadence.
+// walker moves the -actor along a route.
 type walker struct {
 	ap           *actorPreview
 	mover        physics.Mover
 	run, idle    *animation.Action
 	moving       bool
 	ground       physics.GroundFunc
-	tick         uint64
-	accumMs      int
 	route        *world.Route
 	unitsPerTick float32
 }
@@ -270,31 +265,21 @@ func (mp *missionPreview) startWalk(ap *actorPreview, unit resources.UnitDef, go
 	return nil
 }
 
-// advance runs dtMs of preview time: idles, the walker (on 33/33/34 ms
-// ticks) and the day cycle.
+// advance runs dtMs of preview time: idles and the walker.
 func (mp *missionPreview) advance(dtMs int) {
 	mp.advanceUnits(dtMs)
 	wk := mp.walker
 	if wk == nil {
 		return
 	}
-	wk.accumMs += dtMs
-	for {
-		step := int(TickDeltaMS(wk.tick))
-		if wk.accumMs < step {
-			break
-		}
-		wk.accumMs -= step
-		wk.tick++
-		if wk.moving && wk.mover.Step(wk.ground) {
-			wk.moving = false
-			wk.ap.chain = []*animation.Action{wk.idle}
-			wk.ap.anim.Play(wk.idle.Library, wk.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: wk.idle.BlendMs()})
-		}
-		p := wk.mover.Pos
-		wk.ap.model = mgl32.Translate3D(p[0], p[1], p[2]).Mul4(mgl32.HomogRotate3DZ(mgl32.DegToRad(wk.mover.Heading)))
-		wk.ap.groundZ = p[2]
+	if wk.moving && wk.mover.StepDT(wk.ground, dtMs) {
+		wk.moving = false
+		wk.ap.chain = []*animation.Action{wk.idle}
+		wk.ap.anim.Play(wk.idle.Library, wk.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: wk.idle.BlendMs()})
 	}
+	p := wk.mover.Pos
+	wk.ap.model = mgl32.Translate3D(p[0], p[1], p[2]).Mul4(mgl32.HomogRotate3DZ(mgl32.DegToRad(wk.mover.Heading)))
+	wk.ap.groundZ = p[2]
 }
 
 // planes returns the draw planes of every populated unit.
@@ -314,33 +299,24 @@ func (mp *missionPreview) advanceUnits(dtMs int) {
 	mp.stepOrders(dtMs)
 }
 
-// stepOrders moves units with running RTS orders on the tick cadence.
+// stepOrders moves units with running RTS orders by dtMs of game time.
 func (mp *missionPreview) stepOrders(dtMs int) {
-	mp.orderAccum += dtMs
 	nav := mp.stage.Nav
 	ground := func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }
-	for {
-		step := int(TickDeltaMS(mp.orderTick))
-		if mp.orderAccum < step {
-			return
+	for _, a := range mp.actors {
+		if a.mover == nil {
+			continue
 		}
-		mp.orderAccum -= step
-		mp.orderTick++
-		for _, a := range mp.actors {
-			if a.mover == nil {
-				continue
-			}
-			if a.mover.Step(ground) {
-				a.mover = nil
-				a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
-			} else {
-				a.heading = a.mover.Heading
-			}
-			if a.mover != nil {
-				a.pos = a.mover.Pos
-			}
-			a.place()
+		if a.mover.StepDT(ground, dtMs) {
+			a.mover = nil
+			a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+		} else {
+			a.heading = a.mover.Heading
 		}
+		if a.mover != nil {
+			a.pos = a.mover.Pos
+		}
+		a.place()
 	}
 }
 

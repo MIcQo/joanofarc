@@ -1,6 +1,5 @@
 // Command game is the Wars & Warriors: Joan of Arc reimplementation executable.
-// At milestone M2 it boots configuration, VFS/devflags, the fixed 30 Hz engine
-// core, and either the OpenGL 3.3 window or an interactive/captured static
+// At milestone M2 it boots configuration, VFS/devflags, the engine core (original variable-timestep loop by default, -fixed-tick 30 for the fixed step), and either the OpenGL 3.3 window or an interactive/captured static
 // stage preview (-stage S1L1 [-pose ...] [-capture out.png]).
 package main
 
@@ -33,7 +32,9 @@ func main() {
 		noVSync     = flag.Bool("no-vsync", false, "disable vertical sync")
 		logLevel    = flag.String("log-level", "", "log level: debug, info, warn, error")
 		headless    = flag.Bool("headless", false, "run without opening a GUI window (smoke test mode)")
-		maxTicks    = flag.Uint64("ticks", 0, "stop automatically after N simulation ticks (0 = unlimited)")
+		maxTicks    = flag.Uint64("ticks", 0, "stop automatically after N frames (original loop) or ticks (-fixed-tick) (0 = unlimited)")
+		fixedTick   = flag.Int("fixed-tick", 0, "0 = original variable-timestep ~500 fps loop (default); 30 = deterministic fixed 30 Hz step (tests, capture)")
+		synthClock  = flag.Bool("synthetic-clock", false, "drive the loop with a virtual clock (2 ms per frame, no real waiting); for deterministic headless runs with -ticks")
 		stage       = flag.String("stage", "", "load static M2 stage preview (e.g. S1L1 or map/scenario1/S1L1)")
 		pose        = flag.String("pose", "", "initial camera pose x,y,z,hdir,vdir[,roll],dist for -stage")
 		lightStage  = flag.String("light-stage", "", "named light stage override for -stage (e.g. Normal_12)")
@@ -56,7 +57,12 @@ func main() {
 	)
 	flag.Parse()
 
+	if *fixedTick != 0 && *fixedTick != engine.TickHz {
+		fmt.Fprintf(os.Stderr, "joa: -fixed-tick must be 0 (original loop) or %d\n", engine.TickHz)
+		os.Exit(2)
+	}
 	opts := engine.BootOptions{
+		FixedTick:   *fixedTick == engine.TickHz,
 		ConfigPath:  *configPath,
 		DataDir:     *dataDir,
 		Override:    *override,
@@ -101,6 +107,9 @@ func main() {
 		}
 	})
 
+	if *synthClock {
+		opts.Time = engine.NewSyntheticTime()
+	}
 	eng, err := engine.Boot(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "joa: %v\n", err)

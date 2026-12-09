@@ -36,6 +36,12 @@ type DriveResult struct {
 // moves freely over the terrain until it is back on it. Overlapping cylinders in
 // others push the unit out. ground snaps the height.
 func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float32, in DriveInput, self world.Cylinder, others []world.Cylinder) DriveResult {
+	return DriveDT(w, def, pos, heading, in, self, others, DefaultTickMs)
+}
+
+// DriveDT is Drive for a step of dtMs game milliseconds: the distance moved is
+// the per-second speed times dtMs (Drive is DriveDT at the nominal 33 ms).
+func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading float32, in DriveInput, self world.Cylinder, others []world.Cylinder, dtMs int) DriveResult {
 	r := DriveResult{Pos: pos, Heading: heading}
 	r.Heading = float32(math.Mod(float64(heading+in.TurnDeg)+360, 360))
 	if in.Forward == 0 && in.Strafe == 0 {
@@ -62,7 +68,7 @@ func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float3
 	default:
 		r.Gait = ShiftLeft
 	}
-	speed := float64(Speed(def, r.Gait))
+	speed := float64(Speed(def, r.Gait)) * float64(TickScale(dtMs))
 	step := [2]float64{dx / n * speed, dy / n * speed}
 
 	// A unit that is not on the mesh (placed by hand or knocked off) may move

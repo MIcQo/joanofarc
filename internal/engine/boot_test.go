@@ -28,6 +28,7 @@ func TestBootHeadlessWithDataDirAndConfig(t *testing.T) {
 	eng, err := Boot(BootOptions{
 		ConfigPath: cfgPath,
 		Headless:   true,
+		FixedTick:  true,
 		MaxTicks:   6,
 		LogOut:     &logBuf,
 	})

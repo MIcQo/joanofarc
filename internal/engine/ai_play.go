@@ -71,7 +71,7 @@ type aiEnt struct {
 	cur       *ai.Order
 	started   bool
 	goal      [3]float32 // stage-local goal of the current walk
-	replanAt  int        // tick of the next allowed replan
+	replanAt  uint32     // game clock (ms) of the next allowed replan
 	attacking bool
 	action    int
 
@@ -383,6 +383,10 @@ func (rt *aiRuntime) PushReach() float32            { return 50 }
 
 var _ ai.World = (*aiRuntime)(nil)
 
+// replanDelayMs is the minimum time between replans of a chased target: 15
+// nominal 33 ms ticks [H], expressed in ms so it is frame-rate independent.
+const replanDelayMs = 500
+
 // ---- tick ------------------------------------------------------------------
 
 // tick runs one logic tick: expire and execute queued orders, then let every
@@ -604,9 +608,9 @@ func (rt *aiRuntime) walk(en *aiEnt, o *ai.Order) {
 		return
 	}
 	moved := math.Hypot(float64(goal[0]-en.goal[0]), float64(goal[1]-en.goal[1])) > 150
-	if !en.started || (a.mover == nil) || (moved && rt.ps.Ticks >= en.replanAt) {
+	if !en.started || (a.mover == nil) || (moved && rt.clock >= en.replanAt) {
 		en.started = true
-		en.goal, en.replanAt = goal, rt.ps.Ticks+15
+		en.goal, en.replanAt = goal, rt.clock+replanDelayMs
 		if !rt.ps.mp.orderMove(a, goal) {
 			rt.pop(en) // unreachable or already there
 		}

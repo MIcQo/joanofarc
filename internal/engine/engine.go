@@ -1,6 +1,7 @@
-// Package engine implements the runtime core: fixed 30 Hz loop with catch-up
-// capping, 33/33/34 integer-ms clocks, deferred game-mode FSM, dual RNG streams,
-// *.SYS devflags, TOML configuration, and structured slog logging
+// Package engine implements the runtime core: the original's variable-timestep
+// ~500 fps loop (default) or an opt-in deterministic fixed 30 Hz loop with
+// catch-up capping and 33/33/34 integer-ms clocks, deferred game-mode FSM,
+// dual RNG streams, *.SYS devflags, TOML configuration, and structured slog logging
 // (docs/07-go-architecture.md §4, docs/subsystems/S01-engine-foundation.md).
 package engine
 
@@ -25,6 +26,12 @@ type Options struct {
 	SimSeed      uint32
 	CosmeticSeed uint32
 	InitialMode  Mode
+	// FixedTick selects the deterministic fixed 30 Hz step instead of the
+	// original variable-timestep loop (also selectable via Config.FixedTick).
+	FixedTick bool
+	// Time is the loop's time source; nil uses the wall clock. Pass a
+	// *SyntheticTime for fast, deterministic headless runs.
+	Time TimeSource
 }
 
 // Engine owns the main loop, timing, mode FSM, RNG streams, and runtime flags.
@@ -67,11 +74,15 @@ type Engine struct {
 	OnDeactivate func()
 	OnActivate   func()
 
-	// OriginalLoop selects the original's loop: always the 500 fps limiter
-	// (sys+0x18 == 1 [C 0x603726]), a pure variable-timestep loop with one
-	// input/render/update/present pass per iteration, no frame skip and no
-	// catch-up. When false the Go fixed 30 Hz + catch-up deviation is used.
+	// OriginalLoop selects the original's loop (the default): always the 500
+	// fps limiter (sys+0x18 == 1 [C 0x603726]), a pure variable-timestep loop
+	// with one input/render/update/present pass per iteration, no frame skip
+	// and no catch-up. When false the deterministic fixed 30 Hz + catch-up
+	// step is used (Options.FixedTick, -fixed-tick 30).
 	OriginalLoop bool
+
+	// Time is the time source Run reads and sleeps on (wall clock by default).
+	Time TimeSource
 
 	// Frame counters mirroring sys+0x22 (logic) and sys+0x26 (render).
 	LogicFrames  uint64
@@ -123,7 +134,8 @@ func New(opts Options) (*Engine, error) {
 		RNG:          rng.NewStreams(simSeed, cosSeed),
 		Active:       opts.Window.Focused(),
 		Suspended:    !opts.Window.Focused(),
-		OriginalLoop: opts.Config.HighFPSLimit,
+		OriginalLoop: !opts.FixedTick && !opts.Config.FixedTick,
+		Time:         opts.Time,
 		ClearColor:   [4]float32{0.05, 0.06, 0.09, 1.0},
 	}
 
@@ -171,7 +183,8 @@ func (e *Engine) Close() {
 //  1. Apply pending deferred mode switch
 //  2. Render (iff active and not suspended; ForceRenderOnce never bypasses)
 //  3. Poll input devices
-//  4. Fixed 30 Hz catch-up simulation ticks (0..MaxCatchUpTicks)
+//  4. OriginalLoop: one update with dt (clamped to 1000 ms) per frame;
+//     otherwise fixed 30 Hz catch-up simulation ticks (0..MaxCatchUpTicks)
 //  5. Present (SwapBuffers, only if this frame rendered)
 func (e *Engine) StepFrame(dt time.Duration) {
 	if e.Modes.ApplyPending() {
@@ -279,7 +292,13 @@ func (e *Engine) Run(ctx context.Context) error {
 		"devflags", e.DevFlags.ActiveNames(),
 	)
 
-	last := time.Now()
+	ts := e.Time
+	if ts == nil {
+		ts = wallTime{}
+	}
+	start := ts.Now()
+	last := start
+	var lastMS int64
 	for !e.QuitRequested && !e.Window.ShouldClose() {
 		select {
 		case <-ctx.Done():
@@ -288,8 +307,18 @@ func (e *Engine) Run(ctx context.Context) error {
 		default:
 		}
 
-		now := time.Now()
-		dt := now.Sub(last)
+		now := ts.Now()
+		var dt time.Duration
+		if e.OriginalLoop {
+			// The original's clock is integer milliseconds: dt is the
+			// difference of two whole-ms readings, so no time is lost to
+			// truncation [C 0x499960].
+			nowMS := now.Sub(start).Milliseconds()
+			dt = time.Duration(nowMS-lastMS) * time.Millisecond
+			lastMS = nowMS
+		} else {
+			dt = now.Sub(last)
+		}
 		last = now
 
 		e.StepFrame(dt)
@@ -298,9 +327,11 @@ func (e *Engine) Run(ctx context.Context) error {
 		// at 100% CPU when dt is tiny.
 		if e.OriginalLoop {
 			// 500 fps limiter: period = 1000/500 = 2 ms wait timeout.
-			time.Sleep(OriginalFramePeriodMS * time.Millisecond)
+			ts.Sleep(OriginalFramePeriodMS * time.Millisecond)
+		} else if _, synthetic := ts.(*SyntheticTime); synthetic {
+			ts.Sleep(TickPeriod)
 		} else if !e.Config.Window.VSync || e.Window.GLVersion() == "headless" {
-			time.Sleep(time.Millisecond)
+			ts.Sleep(time.Millisecond)
 		}
 	}
 
@@ -311,4 +342,14 @@ func (e *Engine) Run(ctx context.Context) error {
 		"real_time_ms", e.Clock.RealTimeMS,
 	)
 	return nil
+}
+
+// RenderDT is the frame time in seconds handed to the renderer's animated
+// effects (cloud scroll etc.): the last frame's dt in the original loop, one
+// 30 Hz tick in the fixed mode.
+func (e *Engine) RenderDT() float32 {
+	if e.OriginalLoop {
+		return float32(e.Clock.LastDeltaMS) / 1000
+	}
+	return 1.0 / TickHz
 }

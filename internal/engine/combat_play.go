@@ -797,9 +797,12 @@ func (cb *combatSim) stepKnock(dt int) {
 		if !u.knock.Active() {
 			continue
 		}
+		// Only the time the slot still has counts, so the knock-back distance
+		// is velocity*duration at any frame length (no overshoot of up to dt).
+		eff := min(float32(dt), u.knock.RemainingMs)
 		vel := u.knock.Step([2]float32{}, float32(dt))
 		p := cb.pos(u)
-		dist := vel[0] * float32(dt) / 1000 * physics.UnitsPerMetre
+		dist := vel[0] * eff / 1000 * physics.UnitsPerMetre
 		src := [3]float32{p[0] - u.knockDir[0], p[1] - u.knockDir[1], p[2]}
 		cb.setPos(u, physics.KnockBack(cb.local, p, src, dist))
 	}
