@@ -70,6 +70,15 @@ type EndCondition struct {
 	TerritoryLink string // set_end_condition_territory_link
 }
 
+// EndOp is one call of add_end_condition (Add) or set_end_condition_enabled
+// (Recno, On) with the game clock in ms.
+type EndOp struct {
+	Add   bool
+	Recno int
+	On    bool
+	Clock int64
+}
+
 // Dialog is one entry of the dialog manager (0x63CDC0).
 type Dialog struct {
 	ID      int
@@ -225,6 +234,10 @@ type VisionArea struct {
 type WorldState struct {
 	EndCond  [MaxEndConditions]EndCondition
 	EndCount int // 0x471E20: new records go at EndCount, ids are 1-based
+	// EndLog is the ordered list of add_end_condition / set_end_condition_enabled
+	// calls: the objective banner list of save section 17 (docs/ghidra/i13 §2)
+	// depends on their order (stale tail slots), not just on the final flags.
+	EndLog []EndOp
 
 	CountTime [3]int // 0xA59171/75/79, ms, advanced by AdvanceTimers
 
@@ -672,11 +685,15 @@ func registerWorld(r Registry, p Predicates) {
 		}
 		w.EndCond[w.EndCount] = EndCondition{Enabled: 1}
 		w.EndCount++
+		w.EndLog = append(w.EndLog, EndOp{Add: true, Recno: w.EndCount, Clock: now(c)})
 		return Int(w.EndCount), nil
 	})
 	ret1("set_end_condition_type", func(c *Ctx, a Args, w *WorldState) { ec(w, a.Int(0)).Type = a.Int(1) & 0xFF }) // 0x65A390
 	r.reg("set_end_condition_enabled", func(c *Ctx, a Args) (Value, error) {                                       // 0x65A720
 		w, e, v := ws(c), ec(ws(c), a.Int(0)), int(int16(a.Int(1)))
+		if id := a.Int(0); id >= 1 && id <= w.EndCount {
+			w.EndLog = append(w.EndLog, EndOp{Recno: id, On: v != 0, Clock: now(c)})
+		}
 		if e.Enabled == 0 && v != 0 {
 			w.event(now(c), "OBJECTIVE_ADD", "", a.Int(0))
 		}

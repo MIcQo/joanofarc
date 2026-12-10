@@ -652,7 +652,7 @@ func TestLightStageMatchesRetail(t *testing.T) {
 		sf := retailSave(t, root, c.file)
 		cal := savecompat.ViewFromCalendar(sf.Sections[0].FixedRecs[0])
 		s := bringUp(t, fsys, c.n)
-		got := s.lightView(cal.Minutes).Stage
+		got := s.lightView(cal.Minutes, 0).Stage
 		want := sf.Sections[15].FixedRecs[8]
 		// The sun direction (+0x15C) is normalized by the original with a
 		// reciprocal square root estimate (retail -0.99975586 for -1): equal

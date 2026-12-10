@@ -1,0 +1,297 @@
+package engine
+
+import (
+	"path"
+	"strings"
+
+	"joanofarc/internal/engine/rng"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/savecompat"
+	"joanofarc/internal/world"
+)
+
+// Fresh-start save synthesis (docs/ghidra/i13-save-remaining.md): the objects,
+// facilities, triggers, objective banner list and weather words that a save
+// taken at a mission start holds, derived from the stage files and the script
+// calls. They are used while the live game has no model of its own for them
+// (no load happened and no live items/facilities exist).
+
+// freshSaveMs: a save this soon after the scenario start is a first-frame
+// snapshot (Mission2-AutoSave: 3 play seconds): the light system has not ticked
+// and both weather blend records are still zero.
+const freshSaveMs = 5000
+
+// gameplayCategories is 0x4A4050: the ITEMCLAS rows whose objects are created
+// in the mission build (and indexed in section 11).
+func gameplayCategory(c int) bool {
+	switch c {
+	case 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 13, 14, 15, 17, 18, 19, 20:
+		return true
+	}
+	return false
+}
+
+// freshEntities holds the section 9 and 10 snapshots derived from the stage
+// files plus the lookups the triggers need.
+type freshEntities struct {
+	items      *savecompat.ItemArraySnapshot
+	facilities *savecompat.FacilityArraySnapshot
+	slotByName map[string]int // lower-cased ObjectName -> modify slot (first item)
+	// Skipped lists the gameplay objects and facilities left out because their
+	// section layout is not decoded ("class N <name>", "facility CLASS <name>").
+	Skipped []string
+}
+
+// freshEntities is built once per session.
+func (s *saveSession) freshEntities() *freshEntities {
+	if s.fresh != nil {
+		return s.fresh
+	}
+	f := &freshEntities{slotByName: map[string]int{}}
+	s.fresh = f
+	fsys, w := s.m.fsys, s.m.world
+	if fsys == nil || w == nil {
+		return f
+	}
+	f.buildItems(fsys, w)
+	f.buildFacilities(w)
+	return f
+}
+
+func (f *freshEntities) buildItems(vf *vfs.FS, w *world.World) {
+	types, err := resources.LoadObjectTypes(vf)
+	if err != nil {
+		return
+	}
+	std, err := resources.LoadSTDSet(vf)
+	if err != nil {
+		return
+	}
+	cls := map[string]int{}
+	for i, r := range std.ItemClas {
+		cls[strings.ToUpper(r.Code)] = i + 1
+	}
+	cat, _ := resources.LoadItems(vf)
+	f.items = &savecompat.ItemArraySnapshot{}
+	for _, st := range w.Stages {
+		objs, err := resources.LoadStageObjects(vf, path.Join("map", w.MapDir, st.Node.Name+".stg"))
+		if err != nil {
+			continue
+		}
+		for _, o := range objs {
+			ty, ok := types.Lookup(o.Path, o.ObjectFile)
+			if !ok {
+				continue
+			}
+			class := cls[strings.ToUpper(ty.ItemClass)]
+			if !gameplayCategory(class) {
+				continue
+			}
+			spec := savecompat.ObjectItemSpec{
+				Recno: len(f.items.Slots) + 1, Type: ty.ID, Class: uint16(class), Name: o.ObjectName,
+				ModelPath: modelPath(ty, o),
+				X:         o.X + float32(int32(st.Origin[0])), Y: o.Y + float32(int32(st.Origin[1])), Z: o.Z, HD: o.HD,
+				Nation: uint16(world.NationForKingdom(o.Kingdom)),
+				Damage: int32(ty.Damage), Defense: int32(ty.Defense), Duration: int32(ty.Duration), Open: ty.OpenWithInteract,
+				HP: objectHP(class, o.ObjectFile),
+			}
+			if class == 10 && o.Treasure != "" && !strings.EqualFold(o.Treasure, "none") && cat != nil {
+				if id := cat.IDByCode(o.Treasure); id > 0 {
+					spec.Treasure = id
+					spec.Level = o.TreasureLevel
+					if spec.Level < 0 {
+						if d, ok := cat.ByCode(o.Treasure); ok {
+							spec.Level = d.MinLevel
+						}
+					}
+				}
+			}
+			if !savecompat.ObjectItemClassKnown(spec.Class) {
+				f.Skipped = append(f.Skipped, "class "+ty.ItemClass+" "+o.ObjectFile)
+				continue
+			}
+			it, err := savecompat.NewObjectItem(spec)
+			if err != nil {
+				f.Skipped = append(f.Skipped, "class "+ty.ItemClass+" "+o.ObjectFile)
+				continue
+			}
+			f.items.Slots = append(f.items.Slots, savecompat.ItemSlotSnapshot{Live: true, Item: it})
+			if o.ObjectName != "" {
+				if _, dup := f.slotByName[strings.ToLower(o.ObjectName)]; !dup {
+					f.slotByName[strings.ToLower(o.ObjectName)] = spec.Recno
+				}
+			}
+		}
+	}
+}
+
+// modelPath is the model path the item record stores: the .pro Code (canonical
+// case), else Path + ObjectFile as the .stg spells it.
+func modelPath(ty resources.ObjectType, o resources.StageObject) string {
+	if ty.ModelCode != "" {
+		return ty.ModelCode
+	}
+	return strings.TrimRight(o.Path, "\\") + "\\" + o.ObjectFile
+}
+
+// objectHP is the hit point value of the extra record of walls, houses and
+// gates [H]: Mission2-AutoSave has 10 for classes 2 and 3, 300 for the bridges
+// and 1500 for the castle door; other gates take 300.
+func objectHP(class int, file string) int32 {
+	switch class {
+	case 2, 3:
+		return 10
+	case 1:
+		if strings.EqualFold(file, "Door") {
+			return 1500
+		}
+		return 300
+	}
+	return 0
+}
+
+func (f *freshEntities) buildFacilities(w *world.World) {
+	f.facilities = &savecompat.FacilityArraySnapshot{}
+	placeRecno := map[string]int{}
+	n := 0
+	for _, st := range w.Stages {
+		for _, pd := range st.Places {
+			if !pd.Facility {
+				n++
+				if _, dup := placeRecno[strings.ToLower(pd.Name)]; !dup {
+					placeRecno[strings.ToLower(pd.Name)] = n
+				}
+			}
+		}
+	}
+	for _, st := range w.Stages {
+		for _, pd := range st.Places {
+			if !pd.Facility {
+				continue
+			}
+			class, ok := savecompat.FacilityClassID(pd.FacilityClass)
+			if !ok {
+				f.Skipped = append(f.Skipped, "facility "+pd.FacilityClass+" "+pd.FacilityName)
+				continue
+			}
+			fac, err := savecompat.NewFacility(savecompat.FacilitySpec{
+				Class: class, Recno: len(f.facilities.Slots) + 1, Name: pd.FacilityName,
+				X: float32(float64(pd.X) + float64(int32(st.Origin[0]))), Y: float32(float64(pd.Y) + float64(int32(st.Origin[1]))), Z: pd.Z, HD: float64(pd.HD),
+				Width: pd.Width, Length: pd.Length, Height: pd.Height, Place: uint16(placeRecno[strings.ToLower(pd.Name)]),
+			})
+			if err != nil {
+				f.Skipped = append(f.Skipped, "facility "+pd.FacilityClass+" "+pd.FacilityName)
+				continue
+			}
+			f.facilities.Slots = append(f.facilities.Slots, savecompat.FacilitySlotSnapshot{Live: true, Facility: fac})
+		}
+	}
+}
+
+// useFresh reports whether the entity sections come from the stage files: no
+// save was loaded and the live game holds no items or facilities of its own.
+func (s *saveSession) useFreshItems(live int) bool      { return !s.loaded && live == 0 }
+func (s *saveSession) useFreshFacilities(live int) bool { return !s.loaded && live == 0 }
+
+// ---- section 17 ----
+
+// objectives is section 17: the replay of the script's end-condition calls
+// (docs/ghidra/i13 §2), or the loaded save's records.
+func (s *saveSession) objectives(clock int64) savecompat.HudView {
+	if s.shadow.HudSet {
+		return s.shadow.Hud
+	}
+	ws := s.m.State()
+	var o savecompat.ObjectiveList
+	for _, op := range ws.EndLog {
+		if op.Add {
+			o.Add(op.Recno)
+			continue
+		}
+		n := 0
+		if op.On && op.Recno >= 1 && op.Recno <= len(ws.EndCond) {
+			n = len(savecompat.EncodeCP1252(s.saveText(ws.EndCond[op.Recno-1].Desc))) + 1
+		}
+		o.SetEnabled(op.Recno, op.On, n, uint32(op.Clock))
+	}
+	o.Settle(uint32(clock))
+	return o.Hud()
+}
+
+// ---- section 16 ----
+
+// weatherParams reads the rain and snow parameters of the world .day.
+func (s *saveSession) weatherParams() (savecompat.WeatherParams, bool) {
+	d := s.m.world.Day
+	if d == nil {
+		return savecompat.WeatherParams{}, false
+	}
+	return savecompat.WeatherParams{RainProbability: d.RainProbability, RainPercentage: d.RainPercentage,
+		SnowProbability: d.SnowProbability, SnowPercentage: d.SnowPercentage}, true
+}
+
+// freshLight fills the eight dwords and the two weather records of a save that
+// did not come from a load. The roll uses the engine's gameplay LCG seeded with
+// the mission seed once per session: the original's process-wide RNG state at a
+// mission start is not saved anywhere, so the start minute is a [H] value
+// (distribution [C]); the same session therefore saves the same weather.
+func (s *saveSession) freshLight(v savecompat.LightView, playMs int64) savecompat.LightView {
+	p, ok := s.weatherParams()
+	if !ok {
+		return v
+	}
+	if s.roll == nil {
+		cs, ce := float32(0), float32(1440)
+		if sd := s.m.State().StartDate; sd[5] > sd[4] {
+			cs, ce = float32(sd[4]), float32(sd[5])
+		}
+		g := rng.New(s.m.seed)
+		r := savecompat.RollWeather(p, func(n int) int { return int(g.Range(uint32(n))) }, cs, ce)
+		s.roll = &r
+	}
+	v.Words = savecompat.LightWords(p, *s.roll)
+	if playMs >= freshSaveMs {
+		v.Weather = [2][]byte{savecompat.WeatherDefaultsRec(), savecompat.WeatherDefaultsRec()}
+	}
+	return v
+}
+
+// ---- section 19 ----
+
+// streamedStages are the nodes the initial stream-in loads (0x547630 around the
+// hero); triggers exist for these only (0x450EA0 creates them when the stream-in
+// flag is set). Without a hero position the first node is the one streamed.
+func (s *saveSession) streamedStages() []*world.Stage {
+	w := s.m.world
+	if u, ok := s.m.ents.Units.Get(int32(s.m.State().Main[1])); ok {
+		var out []*world.Stage
+		for _, st := range w.Stages {
+			if u.X+streamBox < st.Origin[0] || u.X-streamBox > st.Origin[0]+st.Size[0] ||
+				u.Y+streamBox < st.Origin[1] || u.Y-streamBox > st.Origin[1]+st.Size[1] {
+				continue
+			}
+			out = append(out, st)
+		}
+		return out
+	}
+	if len(w.Stages) > 0 {
+		return w.Stages[:1]
+	}
+	return nil
+}
+
+// gateTriggers are the pending add_gate_trigger posts: GATE records with the
+// item's modify slot, the main character and the fire clock (+0x26, +0x2A). A
+// post whose clock has passed has fired and is gone.
+func (s *saveSession) gateTriggers(clock int64) []savecompat.Trigger {
+	ws := s.m.State()
+	var out []savecompat.Trigger
+	for _, ev := range ws.Triggers {
+		if ev.Kind != "GATE_TRIGGER" || len(ev.Args) < 1 || ev.Clock < clock {
+			continue
+		}
+		out = append(out, savecompat.NewGateTrigger(int16(ev.Args[0]), int16(ws.Main[1]), int32(ev.Clock)))
+	}
+	return out
+}

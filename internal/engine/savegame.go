@@ -45,8 +45,11 @@ type saveShadow struct {
 	// replace the ones derived from the stage files.
 	TriggersSet bool
 	Light       savecompat.LightView // section 16
-	Hud         savecompat.HudView   // section 17
-	Ending      uint32               // section 5
+	// LightSet / HudSet: the section came from a loaded save and replaces the
+	// fresh-start derivation (.day weather, objective replay).
+	LightSet, HudSet bool
+	Hud              savecompat.HudView // section 17
+	Ending           uint32             // section 5
 }
 
 // saveSession is the headless binding between one running mission and the
@@ -76,6 +79,12 @@ type saveSession struct {
 	// dropActors removes the visual actors of the play session before a load
 	// replaces the unit table; nil in headless use.
 	dropActors func()
+
+	// fresh-start derivations (savefresh.go): loaded is set by Load, fresh
+	// caches the stage-file entities, roll the session's weather roll.
+	loaded bool
+	fresh  *freshEntities
+	roll   *savecompat.WeatherRoll
 	// afterLoad refreshes the play session (hero recno, camera) after a load.
 	afterLoad func()
 }
@@ -104,8 +113,9 @@ func newSaveSession(m *missionScript, log *ui.MsgLog, cmd *rules.CommandPoints) 
 // live state (shadowed from a loaded save when there was one).
 func missingSaveState() []string {
 	return []string{
-		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the 8 dwords and the two weather records are carried from a load or defaults; section 17 (speed-key/hotkey UI state, timestamps) is written as zeros",
-		"section 19 triggers: sound triggers (0x800/0x1000) come from the node .stg files; 0x100 animation triggers (animation id = item record +6) and script-posted ones are not modelled; consumption is not tracked",
+		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H]), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine is approximated (fade-in length open [H], Finish notifications, pinning not modelled)",
+		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; whether a node unload deletes its triggers is open",
+		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [H], heap pointers are zero/constant; facilities = BARRACK (1) and SHOP (2) from the .pla, RECRUIT/WORKSHOP class ids are open and skipped, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
 		"B: bribed counters, profile lists A/B changes (carried from the load only)",
 		"profile roster (surviving heroes with inventories) between missions",
 		"calendar day roll-over, section 2 speed (always 1.0)",
@@ -407,11 +417,13 @@ func (s *saveSession) territoryOrder() []resources.TerritoryDef {
 const streamBox = 8000
 
 // triggers is section 19. After a load it is the saved list. Otherwise it is
-// what 0x450EA0 creates for the nodes that are streamed in at the start: one
-// 0x4EEF00 record per CreateTrigger of the node .stg, in file order, at the
-// node's world offset. Only the sound types are modelled: TRIGGER_PLAY_SOUND
-// (0x800) and TRIGGER_PLAY_AMB_SOUND (0x1000) get (arg 4, sound id from the
-// code, +0xA = 3, +0x12 = 1, x y z radius at +0x13). Consumption is not tracked.
+// what 0x450EA0 creates for the nodes that are streamed in at the start (only
+// those: the mission build passes the stream-in flag 0 and creates none), in
+// node and file order at the node's world offset: TRIGGER_PLAY_SOUND (0x800) and
+// TRIGGER_PLAY_AMB_SOUND (0x1000) with the sound id from the code, and
+// TRIGGER_PLAY_ANIMATION (0x100) whose id is the modify slot of the target
+// item (section 11); then the pending script-posted GATE triggers
+// (add_gate_trigger). Consumption of stage triggers is not tracked.
 func (s *saveSession) triggers() []savecompat.Trigger {
 	if s.shadow.TriggersSet {
 		return s.shadow.Triggers
@@ -424,44 +436,38 @@ func (s *saveSession) triggers() []savecompat.Trigger {
 	if err != nil {
 		return nil
 	}
-	hx, hy, have := float32(0), float32(0), false
-	if u, ok := s.m.ents.Units.Get(int32(s.m.State().Main[1])); ok {
-		hx, hy, have = u.X, u.Y, true
-	}
 	var out []savecompat.Trigger
-	for _, st := range w.Stages {
-		if have && (hx+streamBox < st.Origin[0] || hx-streamBox > st.Origin[0]+st.Size[0] ||
-			hy+streamBox < st.Origin[1] || hy-streamBox > st.Origin[1]+st.Size[1]) {
-			continue
-		}
+	for _, st := range s.streamedStages() {
 		trigs, err := resources.LoadStageTriggers(fsys, path.Join("map", w.MapDir, st.Node.Name+".stg"))
 		if err != nil {
 			continue
 		}
+		// 0x450EA0 adds the node's integer offset to x and y only.
+		x := func(t resources.StageTrigger) float32 { return t.Pos[0] + float32(int32(st.Origin[0])) }
+		y := func(t resources.StageTrigger) float32 { return t.Pos[1] + float32(int32(st.Origin[1])) }
 		for _, t := range trigs {
-			var typ uint32
 			switch {
-			case strings.EqualFold(t.Type, "TRIGGER_PLAY_SOUND"):
-				typ = 0x800
-			case strings.EqualFold(t.Type, "TRIGGER_PLAY_AMB_SOUND"):
-				typ = 0x1000
-			default:
-				continue
+			case strings.EqualFold(t.Type, "TRIGGER_PLAY_SOUND"), strings.EqualFold(t.Type, "TRIGGER_PLAY_AMB_SOUND"):
+				typ := uint32(savecompat.TriggerSound)
+				if strings.EqualFold(t.Type, "TRIGGER_PLAY_AMB_SOUND") {
+					typ = savecompat.TriggerAmbSound
+				}
+				row, ok := std.SoundByCode(strings.TrimSpace(t.Code))
+				if !ok {
+					continue
+				}
+				out = append(out, savecompat.NewSoundTrigger(typ, int16(row.ID), x(t), y(t), t.Pos[2], t.Radius))
+			case strings.EqualFold(t.Type, "TRIGGER_PLAY_ANIMATION"):
+				// Skipped when the item is missing or has no modify slot.
+				slot, ok := s.freshEntities().slotByName[strings.ToLower(strings.TrimSpace(t.Target))]
+				if !ok || slot == 0 {
+					continue
+				}
+				out = append(out, savecompat.NewAnimTrigger(int16(slot), x(t), y(t), t.Pos[2], t.Radius))
 			}
-			row, ok := std.SoundByCode(strings.TrimSpace(t.Code))
-			if !ok {
-				continue
-			}
-			tr := savecompat.Trigger{Type: typ, Arg: 4, ID: int16(row.ID), I0A: 3, B12: 1}
-			// 0x450EA0 adds the node's integer offset to x and y only.
-			tr.SetFloat(0, t.Pos[0]+float32(int32(st.Origin[0])))
-			tr.SetFloat(1, t.Pos[1]+float32(int32(st.Origin[1])))
-			tr.SetFloat(2, t.Pos[2])
-			tr.SetFloat(3, t.Radius)
-			out = append(out, tr)
 		}
 	}
-	return out
+	return append(out, s.gateTriggers(s.m.Clock())...)
 }
 
 // ---- snapshot ----
@@ -472,7 +478,18 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	snaps := ExportEntitySnapshots(ents)
 	ws := s.m.State()
 	clock := s.m.Clock()
+	if f := s.freshEntities(); f != nil {
+		if snaps.Items == nil || s.useFreshItems(ents.Items.LiveCount()) {
+			snaps.Items = f.items
+		}
+		if snaps.Facilities == nil || s.useFreshFacilities(ents.Facilities.LiveCount()) {
+			snaps.Facilities = f.facilities
+		}
+	}
 	minute := float32(720)
+	if sd := ws.StartDate; sd != [6]int{} {
+		minute = float32(sd[3]) // headless: the clock stays at set_game_start_date's minute
+	}
 	if s.minute != nil {
 		minute = s.minute()
 	}
@@ -503,7 +520,7 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 		Places: exportPlaces(ents.Places, ents.Units), Throws: exportThrows(ents.Projectiles),
 		Profile:    s.profile,
 		Controller: s.controllerView(),
-		Light:      s.lightView(minute), Hud: s.shadow.Hud,
+		Light:      s.lightView(minute, int64(max(0, clock-ws.Misc.RealStart))), Hud: s.objectives(clock),
 		Territories: s.territories(), Triggers: s.triggers(),
 	}
 	in.Messages.CurrentMission = uint32(s.mission)
@@ -517,9 +534,14 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 // the last stage of the world .day whose start time is not after the clock, the
 // first one before that) with its lights from the .lgt and its scattering from
 // the .sca, common tables first, then the special ones. The eight dwords and
-// the weather records are the loaded save's (defaults after a new start).
-func (s *saveSession) lightView(minute float32) savecompat.LightView {
+// the weather records are the loaded save's, or after a new start those of
+// freshLight (.day rain/snow parameters plus the roll, zero weather records for
+// a first-frame save).
+func (s *saveSession) lightView(minute float32, playMs int64) savecompat.LightView {
 	v := s.shadow.Light
+	if !s.shadow.LightSet {
+		v = s.freshLight(v, playMs)
+	}
 	fsys, w := s.m.fsys, s.m.world
 	if fsys == nil || w == nil || w.Day == nil || len(w.Day.Stages) == 0 {
 		return v
@@ -650,6 +672,7 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 		}
 	}
 	m := s.m
+	s.loaded = true
 	// clear + read: the entity arrays replace the live ones in place so every
 	// holder of the pointer (host, AI, combat) sees the loaded world.
 	old := map[int32]bool{}
@@ -716,6 +739,7 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 		s.shadow.Triggers, s.shadow.TriggersSet = append([]savecompat.Trigger(nil), t.Recs...), true
 	}
 	if l := sf.Sections[15].FixedRecs; len(l) == 11 {
+		s.shadow.LightSet = true
 		s.shadow.Light = savecompat.LightView{Stage: l[8], Weather: [2][]byte{l[9], l[10]}}
 		for i := 0; i < 8; i++ {
 			s.shadow.Light.Words[i] = binaryLE32(l[i])
@@ -723,6 +747,7 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	}
 	if h := sf.Sections[16].FixedRecs; len(h) == 9 {
 		copy(s.shadow.Hud.Recs[:], h)
+		s.shadow.HudSet = true
 	}
 	if e := sf.Sections[4].FixedRecs; len(e) == 1 {
 		s.shadow.Ending = binaryLE32(e[0])

@@ -189,7 +189,9 @@ func ViewFromController(r [][]byte) ControllerView {
 
 // LightView is section 16: 8 dwords (+0x58C..+0x5A8 of the owner), the active
 // 0x18C light-stage record and the two 0x194 weather records. The stage layout
-// is not decoded (doc 06 §5); a fresh save leaves unset blocks zero (partial).
+// is built by LightStageRec; the words come from LightWords (RollWeather) and
+// the weather records are zero before the first light tick, else
+// WeatherDefaultsRec (docs/ghidra/i13-save-remaining.md §1).
 type LightView struct {
 	Words   [8]uint32
 	Stage   []byte // 0x18C or nil
@@ -224,8 +226,8 @@ func LightRecs(v LightView) ([][]byte, error) {
 	return out, nil
 }
 
-// HudView is section 17 (nine records). Nothing in it is modelled yet, so a
-// fresh save carries zeros except for the records the caller sets.
+// HudView is section 17 (nine records): the objective banner list, see
+// ObjectiveList.Hud.
 type HudView struct{ Recs [9][]byte }
 
 // HudRecs encodes the nine section 17 records.
@@ -704,8 +706,11 @@ func TerritoryFromView(ts []Territory) *TerritorySnapshot {
 // triggerUsesI3F: +0x3F is stored only for these trigger types.
 func triggerUsesI3F(t uint32) bool { return t == 4 || t == 8 || t == 0x80 }
 
-// triggerUsesArgs: the f32 area arguments exist for these types only.
-func triggerUsesArgs(t uint32) bool { return t == 0x100 || t == 0x1000 || t == 0x800 }
+// triggerUsesArgs: the f32 area arguments exist for these types only (the
+// runtime GATE trigger keeps its radius 1.0 in the fourth).
+func triggerUsesArgs(t uint32) bool {
+	return t == 0x100 || t == 0x1000 || t == 0x800 || t == TriggerGate
+}
 
 // TriggerFromView builds section 19 from the pending triggers only (consumed
 // triggers are removed from the live list). Raw is ignored; fields a trigger
