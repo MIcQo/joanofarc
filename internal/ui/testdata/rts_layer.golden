@@ -1,0 +1,12 @@
+rect L9 @282,382 36x1 rgba=255,230,120,230
+rect L9 @282,417 36x1 rgba=255,230,120,230
+rect L9 @282,382 1x36 rgba=255,230,120,230
+rect L9 @317,382 1x36 rgba=255,230,120,230
+rect L9 @100,100 120x80 rgba=120,255,120,40
+rect L9 @100,100 120x1 rgba=120,255,120,255
+rect L9 @100,179 120x1 rgba=120,255,120,255
+rect L9 @100,100 1x80 rgba=120,255,120,255
+rect L9 @219,100 1x80 rgba=120,255,120,255
+rect L9 @452,8 120x28 rgba=18,23,30,200
+text L9 "7  [2]" font=verdana_12_gold_black_outline @452,8 box=120 align=1 vbox=28
+sprite L9 RTSICON/HvyAtt02 @368,268

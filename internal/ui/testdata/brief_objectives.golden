@@ -1,0 +1,27 @@
+sprite L2 COMMELE2/longbar @0,84
+sprite L2 COMMELE2/longbar @0,616
+text L2 "The Arrival" font=Goudy_bold_24 @256,14 box=512 align=1 vbox=48
+sprite L2 OBJMENU/txt_fv @25,136
+sprite L2 OBJMENU/fancybar @103,172
+sprite L2 OBJMENU/box_bg @31,169
+sprite L2 OBJMENU/icon_f @31,169
+text L2 "Reach Orleans" font=Goudy12(18) inner emboss @103,172 box=201 align=1 vbox=37
+sprite L2 OBJMENU/fancybar @103,212
+sprite L2 OBJMENU/box_bg @31,209
+sprite L2 OBJMENU/icon_m @31,209
+text L2 "Rescue the prisoners" font=Goudy12(18) inner emboss @103,212 box=201 align=1 vbox=37
+sprite L2 OBJMENU/fancybar @103,252
+sprite L2 OBJMENU/box_bg @31,249
+sprite L2 OBJMENU/icon_e @31,249
+text L2 "Joan must not die" font=Goudy12(18) inner emboss @103,252 box=201 align=1 vbox=37
+sprite L2 OBJMENU/fancybar @550,154
+text L2 "SIDE GOALS" font=Goudy_bold_18 @550,154 box=200 align=1 vbox=40
+text L2 "Rescue the prisoners" font=Goudy14(22) white @550,204 box=356 align=0 gap=2
+sprite L2 COMMELE/mbut_ot @874,616
+text L2 "BACK" font=Goudy_bold_18 @874,616 box=100 align=1 vbox=30
+sprite L2 COMMELE2/cs_ot @6,607
+text L2 "Background" font=Goudy_bold_18 @162,616 box=200 align=1 vbox=30
+sprite L2 COMMELE2/cs_ds @256,607
+text L2 "Objectives" font=Goudy_bold_18 @412,616 box=200 align=1 vbox=30
+sprite L2 COMMELE2/cs_ot @506,607
+text L2 "Battleground" font=Goudy_bold_18 @662,616 box=200 align=1 vbox=30

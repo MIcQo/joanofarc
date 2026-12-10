@@ -213,8 +213,52 @@ func TestModalsDismissedByClickOrKey(t *testing.T) {
 	click := platform.InputSnapshot{Focused: true, MouseDown: map[platform.MouseButton]bool{platform.MouseLeft: true}}
 	win.EnqueueInput(click)
 	eng.StepFrame(33 * time.Millisecond)
-	if ws.Buy.Open || ws.Letter.Open {
-		t.Fatal("a click closes the buy and letter interfaces")
+	if !ws.Buy.Open {
+		t.Fatal("the buy window closes with its button or Esc, not with any click")
+	}
+	pressKey(eng, win, platform.KeyEscape)
+	if ws.Buy.Open || !ws.Letter.Open {
+		t.Fatalf("Esc closes the buy window only: buy %v letter %v", ws.Buy.Open, ws.Letter.Open)
+	}
+	frames(eng, win, 1, 33*time.Millisecond)
+	win.EnqueueInput(click)
+	eng.StepFrame(33 * time.Millisecond)
+	if ws.Letter.Open {
+		t.Fatal("a click closes the letter")
+	}
+}
+
+// F7/F8/F9/F12 and Esc open the real pages (not placeholder panels) and pause.
+func TestPageKeysOpenScreens(t *testing.T) {
+	eng, win := uiEngine(t)
+	h := eng.preview.hud
+	for _, tc := range []struct {
+		key  platform.Key
+		page ui.Page
+	}{{platform.KeyEscape, ui.PageMenu}, {platform.KeyF9, ui.PageOptions}, {platform.KeyF7, ui.PageSave},
+		{platform.KeyF8, ui.PageLoad}, {platform.KeyF12, ui.PageBrief}} {
+		pressKey(eng, win, tc.key)
+		frames(eng, win, 2, 33*time.Millisecond)
+		if h.pages.Current != tc.page || !eng.Paused() {
+			t.Fatalf("key %v: page %v paused %v, want %v", tc.key, h.pages.Current, eng.Paused(), tc.page)
+		}
+	}
+	pressKey(eng, win, platform.KeyEscape)
+	frames(eng, win, 2, 33*time.Millisecond)
+	if h.pages.Current != ui.PageNone || eng.Paused() {
+		t.Fatalf("Esc closes the brief: page %v", h.pages.Current)
+	}
+}
+
+// A won mission shows the victory screen until CONTINUE; the hero's gold is the shop's.
+func TestVictoryScreenOnMissionWin(t *testing.T) {
+	eng, win := uiEngine(t)
+	ws := eng.preview.mission.script.State()
+	ws.Result, ws.MissionOver = gscript.ResultWon, true
+	frames(eng, win, 3, 33*time.Millisecond)
+	h := eng.preview.hud
+	if !h.sc.victoryOn || !eng.Paused() {
+		t.Fatalf("victory open %v paused %v", h.sc.victoryOn, eng.Paused())
 	}
 }
 

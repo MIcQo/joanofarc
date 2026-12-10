@@ -1,0 +1,779 @@
+package engine
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/platform"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/savecompat"
+	"joanofarc/internal/ui"
+)
+
+// errSaveUnsupported is what the save backend answers to Save and Load: the
+// menus are real, the world snapshot and restore are not built (M12).
+var errSaveUnsupported = errors.New("saving and loading the world is not supported yet")
+
+// screenHooks are the mission-flow actions the engine cannot perform itself.
+// A nil hook is logged and ignored.
+type screenHooks struct {
+	Restart  func()
+	QuitMenu func()
+	Next     func()
+}
+
+// screens holds the models of the open full-screen pages and modals.
+type screens struct {
+	hooks screenHooks
+
+	page ui.Page // the page the models below belong to
+
+	menu  *ui.MenuModel
+	opt   *ui.OptionsModel
+	sl    *ui.SaveLoadModel
+	brief *ui.BriefModel
+
+	cfg   *savecompat.ConfigDat
+	store *configStore
+	saves *saveDirBackend
+
+	buy       *ui.BuyState
+	buyKey    [2]int
+	buyBag    *heroBag
+	buyOpen   bool
+	letter    *ui.LetterModel
+	letterKey int
+
+	victory       *ui.VictoryModel
+	victoryOn     bool
+	victoryDismis bool
+	debrief       *ui.BriefModel
+	debriefStats  *ui.DebriefModel
+
+	hover   string
+	pressed string
+}
+
+// ---- options store over CONFIG.DAT ----
+
+type configStore struct{ c *savecompat.ConfigDat }
+
+func (s *configStore) Get(k string) float64 {
+	if o, ok := savecompat.ConfigOptionByName(k); ok {
+		return s.c.Get(o)
+	}
+	return 0
+}
+
+func (s *configStore) Set(k string, v float64) {
+	if o, ok := savecompat.ConfigOptionByName(k); ok {
+		s.c.Set(o, v)
+	}
+}
+
+func (s *configStore) Default(k string) float64 {
+	o, ok := savecompat.ConfigOptionByName(k)
+	if !ok {
+		return 0
+	}
+	return savecompat.DefaultConfig(0).Get(o)
+}
+
+func (h *hudRuntime) config() *savecompat.ConfigDat {
+	if h.sc.cfg == nil {
+		h.sc.cfg = savecompat.DefaultConfig(0)
+		if h.e.FS != nil {
+			if b, err := h.e.FS.ReadFile("CONFIG.DAT"); err == nil {
+				if c, first := savecompat.LoadConfig(b, 0); !first {
+					h.sc.cfg = c
+				}
+			}
+		}
+		h.sc.store = &configStore{c: h.sc.cfg}
+	}
+	return h.sc.cfg
+}
+
+// persistConfig writes the options to CONFIG.DAT in the user save directory.
+func (h *hudRuntime) persistConfig() {
+	if h.sc.cfg == nil || h.e.Config.SaveDir == "" {
+		return
+	}
+	if err := os.MkdirAll(h.e.Config.SaveDir, 0o755); err == nil {
+		if err := os.WriteFile(filepath.Join(h.e.Config.SaveDir, "CONFIG.DAT"), h.sc.cfg.Marshal(), 0o644); err != nil {
+			h.log.Warn("options not saved", "err", err)
+		}
+	}
+}
+
+// ---- save directory backend ----
+
+type saveDirBackend struct {
+	dir   string
+	files []string
+	slots []ui.SaveSlot
+}
+
+func newSaveDirBackend(dir string) *saveDirBackend {
+	b := &saveDirBackend{dir: dir}
+	b.refresh()
+	return b
+}
+
+func fileTimeToTime(ft uint64) time.Time {
+	const epochDiff = 11644473600
+	return time.Unix(int64(ft/10_000_000)-epochDiff, 0).UTC()
+}
+
+func (b *saveDirBackend) refresh() {
+	b.files, b.slots = nil, nil
+	if b.dir == "" {
+		return
+	}
+	ents, _ := os.ReadDir(b.dir)
+	type item struct {
+		file string
+		slot ui.SaveSlot
+	}
+	var items []item
+	for _, e := range ents {
+		if e.IsDir() || !strings.EqualFold(filepath.Ext(e.Name()), ".sav") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(b.dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		f, err := savecompat.ParseSAV(data, savecompat.ParseOptions{})
+		if err != nil {
+			continue
+		}
+		items = append(items, item{e.Name(), ui.SaveSlot{Name: f.Header.SaveName(), Mission: int(f.Header.MissionNumber),
+			Saved: fileTimeToTime(f.Header.SaveTimeLocal), Auto: f.Header.AutoSaveFlag != 0}})
+	}
+	// newest first
+	for i := 1; i < len(items); i++ {
+		for j := i; j > 0 && items[j].slot.Saved.After(items[j-1].slot.Saved); j-- {
+			items[j], items[j-1] = items[j-1], items[j]
+		}
+	}
+	for _, it := range items {
+		b.files = append(b.files, it.file)
+		b.slots = append(b.slots, it.slot)
+	}
+}
+
+func (b *saveDirBackend) Slots() []ui.SaveSlot          { return b.slots }
+func (b *saveDirBackend) Save(i int, desc string) error { return errSaveUnsupported }
+func (b *saveDirBackend) Load(i int) error              { return errSaveUnsupported }
+func (b *saveDirBackend) Delete(i int) error {
+	if i < 0 || i >= len(b.files) {
+		return errors.New("no such save")
+	}
+	if err := os.Remove(filepath.Join(b.dir, b.files[i])); err != nil {
+		return err
+	}
+	b.refresh()
+	return nil
+}
+
+// ---- hero bag over Equipment.Containers[1] ----
+
+// heroBag adapts the personal container's 0x18-byte item records to ui.Inventory.
+type heroBag struct {
+	c     *entities.Container
+	items *resources.ItemCatalogue
+	recs  []int32 // recno of each listed item, in list order
+}
+
+const (
+	bagCols, bagRows = 6, 8
+	itRecType        = 0
+	itRecStack       = 4
+	itRecCol         = 0x15
+	itRecRow         = 0x16
+)
+
+func newHeroBag(u *entities.Unit, items *resources.ItemCatalogue) *heroBag {
+	if u == nil || items == nil {
+		return nil
+	}
+	if u.Equipment == nil {
+		u.Equipment = entities.NewHeroEquipment()
+	}
+	c := u.Equipment.Containers[1]
+	if c == nil {
+		return nil
+	}
+	return &heroBag{c: c, items: items}
+}
+
+func (b *heroBag) def(rec *[entities.ContainerItemRecSize]byte) (resources.ItemDef, bool) {
+	id := int(rec[itRecType]) | int(rec[itRecType+1])<<8
+	if id < 1 || id > len(b.items.Items) {
+		return resources.ItemDef{}, false
+	}
+	return b.items.Items[id-1], true
+}
+
+func (b *heroBag) Items() []ui.BagItem {
+	var out []ui.BagItem
+	b.recs = b.recs[:0]
+	b.c.Items.ForEachLive(func(recno int32, rec *[entities.ContainerItemRecSize]byte) {
+		d, ok := b.def(rec)
+		if !ok {
+			return
+		}
+		out = append(out, ui.BagItem{Code: d.Code, Name: itemName(d), Price: d.Price, Stack: max(1, int(rec[itRecStack])),
+			CanSell: d.CanSell, W: max(1, d.Width), H: max(1, d.Height), Col: int(rec[itRecCol]), Row: int(rec[itRecRow])})
+		b.recs = append(b.recs, recno)
+	})
+	return out
+}
+
+func itemName(d resources.ItemDef) string {
+	if n := d.Raw["name"]; n != "" {
+		return n
+	}
+	return d.Code
+}
+
+func (b *heroBag) free(col, row, w, h int) bool {
+	if col < 0 || row < 0 || col+w > bagCols || row+h > bagRows {
+		return false
+	}
+	free := true
+	b.c.Items.ForEachLive(func(_ int32, rec *[entities.ContainerItemRecSize]byte) {
+		d, ok := b.def(rec)
+		if !ok {
+			return
+		}
+		c0, r0, w0, h0 := int(rec[itRecCol]), int(rec[itRecRow]), max(1, d.Width), max(1, d.Height)
+		if col < c0+w0 && c0 < col+w && row < r0+h0 && r0 < row+h {
+			free = false
+		}
+	})
+	return free
+}
+
+func (b *heroBag) Add(it ui.BagItem) bool {
+	id := b.items.IDByCode(it.Code)
+	if id == 0 {
+		return false
+	}
+	for r := 0; r < bagRows; r++ {
+		for c := 0; c < bagCols; c++ {
+			if b.free(c, r, it.W, it.H) {
+				var rec [entities.ContainerItemRecSize]byte
+				rec[itRecType], rec[itRecType+1] = byte(id), byte(id>>8)
+				rec[itRecStack] = byte(max(1, it.Stack))
+				rec[itRecCol], rec[itRecRow] = byte(c), byte(r)
+				b.c.Items.Add(rec)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (b *heroBag) Remove(i, n int) bool {
+	b.Items()
+	if i < 0 || i >= len(b.recs) {
+		return false
+	}
+	rec, ok := b.c.Items.Get(b.recs[i])
+	if !ok {
+		return false
+	}
+	if st := int(rec[itRecStack]); st > n {
+		rec[itRecStack] = byte(st - n)
+		return true
+	}
+	return b.c.Items.Delete(b.recs[i])
+}
+
+// ---- model construction from the script state ----
+
+func (h *hudRuntime) text(ws *gscript.WorldState, s string) string {
+	if t, ok := ws.Texts[s]; ok {
+		return t
+	}
+	return s
+}
+
+func (h *hudRuntime) briefModel(ws *gscript.WorldState, debrief bool) *ui.BriefModel {
+	m := &ui.BriefModel{Debrief: debrief, Shift: ui.MissionShift, Title: h.text(ws, ws.ScenarioName),
+		Background: h.text(ws, ws.ScenarioDesc), Tab: ui.TabObjectives, Selected: -1}
+	for _, e := range ws.EndCond {
+		if !e.DescSet || e.Desc == "" {
+			continue
+		}
+		o := ui.Objective{Text: h.text(ws, e.Desc)}
+		switch e.Type {
+		case gscript.EndBonus:
+			o.Kind = ui.ObjSide
+		case gscript.EndFail:
+			o.Kind = ui.ObjImperative
+		}
+		switch e.Finish {
+		case 1:
+			o.State = ui.ObjDone
+		case 2:
+			o.State = ui.ObjFailed
+		}
+		m.Objectives = append(m.Objectives, o)
+	}
+	return m
+}
+
+func (h *hudRuntime) buyState(sc *missionScript, ps *playSession) *ui.BuyState {
+	ws := sc.State()
+	b := ui.NewBuyState()
+	b.PlayerName, b.SellerName = "Joan of Arc", h.assets.String("BUY", 1)
+	b.Gold = ws.Gold
+	if id := sc.side.Get("selllist:" + strconv.Itoa(ws.BuyShop)); id > 0 && sc.sells != nil {
+		if l, ok := sc.sells.ByID(id); ok {
+			b.Ratio = float32(l.SellingRatio)
+			var stock []ui.ShopItem
+			for _, e := range l.Entries {
+				if !e.Enabled {
+					continue
+				}
+				d, ok := sc.items.ByCode(e.Code)
+				if !ok {
+					continue
+				}
+				stock = append(stock, ui.ShopItem{Code: d.Code, Name: itemName(d), Price: d.Price, Qty: e.Quantity,
+					Level: e.Level, W: max(1, d.Width), H: max(1, d.Height), Stack: max(1, d.Quantity)})
+			}
+			b.Stock = ui.PackStock(stock)
+		}
+	}
+	if bag := newHeroBag(h.hero(ps), sc.items); bag != nil {
+		b.Bag = bag
+		h.sc.buyBag = bag
+	}
+	return b
+}
+
+func (h *hudRuntime) letterModel(sc *missionScript) *ui.LetterModel {
+	ws := sc.State()
+	m := &ui.LetterModel{}
+	if sc.items == nil || ws.LetterItem <= 0 || ws.LetterItem > len(sc.items.Items) {
+		return m
+	}
+	d := sc.items.Items[ws.LetterItem-1]
+	m.Seal = ui.SealFor(d.Raw["detaildescriptionnation"])
+	if f := d.Raw["detaildescriptionfilename"]; f != "" && h.e.FS != nil {
+		for _, name := range []string{f, f + ".txt"} {
+			if b, err := h.e.FS.ReadFile("item_des/" + name); err == nil {
+				m.Text = strings.ReplaceAll(strings.TrimRight(string(b), "\x00\r\n"), "\r\n", "\n")
+				break
+			}
+		}
+	}
+	return m
+}
+
+func (h *hudRuntime) debriefModel(sc *missionScript, ps *playSession) *ui.DebriefModel {
+	ws := sc.State()
+	d := &ui.DebriefModel{Shift: ui.MissionShift, TimeText: ui.FormatMissionTime(sc.Clock()), Gold: ws.GoldPaid, XP: ws.XPPaid}
+	if u := h.hero(ps); u != nil {
+		d.Slain = i16At(u.Raw[:], offKills)
+	}
+	for _, e := range ws.EndCond {
+		if e.DescSet && e.Type == gscript.EndBonus {
+			d.SideTotal++
+			if e.Finish == 1 {
+				d.SideDone++
+			}
+		}
+	}
+	d.Grade = ui.DebriefGrade(true, d.SideDone, d.SideTotal)
+	return d
+}
+
+// ---- per-frame input ----
+
+func (h *hudRuntime) canvasMouse(in platform.InputSnapshot) (float32, float32, bool) {
+	fw, fh := h.e.Window.FramebufferSize()
+	return ui.Default.WindowToCanvas(float32(in.MouseX), float32(in.MouseY), fw, fh, h.e.Rules.WidescreenUI)
+}
+
+func typedRune(in platform.InputSnapshot) (rune, bool) {
+	shift := in.KeysDown[platform.KeyLeftShift] || in.KeysDown[platform.KeyRightShift]
+	for k := platform.KeyA; k <= platform.KeyZ; k++ {
+		if in.IsKeyPressed(k) {
+			r := rune('a' + int(k-platform.KeyA))
+			if shift {
+				r -= 32
+			}
+			return r, true
+		}
+	}
+	for k := platform.Key0; k <= platform.Key9; k++ {
+		if in.IsKeyPressed(k) {
+			return rune('0' + int(k-platform.Key0)), true
+		}
+	}
+	if in.IsKeyPressed(platform.KeySpace) {
+		return ' ', true
+	}
+	return 0, false
+}
+
+// pageKeys opens the hotkey pages not handled by the base wiring.
+func (h *hudRuntime) pageKeys(in platform.InputSnapshot) {
+	for _, k := range []struct {
+		p platform.Key
+		u ui.Key
+	}{{platform.KeyF7, ui.KeyF7}, {platform.KeyF8, ui.KeyF8}, {platform.KeyF9, ui.KeyF9}, {platform.KeyF12, ui.KeyF12}} {
+		if in.IsKeyPressed(k.p) {
+			h.pages.Press(ui.PageKey(k.u))
+		}
+	}
+}
+
+func (h *hudRuntime) closePage() {
+	if h.pages.FromMenu {
+		h.pages.Current, h.pages.FromMenu = ui.PageMenu, false
+		return
+	}
+	h.pages.Close()
+}
+
+// pageInput drives the open full-screen page; click is the left-button press edge.
+func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missionScript) {
+	s := &h.sc
+	if h.pages.Current != s.page { // a page was opened or switched: build its model
+		s.page = h.pages.Current
+		s.hover, s.pressed = "", ""
+		switch s.page {
+		case ui.PageMenu:
+			s.menu = &ui.MenuModel{}
+		case ui.PageOptions:
+			h.config()
+			s.opt = &ui.OptionsModel{Shift: ui.MissionShift, Store: s.store}
+		case ui.PageSave, ui.PageLoad:
+			s.saves = newSaveDirBackend(h.e.Config.SaveDir)
+			s.sl = ui.NewSaveLoad(s.page == ui.PageSave, ui.MissionShift, s.saves)
+		case ui.PageBrief:
+			if sc != nil {
+				s.brief = h.briefModel(sc.State(), false)
+			} else {
+				s.brief = &ui.BriefModel{Shift: ui.MissionShift}
+			}
+		}
+	}
+	x, y, ok := h.canvasMouse(in)
+	esc := in.IsKeyPressed(platform.KeyEscape)
+	var id string
+	var hit bool
+	switch s.page {
+	case ui.PageMenu:
+		id, hit = ui.HitButton(ui.MenuButtons(h.assets, ui.Default, s.menu), x, y)
+	case ui.PageOptions:
+		id, hit = ui.HitButton(ui.OptionButtons(h.assets, s.opt), x, y)
+	case ui.PageSave, ui.PageLoad:
+		id, hit = ui.HitButton(ui.SaveButtons(h.assets, s.sl), x, y)
+	case ui.PageBrief:
+		id, hit = ui.HitButton(ui.BriefButtons(h.assets, s.brief), x, y)
+	}
+	if !ok {
+		id, hit = "", false
+	}
+	if !hit {
+		id = ""
+	}
+	s.hover = id
+	switch s.page {
+	case ui.PageMenu:
+		s.menu.Hover = id
+		if esc && s.menu.Confirm != ui.MenuNone {
+			s.menu.Confirm = ui.MenuNone
+			esc = false
+		}
+		if click && id != "" {
+			r := ui.MenuClick(s.menu, id)
+			h.menuResult(r)
+		}
+	case ui.PageOptions:
+		s.opt.Hover = id
+		if esc {
+			if ui.OptionEsc(s.opt) {
+				h.persistConfig()
+				h.closePage()
+			}
+		} else if click && id != "" {
+			if ui.OptionClick(h.assets, s.opt, id, x) {
+				h.persistConfig()
+				h.closePage()
+			}
+		}
+		esc = false
+	case ui.PageSave, ui.PageLoad:
+		s.sl.Hover = id
+		if r, ok := typedRune(in); ok && s.sl.Save {
+			s.sl.TypeRune(r)
+		}
+		if in.IsKeyPressed(platform.KeyBackspace) && s.sl.Save {
+			s.sl.Backspace()
+		}
+		if click && id != "" && ui.SaveClick(s.sl, id) {
+			h.closePage()
+		}
+	case ui.PageBrief:
+		s.brief.Hover = id
+		if click && id != "" && ui.ClickBrief(s.brief, id) {
+			h.closePage()
+		}
+		if in.IsKeyPressed(platform.KeyEnter) {
+			esc = true
+		}
+	}
+	if esc && s.page != ui.PageCard && s.page != ui.PageLog && s.page != ui.PageMenu {
+		h.closePage()
+	}
+}
+
+func (h *hudRuntime) menuResult(r ui.MenuResult) {
+	switch r.Do {
+	case ui.MenuRestart:
+		h.hook("restart mission", h.sc.hooks.Restart)
+	case ui.MenuQuitMenu:
+		h.hook("quit to main menu", h.sc.hooks.QuitMenu)
+	case ui.MenuQuitWindows:
+		h.e.QuitRequested = true
+	}
+	if r.Page != ui.PageNone {
+		h.pages.Current, h.pages.FromMenu = ui.PageNone, false
+		h.pages.Press(r.Page)
+		h.pages.FromMenu = true
+		return
+	}
+	if r.Close {
+		h.pages.Close()
+	}
+}
+
+func (h *hudRuntime) hook(what string, f func()) {
+	if f == nil {
+		h.log.Info("screen action has no handler", "action", what)
+		return
+	}
+	f()
+}
+
+// modalInput drives the script's buy and letter windows and the victory
+// screen. It returns whether one is open.
+func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missionScript, ps *playSession) bool {
+	if sc == nil {
+		return false
+	}
+	ws := sc.State()
+	s := &h.sc
+	x, y, ok := h.canvasMouse(in)
+	esc := in.IsKeyPressed(platform.KeyEscape)
+	hit := func(bs []ui.Button) string {
+		if !ok {
+			return ""
+		}
+		id, _ := ui.HitButton(bs, x, y)
+		return id
+	}
+	switch {
+	case ws.Buy.Open:
+		key := [2]int{ws.BuyShop, ws.BuySeller}
+		if !s.buyOpen || s.buyKey != key {
+			s.buy, s.buyKey, s.buyOpen = h.buyState(sc, ps), key, true
+		}
+		id := hit(ui.BuyButtons(h.assets, ui.Default, s.buy))
+		s.hover = id
+		if click && id != "" {
+			if id == ui.BuyClose {
+				ws.CloseBuy()
+			} else if id == ui.BuyOK {
+				s.buy.DismissMessage()
+			} else if side, i, ok := ui.ParseBuyRow(id); ok {
+				s.buy.Click(side, i)
+			}
+			ws.Gold = s.buy.Gold
+		}
+		if esc {
+			if s.buy.Msg != 0 {
+				s.buy.DismissMessage()
+			} else {
+				ws.Gold = s.buy.Gold
+				ws.CloseBuy()
+			}
+		}
+		if !ws.Buy.Open {
+			s.buyOpen = false
+		}
+		return true
+	case ws.Letter.Open:
+		if s.letter == nil || s.letterKey != ws.LetterItem {
+			s.letter, s.letterKey = h.letterModel(sc), ws.LetterItem
+		}
+		if click || esc || in.IsKeyPressed(platform.KeyEnter) || in.IsKeyPressed(platform.KeySpace) {
+			ws.CloseLetter()
+			s.letter = nil
+		}
+		return true
+	case ws.Brief.Open:
+		if s.brief == nil || s.page != ui.PageNone {
+			s.brief = h.briefModel(ws, false)
+			s.page = ui.PageNone
+		}
+		id := hit(ui.BriefButtons(h.assets, s.brief))
+		s.brief.Hover = id
+		if (click && id != "" && ui.ClickBrief(s.brief, id)) || esc || in.IsKeyPressed(platform.KeyEnter) {
+			ws.CloseBrief()
+			s.brief = nil
+		}
+		return true
+	case ws.MissionOver && ws.Result == gscript.ResultWon && !s.victoryDismis:
+		if !s.victoryOn {
+			s.victoryOn = true
+			s.victory = &ui.VictoryModel{Scenario: ps.scenario}
+			s.debriefStats = h.debriefModel(sc, ps)
+		}
+		if s.debrief != nil { // the de-brief page: BACK returns
+			bs := ui.DebriefButtons(h.assets, s.debriefStats)
+			if id := hit(bs); (click && id != "") || esc {
+				s.debrief = nil
+				s.victory.Continue = true
+			}
+			return true
+		}
+		id := hit(ui.VictoryButtons(h.assets, ui.Default, s.victory))
+		s.victory.Hover = id
+		if click && id != "" {
+			switch id {
+			case ui.VictDebrief:
+				s.debrief = h.briefModel(ws, true)
+			case ui.VictRestart:
+				h.hook("restart mission", s.hooks.Restart)
+			case ui.VictLoad:
+				s.victoryDismis = true
+				h.pages.Press(ui.PageLoad)
+			case ui.VictNext:
+				h.hook("next mission", s.hooks.Next)
+			case ui.VictCont:
+				s.victoryDismis = true
+			}
+		}
+		return true
+	}
+	s.buyOpen = false
+	return false
+}
+
+// ---- drawing ----
+
+func (h *hudRuntime) drawPage(ps *playSession) bool {
+	s := &h.sc
+	switch h.pages.Current {
+	case ui.PageMenu:
+		if s.menu != nil {
+			h.renderer.Draw(ui.BuildMenu(h.assets, ui.Default, s.menu))
+		}
+	case ui.PageOptions:
+		if s.opt != nil {
+			h.renderer.Draw(ui.BuildOptions(h.assets, ui.Default, s.opt))
+		}
+	case ui.PageSave, ui.PageLoad:
+		if s.sl != nil {
+			h.renderer.Draw(ui.BuildSaveLoad(h.assets, ui.Default, s.sl))
+		}
+	case ui.PageBrief:
+		if s.brief != nil {
+			h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.brief))
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (h *hudRuntime) drawModal(ws *gscript.WorldState, ps *playSession) {
+	s := &h.sc
+	switch {
+	case ws.Buy.Open && s.buy != nil:
+		h.renderer.Draw(ui.BuildBuy(h.assets, ui.Default, s.buy, s.hover))
+	case ws.Letter.Open && s.letter != nil:
+		h.renderer.Draw(ui.BuildLetter(h.assets, ui.Default, s.letter))
+	case ws.Brief.Open && s.brief != nil:
+		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.brief))
+	case s.victoryOn && !s.victoryDismis && s.victory != nil:
+		if s.debrief != nil {
+			h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.debrief))
+			h.renderer.Draw(ui.BuildDebrief(h.assets, ui.Default, s.debriefStats))
+			return
+		}
+		h.renderer.Draw(ui.BuildVictory(h.assets, ui.Default, s.victory))
+	}
+}
+
+// ---- RTS layer ----
+
+// rtsModel builds the order cursor, drag rectangle and selection marks. The
+// original has no icon bar (0x44A690 / 0x44A430 only dismiss a siege crew and
+// toggle a gate): the order is shown by the animated RTSICON cursor, chosen
+// from what is under the pointer.
+func (h *hudRuntime) rtsModel(ps *playSession) *ui.RTSModel {
+	fw, fh := h.e.Window.FramebufferSize()
+	conv := func(x, y float32) (int, int, bool) {
+		cx, cy, ok := ui.Default.WindowToCanvas(x, y, fw, fh, h.e.Rules.WidescreenUI)
+		return int(cx), int(cy), ok
+	}
+	m := &ui.RTSModel{ElapsedMs: time.Now().UnixMilli()}
+	m.CursorX, m.CursorY, _ = conv(ps.rtsCX, ps.rtsCY)
+	switch u := ps.rtsPick.Unit; {
+	case u == nil:
+		if ps.rtsPick.OnMap && len(ps.rts.Selection()) > 0 {
+			m.Order = ui.OrderMove
+		}
+	case u.Friendly:
+		m.Order = ui.OrderNone
+	case !u.Neutral && len(ps.rts.Selection()) > 0:
+		m.Order = ui.OrderAttack
+		m.Attack = ui.AttackInfantry // [H] the target's class is not read
+	}
+	if x0, y0, ok := ps.rts.Drag(); ok {
+		a, b, _ := conv(x0, y0)
+		if r := ui.DragRect(a, b, m.CursorX, m.CursorY); r != nil {
+			m.Drag = r
+		}
+	}
+	sel := map[int32]bool{}
+	for _, r := range ps.rts.Selection() {
+		sel[r] = true
+	}
+	for _, u := range ps.rtsUnits {
+		if sel[u.Recno] {
+			if x, y, ok := conv(u.X, u.Y); ok {
+				m.Marks = append(m.Marks, ui.RTSMark{X: x, Y: y, R: max(8, int(u.Radius*float32(ui.Default.H)/float32(fh)))})
+			}
+		}
+	}
+	m.Count, m.Group = len(sel), ps.rts.ActiveGroup
+	return m
+}
+
+// modalOpen reports whether a script modal or the victory screen is still up
+// after this frame's input (a closing click must not pause one more frame).
+func (h *hudRuntime) modalOpen(sc *missionScript) bool {
+	if sc == nil {
+		return false
+	}
+	ws := sc.State()
+	return ws.Brief.Open || ws.Buy.Open || ws.Letter.Open ||
+		(ws.MissionOver && ws.Result == gscript.ResultWon && !h.sc.victoryDismis)
+}

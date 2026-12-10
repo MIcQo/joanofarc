@@ -299,7 +299,7 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		},
 		OnInput: func(in platform.InputSnapshot) {
 			if pv.play != nil {
-				if pv.hud != nil && pv.hud.input(in, scenario) {
+				if pv.hud != nil && pv.hud.input(in, scenario, pv.play) {
 					return // a page or modal owns the input; the world is paused
 				}
 				pv.play.feed(in)

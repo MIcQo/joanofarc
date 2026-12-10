@@ -149,6 +149,9 @@ func NewRTS() *RTS {
 	return &RTS{Selected: map[int32]bool{}, Heroes: map[Action]int32{}}
 }
 
+// Drag reports the drag-select origin (window pixels) while the button is held.
+func (r *RTS) Drag() (x, y float32, ok bool) { return r.dragX, r.dragY, r.dragging }
+
 // Toggle flips action/RTS mode (F2) unconditionally; the engine gates it with
 // CanToggle. Scripts force it off with quit_rts_mode (ScriptQuit).
 func (r *RTS) Toggle() { r.Active = !r.Active }

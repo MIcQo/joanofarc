@@ -280,6 +280,10 @@ type WorldState struct {
 	// CutMoveMs is the length of the cut_scene_move camera track (0 = DefaultCutMoveMs).
 	CutMoveMs          int
 	Buy, Brief, Letter Modal
+	// BuyShop and BuySeller are the arguments of the open start_buy_interface
+	// (shop facility recno, seller unit recno); LetterItem is the item type
+	// id of show_letter_interface.
+	BuyShop, BuySeller, LetterItem int
 	// TitleUntil is the end of the title screen on the game clock: total ms
 	// of the script call (0x761630: gone when start+total < now).
 	TitleUntil int64
@@ -1242,6 +1246,7 @@ func registerWorld(r Registry, p Predicates) {
 		}
 		w := ws(c)
 		w.Buy = Modal{Open: true, Since: now(c)}
+		w.BuyShop, w.BuySeller = a.Int(0), a.Int(1)
 		w.event(now(c), "BUY", "", a.Int(0), a.Int(1))
 		return Int(1), nil
 	})
@@ -1251,6 +1256,7 @@ func registerWorld(r Registry, p Predicates) {
 	})
 	ret1("show_letter_interface", func(c *Ctx, a Args, w *WorldState) { // 0x65F910
 		w.Letter = Modal{Open: true, Since: now(c)}
+		w.LetterItem = a.Int(0)
 		w.LetterReadOnce = true
 		w.event(now(c), "LETTER", "", a.Int(0))
 	})

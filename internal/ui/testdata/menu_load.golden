@@ -1,0 +1,42 @@
+sprite L1 INGAME_B/woodtex @0,0
+sprite L1 COMMELE2/frame @128,104
+sprite L1 COMMELE2/longbar @0,132
+sprite L1 COMMELE2/longbar @0,664
+text L1 "LOAD A SAVED GAME" font=Goudy_bold_24 @0,52 box=1024 align=1 vbox=39
+sprite L1 COMMELE2/slot_ot @116,252
+text L1 "Slot " font=Goudy_bold_18 @116,252 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_dw @116,292
+text L1 "Slot x" font=Goudy_bold_18 @116,292 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,332
+text L1 "Slot xx" font=Goudy_bold_18 @116,332 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,372
+text L1 "Slot " font=Goudy_bold_18 @116,372 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,412
+text L1 "Slot x" font=Goudy_bold_18 @116,412 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,452
+text L1 "Slot xx" font=Goudy_bold_18 @116,452 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,492
+text L1 "Slot " font=Goudy_bold_18 @116,492 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,532
+text L1 "Slot x" font=Goudy_bold_18 @116,532 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,572
+text L1 "Slot xx" font=Goudy_bold_18 @116,572 box=464 align=1 vbox=36
+sprite L1 COMMELE2/slot_ot @116,612
+text L1 "Slot " font=Goudy_bold_18 @116,612 box=464 align=1 vbox=36
+text L1 "PAGE 1 OF 2" font=Goudy12(18) inner emboss @168,218 box=200 align=0
+sprite L1 COMMELE2/aw_r_ot @420,604
+sprite L1 SAVEMENU/pic @580,184
+sprite L1 SAVEMENU/info @612,312
+text L1 "FILE INFORMATION" font=Goudy_bold_18 @612,284 box=300 align=1 vbox=28
+text L1 "SAVED DATE:" font=Goudy12(18) inner emboss @612,512 box=300 align=0
+text L1 "2026-12-08" font=Goudy12(18) inner emboss @612,526 box=300 align=0
+text L1 "SAVED TIME:" font=Goudy12(18) inner emboss @612,552 box=300 align=0
+text L1 "19:14" font=Goudy12(18) inner emboss @612,566 box=300 align=0
+text L1 "MISSION: Imperial Counterattack" font=Goudy12(18) inner emboss @612,592 box=300 align=0
+text L1 "Slot x" font=Goudy12(18) inner emboss @612,609 box=300 align=0 gap=2
+sprite L1 COMMELE/mbut_ot @237,664
+text L1 "BACK" font=Goudy_bold_18 @237,664 box=150 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @437,664
+text L1 "LOAD" font=Goudy_bold_18 @437,664 box=150 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @612,664
+text L1 "DELETE" font=Goudy_bold_18 @612,664 box=150 align=1 vbox=30

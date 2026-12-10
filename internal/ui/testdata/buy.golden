@@ -1,0 +1,19 @@
+sprite L6 BUY/main @112,84
+sprite L6 BUY/portrait @120,92
+sprite L6 BUY/portrait @120,308
+text L6 "Merchant" font=Goudy12(18) inner emboss @172,260 box=105 align=1 vbox=33
+text L6 "Joan of Arc" font=Goudy12(18) inner emboss @172,476 box=105 align=1 vbox=33
+text L6 "The Seller's Inventory" font=Goudy12(18) inner emboss @412,100 box=153 align=1 vbox=41
+text L6 "Joan of Arc's Inventory" font=Goudy12(18) inner emboss @684,100 box=153 align=1 vbox=41
+sprite L6 BUY/coins1 @128,548
+text L6 "250" font=24pt large numbers gold @0,552 box=314 align=2
+rect L6 @369,141 40x40 rgba=200,170,80,70
+image L6 item/fd_bread_S#M src 0,0 64x64 @369,141 40x40
+image L6 item/ARROW src 0,0 64x256 @409,141 40x160
+image L6 item/JOAN_ARMOR_LV2 src 0,0 256x256 @449,141 160x160
+image L6 item/LA_HIRE_LETTER src 0,0 64x64 @640,141 40x40
+image L6 item/Bkstar src 0,0 64x64 @680,141 40x40
+text L6 "Small Bread" font=Goudy12(18) inner emboss @640,484 box=240 align=0
+text L6 "Cost: 100" font=Goudy12(18) inner emboss @640,502 box=240 align=0
+text L6 "Quantity: 2" font=Goudy12(18) inner emboss @640,520 box=240 align=0
+sprite L6 BUY/c_out @215,620

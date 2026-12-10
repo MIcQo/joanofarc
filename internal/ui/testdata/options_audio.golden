@@ -1,0 +1,25 @@
+sprite L1 INGAME_B/woodtex @0,0
+sprite L1 COMMELE2/longbar @0,132
+sprite L1 COMMELE2/longbar @0,664
+text L1 "AUDIO OPTIONS" font=Goudy_bold_24 @0,52 box=1024 align=1 vbox=39
+text L1 "Music Volume" font=Goudy_bold_18 @0,195 box=413 align=2
+sprite L1 COMMELE/sbhb_ce @448,217 crop 448x4
+sprite L1 COMMELE/sb_bull @774,207
+text L1 "77" font=18pt dark numbers @0,195 box=957 align=2
+text L1 "Environmental Volume" font=Goudy_bold_18 @0,247 box=413 align=2
+sprite L1 COMMELE/sbhb_ce @448,269 crop 448x4
+sprite L1 COMMELE/sb_bull @613,259
+text L1 "39" font=18pt dark numbers @0,247 box=957 align=2
+text L1 "Sound Volume" font=Goudy_bold_18 @0,299 box=413 align=2
+sprite L1 COMMELE/sbhb_ce @448,321 crop 448x4
+sprite L1 COMMELE/sb_bull @872,311
+text L1 "100" font=18pt dark numbers @0,299 box=957 align=2
+text L1 "3D Sound" font=Goudy_bold_18 @0,351 box=413 align=2
+text L1 "Off" font=Goudy_bold_18 @448,359 box=224 align=1 vbox=32
+rect L1 @672,359 224x32 rgba=200,170,80,70
+sprite L1 COMMELE2/hl_mark @672,359
+text L1 "On" font=Goudy_bold_18 @672,359 box=224 align=1 vbox=32
+sprite L1 COMMELE/mbut_ot @387,664
+text L1 "DEFAULT" font=Goudy_bold_18 @387,664 box=100 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @537,664
+text L1 "BACK" font=Goudy_bold_18 @537,664 box=100 align=1 vbox=30

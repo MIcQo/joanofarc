@@ -1,0 +1,3 @@
+sprite L6 LETTER/bg @198,13
+sprite L6 LETTER/f_seal @646,569
+text L6 "To all my fellow soldiers:\n\nI shall be arriving soon." font=Goudy14(22) white @258,190 box=501 align=0 gap=2 rgba=0,0,0,187

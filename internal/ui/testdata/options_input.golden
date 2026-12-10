@@ -1,0 +1,34 @@
+sprite L1 INGAME_B/woodtex @0,0
+sprite L1 COMMELE2/longbar @0,132
+sprite L1 COMMELE2/longbar @0,664
+text L1 "INPUT OPTIONS" font=Goudy_bold_24 @0,52 box=1024 align=1 vbox=39
+text L1 "Input Method" font=Goudy_bold_18 @0,195 box=413 align=2
+text L1 "Keyboard" font=Goudy_bold_18 @448,203 box=149 align=1 vbox=32
+rect L1 @597,203 149x32 rgba=200,170,80,70
+sprite L1 COMMELE2/hl_mark @597,203
+text L1 "Keyboard & Mouse" font=Goudy_bold_18 @597,203 box=149 align=1 vbox=32
+text L1 "Gamepad/Joystick" font=Goudy_bold_18 @746,203 box=149 align=1 vbox=32
+text L1 "Mouse Sensitivity" font=Goudy_bold_18 @0,247 box=413 align=2
+sprite L1 COMMELE/sbhb_ce @448,269 crop 448x4
+sprite L1 COMMELE/sb_bull @660,259
+text L1 "10" font=18pt dark numbers @0,247 box=957 align=2
+text L1 "Invert Mouse" font=Goudy_bold_18 @0,299 box=413 align=2
+rect L1 @448,307 224x32 rgba=200,170,80,70
+sprite L1 COMMELE2/hl_mark @448,307
+text L1 "Normal" font=Goudy_bold_18 @448,307 box=224 align=1 vbox=32
+text L1 "Inverted" font=Goudy_bold_18 @672,307 box=224 align=1 vbox=32
+text L1 "Riding Camera Rotation Angle" font=Goudy_bold_18 @0,351 box=413 align=2
+sprite L1 COMMELE/sbhb_ce @448,373 crop 448x4
+sprite L1 COMMELE/sb_bull @660,363
+text L1 "90" font=18pt dark numbers @0,351 box=957 align=2
+text L1 "Riding Mode" font=Goudy_bold_18 @0,403 box=413 align=2
+rect L1 @448,411 224x32 rgba=200,170,80,70
+sprite L1 COMMELE2/hl_mark @448,411
+text L1 "Mode A" font=Goudy_bold_18 @448,411 box=224 align=1 vbox=32
+text L1 "Mode B" font=Goudy_bold_18 @672,411 box=224 align=1 vbox=32
+sprite L1 COMMELE/mbut_ot @212,664
+text L1 "REMAP KEYS" font=Goudy_bold_18 @212,664 box=150 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @437,664
+text L1 "DEFAULT" font=Goudy_bold_18 @437,664 box=150 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @662,664
+text L1 "BACK" font=Goudy_bold_18 @662,664 box=150 align=1 vbox=30

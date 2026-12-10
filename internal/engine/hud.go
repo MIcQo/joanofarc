@@ -46,6 +46,8 @@ type hudRuntime struct {
 	seenDialog map[int]bool
 	seenAttn   map[int]bool
 
+	sc screens // full-screen pages, buy, letter and victory models
+
 	tw       ui.Typewriter // dialog reveal on the real frame clock
 	twDialog int           // dialog id the typewriter is revealing (0 = none)
 }
@@ -201,6 +203,9 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 		return
 	}
 	ws := sc.State()
+	if h.sc.victory != nil {
+		h.sc.victory.AgeMs += realDtMs
+	}
 	for _, dl := range ws.Dialogs {
 		if !h.seenDialog[dl.ID] {
 			h.seenDialog[dl.ID] = true
@@ -252,44 +257,41 @@ func (h *hudRuntime) portrait(sc *missionScript, d gscript.Dialog) string {
 // M the message log; opening any of them pauses the world (SetPaused), the
 // pause key toggles the pause alone, and the script's brief, buy and letter
 // interfaces close with a click, Enter, Space or Esc (CloseBrief/CloseBuy/CloseLetter).
-func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript) bool {
+func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *playSession) bool {
 	down := in.MouseDown[platform.MouseLeft]
 	click := down && !h.mouseDown
 	h.mouseDown = down
 	pressed := in.IsKeyPressed
 
-	modal := false
-	if sc != nil {
-		ws := sc.State()
-		if ws.Brief.Open || ws.Buy.Open || ws.Letter.Open {
-			modal = true
-			if click || pressed(platform.KeyEnter) || pressed(platform.KeySpace) || pressed(platform.KeyEscape) {
-				ws.CloseBrief()
-				ws.CloseBuy()
-				ws.CloseLetter()
-				modal = ws.Brief.Open || ws.Buy.Open || ws.Letter.Open
-			}
-		}
-	}
+	modal := h.modalInput(in, click, sc, ps) && h.modalOpen(sc)
 	if !modal {
 		if pressed(platform.KeyPause) {
 			h.userPause = !h.userPause
 		}
-		if pressed(platform.KeyEscape) {
-			if h.pages.Current != ui.PageNone {
-				h.pages.Close()
-			} else {
-				h.pages.Press(ui.PageMenu)
-			}
+		if pressed(platform.KeyEscape) && h.pages.Current == ui.PageNone {
+			h.pages.Press(ui.PageMenu)
 		}
+		h.pageKeys(in)
 		if pressed(platform.KeyF1) {
 			h.pages.Press(ui.PageKey(ui.KeyF1))
 		}
 		if pressed(platform.KeyM) {
 			h.pages.Press(ui.PageKey(ui.KeyM))
 		}
-		if h.pages.Current == ui.PageLog {
-			h.logInput(in, click)
+		switch h.pages.Current {
+		case ui.PageLog:
+			if pressed(platform.KeyEscape) {
+				h.pages.Close()
+			} else {
+				h.logInput(in, click)
+			}
+		case ui.PageCard:
+			if pressed(platform.KeyEscape) {
+				h.pages.Close()
+			}
+		case ui.PageNone:
+		default:
+			h.pageInput(in, click, sc)
 		}
 	}
 	want := modal || h.userPause || h.pages.Current != ui.PageNone
@@ -350,18 +352,14 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 		h.renderer.Draw(ui.BuildCard(h.assets, ui.Default, h.cardModel(ps)))
 	case ui.PageLog:
 		h.renderer.Draw(ui.BuildMessageLog(h.assets, ui.Default, ui.PaginateLog(h.msgLog), h.logSpread))
-	case ui.PageMenu:
-		h.renderer.Draw(ui.BuildNotice(ui.Default, "", h.assets.String("VICT", 5)))
+	default:
+		h.drawPage(ps)
+	}
+	if ps.rts.Active && h.pages.Current == ui.PageNone {
+		h.renderer.Draw(ui.BuildRTS(h.assets, ui.Default, h.rtsModel(ps)))
 	}
 	if ws != nil {
-		switch {
-		case ws.Brief.Open:
-			h.renderer.Draw(ui.BuildNotice(ui.Default, h.assets.String("OBJMENU", 2), h.assets.String("VICT", 5)))
-		case ws.Buy.Open:
-			h.renderer.Draw(ui.BuildNotice(ui.Default, h.assets.String("BUY", 1), h.assets.String("VICT", 5)))
-		case ws.Letter.Open:
-			h.renderer.Draw(ui.BuildNotice(ui.Default, "", h.assets.String("VICT", 5)))
-		}
+		h.drawModal(ws, ps)
 		h.renderer.Draw(ui.BuildWipe(ui.Default, wipeModel(ws.Cut.Overlay())))
 	}
 }

@@ -1,0 +1,9 @@
+sprite L1 VICT/gglow @256,320
+sprite L1 VICT/g50 @256,320
+text L1 "You have successfully captured the English camps in the vicinity and have eradicated any possibility of threat to the city of Orléans!" font=Goudy14(22) white @172,450 box=680 align=1 gap=2
+sprite L1 COMMELE/mbut_ot @412,604
+text L1 "Mission De-brief" font=Goudy_bold_18 @412,604 box=200 align=1 vbox=24
+sprite L1 COMMELE/mbut_ot @412,654
+text L1 "Load Game" font=Goudy_bold_18 @412,654 box=200 align=1 vbox=24
+sprite L1 COMMELE/mbut_ot @412,694
+text L1 "Next Mission" font=Goudy_bold_18 @412,694 box=200 align=1 vbox=24

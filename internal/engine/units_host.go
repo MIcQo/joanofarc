@@ -25,6 +25,7 @@ type unitsHost struct {
 	side   gscript.SideState
 	utypes *entities.UnitTypeTable
 	items  *resources.ItemCatalogue
+	sells  *resources.SellLists // item\sellitem.res shop lists (nil without data)
 
 	// main is the controlled hero as the play session selected it; the script's
 	// set_main_character (DAT_00A47C36, WorldState.Main[1]) takes precedence.
@@ -78,6 +79,7 @@ func newUnitsHost(fsys *vfs.FS, ents *entities.WorldEntities) (*unitsHost, error
 	}
 	h := &unitsHost{ents: ents, fsys: fsys, utypes: entities.BuildUnitTypeTable(units, nil)}
 	h.items, _ = resources.LoadItems(fsys)
+	h.sells, _ = resources.LoadSellLists(fsys)
 	h.seedNations()
 	return h, nil
 }
@@ -574,7 +576,19 @@ func (h *unitsHost) QuitRTSMode() {
 	}
 }
 
-func (h *unitsHost) SellListID(code string) int { return 0 }
+// SellListID is search_item_sell_list_by_code (0x4CE900): the 1-based index of
+// the list in sellitem.res, 0 when there is none.
+func (h *unitsHost) SellListID(code string) int {
+	if h.sells == nil {
+		return 0
+	}
+	for i, l := range h.sells.Lists {
+		if strings.EqualFold(l.Code, code) {
+			return i + 1
+		}
+	}
+	return 0
+}
 
 // ParkUnit is 0x4C2540, the parking-slot claim of a place: slot (1-based) of
 // place records unit at place +0x192+slot*4 and the unit's +4 (place recno) and

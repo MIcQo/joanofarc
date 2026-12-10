@@ -32,6 +32,11 @@ type playSession struct {
 	sampler  *input.Sampler
 	cam      *input.Camera
 	rts      *input.RTS
+	// rtsUnits, rtsPick and rtsCur are the last RTS frame's projected units, pick
+	// and cursor (window pixels) for the order-cursor overlay.
+	rtsUnits     []input.ScreenUnit
+	rtsPick      input.Pick
+	rtsCX, rtsCY float32
 
 	pos     [3]float32 // stage-local feet position
 	heading float32
@@ -353,6 +358,7 @@ func (ps *playSession) tick(dtMs int) {
 
 	if ps.rts.Active {
 		units, pick := ps.screenPick(&f)
+		ps.rtsUnits, ps.rtsPick, ps.rtsCX, ps.rtsCY = units, pick, float32(f.CursorX), float32(f.CursorY)
 		if o, ok := ps.rts.Update(&f, ps.mouseDown, units, pick, ps); ok {
 			ps.Orders[o.Task]++
 		}

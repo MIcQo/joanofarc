@@ -1,0 +1,14 @@
+sprite L1 INGAME_B/woodtex @0,0
+sprite L1 COMMELE2/longbar @0,132
+sprite L1 COMMELE2/longbar @0,664
+text L1 "OPTIONS" font=Goudy_bold_24 @0,52 box=1024 align=1 vbox=39
+sprite L1 COMMELE2/cm_ot @256,272
+text L1 "VIDEO OPTIONS" font=Goudy_bold_18 @256,272 box=512 align=1 vbox=64
+sprite L1 COMMELE2/cm_ot @256,352
+text L1 "AUDIO OPTIONS" font=Goudy_bold_18 @256,352 box=512 align=1 vbox=64
+sprite L1 COMMELE2/cm_ot @256,432
+text L1 "INPUT OPTIONS" font=Goudy_bold_18 @256,432 box=512 align=1 vbox=64
+sprite L1 COMMELE2/cm_ot @256,512
+text L1 "GAME OPTIONS" font=Goudy_bold_18 @256,512 box=512 align=1 vbox=64
+sprite L1 COMMELE/mbut_ot @462,664
+text L1 "BACK" font=Goudy_bold_18 @462,664 box=100 align=1 vbox=30

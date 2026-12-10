@@ -1,0 +1,20 @@
+sprite L1 INGAME_B/woodtex @0,0
+sprite L1 COMMELE2/longbar @0,132
+sprite L1 COMMELE2/longbar @0,664
+text L1 "GAME OPTIONS" font=Goudy_bold_24 @0,52 box=1024 align=1 vbox=39
+text L1 "Game Level" font=Goudy_bold_18 @0,195 box=413 align=2
+text L1 "Easy" font=Goudy_bold_18 @448,203 box=112 align=1 vbox=32
+rect L1 @560,203 112x32 rgba=200,170,80,70
+sprite L1 COMMELE2/hl_mark @560,203
+text L1 "Normal" font=Goudy_bold_18 @560,203 box=112 align=1 vbox=32
+text L1 "Hard" font=Goudy_bold_18 @672,203 box=112 align=1 vbox=32
+text L1 "Very Hard" font=Goudy_bold_18 @784,203 box=112 align=1 vbox=32
+text L1 "Melee Auto-Targeting" font=Goudy_bold_18 @0,247 box=413 align=2
+rect L1 @448,255 224x32 rgba=200,170,80,70
+sprite L1 COMMELE2/hl_mark @448,255
+text L1 "On" font=Goudy_bold_18 @448,255 box=224 align=1 vbox=32
+text L1 "Off" font=Goudy_bold_18 @672,255 box=224 align=1 vbox=32
+sprite L1 COMMELE/mbut_ot @387,664
+text L1 "DEFAULT" font=Goudy_bold_18 @387,664 box=100 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @537,664
+text L1 "BACK" font=Goudy_bold_18 @537,664 box=100 align=1 vbox=30

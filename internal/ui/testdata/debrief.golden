@@ -1,0 +1,39 @@
+sprite L7 COMMELE2/longbar @0,84
+sprite L7 COMMELE2/longbar @0,616
+text L7 "Mission De-brief" font=Goudy_bold_24 @256,14 box=512 align=1 vbox=48
+sprite L7 DEBRIEF/fancybar @528,116
+text L7 "De-brief" font=Goudy_bold_18 @528,116 box=289 align=1 vbox=41
+sprite L7 DEBRIEF/largebar @484,156
+text L7 "MISSION COMPLETION TIME" font=Goudy_bold_18 @484,158 box=376 align=1 vbox=13
+text L7 "12:34" font=18pt dark numbers @484,169 box=376 align=1 vbox=18
+sprite L7 DEBRIEF/largebar @484,196
+text L7 "ENEMIES SLAIN" font=Goudy_bold_18 @484,198 box=376 align=1 vbox=13
+text L7 "37" font=18pt dark numbers @484,209 box=376 align=1 vbox=18
+sprite L7 DEBRIEF/largebar @484,236
+text L7 "SIDE GOALS COMPLETED" font=Goudy_bold_18 @484,238 box=376 align=1 vbox=13
+text L7 "1/2" font=18pt dark numbers @484,249 box=376 align=1 vbox=18
+sprite L7 DEBRIEF/goldbar @488,279
+sprite L7 DEBRIEF/smallbar @484,288
+sprite L7 DEBRIEF/small_a @488,300
+text L7 "Enemies slain by units under your command:" font=Goudy12(18) inner emboss @504,297 box=340 align=0
+text L7 "12" font=18pt dark numbers @0,290 box=855 align=2
+sprite L7 DEBRIEF/smallbar @484,320
+sprite L7 DEBRIEF/small_a @488,332
+text L7 "Surviving units:" font=Goudy12(18) inner emboss @504,329 box=340 align=0
+text L7 "9" font=18pt dark numbers @0,322 box=855 align=2
+sprite L7 DEBRIEF/smallbar @484,352
+sprite L7 DEBRIEF/small_a @488,364
+text L7 "Deceasing units:" font=Goudy12(18) inner emboss @504,361 box=340 align=0
+text L7 "3" font=18pt dark numbers @0,354 box=855 align=2
+sprite L7 DEBRIEF/goldbar @488,388
+text L7 "GRADE:" font=Goudy_bold_18 @568,420 box=100 align=0
+sprite L7 DEBRIEF/grade_b @672,400
+text L7 "REWARDS:" font=Goudy_bold_18 @504,468 box=200 align=0
+sprite L7 OBJMENU/reward_b @484,492
+sprite L7 OBJMENU/goldicon @492,496
+text L7 " 500 (rewarded)" font=18pt dark numbers @0,510 box=877 align=2
+sprite L7 OBJMENU/reward_b @484,548
+sprite L7 OBJMENU/expicon @492,552
+text L7 " 250 (rewarded)" font=18pt dark numbers @0,566 box=877 align=2
+sprite L7 COMMELE/mbut_ot @874,616
+text L7 "BACK" font=Goudy_bold_18 @874,616 box=100 align=1 vbox=30

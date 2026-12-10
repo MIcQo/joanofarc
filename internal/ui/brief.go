@@ -1,0 +1,204 @@
+package ui
+
+import "strings"
+
+// Mission brief / objectives screen (objective_menu, ctor 0x71D2D0, open
+// 0x7226A0, F12 = page 6; also the debrief shell) [C geometry: h5 sec 6
+// "objective_menu", i2 sec 3.4; S page naming]. The text comes from the
+// script state: scenario name and description, and the end-condition records
+// (set_end_condition_des).
+
+// BriefTab is a bottom tab button.
+type BriefTab int
+
+const (
+	TabBackground BriefTab = iota
+	TabObjectives
+	TabBattleground
+)
+
+// ObjState is the completion state of an end-condition record.
+type ObjState int
+
+const (
+	ObjPending ObjState = iota
+	ObjDone             // finish == WIN   -> MAINGAME 1 "COMPLETED!"
+	ObjFailed           // finish == LOSE  -> MAINGAME 2 "FAILED!"
+)
+
+// ObjKind groups the objectives into the OBJMENU 17..19 headings.
+type ObjKind int
+
+const (
+	ObjMain       ObjKind = iota // type 0 primary goal: MAIN OBJECTIVES (17)
+	ObjSide                      // type 2 bonus goal: SIDE GOALS (18)
+	ObjImperative                // type 1 fail condition: IMPERATIVES (19)
+)
+
+// Objective is one described end-condition record.
+type Objective struct {
+	Text  string
+	Kind  ObjKind
+	State ObjState
+}
+
+// BriefModel is the brief page state.
+type BriefModel struct {
+	Debrief    bool // the same shell titled "Mission De-brief" (OBJMENU 14)
+	Shift      int  // 0 or MissionShift (game mode 9 moves every y up 48)
+	Title      string
+	Tab        BriefTab
+	Selected   int // selected objective row (Objectives tab)
+	Background string
+	Objectives []Objective
+	Hover      string // id of the hovered button
+	Pressed    bool
+}
+
+// Geometry [C].
+const (
+	briefBarTopY    = 132 // top LONGBAR
+	briefBarBottomY = 664 // bottom LONGBAR; tab buttons, BACK on the same row
+	briefListX      = 25  // TXT_FV frame
+	briefListY      = 184
+	briefRowX       = 23 // row hit (23,y)-(383,y+39)
+	briefRowY0      = 220
+	briefRowPitch   = 40
+	briefRowCount   = 10
+	briefFancyX     = 103 // fancybar / name box (103,y)-(303,y+36)
+	briefIconX      = 31  // icon_*/box_bg at (31, y-3)
+	briefTitleX     = 256 // title hit (256,62) 512x48
+	briefTitleY     = 62
+	briefTitleW     = 512
+	briefTitleH     = 48
+	briefDetailX    = 550 // detail text box (550,502)-(906,552)
+	briefDetailY    = 502
+	briefDetailW    = 356
+
+	// [H] unresolved: the Background/Battleground text block and the detail
+	// pane for an objective are not in the extracted rows.
+	briefBodyX, briefBodyY, briefBodyW = 49, 208, 308 // inside TXT_FV
+	briefDetailTop                     = 202          // objective detail starts here
+	briefDetailH                       = 280
+	briefTabW, briefTabH               = 200, 30
+	// briefBackX is [H]: the original BACK hit (462,664) lies inside the middle
+	// tab (412..612); the two belong to different sub-pages there, so on the
+	// tab pages BACK sits right of the last tab.
+	briefBackX = 874
+)
+
+var briefTabX = [3]int{162, 412, 662}
+
+// Button ids of the brief page.
+const (
+	BriefBack = "back"
+	briefTab  = "tab" // tab ids are "tab0".."tab2"
+	briefRow  = "row" // objective rows "row0".."row9"
+)
+
+// BriefButtons are the hit rectangles of the page in draw order.
+func BriefButtons(a Assets, m *BriefModel) []Button {
+	by := briefBarBottomY + m.Shift
+	bs := []Button{
+		{ID: BriefBack, Rect: Rect{briefBackX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)},
+	}
+	names := [3]int{4, 5, 8}
+	for i, x := range briefTabX {
+		bs = append(bs, Button{ID: briefTab + itoa3(i), Rect: Rect{x, by, briefTabW, briefTabH}, Label: a.String("OBJMENU", names[i])})
+	}
+	if m.Tab == TabObjectives {
+		for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
+			bs = append(bs, Button{ID: briefRow + itoa3(i), Rect: Rect{briefRowX, briefRowY0 + briefRowPitch*i + m.Shift, 360, 40}})
+		}
+	}
+	return bs
+}
+
+func itoa3(i int) string { return string(rune('0' + i%10)) }
+
+// objHeading is the OBJMENU heading string index of a kind.
+func objHeading(k ObjKind) int { return 17 + int(k) }
+
+// BuildBrief draws the brief page.
+func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
+	out := &DrawList{}
+	sh := m.Shift
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY+sh)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY+sh)
+	title := m.Title
+	if title == "" {
+		title = a.String("OBJMENU", 15)
+		if m.Debrief {
+			title = a.String("OBJMENU", 14)
+		}
+	}
+	out.BoxText(2, FontScreenTitle, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
+	out.Sprite(2, TableObjMenu, "txt_fv", briefListX, briefListY+sh)
+
+	switch m.Tab {
+	case TabObjectives:
+		buildObjectives(out, a, m)
+	case TabBattleground:
+		out.TextBoxEx(2, FontScreenBody, m.Title, briefBodyX, briefBodyY+sh, briefBodyW, AlignLeft, White, 2, 0)
+	default:
+		out.TextBoxEx(2, FontScreenBody, m.Background, briefBodyX, briefBodyY+sh, briefBodyW, AlignLeft, White, 2, 0)
+	}
+
+	for _, b := range BriefButtons(a, m) {
+		if strings.HasPrefix(b.ID, briefRow) {
+			continue
+		}
+		st := stateOf(b.ID, m.Hover, m.Pressed)
+		if b.ID == BriefBack {
+			mbutton(out, 2, b, st)
+			continue
+		}
+		sprite := "cs" + st.suffix()
+		if b.ID == briefTab+itoa3(int(m.Tab)) {
+			sprite = "cs_ds" // the current tab is drawn in its disabled/selected state
+		}
+		out.Sprite(2, TableCommon2, sprite, b.Rect.X-(512-b.Rect.W)/2, b.Rect.Y-(48-b.Rect.H)/2) // [H] the 512x48 art is centred on the hit rect
+		out.BoxText(2, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+	}
+	return out
+}
+
+func buildObjectives(out *DrawList, a Assets, m *BriefModel) {
+	sh := m.Shift
+	icon := map[ObjKind]string{ObjMain: "icon_f", ObjSide: "icon_m", ObjImperative: "icon_e"} // [H] icon per group
+	for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
+		o := m.Objectives[i]
+		y := briefRowY0 + briefRowPitch*i + sh
+		out.Sprite(2, TableObjMenu, "fancybar", briefFancyX, y)
+		out.Sprite(2, TableObjMenu, "box_bg", briefIconX, y-3)
+		out.Sprite(2, TableObjMenu, icon[o.Kind], briefIconX, y-3)
+		out.BoxText(2, FontScreenSmall, o.Text, briefFancyX, y, 303, y+36, White)
+	}
+	if m.Selected < 0 || m.Selected >= len(m.Objectives) {
+		return
+	}
+	o := m.Objectives[m.Selected]
+	out.Sprite(2, TableObjMenu, "fancybar", briefDetailX, briefDetailTop+sh)
+	out.BoxText(2, FontScreenLabel, a.String("OBJMENU", objHeading(o.Kind)), briefDetailX, briefDetailTop+sh, briefDetailX+199, briefDetailTop+sh+39, White)
+	out.TextBoxEx(2, FontScreenBody, o.Text, briefDetailX, briefDetailTop+50+sh, briefDetailW, AlignLeft, White, 2, 0)
+	switch o.State {
+	case ObjDone:
+		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 1), briefDetailX, briefDetailTop+briefDetailH+sh, briefDetailW, AlignLeft, White)
+	case ObjFailed:
+		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 2), briefDetailX, briefDetailTop+briefDetailH+sh, briefDetailW, AlignLeft, White)
+	}
+}
+
+// ClickBrief applies a click on a button id to the model and reports whether
+// the page should close.
+func ClickBrief(m *BriefModel, id string) (closed bool) {
+	switch {
+	case id == BriefBack:
+		return true
+	case strings.HasPrefix(id, briefTab) && len(id) == 4:
+		m.Tab = BriefTab(id[3] - '0')
+	case strings.HasPrefix(id, briefRow) && len(id) == 4:
+		m.Selected = int(id[3] - '0')
+	}
+	return false
+}
