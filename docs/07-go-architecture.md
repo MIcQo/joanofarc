@@ -61,7 +61,7 @@ src/
     ai/              S09: native AI (unit-type dispatch, task handlers, order queue); imports only rules (wired into engine play mode via `engine/ai_play.go`)
     input/           S03: bindings (DEFAULTK table + CONFIG.DAT), actions, camera control, RTS selection
     audio/           S10 (M10 done): `System` (SOUND-row play, `WF_RANDMAX` variants, 0x800 event queue, footsteps, stage triggers, voices) over `platform.Mixer` (12 SFX slots, music, 3 env sources, OpenAL device on macOS), music `Director` (8 s fades, battle hysteresis) and `EnvDirector` (5 s fades)
-    ui/              S11 (M11 first slice done 2026-12-10): draw-list framework (`element`, `layout`, `drawlist`, `raster`, `renderer` into the shared 2D batch), `text` (font text, `%N` formats), HUD, minimap (`ui/minimap`, `minimap_draw`), F1 card and inventory (`charcard`), message log, hotkey `Pages`, dialog captions (`dialog.go`); 1024×768 virtual canvas; golden draw lists in `testdata/`
+    ui/              S11 (M11 second slice done 2026-12-10; wired by `engine/hud.go`, `engine/screens.go`, `engine/progress_play.go`): original fonts (i9), letterbox-only dialog and SMS ticker (`sms.go`, i10), screens `brief`, `victory`, `buy`, `letter`, `menu`, `options`, `saveload`, `rtscmd` (RTS cursor layer; the original has no clickable command bar), `screens.go` shared sprite tables and fonts, `wipe` (wipe and letterbox bars), `minimap/tiles.go` (tile transform); first slice: draw-list framework (`element`, `layout`, `drawlist`, `raster`, `renderer` into the shared 2D batch), `text` (font text, `%N` formats), HUD, minimap (`ui/minimap`, `minimap_draw`), F1 card and inventory (`charcard`), message log, hotkey `Pages`, dialog captions (`dialog.go`); 1024×768 virtual canvas; golden draw lists in `testdata/`
     savecompat/      S12: .SAV / Player.dat / CONFIG.DAT schemas, byte-exact read/write, preview BMP
     rules/           parity vs enhancement switches (§9)
   pkg/               (empty at first) only game-agnostic code that proves stable may move here later
@@ -134,7 +134,7 @@ Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned b
 | `gameplay/ai` | unit-type dispatch, task handlers (engage, attack routine with the 50/30/90 × `_A` chance, group/place), orders 1–22 queued with timeouts | S09 §4 |
 | `animation` | clip sampling (affine keys, ms), `BLEND_TIME` cross-fades, action tables (`UPPERFILE`/`UPPERNAME`), hit scripts (`animscr.res`), bone-name attachments, GPU palettes in a uniform buffer | S05 |
 | `audio` | `SOUND` table (2D for stereo data, 3D for mono, variants `unit.id % WF_RANDMAX` over `SOUND_CODE`-sorted rows), 12-slot mixer, action-row sounds, footsteps, stage sound triggers, voice RES, music director (types N/B/M/C/W/G/endings, 8 s fades, battle hysteresis), ambience by time and weather, `WAVE.RES` bank | S10 (done, M10) |
-| `ui` | screen FSM, popups (deferred), sprite atlas tables, grid and `.fin` fonts, 1024×768 layouts, minimap (first slice done: draw lists, fonts, HUD, minimap, F1 card, message log, dialog; FSM and popups pending) | S11 |
+| `ui` | screen FSM, popups (deferred), sprite atlas tables, grid and `.fin` fonts, 1024×768 layouts, minimap (second slice done: draw lists, original fonts, HUD, minimap, F1 card, message log, dialog, brief, victory, buy, letter, menu, options, save/load, RTS cursor layer, wired into play; title, game over, credits/movies, popups and ~14 raw interfaces pending) | S11 |
 | `input` | `DEFAULTK` bindings, mouse-look, RTS selection and command points, camera modes and `.cm` tracks | S03 |
 
 ## 8. Save compatibility (`internal/savecompat`, S12)
@@ -143,7 +143,8 @@ Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned b
 - `Player.dat`: raw mode; the hero array is always dense (the original's reader reads exactly `count` heroes).
 - `CONFIG.DAT`: exactly 2,821 bytes.
 - Preview `.BMP` (512×256, 24-bit) is written beside each `.SAV`.
-- Golden tests: all sample saves round-trip byte-exactly. Go-written saves are loaded by the original in the Phase 8 compatibility runs (S13).
+- **Fresh-save synthesis (M12, landed).** `synth.go` (`SynthesizeSAV` from a `SynthInput` of typed views), `views.go` (the views and `ViewFrom*`/`*FromView` mappers for calendar, sys, battle B and stage records, profile, territories, triggers, message log, controller, light and HUD), `worldsynth.go` (`SynthesizeWorldSection` from `WorldSpec`; `WorldSource` and `WorldTemplate`; `ErrWorldSynthUnavailable` means a save is never written with a guessed world) and `lightstage.go` (section 16 stage record from `.day/.lgt/.sca`). The engine supplies the `.wor`/`.stg` data and owns the mapping (`engine/savegame.go`, `saveSession`); `savecompat` still imports `format/*` only and reads no files itself.
+- Golden tests: all sample saves round-trip byte-exactly, and the retail section recipes are tested byte-exact against the three retail saves (doc 09 M12). Go-written saves are loaded by the original in the Phase 8 compatibility runs (S13); none has been yet.
 
 ## 9. Rules: parity vs enhancements (`internal/rules`)
 A single struct loaded from config, **all false in parity mode**:
@@ -181,8 +182,8 @@ Milestone **numbers** stay tied to the deep dives (M*n* = S*n*, `00-plan.md` §2
 9. **M9** combat and AI (**done 2026-12-09**: `internal/engine/combat_play.go` over `rules/damage.go`, AI driven from `engine/ai_play.go`; gaps in doc 10 Q4.19-Q4.23).
 10. **M8b** the remaining campaign built-ins (cut scenes, dialogue, economy, UI hooks) (**done 2026-12-10 with gaps**: all 407 registered, 6 stubs, i8 population applied, playthrough harness `engine/script_playthrough.go`, end-condition driver `gameplay/script/end_conditions.go`).
 11. **M10** audio (**done 2026-12-09**: `internal/audio`, `platform/mixer*.go`, resources banks; gaps Q1.18-Q1.22).
-12. **M11** UI (**first slice 2026-12-10**: `internal/ui`, `format/font`, `rendering/atlas2d.go`, `resources/ui_assets.go`; HUD wired behind `-hud`; the rest is draw lists with golden tests, doc 10 Q4.25/Q4.26).
-13. **M12** savecompat.
+12. **M11** UI (**second slice 2026-12-10**: `internal/ui`, `format/font`, `rendering/atlas2d.go`, `resources/ui_assets.go`, `resources/sellitems.go`; i9/i10 applied; HUD, F1 card, log, dialog, wipe and the modal screens wired into windowed `-play` (`-hud` forces, `-headless`/`-capture` default off); title, game over, credits/movies pending, doc 10 Q4.25/Q4.26).
+13. **M12** savecompat (**parts 1-2 2026-12-10**: `savecompat/synth.go`, `views.go`, `worldsynth.go`, `lightstage.go` synthesize all 20 sections, section 3 byte-exact from `.wor`/`.stg`; `engine/savegame.go` maps live state to the views and back; manual acceptance in the original pending, doc 10 Q3.26/Q3.27).
 14. **M13** compatibility and parity campaign.
 
 Each milestone ends with its spike retired into `internal/format` and its parity tests green.

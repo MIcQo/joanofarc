@@ -28,14 +28,14 @@
 | Foundation | RNG (`seed·0x15A4E35 + 1`, 32-bit semantics, two instances), marker-file switches, integer-ms clocks | S01 |
 | Saves | header, 20 section owners, all 20 schemas, `Player.dat` grammar (dense heroes), container dimensions, `CONFIG.DAT` option map, preview writer | S12 |
 
-Question register (doc 10): of 68 tracked questions, **21 resolved, 9 mostly resolved, 11 in progress, 27 open**, plus 26 resolved review entries. **No open question blocks the start of implementation**. Each is triaged in doc 10 (*Triage at the end of analysis*): **A** needs a user runtime check (8 groups), **B** is closed by code reading at its milestone, **C** is low priority (8 questions, likely irrelevant).
+Question register (doc 10): of 116 tracked questions (recounted by script after i12), **75 resolved, 16 mostly resolved, 2 in progress, 23 open**, plus 26 resolved review entries (the 68-question figures 21 / 9 / 11 / 27 were the pre-Ghidra state). **No open question blocks implementation**; the decisive open item is the manual proof that a Go-written save loads in the original (Q3.27). Each is triaged in doc 10 (*Triage at the end of analysis*): **A** needs a user runtime check (8 groups), **B** is closed by code reading at its milestone, **C** is low priority (8 questions, likely irrelevant).
 
 ## 3. Unknown or partially known systems
 | Area | What is missing | Plan to close |
 |------|-----------------|---------------|
 | Character movement integration | acceleration, turning, slope handling (Q2.11) | RT4.6 capture + code reading at the start of M7 |
-| UI widget model and layout | anchor/origin, blending, `#M` overlays; per-screen coordinates for ~25 interfaces (Q4.9; modal rules Q4.8 resolved by Ghidra); first slice built, fonts and spacing [H] (Q4.25) | capture-driven work per screen in M11; the fan-patch log names the interface classes |
-| Fresh-save acceptance | all 20 grammars are known (Q2.8 resolved); remaining: a Go-written fresh save must load in the original (T4), news record body | M12 manual compatibility runs |
+| UI widget model and layout | anchor/origin, blending, `#M` overlays; per-screen coordinates for ~25 interfaces (Q4.9; modal rules Q4.8 resolved by Ghidra); first and second slices built (HUD, F1, log, dialog, brief, victory, buy, letter, menu, options, save/load, RTS cursor layer; i9/i10 fonts and geometry applied); menu/option fonts and the raw interfaces remain (Q4.25, Q4.13) | capture-driven work per screen in M11; the fan-patch log names the interface classes |
+| Fresh-save acceptance | all 20 grammars are known and a fresh save is synthesized for every section (M12 parts 1-2); section 3 is byte-exact from `.wor`/`.stg`; remaining: sections 16/17/19 and entity details (Q3.26) and, decisively, a Go-written fresh save loading in the original (T4, Q3.27), news record body | M12 manual compatibility runs |
 | Secondary AI handlers | `RETREAT`, `FLEE`, RTS and type-specific handlers, `SHIFT` codes, range kinds (Q4.10); citizen flee direction, relation integration and knock direction (Q4.15–Q4.17) | M9 follow-up (M9 itself built 2026-12-09) |
 | Fixed-function texture stages | per-pass states are resolved (Q5.4, Q5.7 via h7); remaining: wiring combine tables to shaders, fog colour constants, particle quad orientation | L3 captures in M2 |
 | Camera details | default FOV, up-axis sign, follow tuning (Q2.13 remainder, Q2.6), mouse-look rounding (Q2.15) | RT5.4, captures with the fan patch disabled |
@@ -80,8 +80,8 @@ A headless decompilation pass of `joan.exe` resolved most of §3 and corrected e
 9. **M9** combat and AI → **VS2 "a fight"** (**done 2026-12-09**, play mode; gaps Q4.19-Q4.23)
 10. **M8b** mission built-ins and script-driven population (**done 2026-12-10 with gaps**: all 407 registered, 109 implemented in the last batch and 6 stubs, `.UNI` population before the script, script-driven `-play` by default, playthrough harness: forced win 13 of 35, plain and oracle 0 of 35; guesses [H])
 11. **M10** audio and movies (**audio done 2026-12-09**; the movie player is pending)
-12. **M11** UI and credits → **VS3 "Mission 1 playable"** (**first slice 2026-12-10**: `internal/ui`, fonts, HUD behind `-hud`, minimap, F1 card, message log and dialog draw lists; wiring, menus and popups pending, doc 10 Q4.25/Q4.26)
-13. **M12** save compatibility → **VS4 "campaign + saves"**
+12. **M11** UI and credits → **VS3 "Mission 1 playable"** (**second slice 2026-12-10**: `internal/ui` with original fonts, HUD, minimap, F1 card, message log, letterbox dialog, brief, victory, buy, letter, menu, options, save/load pages and the RTS cursor layer, wired into windowed `-play`; title, game over, credits/movies and ~14 raw interfaces pending, doc 10 Q4.25/Q4.26)
+13. **M12** save compatibility → **VS4 "campaign + saves"** (**parts 1-2 2026-12-10**: fresh-save synthesis of all 20 sections, section 3 byte-exact from `.wor`/`.stg`, save/load backend and pages; a Go-written save has not yet been loaded in the original, doc 10 Q3.26/Q3.27)
 14. **M13** compatibility and parity campaign → 1.0
 
 Each milestone has deliverables, acceptance tests, the questions it must close, the spikes it retires, and a definition of done (doc 08 §3, §6). Testing follows five parity levels (L0 formats … L4 exchange with the original), five tiers (T0 public CI … T4 manual runs in the original), replays with state hashes, a save → load → continue split replay, screenshot parity, and release gates (doc 09).
@@ -89,7 +89,7 @@ Each milestone has deliverables, acceptance tests, the questions it must close, 
 ## 6. Major risks
 | Risk | Why it matters | Mitigation |
 |------|----------------|------------|
-| Byte-exact saves (ADR-003 c) | all grammars are known, but fresh Go saves must still load in the original (not yet proven) | write deterministic fillers (S12 §3.5a), manual exchange runs per mission |
+| Byte-exact saves (ADR-003 c) | all grammars are known and fresh saves are synthesized for every section (section 3 byte-exact), but no Go-written save has been loaded in the original yet (not proven; manual run needed) | write deterministic fillers (S12 §3.5a), manual exchange runs per mission |
 | UI scale (≈20% of the original code) | many screens with hard-coded 1024×768 layouts, unknown widget model | capture-driven per-screen work, a 1024×768 virtual canvas, interface class names from the fan-patch log |
 | Undecoded behaviour (movement, secondary AI, `WAIT` resume) | gameplay feel and mission flow | RT captures scheduled at milestone start; replay and trace tests |
 | Visual parity of the renderer | scattering, EMBM water, stencil shadows, texture-stage combines | headless captures vs reference screenshots per light stage and option level; rules fallbacks |

@@ -1,6 +1,6 @@
 # docs/ghidra - how the reverse-engineering reports are used
 
-Reports `g1..g9`, `h1..h7`, `i1..i7` (later reports win over earlier ones). `REMAINING.md` lists what is still open; `FACTS.md` is a one-line-per-fact index into the reports.
+Reports `g1..g9`, `h1..h7`, `i1..i12` (later reports win over earlier ones). `REMAINING.md` lists what is still open; `FACTS.md` is a one-line-per-fact index into the reports.
 
 ## Workflow (grep first, decompile last)
 1. **Grep `docs/ghidra/FACTS.md`** for the constant, address or function name. Line format: `- fact | addr | [C|S|H|U] | report#section`. C = confirmed in code, S = strong inference, H = hypothesis, U = unresolved. Lines ending `...[truncated; see report]` continue in the cited report section. Read the full report section only for truncated, S/H/U lines.
