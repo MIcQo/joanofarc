@@ -35,6 +35,7 @@ func main() {
 		maxTicks    = flag.Uint64("ticks", 0, "stop automatically after N frames (original loop) or ticks (-fixed-tick) (0 = unlimited)")
 		fixedTick   = flag.Int("fixed-tick", 0, "0 = original variable-timestep ~500 fps loop (default); 30 = deterministic fixed 30 Hz step (tests, capture)")
 		synthClock  = flag.Bool("synthetic-clock", false, "drive the loop with a virtual clock (2 ms per frame, no real waiting); for deterministic headless runs with -ticks")
+		skipMovies  = flag.Bool("skip-movies", false, "skip the ENLIGHT / TREVOR / INTRO logo movies at start (mode 14); for tests and scripted runs")
 		stage       = flag.String("stage", "", "load static M2 stage preview (e.g. S1L1 or map/scenario1/S1L1)")
 		pose        = flag.String("pose", "", "initial camera pose x,y,z,hdir,vdir[,roll],dist for -stage")
 		lightStage  = flag.String("light-stage", "", "named light stage override for -stage (e.g. Normal_12)")
@@ -103,6 +104,7 @@ func main() {
 		LogLevel:    *logLevel,
 		Headless:    *headless,
 		MaxTicks:    *maxTicks,
+		SkipMovies:  *skipMovies,
 		Stage:       *stage,
 		Pose:        *pose,
 		LightStage:  *lightStage,

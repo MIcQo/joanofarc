@@ -1,0 +1,3 @@
+rect L9 @0,0 1024x768 rgba=0,0,0,255
+sprite L9 QUIT/bg_qw @0,128
+text L9 "Quit to Windows..." font=Goudy_bold_24 @0,656 box=1001 align=2

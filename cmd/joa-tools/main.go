@@ -41,6 +41,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runPlayWave(args[1:])
 	case "render-pose":
 		return runRenderPose(args[1:], stdout)
+	case "movies-info":
+		return runMoviesInfo(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -57,6 +59,8 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  validate [-data DIR]                  Validate a Joan of Arc install directory (read-only)")
 	fmt.Fprintln(w, "  dump <format> <file> [entry]          Inspect a data file (res|dbf|gameplay|create|kv|dialogue|wave)")
 	fmt.Fprintln(w, "  play-wave <file.wav>                 Play a PCM WAV clip (macOS, CGO)")
+	fmt.Fprintln(w, "  movies-info [-data DIR] [-media-cache DIR]")
+	fmt.Fprintln(w, "                                        Report whether the startup movies resolve (install vs media cache)")
 	fmt.Fprintln(w, "  render-pose [-data DIR] -stage S1L1 -out img.png")
 	fmt.Fprintln(w, "                                        Render a static stage pose or 512x256 save preview")
 }

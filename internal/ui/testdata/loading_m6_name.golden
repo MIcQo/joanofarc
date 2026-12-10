@@ -1,0 +1,5 @@
+rect L1 @0,0 1024x768 rgba=0,0,0,255
+sprite L5 M6/scr @0,194
+sprite L1 SL_BG1/bg @0,0
+sprite L5 M6/title @416,72
+sprite L5 M6/name @152,352

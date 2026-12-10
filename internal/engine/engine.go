@@ -34,6 +34,12 @@ type Options struct {
 	// Time is the loop's time source; nil uses the wall clock. Pass a
 	// *SyntheticTime for fast, deterministic headless runs.
 	Time TimeSource
+	// SkipMovies makes mode 14 leave at once (also Config.SkipMovies); tests
+	// set it. Without game data (FS == nil) movies are always skipped.
+	SkipMovies bool
+	// OpenMovieAudio opens the audio device for movie sound when no audio
+	// runtime exists; nil opens OpenAL (platform.OpenOpenALDevice).
+	OpenMovieAudio func() (platform.Device, error)
 }
 
 // Engine owns the main loop, timing, mode FSM, RNG streams, and runtime flags.
@@ -47,6 +53,10 @@ type Engine struct {
 
 	// Audio is the M10 sound runtime; nil is silent (headless, no device).
 	Audio *AudioRuntime
+
+	// SkipMovies / OpenMovieAudio: see Options.
+	SkipMovies     bool
+	OpenMovieAudio func() (platform.Device, error)
 
 	Clock *Clock
 	Modes *ModeFSM
@@ -112,6 +122,7 @@ type Engine struct {
 
 	ClearColor [4]float32
 	preview    *stagePreview
+	fe         *frontEnd // main menu, loading screen, credits, mission flow
 
 	levels       *entities.LevelTable // STD.SET LEVEL, loaded once (LevelTable)
 	levelsLoaded bool
@@ -209,26 +220,15 @@ func New(opts Options) (*Engine, error) {
 		Time:         opts.Time,
 		ClearColor:   [4]float32{0.05, 0.06, 0.09, 1.0},
 		savedSpeed:   1,
+
+		SkipMovies:     opts.SkipMovies || opts.Config.SkipMovies,
+		OpenMovieAudio: opts.OpenMovieAudio,
 	}
 
-	// Default ModeMovies stub per ADR-002: without converted movies, Mode 14
-	// transitions immediately to ModeMainMenu.
-	e.Modes.Register(ModeMovies, ModeFuncs{
-		OnEnter: func(_ Mode) {
-			e.Logger.Info("mode 14 (movies): no converted media player in M1; skipping to main menu")
-			e.Modes.Request(ModeMainMenu)
-		},
-	})
-	e.Modes.Register(ModeMainMenu, ModeFuncs{
-		OnEnter: func(_ Mode) {
-			if e.FS != nil && e.preview == nil {
-				e.Logger.Info("mode 3 (main menu): UI lands in M9; pass -stage S1L1 to preview Mission 1 in the M2 3D renderer")
-			}
-		},
-		OnRender: func(w platform.Window) {
-			w.Clear(e.ClearColor[0], e.ClearColor[1], e.ClearColor[2], e.ClearColor[3])
-		},
-	})
+	// Mode 14 (logo and intro movies, ADR-002) and the mode 1 hop to mode 3.
+	e.registerMovieModes()
+	// Modes 3 (main menu), 12 (loading), 13 (next-mission hop) and 15 (credits).
+	e.registerFrontEnd()
 
 	e.Modes.Request(initMode)
 	return e, nil
@@ -239,19 +239,8 @@ func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
-	if e.preview != nil {
-		if e.preview.voice != nil {
-			e.preview.voice.close()
-		}
-		if e.preview.caption != nil {
-			e.preview.caption.Close()
-		}
-		e.preview.hud.close()
-		if e.preview.stage != nil {
-			e.preview.stage.Close()
-		}
-		e.preview = nil
-	}
+	e.closePreview()
+	e.fe.close()
 	if e.Audio != nil {
 		e.Audio.Close()
 		e.Audio = nil

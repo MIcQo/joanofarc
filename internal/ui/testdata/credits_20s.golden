@@ -1,0 +1,10 @@
+rect L1 @0,0 1024x768 rgba=0,0,0,255
+sprite L1 CREDITS/bg2 @0,0
+sprite L2 CREDITS/t1 @257,-432
+sprite L2 CREDITS/t2 @257,200
+sprite L2 CREDITS/t3 @257,736
+sprite L2 CREDITS/t4 @257,1352
+sprite L2 CREDITS/t5 @257,1984
+sprite L3 CREDITS/border @0,0
+sprite L3 CREDITS/logo @372,24
+text L3 "CREDITS" font=Goudy_bold_24 @316,112 box=392 align=1 vbox=24

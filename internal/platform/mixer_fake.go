@@ -12,6 +12,14 @@ type FakeStart struct {
 	Params SourceParams
 }
 
+// FakeStreamStart records one Device.StartStream call.
+type FakeStreamStart struct {
+	Src      int
+	Channels int
+	Rate     uint32
+	Params   SourceParams
+}
+
 // FakeDevice is a deterministic in-memory Device for tests and headless runs
 // that still want the mixer logic: it records every call and keeps a source
 // busy until Finish or Stop. It produces no sound.
@@ -27,6 +35,10 @@ type FakeDevice struct {
 	Gains    [NumSources]float32
 	busy     [NumSources]bool
 	Closed   bool
+	// StreamStarts records StartStream calls; Streamed holds the queued chunks
+	// per source (QueueStream appends, FinishStream plays them out).
+	StreamStarts []FakeStreamStart
+	Streamed     [NumSources][][]int16
 	// UploadErr makes Upload fail (tests).
 	UploadErr error
 }
@@ -61,6 +73,7 @@ func (d *FakeDevice) Start(src int, clip ClipID, p SourceParams) {
 func (d *FakeDevice) Stop(src int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.Streamed[src] = nil
 	if d.busy[src] {
 		d.Stops = append(d.Stops, src)
 	}
@@ -74,6 +87,41 @@ func (d *FakeDevice) Busy(src int) bool {
 }
 
 func (d *FakeDevice) SetGain(src int, g float32) { d.Gains[src] = g }
+
+func (d *FakeDevice) StartStream(src int, channels int, rate uint32, p SourceParams) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.StreamStarts = append(d.StreamStarts, FakeStreamStart{Src: src, Channels: channels, Rate: rate, Params: p})
+	d.Streamed[src] = nil
+	d.busy[src] = false
+	d.Gains[src] = p.Gain
+}
+
+func (d *FakeDevice) QueueStream(src int, samples []int16) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Streamed[src] = append(d.Streamed[src], append([]int16(nil), samples...))
+	d.busy[src] = true
+	return nil
+}
+
+func (d *FakeDevice) StreamQueued(src int) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return len(d.Streamed[src])
+}
+
+// StreamedSamples is the total number of samples queued on src so far in
+// the current stream.
+func (d *FakeDevice) StreamedSamples(src int) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for _, c := range d.Streamed[src] {
+		n += len(c)
+	}
+	return n
+}
 
 // Finish marks a source as having played to its end.
 func (d *FakeDevice) Finish(src int) {
@@ -107,3 +155,7 @@ func (NullDevice) Start(int, ClipID, SourceParams)   {}
 func (NullDevice) Stop(int)                          {}
 func (NullDevice) Busy(int) bool                     { return false }
 func (NullDevice) SetGain(int, float32)              {}
+
+func (NullDevice) StartStream(int, int, uint32, SourceParams) {}
+func (NullDevice) QueueStream(int, []int16) error             { return nil }
+func (NullDevice) StreamQueued(int) int                       { return 0 }

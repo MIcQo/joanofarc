@@ -193,3 +193,29 @@ func TestRenderPoseHeadless(t *testing.T) {
 		t.Fatalf("save-preview BMP size = %d (err=%v), want 393270", st.Size(), err)
 	}
 }
+
+func TestMoviesInfo(t *testing.T) {
+	install, cache := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(install, "MOVIE"), 0o755)
+	os.WriteFile(filepath.Join(install, "MOVIE", "ENLIGHT.WMV"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(install, "MOVIE", "INTRO.WMV"), []byte("x"), 0o644)
+
+	var out bytes.Buffer
+	if err := runMoviesInfo([]string{"-data", install, "-media-cache", cache}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "0 of 2 movies will play") || !strings.Contains(s, "joa-import") {
+		t.Fatalf("no-cache report:\n%s", s)
+	}
+
+	os.MkdirAll(filepath.Join(cache, "movie"), 0o755)
+	os.WriteFile(filepath.Join(cache, "movie", "enlight.mpg"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(cache, "movie", "intro.mpg"), []byte("x"), 0o644)
+	out.Reset()
+	if err := runMoviesInfo([]string{"-data", install, "-media-cache", cache}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if s := out.String(); !strings.Contains(s, "the startup movies will play") || !strings.Contains(s, "media-cache") {
+		t.Fatalf("cached report:\n%s", s)
+	}
+}

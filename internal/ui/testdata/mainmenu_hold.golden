@@ -1,0 +1,13 @@
+sprite L1 MENU1024/main @0,0
+sprite L1 MENU1024/alab_l @-188,0
+sprite L1 MENU1024/alab_r @1024,0
+sprite L1 MENU1024/alab_s @0,0
+sprite L1 MENU1024/gold_l @45,0
+sprite L1 MENU1024/gold_r @755,0
+sprite L1 MENU1024/lea_l @-264,0
+sprite L1 MENU1024/lea_r @1024,0
+sprite L1 MENU1024/sphere @32,0
+sprite L1 MENU1024/stripe @240,744
+sprite L1 MENU1024/logo_bar @1024,16
+sprite L1 MENU1024/logo @288,26
+text L1 "Version 1.3   Copyright 2026 Enlight Software Ltd." font=Goudy_bold_18 @0,736 box=1024 align=1 vbox=21

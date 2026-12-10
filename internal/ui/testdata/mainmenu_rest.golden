@@ -1,0 +1,18 @@
+sprite L1 MENU1024/main @0,0
+sprite L1 MENU1024/alab_l @0,0
+sprite L1 MENU1024/alab_r @836,0
+sprite L1 MENU1024/alab_s @0,0
+sprite L1 MENU1024/gold_l @45,0
+sprite L1 MENU1024/gold_r @755,0
+sprite L1 MENU1024/lea_l @0,0
+sprite L1 MENU1024/lea_r @760,0
+sprite L1 MENU1024/sphere @32,0
+sprite L1 MENU1024/stripe @240,744
+sprite L1 MENU1024/logo_bar @0,16
+sprite L1 MENU1024/logo @288,26
+text L1 "Version 1.3   Copyright 2026 Enlight Software Ltd." font=Goudy_bold_18 @0,736 box=1024 align=1 vbox=21
+text L2 "New Campaign" font=Goudy_bold_24 @0,224 box=512 align=1 vbox=72
+text L2 "Load a Campaign" font=Goudy_bold_24 @0,300 box=512 align=1 vbox=72 rgba=255,214,96,255
+text L2 "Options" font=Goudy_bold_24 @0,376 box=512 align=1 vbox=72
+text L2 "Credits" font=Goudy_bold_24 @0,452 box=512 align=1 vbox=72
+text L2 "Quit" font=Goudy_bold_24 @0,528 box=512 align=1 vbox=72

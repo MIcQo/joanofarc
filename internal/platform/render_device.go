@@ -151,6 +151,10 @@ type RenderDevice interface {
 
 	// Textures
 	CreateTexture2D(up TextureUpload) TextureID
+	// UpdateTexture2D replaces level 0 of an RGBA8 texture created by
+	// CreateTexture2D with width x height pixels (same size as the upload,
+	// len(rgba) == width*height*4): the streaming path of the movie player.
+	UpdateTexture2D(id TextureID, width, height int, rgba []byte)
 	BindTexture(unit int, id TextureID)
 	DeleteTexture(id TextureID)
 

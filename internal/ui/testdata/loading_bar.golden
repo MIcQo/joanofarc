@@ -1,0 +1,5 @@
+rect L1 @0,0 1024x768 rgba=0,0,0,255
+sprite L5 SL_COM/bg @408,710
+sprite L5 SL_COM/frame @410,712
+text L5 "LOADING" font=Goudy_bold_18 @450,744
+sprite L5 SL_COM/bar @485,708

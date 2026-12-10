@@ -388,6 +388,16 @@ func (d *glDevice) CreateTexture2D(up TextureUpload) TextureID {
 	return TextureID(tex)
 }
 
+func (d *glDevice) UpdateTexture2D(id TextureID, width, height int, rgba []byte) {
+	if id == 0 || width <= 0 || height <= 0 || len(rgba) < width*height*4 {
+		return
+	}
+	gl.BindTexture(gl.TEXTURE_2D, uint32(id))
+	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 4)
+	gl.TexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, int32(width), int32(height), gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(rgba))
+	gl.BindTexture(gl.TEXTURE_2D, 0)
+}
+
 func (d *glDevice) BindTexture(unit int, id TextureID) {
 	gl.ActiveTexture(gl.TEXTURE0 + uint32(unit))
 	gl.BindTexture(gl.TEXTURE_2D, uint32(id))

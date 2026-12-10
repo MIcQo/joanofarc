@@ -200,3 +200,45 @@ func TestListenerFromCamera(t *testing.T) {
 		t.Fatal("listener not forwarded to the device")
 	}
 }
+
+func TestMixerPCMStream(t *testing.T) {
+	dev := NewFakeDevice()
+	m := NewMixer(dev, true)
+	m.SetVolumes(0x4D, 39, 100)
+	if err := m.QueueStream([]int16{1, 2}); err != nil || dev.StreamedSamples(MusicSource) != 0 {
+		t.Fatal("queueing without a started stream must be a no-op")
+	}
+	m.PlayStream(2, 44100)
+	if len(dev.StreamStarts) != 1 {
+		t.Fatalf("stream starts = %d", len(dev.StreamStarts))
+	}
+	st := dev.StreamStarts[0]
+	if st.Src != MusicSource || st.Channels != 2 || st.Rate != 44100 || !st.Params.Relative || st.Params.Loop {
+		t.Fatalf("stream start = %+v", st)
+	}
+	if g := st.Params.Gain; g < 0.769 || g > 0.771 {
+		t.Fatalf("gain %v, want 0.77", g)
+	}
+	m.QueueStream([]int16{1, 2, 3, 4})
+	m.QueueStream([]int16{5, 6})
+	if n := m.StreamQueued(); n != 2 {
+		t.Fatalf("queued chunks %d, want 2", n)
+	}
+	if dev.StreamedSamples(MusicSource) != 6 || !m.Streaming() {
+		t.Fatal("samples lost")
+	}
+	// An underrun (source stopped by the device) must not drop the stream state.
+	dev.Finish(MusicSource)
+	m.Update()
+	if !m.Streaming() {
+		t.Fatal("Update reaped a running stream")
+	}
+	m.SetVolumes(40, 39, 100)
+	if g := dev.Gains[MusicSource]; g < 0.399 || g > 0.401 {
+		t.Fatalf("stream gain after SetVolumes = %v", g)
+	}
+	m.StopStream()
+	if m.Streaming() || dev.StreamedSamples(MusicSource) != 0 {
+		t.Fatal("stream not released")
+	}
+}

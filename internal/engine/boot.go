@@ -22,6 +22,12 @@ type BootOptions struct {
 	VSync      *bool
 	LogLevel   string
 
+	// SkipMovies leaves mode 14 at once (-skip-movies; tests set it).
+	SkipMovies bool
+	// OpenMovieAudio overrides the movie audio device (tests); headless boots
+	// default to a silent device.
+	OpenMovieAudio func() (platform.Device, error)
+
 	Headless bool   // use platform.HeadlessWindow instead of GLFW/OpenGL
 	MaxTicks uint64 // stop after N frames/ticks (0 = run until closed)
 	// FixedTick selects the deterministic fixed 30 Hz step (-fixed-tick 30)
@@ -171,11 +177,19 @@ func Boot(opts BootOptions) (*Engine, error) {
 		}
 	}
 
+	if opts.SkipMovies {
+		cfg.SkipMovies = true
+	}
+	movieAudio := opts.OpenMovieAudio
+	if movieAudio == nil && opts.Headless {
+		movieAudio = func() (platform.Device, error) { return &platform.NullDevice{}, nil }
+	}
 	eng, err := New(Options{
-		Config: cfg,
-		FS:     fsys,
-		Window: win,
-		Logger: logger,
+		Config:         cfg,
+		OpenMovieAudio: movieAudio,
+		FS:             fsys,
+		Window:         win,
+		Logger:         logger,
 
 		SimSeed:      opts.SimSeed,
 		CosmeticSeed: opts.CosmeticSeed,
@@ -187,6 +201,8 @@ func Boot(opts BootOptions) (*Engine, error) {
 		return nil, err
 	}
 	eng.MaxTicks = opts.MaxTicks
+	eng.fe.setBase(opts) // missions started from the menu inherit these options
+	eng.fe.cur = opts.Mission
 
 	if opts.Stage != "" || opts.Mission > 0 {
 		if err := eng.attachStagePreview(opts); err != nil {

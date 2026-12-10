@@ -29,7 +29,8 @@ type stagePreview struct {
 	play    *playSession    // M3/VS1: player control (-play)
 	voice   *dialogVoice
 	caption *ui.Caption
-	hud     *hudRuntime // M11 in-mission UI (-hud, default on for windowed play)
+	hud     *hudRuntime  // M11 in-mission UI (-hud, default on for windowed play)
+	flow    *missionFlow // game over, ending, quit fade and the front-end hooks
 }
 
 // refreshActors hands the populated units and the -actor to the scene.
@@ -62,7 +63,18 @@ func (pv *stagePreview) advanceActors(dtMs int) {
 	}
 }
 
+// attachStagePreview is the boot-time shortcut (-stage, -mission, -play): it
+// builds the scene and the play session, registers them as mode 9 and requests
+// it, bypassing the movies and the main menu.
 func (e *Engine) attachStagePreview(opts BootOptions) error {
+	return e.attachMission(opts, true)
+}
+
+// attachMission builds the stage preview / play session for opts and registers
+// it as the mode 9 handler (ModeMission). request selects whether mode 9 is
+// requested at once (the boot shortcut) or left to the loading screen (mode 12,
+// phase 8). The previous mission must have been torn down (closePreview).
+func (e *Engine) attachMission(opts BootOptions, request bool) error {
 	if opts.Stage == "" && opts.Mission == 0 {
 		return nil
 	}
@@ -223,6 +235,7 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			return err
 		}
 		pv.play = ps
+		e.applyFrontEndDifficulty(ps)
 		ps.fbW, ps.fbH = e.Window.FramebufferSize()
 		if opts.HUD {
 			if pv.hud, err = newHUD(e, ss.Scene, pv.mission); err != nil {
@@ -231,6 +244,7 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		}
 		if pv.hud != nil {
 			pv.hud.scenario = ps.scenario
+			e.wireFrontEndHooks(pv.hud)
 		}
 		if pv.mission != nil && pv.mission.script != nil {
 			ps.wireProgress(pv.mission.script, pv.hud)
@@ -298,12 +312,19 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		}
 	}
 
-	// Interactive 3D stage preview mode on ModeMainMenu.
-	e.Modes.Register(ModeMainMenu, ModeFuncs{
+	// The mission (or the interactive 3D stage preview) is mode 9. The play
+	// flow (game over, ending, quit fade, front-end hooks) hangs off pv.flow.
+	pv.flow = e.newMissionFlow(pv, scenario)
+	e.Modes.Register(ModeMission, ModeFuncs{
 		OnEnter: func(_ Mode) {
+			e.SetSpeed(1) // 0x75F180 phase 8: SetSpeed(1.0)
 			e.Logger.Info("interactive M2 stage preview active (WASD/Arrows move, Q/E rotate, R/F pitch, Z/X or wheel zoom, RMB drag orbit, 1-4 time-of-day, F12 save 512x256 BMP, Esc quit)")
 		},
+		OnExit: func(_ Mode) { e.closePreview() },
 		OnInput: func(in platform.InputSnapshot) {
+			if pv.flow != nil && pv.flow.input(in) {
+				return // game over owns the frame
+			}
 			if pv.play != nil {
 				if pv.hud != nil && pv.hud.input(in, scenario, pv.play) {
 					return // a page or modal owns the input; the world is paused
@@ -312,6 +333,9 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			}
 		},
 		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
+			if pv.flow != nil {
+				pv.flow.update(dtMS)
+			}
 			if pv.play != nil {
 				if pv.hud != nil {
 					pv.hud.update(dtMS, scenario) // UI stays alive while paused
@@ -343,13 +367,18 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			if pv.caption != nil && pv.hud == nil {
 				pv.caption.Draw(pv.stage.Scene, scenario.captionText())
 			}
+			if pv.flow != nil {
+				pv.flow.overlay() // game over panel, quit fade: over the HUD
+			}
 			cam := rendering.NewCamera(pv.pose, fbW, fbH)
 			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.minute, pv.weather, e.Rules); err != nil {
 				e.Logger.Error("stage render error", "err", err)
 			}
 		},
 	})
-	e.Modes.Request(ModeMainMenu)
+	if request {
+		e.Modes.Request(ModeMission)
+	}
 	return nil
 }
 

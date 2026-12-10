@@ -96,14 +96,7 @@ func (s *configStore) Default(k string) float64 {
 
 func (h *hudRuntime) config() *savecompat.ConfigDat {
 	if h.sc.cfg == nil {
-		h.sc.cfg = savecompat.DefaultConfig(0)
-		if h.e.FS != nil {
-			if b, err := h.e.FS.ReadFile("CONFIG.DAT"); err == nil {
-				if c, first := savecompat.LoadConfig(b, 0); !first {
-					h.sc.cfg = c
-				}
-			}
-		}
+		h.sc.cfg = h.e.configDat() // shared with the main menu's options page
 		h.sc.store = &configStore{c: h.sc.cfg}
 	}
 	return h.sc.cfg
@@ -111,13 +104,8 @@ func (h *hudRuntime) config() *savecompat.ConfigDat {
 
 // persistConfig writes the options to CONFIG.DAT in the user save directory.
 func (h *hudRuntime) persistConfig() {
-	if h.sc.cfg == nil || h.e.Config.SaveDir == "" {
-		return
-	}
-	if err := os.MkdirAll(h.e.Config.SaveDir, 0o755); err == nil {
-		if err := os.WriteFile(filepath.Join(h.e.Config.SaveDir, "CONFIG.DAT"), h.sc.cfg.Marshal(), 0o644); err != nil {
-			h.log.Warn("options not saved", "err", err)
-		}
+	if h.sc.cfg != nil {
+		h.e.saveConfigDat()
 	}
 }
 
@@ -652,7 +640,11 @@ func (h *hudRuntime) menuResult(r ui.MenuResult) {
 	case ui.MenuQuitMenu:
 		h.hook("quit to main menu", h.sc.hooks.QuitMenu)
 	case ui.MenuQuitWindows:
-		h.e.QuitRequested = true
+		if h.e.fe != nil {
+			h.e.fe.startQuit(ui.QuitToWindows) // 0x6E4C00(1): fade, then exit
+		} else {
+			h.e.QuitRequested = true
+		}
 	}
 	if r.Page != ui.PageNone {
 		h.pages.Current, h.pages.FromMenu = ui.PageNone, false

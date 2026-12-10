@@ -23,6 +23,11 @@ type openALDevice struct {
 	ctx     *C.ALCcontext
 	sources [NumSources]C.ALuint
 	buffers []C.ALuint
+	// stream holds the queued stream buffers per source (QueueStream),
+	// released as they are processed and on Stop.
+	stream    [NumSources][]C.ALuint
+	streamFmt [NumSources]C.ALenum
+	streamHz  [NumSources]C.ALsizei
 }
 
 // OpenOpenALDevice opens the original's device name "DirectSound3D"
@@ -67,6 +72,7 @@ func (d *openALDevice) Close() error {
 	for i := range d.sources {
 		C.alSourceStop(d.sources[i])
 		C.alSourcei(d.sources[i], C.AL_BUFFER, 0)
+		d.freeStream(i)
 	}
 	C.alDeleteSources(C.ALsizei(NumSources), &d.sources[0])
 	if len(d.buffers) > 0 {
@@ -144,6 +150,80 @@ func (d *openALDevice) Stop(src int) {
 	s := d.sources[src]
 	C.alSourceStop(s)
 	C.alSourcei(s, C.AL_BUFFER, 0)
+	d.freeStream(src)
+}
+
+func (d *openALDevice) freeStream(src int) {
+	if n := len(d.stream[src]); n > 0 {
+		C.alDeleteBuffers(C.ALsizei(n), &d.stream[src][0])
+		d.stream[src] = d.stream[src][:0]
+	}
+}
+
+func (d *openALDevice) StartStream(src int, channels int, rate uint32, p SourceParams) {
+	d.Stop(src)
+	s := d.sources[src]
+	d.streamFmt[src] = C.ALenum(C.AL_FORMAT_MONO16)
+	if channels == 2 {
+		d.streamFmt[src] = C.AL_FORMAT_STEREO16
+	}
+	d.streamHz[src] = C.ALsizei(rate)
+	rel := C.ALint(C.AL_FALSE)
+	if p.Relative {
+		rel = C.AL_TRUE
+	}
+	C.alSourcef(s, C.AL_PITCH, 1)
+	C.alSourcef(s, C.AL_GAIN, C.ALfloat(p.Gain))
+	C.alSourcef(s, C.AL_REFERENCE_DISTANCE, C.ALfloat(p.RefDist))
+	C.alSourcef(s, C.AL_MAX_DISTANCE, C.ALfloat(p.MaxDist))
+	C.alSourcef(s, C.AL_ROLLOFF_FACTOR, C.ALfloat(p.Rolloff))
+	C.alSourcei(s, C.AL_LOOPING, C.AL_FALSE)
+	C.alSourcei(s, C.AL_SOURCE_RELATIVE, rel)
+	C.alSource3f(s, C.AL_POSITION, C.ALfloat(p.Pos[0]), C.ALfloat(p.Pos[1]), C.ALfloat(p.Pos[2]))
+}
+
+// reapStream unqueues and deletes the buffers the source finished playing.
+func (d *openALDevice) reapStream(src int) {
+	s := d.sources[src]
+	var n C.ALint
+	C.alGetSourcei(s, C.AL_BUFFERS_PROCESSED, &n)
+	for ; n > 0 && len(d.stream[src]) > 0; n-- {
+		var b C.ALuint
+		C.alSourceUnqueueBuffers(s, 1, &b)
+		C.alDeleteBuffers(1, &b)
+		d.stream[src] = d.stream[src][1:]
+	}
+}
+
+func (d *openALDevice) QueueStream(src int, samples []int16) error {
+	if len(samples) == 0 || d.streamHz[src] == 0 {
+		return nil
+	}
+	d.reapStream(src)
+	var buf C.ALuint
+	C.alGenBuffers(1, &buf)
+	if err := openALError("allocate stream buffer"); err != nil {
+		return err
+	}
+	C.alBufferData(buf, d.streamFmt[src], unsafe.Pointer(&samples[0]), C.ALsizei(len(samples)*2), d.streamHz[src])
+	s := d.sources[src]
+	C.alSourceQueueBuffers(s, 1, &buf)
+	if err := openALError("queue stream buffer"); err != nil {
+		C.alDeleteBuffers(1, &buf)
+		return err
+	}
+	d.stream[src] = append(d.stream[src], buf)
+	var st C.ALint
+	C.alGetSourcei(s, C.AL_SOURCE_STATE, &st)
+	if st != C.AL_PLAYING {
+		C.alSourcePlay(s) // first chunk, or restart after an underrun
+	}
+	return nil
+}
+
+func (d *openALDevice) StreamQueued(src int) int {
+	d.reapStream(src)
+	return len(d.stream[src])
 }
 
 func (d *openALDevice) Busy(src int) bool {

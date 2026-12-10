@@ -34,6 +34,9 @@ type Config struct {
 	// sys+0x18 always 1 [C g2 Q1.6]). Off by default: the original loop is
 	// the default; the fixed step is for tests, capture and headless runs.
 	FixedTick bool
+	// SkipMovies skips the mode 14 logo and intro movies ([engine]
+	// skip_movies, -skip-movies); off by default, set by tests.
+	SkipMovies bool
 
 	DevFlags DevFlags
 	Rules    rules.Rules
@@ -113,7 +116,8 @@ func MarshalTOML(cfg Config) []byte {
 
 	fmt.Fprintf(&buf, "[engine]\n")
 	fmt.Fprintf(&buf, "log_level = %s\n", strconv.Quote(cfg.LogLevel))
-	fmt.Fprintf(&buf, "fixed_tick = %t\n\n", cfg.FixedTick)
+	fmt.Fprintf(&buf, "fixed_tick = %t\n", cfg.FixedTick)
+	fmt.Fprintf(&buf, "skip_movies = %t\n\n", cfg.SkipMovies)
 
 	fmt.Fprintf(&buf, "[devflags]\n")
 	fmt.Fprintf(&buf, "mixed_vp = %t\n", cfg.DevFlags.MixedVP)
@@ -290,6 +294,12 @@ func applyTOMLField(cfg *Config, section, key, val string) error {
 		v, err := parseBool()
 		if err == nil {
 			cfg.FixedTick = v
+		}
+		return err
+	case "engine.skip_movies":
+		v, err := parseBool()
+		if err == nil {
+			cfg.SkipMovies = v
 		}
 		return err
 	case "engine.high_fps_limit":

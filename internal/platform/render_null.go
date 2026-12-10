@@ -12,7 +12,9 @@ type NullRenderDevice struct {
 	ClearCalls   int
 	LastClear    [4]float32
 	StateChanges int
-	LastStencil  StencilState
+	// TextureUpdates counts UpdateTexture2D calls.
+	TextureUpdates int
+	LastStencil    StencilState
 	// PolygonOffset records the last SetPolygonOffset call.
 	PolygonOffsetOn     bool
 	PolygonOffsetFactor float32
@@ -134,6 +136,19 @@ func (n *NullRenderDevice) CreateTexture2D(up TextureUpload) TextureID {
 	id := TextureID(n.allocID())
 	n.Textures[id] = up
 	return id
+}
+
+// UpdateTexture2D records the streamed level-0 pixels (TextureUpdates counts
+// calls, Textures[id].Mips[0] holds the latest data).
+func (n *NullRenderDevice) UpdateTexture2D(id TextureID, width, height int, rgba []byte) {
+	up, ok := n.Textures[id]
+	if !ok || width <= 0 || height <= 0 || len(rgba) < width*height*4 {
+		return
+	}
+	up.Width, up.Height = width, height
+	up.Mips = []TextureMip{{Width: width, Height: height, Data: append([]byte(nil), rgba[:width*height*4]...)}}
+	n.Textures[id] = up
+	n.TextureUpdates++
 }
 
 func (n *NullRenderDevice) BindTexture(unit int, id TextureID) {

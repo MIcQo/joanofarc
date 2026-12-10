@@ -1,0 +1,5 @@
+rect L1 @0,0 1024x768 rgba=0,0,0,255
+sprite L5 M1/scr @0,194 rgba=255,255,255,128
+sprite L1 SL_BG1/bg @0,0 rgba=255,255,255,128
+sprite L5 M1/title @416,72 rgba=255,255,255,128
+sprite L5 M1/name @276,352 rgba=255,255,255,128

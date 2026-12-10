@@ -49,6 +49,17 @@ type Device interface {
 	Stop(src int)
 	Busy(src int) bool
 	SetGain(src int, gain float32)
+
+	// StartStream prepares src for a queued-buffer PCM stream (movie audio,
+	// the decoded-on-the-fly counterpart of Start): the source is stopped and
+	// cleared, p applied, and playback begins when samples are queued.
+	StartStream(src int, channels int, rate uint32, p SourceParams)
+	// QueueStream appends interleaved signed 16-bit samples to the stream on
+	// src and (re)starts playback if the source ran dry (underrun).
+	QueueStream(src int, samples []int16) error
+	// StreamQueued is the number of queued chunks the source has not finished
+	// playing yet (processed ones are released first).
+	StreamQueued(src int) int
 }
 
 // SFXParams describe one effect play.
@@ -91,6 +102,7 @@ type Mixer struct {
 	muted           bool // focus loss: Deactivate 0x603EB0 zeroes the volumes
 
 	musicActive bool
+	streaming   bool // the music source carries a queued PCM stream (movie audio)
 	musicFade   float32
 	envActive   [EnvChannels]bool
 	envFade     [EnvChannels]float32
@@ -306,7 +318,7 @@ func (m *Mixer) Update() {
 			m.stopSlot(i)
 		}
 	}
-	if m.musicActive && !m.dev.Busy(MusicSource) {
+	if m.musicActive && !m.streaming && !m.dev.Busy(MusicSource) {
 		m.musicActive = false
 	}
 	for c := range m.envActive {
@@ -322,9 +334,40 @@ func (m *Mixer) PlayMusic(clip ClipID, loop bool) {
 	m.dev.Start(MusicSource, clip, SourceParams{Gain: m.vol(m.music) * 0.01, Relative: true, Loop: loop, RefDist: 1, MaxDist: 1, Rolloff: 0})
 }
 
+// PlayStream starts a queued-buffer PCM stream on the music source (movie
+// audio shares the music helper family in the original, 0x684650 / ui-flow
+// audit 1.2). Feed it with QueueStream; stop it with StopStream.
+func (m *Mixer) PlayStream(channels int, rate uint32) {
+	m.musicActive, m.musicFade, m.streaming = true, 1, true
+	m.dev.StartStream(MusicSource, channels, rate, SourceParams{Gain: m.vol(m.music) * 0.01, Relative: true, RefDist: 1, MaxDist: 1})
+}
+
+// QueueStream appends interleaved s16 samples to the running stream.
+func (m *Mixer) QueueStream(samples []int16) error {
+	if !m.streaming || len(samples) == 0 {
+		return nil
+	}
+	return m.dev.QueueStream(MusicSource, samples)
+}
+
+// StreamQueued is the number of stream chunks still waiting to play.
+func (m *Mixer) StreamQueued() int { return m.dev.StreamQueued(MusicSource) }
+
+// Streaming reports whether a PCM stream owns the music source.
+func (m *Mixer) Streaming() bool { return m.streaming }
+
+// StopStream stops the PCM stream and releases its queued chunks.
+func (m *Mixer) StopStream() {
+	if !m.streaming {
+		return
+	}
+	m.streaming, m.musicActive = false, false
+	m.dev.Stop(MusicSource)
+}
+
 // StopMusic stops the music source.
 func (m *Mixer) StopMusic() {
-	m.musicActive = false
+	m.musicActive, m.streaming = false, false
 	m.dev.Stop(MusicSource)
 }
 
