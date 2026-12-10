@@ -10,6 +10,7 @@ import (
 	"joanofarc/internal/entities"
 	"joanofarc/internal/format/mapmarker"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/input"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
@@ -85,6 +86,13 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 		s.minute = func() float32 { return ps.pv.minute }
 		s.dropActors = ps.dropAllActors
 		s.afterLoad = ps.afterLoad
+		s.scheme = controlSchemeNumber(h.e.Config.Controls.Scheme)
+		if ps.cam != nil {
+			s.camera = func() (input.Pose, bool) { return ps.cam.Pose, true }
+		}
+		if ps.rts != nil {
+			s.rts = func() bool { return ps.rts.Active }
+		}
 	}
 	h.save = s
 	return s

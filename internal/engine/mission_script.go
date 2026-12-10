@@ -13,6 +13,7 @@ import (
 	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/savecompat"
 	"joanofarc/internal/world"
 )
 
@@ -70,6 +71,10 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 	// A script authored on its own (-mission-script over a mission it does not
 	// belong to) supplies its own population, so only the places are seeded.
 	if step := w.Step; step != nil && strings.EqualFold(strings.SplitN(resources.ScriptBaseName(path), "_", 2)[0], resources.ScriptBaseName(step.ScriptFileName)) {
+		// 0x41C810 copies the profile's gold (P+0x38, 100 in a new game) into
+		// B+0x734 before the main script runs; the headless start has no
+		// carried-over profile yet, so it starts like a new game.
+		m.State().Gold = int(savecompat.NewGameProfile("").Gold)
 		host.SeedMission(w)
 	} else {
 		host.seedPlaces(w)

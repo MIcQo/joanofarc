@@ -7,14 +7,14 @@ import (
 	"time"
 )
 
-// ErrWorldSynthUnavailable is returned while no recipe exists for section 3
-// (the world array, docs/ghidra/i11-save-state.md §5). A save is never written
-// with a guessed world: the caller must supply WorldSource.
-var ErrWorldSynthUnavailable = errors.New("section 3 synthesis not available")
+// ErrWorldSynthUnavailable is the defensive error for section 3 (the world
+// array): no WorldSource was supplied or the world's .wor/.stg files could not
+// be read. A save is never written with a guessed world.
+var ErrWorldSynthUnavailable = errors.New("section 3 world data unavailable")
 
 // WorldSource produces section 3 for the world the save is in (the stage
-// record's world path, e.g. `scenario1\S1L1w`). The later recipe from
-// docs/ghidra/i12-save-world.md plugs in here.
+// record's world path, e.g. `scenario1\S1L1w`); the engine supplies the recipe
+// of docs/ghidra/i12-save-world.md (SynthesizeWorldSection) over the game files.
 type WorldSource func(worldName string) (*WorldArraySnapshot, error)
 
 // WorldTemplate serves section 3 from the shadow of a retail load. It refuses

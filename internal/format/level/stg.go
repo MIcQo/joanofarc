@@ -36,7 +36,10 @@ type Stage struct {
 	GridX   int
 	GridY   int
 	Sectors []SceneSector
-	Props   []StageProp
+	// Waters counts the CreateWater blocks (with the sectors they are the
+	// node's scene handles, section 3 node +0x64/+0x68).
+	Waters int
+	Props  []StageProp
 }
 
 // CameraKeyframe is one pose point inside a .cm CreateCameraAnimatedTrack
@@ -177,6 +180,8 @@ func ParseSTG(b []byte) (*Stage, error) {
 				}
 			}
 			st.Sectors = append(st.Sectors, sec)
+		case "createwater":
+			st.Waters++
 		default:
 			// Static prop/object placement blocks carry ObjectFile (or NodeFile).
 			prop := StageProp{Kind: blk.kind, Scale: 1.0}

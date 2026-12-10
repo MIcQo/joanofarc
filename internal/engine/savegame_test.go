@@ -2,18 +2,21 @@ package engine
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/savecompat"
 	"joanofarc/internal/world"
@@ -134,19 +137,12 @@ func encodeTerritory(t savecompat.Territory) []byte {
 	return b
 }
 
-// TestFreshSaveS1L1: a save of a fresh S1L1 start fails with the section 3
-// error until a recipe exists; with the retail template injected it validates
-// and carries the live state.
+// TestFreshSaveS1L1: a save of a fresh S1L1 start synthesizes section 3 from
+// the .wor and .stg files, validates and carries the live state.
 func TestFreshSaveS1L1(t *testing.T) {
-	fsys, root := saveTestFS(t)
+	fsys, _ := saveTestFS(t)
 	s := bringUp(t, fsys, 1)
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	if _, err := s.SaveBytes(now, "Mission 1 Auto Save", true); !errors.Is(err, savecompat.ErrWorldSynthUnavailable) ||
-		!strings.Contains(err.Error(), "section 3 synthesis not available") {
-		t.Fatalf("without a recipe: %v", err)
-	}
-	// Test-only: the retail template of the same world.
-	s.shadow.World = retailSave(t, root, "Mission1-AutoSave.SAV").Sections[2].World
 	out, err := s.SaveBytes(now, "Mission 1 Auto Save", true)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +249,7 @@ func TestRetailLoadThenResave(t *testing.T) {
 			// Always exact after a load: world (template), nations, places,
 			// facilities, units, news. Items/modify/throws exact unless the
 			// retail file carries history holes.
-			must := []int{3, 6, 7, 9, 13} // 8 is compared below with the stale pointers masked
+			must := []int{6, 7, 9, 13} // 8 is compared below with the stale pointers masked
 			if len(sf.Sections[11].Throws.Slots) == 0 {
 				must = append(must, 12)
 			}
@@ -339,7 +335,7 @@ func ok2(b []byte, err error) []byte {
 // mission: manual and auto naming, the auto slot protection, the section 3
 // error without a file, and a load that restores the saved world.
 func TestSaveBackendEndToEnd(t *testing.T) {
-	fsys, root := saveTestFS(t)
+	fsys, _ := saveTestFS(t)
 	s := bringUp(t, fsys, 1)
 	dir := t.TempDir()
 	b := newSaveDirBackend(dir)
@@ -347,13 +343,17 @@ func TestSaveBackendEndToEnd(t *testing.T) {
 	loaded := 0
 	b.OnLoaded = func() { loaded++ }
 
-	if err := b.Save(-1, "no recipe"); !errors.Is(err, savecompat.ErrWorldSynthUnavailable) {
+	// Only a missing world file fails a save, and it leaves nothing behind.
+	s.worldSrc = func(string) (*savecompat.WorldArraySnapshot, error) {
+		return nil, savecompat.ErrWorldSynthUnavailable
+	}
+	if err := b.Save(-1, "no world"); !errors.Is(err, savecompat.ErrWorldSynthUnavailable) {
 		t.Fatalf("Save without section 3: %v", err)
 	}
 	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
 		t.Fatalf("a failed save left files: %v", ents)
 	}
-	s.shadow.World = retailSave(t, root, "Mission1-AutoSave.SAV").Sections[2].World
+	s.worldSrc = nil
 
 	if err := b.Save(-1, "first"); err != nil {
 		t.Fatal(err)
@@ -450,4 +450,227 @@ func TestPlacesMatchRetailLayout(t *testing.T) {
 		}
 	}
 	t.Logf("%d places differ from retail by name/liveness (port layout, not changed here)", diffs)
+}
+
+// maskWorld zeroes what the loader overwrites (docs/ghidra/i12-save-world.md §5).
+func maskWorld(sl *savecompat.WorldSlot) {
+	e := sl.Elem[:]
+	e[1] = 0
+	clear(e[0x61:0x72])
+	clear(e[0x7A:])
+	if sl.Sub != nil {
+		clear(sl.Sub[0x18:])
+	}
+	for i := range sl.Items {
+		n := sl.Items[i][:]
+		clear(n[0:8])
+		n[0x43] = 0
+		clear(n[0x54:0x68])
+		clear(n[0x6C:])
+	}
+}
+
+// TestSynthWorldMatchesRetail: section 3 derived from the .wor and .stg files
+// equals the retail world array of all three saves in every field the loader
+// keeps, and has the retail length.
+func TestSynthWorldMatchesRetail(t *testing.T) {
+	fsys, root := saveTestFS(t)
+	for _, c := range []struct {
+		file string
+		step int
+		size int
+	}{{"Mission1-AutoSave.SAV", 1, 555}, {"Mission2-AutoSave.SAV", 2, 729}, {"joan0000.SAV", 2, 729}} {
+		t.Run(c.file, func(t *testing.T) {
+			ret := retailSave(t, root, c.file)
+			s := bringUp(t, fsys, c.step)
+			name := s.m.world.Step.WorldFileName
+			got, err := s.synthWorld(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := savecompat.MarshalWorldSection(got)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(raw) != c.size || len(ret.Sections[2].Raw) != c.size {
+				t.Errorf("section 3 is %d bytes, retail %d, want %d", len(raw), len(ret.Sections[2].Raw), c.size)
+			}
+			want := ret.Sections[2].World
+			if got.Hdr0 != want.Hdr0 || got.Hdr1 != want.Hdr1 || len(got.Slots) != len(want.Slots) {
+				t.Fatalf("header %d/%d %d slots, retail %d/%d %d", got.Hdr0, got.Hdr1, len(got.Slots), want.Hdr0, want.Hdr1, len(want.Slots))
+			}
+			// +0x64 of the retail node is the live count of sector and water handles.
+			dir := path.Dir(resources.MapPath(name, ""))
+			for n, r := range want.Slots[0].Items {
+				stg, err := resources.LoadSTG(fsys, path.Join(dir, cstrOf(r[0x20:0x41])))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c := len(stg.Sectors) + stg.Waters; int(binary.LittleEndian.Uint32(r[0x64:])) != c {
+					t.Errorf("node %d: retail handles %d, stg sectors+waters %d", n, binary.LittleEndian.Uint32(r[0x64:]), c)
+				}
+			}
+			for i := range want.Slots {
+				g, w := got.Slots[i], want.Slots[i]
+				maskWorld(&g)
+				maskWorld(&w)
+				if g.Elem != w.Elem {
+					t.Errorf("element differs:\n got % x\nwant % x", g.Elem[:], w.Elem[:])
+				}
+				if g.Sub == nil || w.Sub == nil || *g.Sub != *w.Sub {
+					t.Error("sub record differs")
+				}
+				if len(g.Items) != len(w.Items) {
+					t.Fatalf("%d nodes, retail %d", len(g.Items), len(w.Items))
+				}
+				for n := range w.Items {
+					if g.Items[n] != w.Items[n] {
+						t.Errorf("node %d differs:\n got % x\nwant % x", n, g.Items[n][:], w.Items[n][:])
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestSynthWorldEveryMission: every campaign mission maps to a world that
+// synthesizes, with the node counts predicted in i12 §5 (M6 shares M5's world).
+func TestSynthWorldEveryMission(t *testing.T) {
+	fsys, _ := saveTestFS(t)
+	nodes := map[int]int{1: 1, 2: 2, 3: 2, 4: 4, 5: 10, 6: 10, 7: 5, 8: 8}
+	size := map[int]int{1: 555, 2: 729, 3: 729, 4: 1077, 5: 2121, 6: 2121, 7: 1251, 8: 1773}
+	for n := 1; n <= 8; n++ {
+		w, err := world.LoadMission(fsys, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &saveSession{m: &missionScript{unitsHost: &unitsHost{fsys: fsys}}}
+		got, err := s.synthWorld(w.Step.WorldFileName)
+		if err != nil {
+			t.Fatalf("mission %d: %v", n, err)
+		}
+		raw, err := savecompat.MarshalWorldSection(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Slots[0].Items) != nodes[n] || len(raw) != size[n] {
+			t.Errorf("mission %d (%s): %d nodes, %d bytes; want %d, %d", n, w.Step.WorldFileName, len(got.Slots[0].Items), len(raw), nodes[n], size[n])
+		}
+	}
+}
+
+func cstrOf(b []byte) string {
+	if i := bytes.IndexByte(b, 0); i >= 0 {
+		b = b[:i]
+	}
+	return string(b)
+}
+
+// TestFreshSaveVsRetailM1 measures a fresh mission 1 save against the retail
+// Mission1-AutoSave.SAV (log only: the retail file was taken some seconds in).
+func TestFreshSaveVsRetailM1(t *testing.T) {
+	fsys, root := saveTestFS(t)
+	ret := retailSave(t, root, "Mission1-AutoSave.SAV")
+	s := bringUp(t, fsys, 1)
+	out, err := s.SaveBytes(time.Unix(1_700_000_000, 0), "Mission 1 Auto Save", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := savecompat.ParseSAV(out, savecompat.ParseOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exact, differ []int
+	for i := range back.Sections {
+		if bytes.Equal(back.Sections[i].Raw, ret.Sections[i].Raw) {
+			exact = append(exact, i+1)
+		} else {
+			differ = append(differ, i+1)
+			a, b := back.Sections[i].Raw, ret.Sections[i].Raw
+			n := 0
+			for k := 0; k < len(a) && k < len(b); k++ {
+				if a[k] != b[k] {
+					n++
+				}
+			}
+			t.Logf("section %d: %d vs %d bytes, %d differing bytes", i+1, len(a), len(b), n)
+		}
+	}
+	t.Logf("exact %v differing %v", exact, differ)
+	g, r := savecompat.ViewFromBattle(back.Sections[3].Battle), savecompat.ViewFromBattle(ret.Sections[3].Battle)
+	t.Logf("gold %d vs retail %d", g.Gold, r.Gold)
+	gv, _ := savecompat.ViewFromProfile(back.Sections[13].Profiles)
+	rv, _ := savecompat.ViewFromProfile(ret.Sections[13].Profiles)
+	t.Logf("profile gold %d vs %d", gv.Gold, rv.Gold)
+}
+
+func encodeTrigger(t savecompat.Trigger) []byte {
+	b, _ := savecompat.MarshalTriggerSection(savecompat.TriggerFromView([]savecompat.Trigger{t}))
+	return b
+}
+
+// TestStageSoundTriggersMatchRetail: the ambient-sound trigger records derived
+// from the node .stg files are byte-identical to the retail ones (M1 WATER_F,
+// M2 BLACKSMITH); the animation and script-posted ones are not modelled.
+func TestStageSoundTriggersMatchRetail(t *testing.T) {
+	fsys, root := saveTestFS(t)
+	for n, file := range map[int]string{1: "Mission1-AutoSave.SAV", 2: "Mission2-AutoSave.SAV"} {
+		ret := retailSave(t, root, file).Sections[18].Triggers.Recs
+		got := bringUp(t, fsys, n).triggers()
+		var want [][]byte
+		for _, r := range ret {
+			if r.Type == 0x1000 {
+				want = append(want, encodeTrigger(r))
+			}
+		}
+		var have [][]byte
+		for _, g := range got {
+			if g.Type == 0x1000 {
+				have = append(have, encodeTrigger(g))
+			}
+		}
+		if len(want) == 0 || len(have) != len(want) {
+			t.Fatalf("mission %d: %d ambient triggers, retail %d", n, len(have), len(want))
+		}
+		for i := range want {
+			if !bytes.Equal(have[i], want[i]) {
+				t.Errorf("mission %d trigger %d:\n got % x\nwant % x", n, i, have[i], want[i])
+			}
+		}
+	}
+}
+
+// TestLightStageMatchesRetail: the section 16 stage record built from the
+// world .day, common.lgt and common.sca equals the retail record at the clock
+// time of the saves (M1 14:11 -> Normal_12, M2 / joan0000 15:00 -> Normal_15).
+func TestLightStageMatchesRetail(t *testing.T) {
+	fsys, root := saveTestFS(t)
+	for _, c := range []struct {
+		file string
+		n    int
+	}{{"Mission1-AutoSave.SAV", 1}, {"Mission2-AutoSave.SAV", 2}, {"joan0000.SAV", 2}} {
+		sf := retailSave(t, root, c.file)
+		cal := savecompat.ViewFromCalendar(sf.Sections[0].FixedRecs[0])
+		s := bringUp(t, fsys, c.n)
+		got := s.lightView(cal.Minutes).Stage
+		want := sf.Sections[15].FixedRecs[8]
+		// The sun direction (+0x15C) is normalized by the original with a
+		// reciprocal square root estimate (retail -0.99975586 for -1): equal
+		// within 3e-4, every other byte exact.
+		for o := 0x15C; o < 0x168; o += 4 {
+			g, w := math.Float32frombits(binary.LittleEndian.Uint32(got[o:])), math.Float32frombits(binary.LittleEndian.Uint32(want[o:]))
+			if math.Abs(float64(g-w)) > 3e-4 {
+				t.Errorf("%s: sun direction %#x: got %v want %v", c.file, o, g, w)
+			}
+			copy(got[o:o+4], want[o:o+4])
+		}
+		if !bytes.Equal(got, want) {
+			for i := range want {
+				if got[i] != want[i] {
+					t.Errorf("%s: stage record byte %#x: got %02x want %02x", c.file, i, got[i], want[i])
+					break
+				}
+			}
+		}
+	}
 }

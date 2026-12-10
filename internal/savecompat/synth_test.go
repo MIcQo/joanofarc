@@ -454,7 +454,7 @@ func TestRetailFullResynthesis(t *testing.T) {
 
 func TestSynthesizeNeedsWorld(t *testing.T) {
 	var in SynthInput
-	if _, err := SynthesizeSAV(in); !errors.Is(err, ErrWorldSynthUnavailable) || !strings.Contains(err.Error(), "section 3 synthesis not available") {
+	if _, err := SynthesizeSAV(in); !errors.Is(err, ErrWorldSynthUnavailable) {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := WorldTemplate(nil)(`scenario1\S1L1w`); !errors.Is(err, ErrWorldSynthUnavailable) {

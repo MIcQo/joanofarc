@@ -3,6 +3,8 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	fscript "joanofarc/internal/format/script"
 	"joanofarc/internal/format/text"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/input"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/savecompat"
@@ -37,11 +40,13 @@ var ErrSaveMission = errors.New("the save belongs to another mission")
 // saveShadow keeps what a loaded save held that the engine has no live model
 // for yet, so saving again does not lose it (all of it is listed in missing()).
 type saveShadow struct {
-	World    *savecompat.WorldArraySnapshot // section 3 of the loaded save (template)
-	Triggers []savecompat.Trigger           // section 19: pending triggers
-	Light    savecompat.LightView           // section 16
-	Hud      savecompat.HudView             // section 17
-	Ending   uint32                         // section 5
+	Triggers []savecompat.Trigger // section 19: pending triggers of the loaded save
+	// TriggersSet: Triggers came from a loaded save (even an empty list) and
+	// replace the ones derived from the stage files.
+	TriggersSet bool
+	Light       savecompat.LightView // section 16
+	Hud         savecompat.HudView   // section 17
+	Ending      uint32               // section 5
 }
 
 // saveSession is the headless binding between one running mission and the
@@ -53,11 +58,17 @@ type saveSession struct {
 	cmd     *rules.CommandPoints
 	minute  func() float32 // time of day (minutes), nil = 720
 	speed   func() float32 // game speed, nil = 1
+	// controller state of the play session (nil in headless use): the camera
+	// pose in degrees, whether the RTS view is active, and the control scheme
+	// number the original stores in the controller mode (K 0, J 1, FPS 3).
+	camera func() (input.Pose, bool)
+	rts    func() bool
+	scheme int32
 
 	profile   savecompat.ProfileView
 	listA     []uint16 // the profile lists copied into B at mission start
 	listB     []uint16
-	worldSrc  savecompat.WorldSource // the section 3 recipe (i12), nil = template of a retail load only
+	worldSrc  savecompat.WorldSource // test override of the section 3 recipe, nil = synthWorld
 	shadow    saveShadow
 	textTab   map[string]string
 	stopUnits uint8 // B+0x71B stop-unit-process flag (script/UI set, only carried)
@@ -93,13 +104,12 @@ func newSaveSession(m *missionScript, log *ui.MsgLog, cmd *rules.CommandPoints) 
 // live state (shadowed from a loaded save when there was one).
 func missingSaveState() []string {
 	return []string{
-		"section 3 world array (needs the i12 recipe or a template of a retail load)",
-		"sections 15/16/17: controller extras, light stage and HUD records beyond the typed fields",
-		"section 19 triggers: .stg trigger consumption is not tracked",
+		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the 8 dwords and the two weather records are carried from a load or defaults; section 17 (speed-key/hotkey UI state, timestamps) is written as zeros",
+		"section 19 triggers: sound triggers (0x800/0x1000) come from the node .stg files; 0x100 animation triggers (animation id = item record +6) and script-posted ones are not modelled; consumption is not tracked",
 		"B: bribed counters, profile lists A/B changes (carried from the load only)",
 		"profile roster (surviving heroes with inventories) between missions",
 		"calendar day roll-over, section 2 speed (always 1.0)",
-		"recno-keyed script side state has no saved form: WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags",
+		"recno-keyed script side state (WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags) has no section of its own in the original: it lives in the unit/item/facility records of sections 8-13 and is lost unless mirrored there",
 		"territory ownership is runtime state in the original; only script set_territory_nation overrides and loaded owners are kept",
 	}
 }
@@ -372,13 +382,86 @@ func (s *saveSession) territories() []savecompat.Territory {
 	return out
 }
 
-// territoryOrder is the recno order of the territories: the retail saves list
-// them by centre Y descending (S3L1: file order Orleans, Bourges, Blois is
-// saved Blois, Bourges, Orleans; S1L1 is saved in file order) [H, two data points].
+// territoryOrder is the recno order of the territories. The loader (0x547590
+// -> 0x4F9330 per CreateTerritory) appends them in file order and then sorts
+// the array (0x4E5960 -> 0x5850B0 -> qsort) with 0x4E59D0, which compares the
+// names at record +4 with the case-insensitive 0x7C07B0, and renumbers the
+// slots 1..n [C]. S3L1 (file Orleans, Bourges, Blois) is saved Blois, Bourges,
+// Orleans.
 func (s *saveSession) territoryOrder() []resources.TerritoryDef {
 	defs := append([]resources.TerritoryDef(nil), s.m.world.Territories...)
-	sort.SliceStable(defs, func(i, j int) bool { return defs[i].Center[1] > defs[j].Center[1] })
+	key := func(d resources.TerritoryDef) string {
+		return strings.Map(func(r rune) rune {
+			if r >= 'A' && r <= 'Z' {
+				return r + 'a' - 'A'
+			}
+			return r
+		}, string(savecompat.EncodeCP1252(d.Name)))
+	}
+	sort.SliceStable(defs, func(i, j int) bool { return key(defs[i]) < key(defs[j]) })
 	return defs
+}
+
+// streamBox is the half extent of the box around the hero whose nodes are
+// stream-loaded at a mission start (0x41C810: 0x547630 over +-8000).
+const streamBox = 8000
+
+// triggers is section 19. After a load it is the saved list. Otherwise it is
+// what 0x450EA0 creates for the nodes that are streamed in at the start: one
+// 0x4EEF00 record per CreateTrigger of the node .stg, in file order, at the
+// node's world offset. Only the sound types are modelled: TRIGGER_PLAY_SOUND
+// (0x800) and TRIGGER_PLAY_AMB_SOUND (0x1000) get (arg 4, sound id from the
+// code, +0xA = 3, +0x12 = 1, x y z radius at +0x13). Consumption is not tracked.
+func (s *saveSession) triggers() []savecompat.Trigger {
+	if s.shadow.TriggersSet {
+		return s.shadow.Triggers
+	}
+	fsys, w := s.m.fsys, s.m.world
+	if fsys == nil || w == nil {
+		return nil
+	}
+	std, err := resources.LoadSTDSet(fsys)
+	if err != nil {
+		return nil
+	}
+	hx, hy, have := float32(0), float32(0), false
+	if u, ok := s.m.ents.Units.Get(int32(s.m.State().Main[1])); ok {
+		hx, hy, have = u.X, u.Y, true
+	}
+	var out []savecompat.Trigger
+	for _, st := range w.Stages {
+		if have && (hx+streamBox < st.Origin[0] || hx-streamBox > st.Origin[0]+st.Size[0] ||
+			hy+streamBox < st.Origin[1] || hy-streamBox > st.Origin[1]+st.Size[1]) {
+			continue
+		}
+		trigs, err := resources.LoadStageTriggers(fsys, path.Join("map", w.MapDir, st.Node.Name+".stg"))
+		if err != nil {
+			continue
+		}
+		for _, t := range trigs {
+			var typ uint32
+			switch {
+			case strings.EqualFold(t.Type, "TRIGGER_PLAY_SOUND"):
+				typ = 0x800
+			case strings.EqualFold(t.Type, "TRIGGER_PLAY_AMB_SOUND"):
+				typ = 0x1000
+			default:
+				continue
+			}
+			row, ok := std.SoundByCode(strings.TrimSpace(t.Code))
+			if !ok {
+				continue
+			}
+			tr := savecompat.Trigger{Type: typ, Arg: 4, ID: int16(row.ID), I0A: 3, B12: 1}
+			// 0x450EA0 adds the node's integer offset to x and y only.
+			tr.SetFloat(0, t.Pos[0]+float32(int32(st.Origin[0])))
+			tr.SetFloat(1, t.Pos[1]+float32(int32(st.Origin[1])))
+			tr.SetFloat(2, t.Pos[2])
+			tr.SetFloat(3, t.Radius)
+			out = append(out, tr)
+		}
+	}
+	return out
 }
 
 // ---- snapshot ----
@@ -419,9 +502,9 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 		Nations:  snaps.Nations, Facilities: snaps.Facilities, Items: snaps.Items, Units: snaps.Units,
 		Places: exportPlaces(ents.Places, ents.Units), Throws: exportThrows(ents.Projectiles),
 		Profile:    s.profile,
-		Controller: savecompat.ControllerView{MainChar: int32(ws.Main[1]), CommandPoints: int32(s.cmd.Cur)},
-		Light:      s.shadow.Light, Hud: s.shadow.Hud,
-		Territories: s.territories(), Triggers: s.shadow.Triggers,
+		Controller: s.controllerView(),
+		Light:      s.lightView(minute), Hud: s.shadow.Hud,
+		Territories: s.territories(), Triggers: s.triggers(),
 	}
 	in.Messages.CurrentMission = uint32(s.mission)
 	for _, e := range s.log.Entries() {
@@ -430,17 +513,110 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	return in, nil
 }
 
-// worldSource is the section 3 hook: the i12 recipe when one is installed,
-// otherwise the template of the retail save this session was loaded from.
+// lightView is section 16: the light stage in force at the time of day (0x4A5020:
+// the last stage of the world .day whose start time is not after the clock, the
+// first one before that) with its lights from the .lgt and its scattering from
+// the .sca, common tables first, then the special ones. The eight dwords and
+// the weather records are the loaded save's (defaults after a new start).
+func (s *saveSession) lightView(minute float32) savecompat.LightView {
+	v := s.shadow.Light
+	fsys, w := s.m.fsys, s.m.world
+	if fsys == nil || w == nil || w.Day == nil || len(w.Day.Stages) == 0 {
+		return v
+	}
+	name := w.Day.Stages[0].Name
+	for _, st := range w.Day.Stages {
+		if st.StartTime <= minute {
+			name = st.Name
+		}
+	}
+	for _, set := range []string{"common", "special"} {
+		lgt, err1 := resources.LoadLGT(fsys, "map/"+set+".lgt")
+		sca, err2 := resources.LoadSCA(fsys, "map/"+set+".sca")
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		lights, ok1 := lgt.ByStage[name]
+		sc, ok2 := sca.ByStage[name]
+		if ok1 && ok2 {
+			v.Stage = savecompat.LightStageRec(name, lgt.LightNum, lights, sc)
+			break
+		}
+	}
+	return v
+}
+
+// controllerView is section 15 from the live controller: the main character,
+// the command points, the mode (the control scheme, 4 while the RTS view is
+// open with the scheme as the previous mode), +0xED = 700.0 from the reset and
+// the camera slot of the play session.
+func (s *saveSession) controllerView() savecompat.ControllerView {
+	ws := s.m.State()
+	v := savecompat.ControllerView{MainChar: int32(ws.Main[1]), CommandPoints: int32(s.cmd.Cur),
+		Mode: s.scheme, RTSDistance: savecompat.ControllerResetRTSDistance}
+	if v.Mode == 0 && s.camera == nil {
+		v.Mode = 3 // headless: the shipped CONFIG scheme (FPS)
+	}
+	if s.rts != nil && s.rts() {
+		v.PrevMode, v.Mode = v.Mode, controllerModeRTS
+	}
+	if s.camera != nil {
+		if p, ok := s.camera(); ok {
+			const rad = math.Pi / 180
+			v.Camera = [10]float32{0, p.X, p.Y, p.Z, p.HDir * rad, p.VDir * rad, p.Roll * rad, p.Dist, 1, 1}
+		}
+	}
+	return v
+}
+
+// controlSchemeNumber is the value 0x42E040 takes for a CONFIG scheme name.
+func controlSchemeNumber(name string) int32 {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "K":
+		return 0
+	case "J":
+		return 1
+	}
+	return 3
+}
+
+// worldSource is the section 3 hook: the i12 recipe over the .wor and node
+// .stg files, unless a test installed its own.
 func (s *saveSession) worldSource() savecompat.WorldSource {
 	if s.worldSrc != nil {
 		return s.worldSrc
 	}
-	return savecompat.WorldTemplate(s.shadow.World)
+	return s.synthWorld
+}
+
+// synthWorld derives section 3 from MAP\<dir>\<world>.wor and the header of
+// every node's .stg (docs/ghidra/i12-save-world.md §4). Only a missing file
+// makes it fail, with savecompat.ErrWorldSynthUnavailable.
+func (s *saveSession) synthWorld(name string) (*savecompat.WorldArraySnapshot, error) {
+	fsys := s.m.fsys
+	if fsys == nil {
+		return nil, fmt.Errorf("%w: no game files", savecompat.ErrWorldSynthUnavailable)
+	}
+	def, err := resources.LoadWorld(fsys, name)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", savecompat.ErrWorldSynthUnavailable, err)
+	}
+	dir := path.Dir(resources.MapPath(name, ""))
+	sp := savecompat.WorldSpec{Name: name, GridX: def.GridX, GridY: def.GridY}
+	for _, n := range def.Nodes {
+		stg, err := resources.LoadSTG(fsys, path.Join(dir, n.Name))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", savecompat.ErrWorldSynthUnavailable, err)
+		}
+		sp.Nodes = append(sp.Nodes, savecompat.WorldNodeSpec{Name: n.Name, X: n.X, Y: n.Y,
+			Width: float32(n.Width), Length: float32(n.Length), GridX: stg.GridX, GridY: stg.GridY,
+			Sectors: len(stg.Sectors) + stg.Waters})
+	}
+	return savecompat.SynthesizeWorldSection(sp)
 }
 
 // SaveBytes writes the current state as .SAV bytes; it fails with
-// savecompat.ErrWorldSynthUnavailable while section 3 cannot be produced.
+// savecompat.ErrWorldSynthUnavailable only when the world's files are missing.
 func (s *saveSession) SaveBytes(now time.Time, desc string, auto bool) ([]byte, error) {
 	in, err := s.synthInput(now, desc, auto)
 	if err != nil {
@@ -536,9 +712,8 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 			}
 		}
 	}
-	s.shadow.World = sf.Sections[2].World
 	if t := sf.Sections[18].Triggers; t != nil {
-		s.shadow.Triggers = append([]savecompat.Trigger(nil), t.Recs...)
+		s.shadow.Triggers, s.shadow.TriggersSet = append([]savecompat.Trigger(nil), t.Recs...), true
 	}
 	if l := sf.Sections[15].FixedRecs; len(l) == 11 {
 		s.shadow.Light = savecompat.LightView{Stage: l[8], Weather: [2][]byte{l[9], l[10]}}

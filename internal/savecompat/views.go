@@ -137,27 +137,54 @@ const EndingProgressDefault uint32 = 0x0A
 
 // ---------------------------------------------------------------- 15/16/17
 
-// ControllerView is the part of section 15 (0xA5B9E8) that is understood: the
-// rest of the 0x126E block (script directory, cut-scene strings, hero codes) is
-// written as zeros in a fresh save and is NOT modelled (partial).
+// ControllerView is the part of section 15 (controller object 0xA5B9E8, then
+// the 0x28-byte camera slot copy 0x423FE0) that survives a load: the reader
+// 0x485930 post-processes the block with 0x485990, which zeroes +0x18, +0x7C,
+// +0x82, +0x86, +0x8E..+0x91, +0x9B, +0x1261, +0x1265, +0x126A, forces
+// +0x92..+0x95 = 1 and +0xAC = 1 (modes other than 2 and 4), so those bytes are
+// never state. The rest of the 0x126E block (timestamps, hero codes, cut-scene
+// strings) is written as zeros in a fresh save.
 type ControllerView struct {
-	MainChar      int32 // +0 main character recno
-	CommandPoints int32 // +8
-	ComboLevel    uint8 // +0x9D
+	MainChar      int32   // +0 main character recno
+	CommandPoints int32   // +8
+	Mode          int32   // +0x10 current mode = 0x42E040 argument (control scheme 0 K, 1 J, 3 FPS; 4 RTS)
+	PrevMode      int32   // +0x14 mode before the last switch (0 after the reset)
+	ComboLevel    uint8   // +0x9D
+	RTSDistance   float32 // +0xED remembered RTS camera distance (700.0 after the reset 0x42DE70)
+	// Camera is the 0x28 camera slot copy: dword 0 unknown, 1..3 pivot x y z,
+	// 4 heading and 5 pitch in radians, 6 roll, 7 distance, 8 and 9 = 1.0.
+	Camera [10]float32
 }
+
+// ControllerResetRTSDistance is the value 0x42DE70 stores at +0xED.
+const ControllerResetRTSDistance float32 = 700
 
 // ControllerRecs encodes the two section 15 records.
 func ControllerRecs(v ControllerView) [][]byte {
 	a := make([]byte, 0x126E)
 	put32(a, 0, uint32(v.MainChar))
 	put32(a, 8, uint32(v.CommandPoints))
+	put32(a, 0x10, uint32(v.Mode))
+	put32(a, 0x14, uint32(v.PrevMode))
 	a[0x9D] = v.ComboLevel
-	return [][]byte{a, make([]byte, 0x28)}
+	putF32(a, 0xED, v.RTSDistance)
+	c := make([]byte, 0x28)
+	for i, f := range v.Camera {
+		putF32(c, 4*i, f)
+	}
+	return [][]byte{a, c}
 }
 
 // ViewFromController decodes the understood part of section 15.
 func ViewFromController(r [][]byte) ControllerView {
-	return ControllerView{MainChar: int32(get32(r[0], 0)), CommandPoints: int32(get32(r[0], 8)), ComboLevel: r[0][0x9D]}
+	v := ControllerView{MainChar: int32(get32(r[0], 0)), CommandPoints: int32(get32(r[0], 8)), Mode: int32(get32(r[0], 0x10)),
+		PrevMode: int32(get32(r[0], 0x14)), ComboLevel: r[0][0x9D], RTSDistance: math.Float32frombits(get32(r[0], 0xED))}
+	if len(r) > 1 && len(r[1]) >= 0x28 {
+		for i := range v.Camera {
+			v.Camera[i] = math.Float32frombits(get32(r[1], 4*i))
+		}
+	}
+	return v
 }
 
 // LightView is section 16: 8 dwords (+0x58C..+0x5A8 of the owner), the active
