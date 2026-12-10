@@ -94,11 +94,16 @@ func TestPauseFreezesWorldKeepsUIAlive(t *testing.T) {
 		t.Fatalf("F1 page = %v", h.pages.Current)
 	}
 	pressKey(eng, win, platform.KeyM)
-	if h.pages.Current != ui.PageLog || len(h.msgLog) == 0 || !strings.Contains(h.msgLog[len(h.msgLog)-1].Text, "soldiers of France") {
-		t.Fatalf("log page %v entries %+v", h.pages.Current, h.msgLog)
+	ents := h.msgLog.Entries()
+	if h.pages.Current != ui.PageLog || len(ents) == 0 || !strings.Contains(ents[len(ents)-1].Text, "soldiers of France") {
+		t.Fatalf("log page %v entries %+v", h.pages.Current, ents)
 	}
-	if h.msgLog[len(h.msgLog)-1].Mission != 1 {
-		t.Fatalf("entry mission %d", h.msgLog[len(h.msgLog)-1].Mission)
+	wantMission := ps.scenario
+	if wantMission == 0 { // no scenario number set: the campaign step number
+		wantMission = 1
+	}
+	if ents[len(ents)-1].Mission != wantMission || ents[len(ents)-1].Kind != ui.LogDialog {
+		t.Fatalf("entry mission %d kind %d, want mission %d", ents[len(ents)-1].Mission, ents[len(ents)-1].Kind, wantMission)
 	}
 	if ps.Ticks != ticks {
 		t.Fatal("pages must not advance the world")
@@ -162,7 +167,7 @@ func TestCutSceneOverlayDrawn(t *testing.T) {
 	if !o.Visible || !o.Sweep || o.Offset != 300 || o.TexW != 512 {
 		t.Fatalf("overlay %+v", o)
 	}
-	l := ui.BuildWipe(ui.Default, wipeModel(o))
+	l := ui.BuildWipe(ui.Default, wipeModel(ws.Cut))
 	if got := l.String(); !strings.Contains(got, "image L10 cut_scene_texture src 0,0 512x1024 @300,0 512x768") ||
 		!strings.Contains(got, "rect L10 @812,0 212x768") {
 		t.Fatalf("sweep draw list:\n%s", got)
@@ -180,8 +185,8 @@ func TestCutSceneOverlayDrawn(t *testing.T) {
 	}
 
 	ws.Cut = gscript.CutScene{Busy: true, Active: true, State: 7, Alpha: 255}
-	if l := ui.BuildWipe(ui.Default, wipeModel(ws.Cut.Overlay())); l.String() != "rect L10 @0,0 1024x768 rgba=0,0,0,255\n" {
-		t.Fatalf("state 7 quad:\n%s", l)
+	if l := ui.BuildWipe(ui.Default, wipeModel(ws.Cut)); l.String() != "rect L10 @0,0 1024x88 rgba=0,0,0,255\nrect L10 @0,680 1024x88 rgba=0,0,0,255\nrect L10 @0,0 1024x768 rgba=0,0,0,255\n" {
+		t.Fatalf("state 7 bars + quad:\n%s", l)
 	}
 	frames(eng, win, 2, 33*time.Millisecond)
 	ws.Cut = gscript.CutScene{} // nothing drawn once the cut scene is over

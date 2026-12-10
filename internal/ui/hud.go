@@ -3,6 +3,7 @@ package ui
 import (
 	"image/color"
 	"strconv"
+	"strings"
 )
 
 // In-mission HUD (main_game_interface, draw 0x6F9B60 / 0x6F9970 / 0x6F9A60)
@@ -28,7 +29,7 @@ const (
 // object in ECX of the text primitives; i9 recovered it from the registration
 // addresses. Outlines are baked into the font sheets, the colour is only a tint.
 const (
-	FontHUDNumbers = "verdana_12_regular_black_outline" // HP / EP / XP% labels and the quick-use count (0xA50048), white
+	FontHUDNumbers = "verdana_12_regular_black_outline" // HP / EP / XP% labels and the ammo count (0xA50048), white
 	FontHUDGold    = "verdana_12_gold_black_outline"    // hero level box and the hero-slot squad counts (0xA52848)
 	FontHUDCounter = "Goudy12 Bold Black"               // mission-8 counter at (823, 220) (0xA5D3C8)
 	FontTarget     = "Goudy12(18) target unit"          // target name (0xA56DA0)
@@ -47,14 +48,14 @@ var tbl6CC = [6]int{60, 51, 42, 33, 24, 15}
 
 // PlayerStats are the controlled hero's values shown in the bottom-left panel.
 type PlayerStats struct {
-	Portrait  string // MAINGAME sprite drawn at (15, H-108), "<unit>1" (e.g. "Joan1")
+	Portrait  string // MAINGAME sprite drawn at (15, H-108): HUDPortrait(CFileName), e.g. "JOAN1"
 	HP, MaxHP int    // unit +0x135 and max HP (0x523320)
 	EP, MaxEP int    // unit +0x145 and max EP (0x523700)
 	Level     int    // unit +0x124, 1..30
 	XP        int    // unit +0x126
 	XPPrev    int    // rec(level-1).exp (0 at level 1)
 	XPNext    int    // rec(level).exp, the XP at which this level ends (table 0x4A4E60)
-	Items     int    // box A: quick-use item count (0x4E1360(item+2) of 0x497580(equip(unit+0x1C1)); "0" without one)
+	Ammo      int    // box A: remaining ammo of the equipped ranged weapon (i16 at equip.item+2, 0x497580); "0" without one [C i10 Q3]
 }
 
 // HeroSlot is one entry of the right-aligned hero strip.
@@ -89,6 +90,17 @@ type HUDModel struct {
 	Counter  string // mission-8 text at (823, 220)
 	RTSBack  bool   // the BACK button sprite at (18, H-77) (param & 1 branch)
 	Minimap  *MinimapModel
+}
+
+// HUDPortrait is the player-panel portrait sprite: the unit type's CFileName
+// (unit.res, e.g. JOAN) followed by "1" (0x6F9B60); no armour or mode
+// dependence [C i10 Q5]. The sprite lookup is case-insensitive.
+func HUDPortrait(cFileName string) string {
+	n := strings.ToUpper(strings.TrimSpace(cFileName))
+	if n == "" {
+		return ""
+	}
+	return n + "1"
 }
 
 // XPPercent is the HUD level-bar label: ftol(float(xp-prev)/float(next-prev)*100)
@@ -198,9 +210,10 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 	if p.Level != 30 {
 		out.Num(LayerHUD, FontHUDNumbers, strconv.Itoa(XPPercent(p.XP, p.XPPrev, p.XPNext))+"%", 0xF2, H-0x17, White)
 	}
-	// Boxed counters (BOX 0x626130, centred both ways): A = quick-use item
-	// count (0x68,H-0x18)-(0x7B,H-0xD), B = hero level (0x69,H-0x38)-(0x7B,H-0x2D).
-	out.BoxText(LayerHUD, FontHUDNumbers, strconv.Itoa(p.Items), 0x68, H-0x18, 0x7B, H-0xD, White)
+	// Boxed counters (BOX 0x626130, centred both ways): A = ranged ammo count
+	// (0x68,H-0x18)-(0x7B,H-0xD), B = hero level (0x69,H-0x38)-(0x7B,H-0x2D).
+	// The HUD shows neither the armour level nor a potion counter [C i10 Q3/Q4].
+	out.BoxText(LayerHUD, FontHUDNumbers, strconv.Itoa(max(p.Ammo, 0)), 0x68, H-0x18, 0x7B, H-0xD, White)
 	out.BoxText(LayerHUD, FontHUDGold, strconv.Itoa(p.Level), 0x69, H-0x38, 0x7B, H-0x2D, White)
 	if m.RTSBack {
 		out.Sprite(LayerHUD, TableMainGame, "BACK", 18, H-0x4D)

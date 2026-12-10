@@ -73,3 +73,63 @@ func TestManualModalOnly(t *testing.T) {
 		t.Fatal("4 chars finish at 100 ms")
 	}
 }
+
+// i10 Q6: the letterbox alpha ramps at 128/s while the cut scene is on, the
+// dialog gate opens only at state 2 with alpha 255, and state 4 shrinks the bars.
+func TestLetterboxRampAndGate(t *testing.T) {
+	h := &fakeHost{}
+	w := h.World()
+	w.startCut(h.Now, false, false)
+	if lb := w.Cut.Letterbox(); !lb.Active || lb.State != 2 || lb.DialogGate() {
+		t.Fatalf("at start %+v", lb)
+	}
+	h.Now += 1000
+	w.resolve(h.Now)
+	if a := w.Cut.Alpha; a < 127 || a > 129 {
+		t.Fatalf("alpha after 1 s = %v, want ~128", a)
+	}
+	h.Now += 1100
+	w.resolve(h.Now)
+	if lb := w.Cut.Letterbox(); lb.Alpha != 255 || !lb.DialogGate() || lb.Opaque {
+		t.Fatalf("after 2.1 s %+v", lb)
+	}
+	w.endCut(h.Now, false)
+	if lb := w.Cut.Letterbox(); lb.State != 4 || lb.DialogGate() || !lb.Active {
+		t.Fatalf("state 4 %+v", lb)
+	}
+	h.Now += 500
+	w.resolve(h.Now)
+	if a := w.Cut.Alpha; a < 185 || a > 195 {
+		t.Fatalf("fading alpha %v", a)
+	}
+}
+
+// i10 Q6: the flip flag is 0 at the closing wipe, toggles each time state 7
+// expires, and is 1 when end_cut starts the opening wipe.
+func TestWipeFlipToggle(t *testing.T) {
+	h := &fakeHost{}
+	w := h.World()
+	w.startCut(h.Now, false, true)
+	if w.Cut.Flip {
+		t.Fatal("flip 0 at wipe start")
+	}
+	var o BlackOverlay
+	for i := 0; i < 400 && w.Cut.State != 8; i++ {
+		h.Now += 33
+		w.resolve(h.Now)
+	}
+	o = w.Cut.Overlay()
+	if w.Cut.State != 8 || !o.Flip || o.State != 8 {
+		t.Fatalf("after the black hold: state %d overlay %+v", w.Cut.State, o)
+	}
+	if lb := w.Cut.Letterbox(); !lb.Opaque || lb.Alpha != 255 {
+		t.Fatalf("state 8 bars %+v", lb)
+	}
+	h2 := &fakeHost{}
+	w2 := h2.World()
+	w2.startCut(h2.Now, false, false)
+	w2.endCut(h2.Now, true)
+	if !w2.Cut.Flip || w2.Cut.State != 8 {
+		t.Fatalf("end_cut wipe: flip %v state %d", w2.Cut.Flip, w2.Cut.State)
+	}
+}

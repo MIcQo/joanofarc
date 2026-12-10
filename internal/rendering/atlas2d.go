@@ -43,6 +43,16 @@ func (t *Texture2D) DrawRegion(batch *Batch2D, dx, dy, dw, dh float32, sx1, sy1,
 	batch.DrawQuadRot(dx, dy, dw, dh, u0, v0, u1, v1, rot90, color, t.tex)
 }
 
+// DrawRegionFlipX is DrawRegion mirrored horizontally (swapped u range).
+func (t *Texture2D) DrawRegionFlipX(batch *Batch2D, dx, dy, dw, dh float32, sx1, sy1, sx2, sy2 int, color [4]float32) {
+	if t == nil || t.tex == 0 {
+		return
+	}
+	u0, v0 := float32(sx2+1)/float32(t.W), float32(sy1)/float32(t.H)
+	u1, v1 := float32(sx1)/float32(t.W), float32(sy2+1)/float32(t.H)
+	batch.DrawQuadRot(dx, dy, dw, dh, u0, v0, u1, v1, 0, color, t.tex)
+}
+
 // Close releases the GPU texture.
 func (t *Texture2D) Close() {
 	if t != nil && t.tex != 0 {

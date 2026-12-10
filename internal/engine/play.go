@@ -69,6 +69,8 @@ type playSession struct {
 	cb *combatSim
 	// audio is the M10 sound runtime (nil = silent).
 	audio *AudioRuntime
+	// cmd are the command points: +XP of the controlled hero, capped at MAX_COM.
+	cmd rules.CommandPoints
 	// body is the hero's vertical state (physics.Body, metres) over the nav
 	// ground height.
 	body physics.Body

@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"path"
+	"strconv"
 	"strings"
 
 	"joanofarc/internal/entities"
@@ -41,10 +42,17 @@ type hudRuntime struct {
 	held      bool // this runtime currently holds the engine pause
 	mouseDown bool // previous left-button state, for the press edge
 
-	msgLog     []ui.LogEntry
+	// msgLog is the persistent message log: only add_dialog lines and attention
+	// pop-ups, de-duplicated by (mission, text) [C i10 Q1a]. sms is the separate,
+	// unlogged ticker of pickups / area notices / "Loading map..." (i10 Q1c).
+	msgLog     ui.MsgLog
+	sms        ui.SMSTicker
 	logSpread  int
 	seenDialog map[int]bool
 	seenAttn   map[int]bool
+	// scenario is DAT_00A58FA7, the mission the log files its records under
+	// (0 = fall back to the campaign step number).
+	scenario int
 
 	sc screens // full-screen pages, buy, letter and victory models
 
@@ -103,12 +111,11 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 		lvl := max(1, entities.UnitLevel(hero))
 		prev, next, _ := h.levels.Bounds(lvl)
 		m.Player = ui.PlayerStats{
-			Portrait: "Joan1", // [H] "<unit type name>1"; only the heroine is playable here
+			Portrait: h.heroPortrait(ps, hero),
 			HP:       int(hero.HP), MaxHP: int(hero.BaseMaxHP),
 			EP: int(hero.Energy), MaxEP: int(hero.MaxEnergy),
 			Level: lvl, XP: int(hero.XP), XPPrev: prev, XPNext: next,
-			// Items: the quick-use item count (0x497580 over the equipment) is not
-			// extracted; "0" is what the original shows without one.
+			Ammo: h.heroAmmo(ps),
 		}
 		m.Slots = []ui.HeroSlot{{Portrait: "JOANC1", HP: int(hero.HP), MaxHP: int(hero.BaseMaxHP),
 			Morale: int(hero.Morale), Controlled: true, Active: true}}
@@ -132,6 +139,33 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 	mm.Markers = append(mm.Markers, ui.MinimapMarker{Name: "Cursor", Icon: "cursor", Type: 2, X: hx, Y: hy, Enabled: true})
 	m.Minimap = mm
 	return m
+}
+
+// heroPortrait is the HUD portrait: the unit type's CFileName + "1" (0x6F9B60);
+// a missing type falls back to the heroine's JOAN.
+func (h *hudRuntime) heroPortrait(ps *playSession, hero *entities.Unit) string {
+	name := "JOAN"
+	if sc := ps.mp.script; sc != nil && hero != nil {
+		id := int(hero.Raw[entities.UnitOffType]) | int(hero.Raw[entities.UnitOffType+1])<<8
+		if t, ok := sc.utypes.ByID(id); ok {
+			if cf := strings.TrimSpace(t.Def.Raw["cfilename"]); cf != "" && !strings.EqualFold(cf, "none") {
+				name = cf
+			}
+		}
+	}
+	return ui.HUDPortrait(name)
+}
+
+// ammoKey is the script side-state key of a unit's ranged ammo count
+// (get_unit_arrow_quantity reads the same value).
+func ammoKey(recno int32) string { return "arrows:" + strconv.Itoa(int(recno)) }
+
+// heroAmmo is HUD box A: the remaining ammo of the controlled hero's ranged weapon.
+func (h *hudRuntime) heroAmmo(ps *playSession) int {
+	if sc := ps.mp.script; sc != nil {
+		return max(sc.Side().Get(ammoKey(ps.recno)), 0)
+	}
+	return 0
 }
 
 func (h *hudRuntime) hero(ps *playSession) *entities.Unit {
@@ -188,6 +222,7 @@ func dialogBody(s string) string {
 // update runs once per frame on the real dt (also while paused): the dialog
 // typewriter and the message-log feed.
 func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
+	h.sms.Advance(int(realDtMs))
 	d := currentDialog(sc)
 	switch {
 	case d == nil:
@@ -209,30 +244,30 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	for _, dl := range ws.Dialogs {
 		if !h.seenDialog[dl.ID] {
 			h.seenDialog[dl.ID] = true
-			h.post(ui.LogEntry{Portrait: h.portrait(sc, dl), Text: dialogBody(dl.Text)})
+			h.post(ui.LogDialog, h.portrait(sc, dl), dialogBody(dl.Text))
 		}
 	}
 	for _, a := range ws.Attention {
 		if !h.seenAttn[a.ID] {
 			h.seenAttn[a.ID] = true
-			h.post(ui.LogEntry{Text: a.Text})
+			h.post(ui.LogAttention, "", a.Text)
 		}
 	}
 }
 
-// post appends a message to the log (the message_array feed of 0x6E0E40).
-func (h *hudRuntime) post(e ui.LogEntry) {
-	if e.Text == "" {
-		return
+// post appends a record to the message log (append 0x4B2D30): dialog lines and
+// attention pop-ups only, duplicates of (mission, text) are suppressed.
+func (h *hudRuntime) post(kind uint8, portrait, text string) {
+	mission := h.scenario
+	if mission == 0 {
+		mission = h.e.missionNumber()
 	}
-	if e.Mission == 0 {
-		e.Mission = h.e.missionNumber()
-	}
-	h.msgLog = append(h.msgLog, e)
+	h.msgLog.Add(mission, kind, text, portrait)
 }
 
-// PostMessage adds a system or combat message to the message log.
-func (h *hudRuntime) PostMessage(text string) { h.post(ui.LogEntry{Text: text}) }
+// Notice queues a line on the unlogged SMS ticker (pickups, area enter/leave,
+// map loading); kind 1/2 interrupt the line being shown.
+func (h *hudRuntime) Notice(text string, kind, flag int) { h.sms.Push(text, kind, flag) }
 
 // missionNumber is the campaign step the log groups its entries under.
 func (e *Engine) missionNumber() int {
@@ -248,7 +283,9 @@ func (h *hudRuntime) portrait(sc *missionScript, d gscript.Dialog) string {
 	if !ok {
 		return ""
 	}
-	return ui.PortraitFor(unitCode(sc, u), 1) // armour level 1 [S]: the equipped set is not read
+	// The ALENCON/LAHIRE/JEAN portraits follow the named hero's own armour item
+	// code LV1..3 (0x639B40, i10 Q5); the equipped set is not read, so LV1.
+	return ui.PortraitFor(unitCode(sc, u), 1)
 }
 
 // input handles one frame's polled input. It returns true when the UI took the
@@ -305,7 +342,7 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 // logInput is the message-log book's own input: page keys (PageUp/PageDown or
 // Left/Right) and clicks on the arrows and BACK.
 func (h *hudRuntime) logInput(in platform.InputSnapshot, click bool) {
-	last := max(0, (len(ui.PaginateLog(h.msgLog))+1)/2-1)
+	last := max(0, (len(ui.PaginateLog(h.msgLog.Entries()))+1)/2-1)
 	if in.IsKeyPressed(platform.KeyPageUp) || in.IsKeyPressed(platform.KeyLeft) {
 		h.logSpread--
 	}
@@ -343,15 +380,21 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	m.Show = ws == nil || !ws.Cut.Active
 	h.renderer.Draw(ui.BuildHUD(h.assets, ui.Default, m))
 
+	var wm ui.WipeModel
+	if ws != nil {
+		wm = wipeModel(ws.Cut)
+		h.renderer.Draw(ui.BuildLetterbox(ui.Default, wm)) // the bottom bar is the dialog's backdrop
+	}
 	if d := currentDialog(sc); d != nil {
+		lb := ws.Cut.Letterbox() // the dialog only draws with the bars fully on
 		h.renderer.Draw(ui.BuildDialog(h.assets, ui.Default, &ui.DialogModel{
-			Text: dialogBody(d.Text), Shown: h.tw.Shown(), Portrait: h.portrait(sc, *d)}))
+			BarState: lb.State, BarAlpha: lb.Alpha, Text: dialogBody(d.Text), Shown: h.tw.Shown(), Portrait: h.portrait(sc, *d)}))
 	}
 	switch h.pages.Current {
 	case ui.PageCard:
 		h.renderer.Draw(ui.BuildCard(h.assets, ui.Default, h.cardModel(ps)))
 	case ui.PageLog:
-		h.renderer.Draw(ui.BuildMessageLog(h.assets, ui.Default, ui.PaginateLog(h.msgLog), h.logSpread))
+		h.renderer.Draw(ui.BuildMessageLog(h.assets, ui.Default, ui.PaginateLog(h.msgLog.Entries()), h.logSpread))
 	default:
 		h.drawPage(ps)
 	}
@@ -360,13 +403,18 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	}
 	if ws != nil {
 		h.drawModal(ws, ps)
-		h.renderer.Draw(ui.BuildWipe(ui.Default, wipeModel(ws.Cut.Overlay())))
+		wm.Bars = false
+		h.renderer.Draw(ui.BuildWipe(ui.Default, wm))
 	}
 }
 
-// wipeModel converts the script's cut-scene overlay to the draw model.
-func wipeModel(o gscript.BlackOverlay) ui.WipeModel {
-	return ui.WipeModel{Visible: o.Visible, Alpha: o.Alpha, Sweep: o.Sweep, Offset: o.Offset, TexW: o.TexW}
+// wipeModel converts the script's cut-scene object to the draw model: the
+// overlay plus the letterbox bars.
+func wipeModel(c gscript.CutScene) ui.WipeModel {
+	o, lb := c.Overlay(), c.Letterbox()
+	return ui.WipeModel{Visible: o.Visible, Alpha: o.Alpha, Sweep: o.Sweep, Offset: o.Offset, TexW: o.TexW,
+		State: o.State, Flip: o.Flip,
+		Bars: lb.Active, BarState: lb.State, BarAlpha: lb.Alpha, BarOpaque: lb.Opaque}
 }
 
 func (h *hudRuntime) close() {

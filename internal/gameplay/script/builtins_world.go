@@ -120,6 +120,7 @@ type CutScene struct {
 
 	Wipe       bool    // the cut scene was started/ended with the wipe flag (+5/+6)
 	Closing    bool    // +0x3F: the wipe is closing (offset falls) rather than opening
+	Flip       bool    // +0x3E: the wipe texture is drawn mirrored horizontally [C i10 Q6]
 	CamMove    bool    // +0x13: a camera track follows the wipe
 	Alpha      float64 // +0xB, 0..255 (255 = full black in state 7)
 	WipeOffset int     // +0x34
@@ -135,10 +136,32 @@ type CutScene struct {
 type BlackOverlay struct {
 	Visible bool
 	Alpha   float64
-	Sweep   bool // states 6/8: draw the cut_scene_texture sweep at Offset, black to its right
+	Sweep   bool // states 6/8: draw the cut_scene_texture sweep at Offset (black right of it in 6, left of it in 8)
 	Offset  int  // screen x of the texture's left edge, -TexW..WipeWidth
 	TexW    int  // width of the sweeping texture
+	State   int  // cut-scene state (+0xF): which side the black fill is on
+	Flip    bool // +0x3E: mirrored texture
 }
+
+// Letterbox is the cut-scene object's bar state (0x6CA230 bars, 0x6CA660 ramp)
+// [C: i10 Q6]. The bars are drawn whenever the object is active and the state
+// is not 6; their height follows Alpha (0..255), their colour alpha does too
+// except in states 7 and 8 where it is forced to 255.
+type Letterbox struct {
+	Active bool
+	State  int
+	Alpha  float64
+	Opaque bool
+}
+
+// Letterbox returns the bar state of the cut-scene object.
+func (c *CutScene) Letterbox() Letterbox {
+	return Letterbox{Active: c.Busy, State: c.State, Alpha: c.Alpha, Opaque: c.State == 7 || c.State == 8}
+}
+
+// DialogGate is the draw gate of the dialog manager (DAT_00A5D38F == 2 and
+// DAT_00A5D38B == 255.0): the bars are fully on [C: i10 Q5].
+func (l Letterbox) DialogGate() bool { return l.Active && l.State == 2 && l.Alpha >= 255 }
 
 // Overlay returns what 0x6CA230 draws for the current cut-scene state: state 7
 // is a full-screen black quad; in the wipe states the 512 px soft-edged
@@ -148,7 +171,7 @@ func (c *CutScene) Overlay() BlackOverlay {
 	case 7:
 		return BlackOverlay{Visible: true, Alpha: 1}
 	case 6, 8:
-		return BlackOverlay{Visible: true, Alpha: 1, Sweep: true, Offset: c.WipeOffset, TexW: c.TexW}
+		return BlackOverlay{Visible: true, Alpha: 1, Sweep: true, Offset: c.WipeOffset, TexW: c.TexW, State: c.State, Flip: c.Flip}
 	case 4:
 		return BlackOverlay{Visible: c.Alpha > 0, Alpha: c.Alpha / 255}
 	}
@@ -419,9 +442,12 @@ func (w *WorldState) resolve(now int64) {
 func (c *CutScene) step(dt int) {
 	switch c.State {
 	case 1, 3: // camera track, then the cut scene is on
+		c.rampBars(dt, FadeRate)
 		if c.Clock >= c.Until {
 			c.State = 2
 		}
+	case 2: // bars still fading in (alpha 0..255 at 128/s)
+		c.rampBars(dt, FadeRate)
 	case 4: // plain fade out: alpha -= dt*128/1000, 30 ms when the step is >= 1000
 		d := dt
 		if d >= 1000 {
@@ -451,6 +477,7 @@ func (c *CutScene) step(dt int) {
 		}
 	case 7: // black hold, then the wipe reverses
 		if c.Clock-c.StateStart > WipeBlackHoldMs {
+			c.Flip = !c.Flip // +0x3E toggles every time state 7 expires
 			if c.Closing {
 				c.State, c.WipeOffset = 8, WipeWidth
 			} else {
@@ -458,6 +485,15 @@ func (c *CutScene) step(dt int) {
 			}
 		}
 	}
+}
+
+// rampBars is the default-state alpha ramp of 0x6CA660: alpha += dt*rate/1000
+// (dt = 30 when the step is >= 1000 ms), clamped to 0..255.
+func (c *CutScene) rampBars(dt int, rate float64) {
+	if dt >= 1000 {
+		dt = 30
+	}
+	c.Alpha = min(max(c.Alpha+float64(dt)*rate/1000, 0), 255)
 }
 
 // finishOpen ends the opening wipe: camera track (state 1) or settled (2).
@@ -494,7 +530,7 @@ func (w *WorldState) startCut(now int64, move, wipe bool) bool {
 	case wipe:
 		c := &w.Cut
 		c.Wipe, c.Closing, c.TexW = true, true, WipeTexW
-		c.State, c.WipeOffset = 6, WipeWidth
+		c.State, c.WipeOffset, c.Flip = 6, WipeWidth, false
 	case move:
 		w.Cut.State, w.Cut.Until = 1, now+w.cutMoveMs()
 	default:
@@ -515,7 +551,7 @@ func (w *WorldState) endCut(now int64, wipe bool) bool {
 	c.Clock = now
 	if wipe {
 		c.Wipe, c.Closing, c.TexW = true, false, WipeTexW
-		c.State, c.WipeOffset = 8, -c.TexW
+		c.State, c.WipeOffset, c.Flip = 8, -c.TexW, true
 	} else {
 		c.State, c.Alpha = 4, 255
 	}

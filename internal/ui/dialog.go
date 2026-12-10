@@ -1,12 +1,14 @@
 package ui
 
 import (
-	"image/color"
 	"strings"
 )
 
 // Authored dialogue box (dialog manager global 0xA51298, ctor 0x63C000, layout
-// 0x63DA60, draw 0x63B830) [C: docs/ghidra/i9-ui-details.md Q5]. The dialog
+// 0x63DA60, draw 0x63B830) [C: docs/ghidra/i9-ui-details.md Q5, i10 Q5]. The
+// box has no fill of its own: it is drawn only while the cut-scene letterbox
+// object is in state 2 with alpha 255, and its backdrop is the bottom black bar
+// (BuildWipe, height LetterboxHeight, 88 px at W=1024). The dialog
 // state (text, speaker, expiry) comes from the script's WorldState; the
 // typewriter reveals the text on the real frame clock and the script's own
 // dialog waits never depend on it (i8).
@@ -30,13 +32,13 @@ const (
 	DialogLayer = 5
 )
 
-// dialogBack is the panel fill [H]: the panel sprite is not identified in the
-// decompile, a translucent dark rectangle stands in.
-var dialogBack = color.NRGBA{18, 23, 30, 235}
-
 // DialogModel is one dialog entry to draw.
 type DialogModel struct {
-	Text string
+	// BarState / BarAlpha are the letterbox object's +0xF / +0xB; the dialog
+	// draws nothing unless DialogGateOpen(BarState, BarAlpha).
+	BarState int
+	BarAlpha float64
+	Text     string
 	// Shown is the number of characters revealed (Typewriter.Shown); negative
 	// shows everything.
 	Shown int
@@ -94,18 +96,17 @@ func DialogPanel(a Assets, l Layout, text string) (panel Rect, lines []string) {
 	return panel, lines
 }
 
-// BuildDialog draws the dialog box: panel, speaker portrait with its ICON_1 /
+// BuildDialog draws the dialog box (no fill: the letterbox bar is the backdrop): speaker portrait with its ICON_1 /
 // ICON_2 frames and the revealed part of the text.
 func BuildDialog(a Assets, l Layout, m *DialogModel) *DrawList {
 	out := &DrawList{}
-	if m == nil || m.Text == "" {
+	if m == nil || m.Text == "" || !DialogGateOpen(m.BarState, m.BarAlpha) {
 		return out
 	}
 	panel, lines := DialogPanel(a, l, m.Text)
 	if lines == nil {
 		return out
 	}
-	out.Rect(DialogLayer, panel.X, panel.Y, panel.W, panel.H, dialogBack)
 	out.Sprite(DialogLayer, TableMessage, "icon_1", DialogPortraitX, DialogPortraitY)
 	if m.Portrait != "" && !strings.EqualFold(m.Portrait, "!NONE") {
 		out.Sprite(DialogLayer, TableMessage, m.Portrait, DialogPortraitX, DialogPortraitY)

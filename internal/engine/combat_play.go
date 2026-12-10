@@ -595,6 +595,12 @@ func (cb *combatSim) shoot(shooter, target int) bool {
 	l := physics.ArrowLaunch(cb.arw, from, to)
 	cb.shots = append(cb.shots, &shot{pr: physics.NewProjectile("ARW", cb.arw, from, l), shooter: shooter, origin: cb.pos(s)})
 	cb.Shots++
+	if shooter == cb.hero && cb.ps.mp != nil && cb.ps.mp.script != nil {
+		// 0x497490(1): only the controlled hero's shots use up the ranged ammo
+		// shown in HUD box A (side key shared with get_unit_arrow_quantity).
+		side := cb.ps.mp.script.Side()
+		side.Set(ammoKey(cb.ps.recno), max(side.Get(ammoKey(cb.ps.recno))-1, 0))
+	}
 	cb.ps.audio.playCodeAt("ARROW", from) // family 0 plays the sound "ARROW" at launch (0x5133E0)
 	return true
 }

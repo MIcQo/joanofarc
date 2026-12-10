@@ -108,7 +108,7 @@ func testHUD() *HUDModel {
 	return &HUDModel{
 		Show: true,
 		Player: PlayerStats{Portrait: "Joan1", HP: 340, MaxHP: 500, EP: 60, MaxEP: 120,
-			Level: 4, XP: 1300, XPPrev: 1000, XPNext: 1600, Items: 2},
+			Level: 4, XP: 1300, XPPrev: 1000, XPNext: 1600, Ammo: 2},
 		Slots: []HeroSlot{
 			{Portrait: "JOANC1", HP: 400, MaxHP: 500, Morale: 80, Squad: 6, Controlled: true, Active: true},
 			{Portrait: "alencoc1", HP: 100, MaxHP: 400, Morale: 100, Squad: 12, Active: true, Holding: true},
@@ -221,16 +221,24 @@ func TestRealCardAndLog(t *testing.T) {
 func TestRealDialog(t *testing.T) {
 	a := realAssets(t)
 	text := "Follow the path to the river and do not look back."
-	l := BuildDialog(a, Default, &DialogModel{Text: text, Shown: -1, Portrait: "ALENCON1"})
-	if len(l.Cmds) < 4 || l.Cmds[0].Kind != CmdRect {
+	gate := func(m DialogModel) *DialogModel { m.BarState, m.BarAlpha = 2, 255; return &m }
+	l := BuildDialog(a, Default, gate(DialogModel{Text: text, Shown: -1, Portrait: "ALENCON1"}))
+	// No fill of its own (i10 Q5): icon_1, speaker, icon_2, text.
+	if len(l.Cmds) != 4 || l.Cmds[0].Kind != CmdSprite {
 		t.Fatalf("dialog = %s", l.String())
+	}
+	// Drawn only with the letterbox in state 2 at alpha 255.
+	for _, m := range []DialogModel{{BarState: 2, BarAlpha: 254}, {BarState: 1, BarAlpha: 255}, {BarState: 7, BarAlpha: 255}, {}} {
+		m.Text, m.Shown = text, -1
+		if n := len(BuildDialog(a, Default, &m).Cmds); n != 0 {
+			t.Fatalf("gate %+v must hide the dialog, drew %d cmds", m, n)
+		}
 	}
 	checkResolved(t, a, l)
 	dump(t, a, "dialog", l)
-	// Panel 892 x 105 at (104, H-105); text at (+15,+30), 848 wide, spacing 4.
-	box := l.Cmds[0]
-	if box.X != 104 || box.Y != Default.H-105 || box.W != 892 || box.H != 105 {
-		t.Fatalf("dialog panel: %+v", box)
+	// Text at (104+15, H-105+30) = (119, H-75), inside the 88 px bottom bar, 848 wide, spacing 4.
+	if h := LetterboxHeight(Default.W, 255); h != 88 || Default.H-75 < Default.H-h {
+		t.Fatalf("bar height %d", h)
 	}
 	txt := l.Cmds[len(l.Cmds)-1]
 	if txt.Kind != CmdText || txt.Font != FontDialog || txt.X != 104+15 || txt.Y != Default.H-105+30 || txt.BoxW != 848 || txt.LineGap != 4 {
@@ -241,11 +249,11 @@ func TestRealDialog(t *testing.T) {
 	if s := l.String(); !strings.Contains(s, "MESSAGE/ALENCON1 @28,689") {
 		t.Fatalf("speaker sprite missing:\n%s", s)
 	}
-	if s := BuildDialog(a, Default, &DialogModel{Text: text, Shown: -1, Portrait: "!NONE"}).String(); strings.Contains(s, "NONE") {
+	if s := BuildDialog(a, Default, gate(DialogModel{Text: text, Shown: -1, Portrait: "!NONE"})).String(); strings.Contains(s, "NONE") {
 		t.Fatalf("!NONE must be skipped:\n%s", s)
 	}
 	// The typewriter prefix is revealed, not the whole text.
-	part := BuildDialog(a, Default, &DialogModel{Text: text, Shown: 6})
+	part := BuildDialog(a, Default, gate(DialogModel{Text: text, Shown: 6}))
 	if got := part.Cmds[len(part.Cmds)-1].Text; got != "Follow" {
 		t.Fatalf("revealed prefix = %q", got)
 	}

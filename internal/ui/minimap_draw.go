@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image/color"
+	"math"
 	"strings"
 
 	"joanofarc/internal/ui/minimap"
@@ -84,23 +85,89 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 				}
 			}
 		}
-		for r := 1; r <= rows; r++ {
-			for c := 1; c <= cols; c++ {
-				name := tileName(m.Zoom, r, c)
-				if _, ok := a.Sprite(table, name); !ok {
-					continue
-				}
-				// Tile world rect: x0 = ex*(c-1), top y = ey*(rows-(r-1)) (0x71B6A0);
-				// one tile spans ex world units = 199 panel px, and the shipped tile
-				// images are 200x200, so the blit is 1:1 [C i9 Q2].
-				tx := float32(panel.X) + minimap.PanelSize*(ex*float32(c-1)-view.X0)/ex
-				ty := float32(panel.Y) + minimap.PanelSize*(view.YTop-ey*float32(rows-(r-1)))/ey
-				out.SpriteClip(LayerHUD, table, name, int(tx+0.5), int(ty+0.5), panel)
-			}
-		}
+		out.Append(mapTiles(a, l, m, table, rows, cols, int(ex), int(ey)))
 		out.Append(markers(a, l, m, view))
 	}
 	out.Sprite(LayerHUD, TableMapIcon, "FRAME", l.W-minimapFrameInX, minimapFrameY)
+	return out
+}
+
+// mapTiles draws the map image of 0x7141A0 [C: i10 Q7]: the hero's tile and up
+// to 8 neighbours, each cropped to the 199x199 window around the hero and
+// rotated by the minimap rotation. ex, ey are the tile extents in world units.
+func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex, ey int) *DrawList {
+	out := &DrawList{}
+	panel := Rect{l.W - int(minimap.PanelRightIn), int(minimap.PanelTop), int(minimap.PanelSize), int(minimap.PanelSize)}
+	hx, hy := int(math.Round(float64(m.HeroX))), int(math.Round(float64(m.HeroY)))
+	hr, hc := 0, 0
+	var x0, x1, yTop, yBot int
+	for r := 1; r <= rows && hr == 0; r++ {
+		for c := 1; c <= cols; c++ {
+			x0, x1 = ex*(c-1), ex*c
+			yTop = ey * (rows - (r - 1))
+			yBot = yTop - ey
+			if x0 <= hx && hx <= x1 && yBot <= hy && hy <= yTop {
+				hr, hc = r, c
+				break
+			}
+		}
+	}
+	if hr == 0 {
+		return out
+	}
+	left := l.W - int(minimap.PanelRightIn)
+	rot := ((m.Rotation % 4) + 4) % 4
+	turn := minimap.TurnCW(rot)
+	size := func(name string) (int, int, bool) {
+		row, ok := a.Sprite(table, name)
+		return row.Width, row.Height, ok
+	}
+	blit := func(name string, w minimap.Window, tw, th int) {
+		sx0, sy0, sx1, sy1, ok := w.Crop(tw, th)
+		if !ok {
+			return
+		}
+		x, y := w.Dest(rot, left)
+		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD, Table: table, Sprite: name, X: x, Y: y,
+			SrcX: sx0, SrcY: sy0, CropW: sx1 - sx0 + 1, CropH: sy1 - sy0 + 1, Turn: turn, Clip: panel, Color: White})
+	}
+	name := tileName(m.Zoom, hr, hc)
+	tw, th, ok := size(name)
+	if !ok {
+		return out
+	}
+	win := minimap.TileWindow(hx, hy, x0, x1, yTop, yBot, tw, th)
+	blit(name, win, tw, th)
+	for _, n := range minimap.NeighbourTable {
+		if !win.Needed(n, tw, th) {
+			continue
+		}
+		nr, nc := hr+n.DRow, hc+n.DCol
+		nn := tileName(m.Zoom, nr, nc)
+		ntw, nth, ok := size(nn)
+		if nr < 1 || nc < 1 || nr > rows || nc > cols || !ok {
+			nn = fmt.Sprintf("z%db", m.Zoom) // border tile
+			if ntw, nth, ok = size(nn); !ok {
+				continue
+			}
+		}
+		// The window in the neighbour's pixel space: the tile left/above uses
+		// its own size, the tile right/below the current tile's [H].
+		dx, dy := 0, 0
+		switch {
+		case n.DCol < 0:
+			dx = ntw
+		case n.DCol > 0:
+			dx = -tw
+		}
+		switch {
+		case n.DRow < 0:
+			dy = nth
+		case n.DRow > 0:
+			dy = -th
+		}
+		blit(nn, win.Shift(dx, dy), ntw, nth)
+	}
 	return out
 }
 

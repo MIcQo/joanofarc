@@ -45,6 +45,10 @@ func (r *Renderer) DrawQuads(quads []Quad) {
 		if t == nil {
 			continue
 		}
+		if q.FlipX {
+			t.DrawRegionFlipX(batch, float32(q.X), float32(q.Y), float32(q.W), float32(q.H), q.SX1, q.SY1, q.SX2, q.SY2, tint)
+			continue
+		}
 		t.DrawRegion(batch, float32(q.X), float32(q.Y), float32(q.W), float32(q.H), q.SX1, q.SY1, q.SX2, q.SY2, q.Rot, tint)
 	}
 }

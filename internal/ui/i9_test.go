@@ -59,7 +59,7 @@ func TestDialogRevealPrefix(t *testing.T) {
 	a := newFake()
 	text := "aaa bbb ccc"
 	for shown, want := range map[int]string{0: "", 2: "aa", 3: "aaa", 5: "aaa\nb", -1: text} {
-		l := BuildDialog(a, Default, &DialogModel{Text: text, Shown: shown})
+		l := BuildDialog(a, Default, &DialogModel{BarState: 2, BarAlpha: 255, Text: text, Shown: shown})
 		got := ""
 		for _, c := range l.Cmds {
 			if c.Kind == CmdText {
@@ -155,7 +155,7 @@ func TestTextBoxPrimitives(t *testing.T) {
 
 func TestHUDXPLabelAndFonts(t *testing.T) {
 	a := newFake().add(TableMainGame, "PLVLBAR", 100, 8, 0, 0)
-	m := &HUDModel{Show: true, Player: PlayerStats{Level: 4, XP: 1300, XPPrev: 1000, XPNext: 1600, HP: 1500, MaxHP: 2500, Items: 3}}
+	m := &HUDModel{Show: true, Player: PlayerStats{Level: 4, XP: 1300, XPPrev: 1000, XPNext: 1600, HP: 1500, MaxHP: 2500, Ammo: 3}}
 	s := BuildHUD(a, Default, m).String()
 	for _, want := range []string{
 		`text L9 "1,500/2,500" font=verdana_12_regular_black_outline @0,707 box=243 align=2`,
@@ -180,9 +180,12 @@ func TestMinimapExtentIntegerDivision(t *testing.T) {
 	// 3 rows x 2 cols over 16384 x 16384: ex = 8192, ey = 16384/3 = 5461 (truncated).
 	m := &MinimapModel{Stage: "S1L1", WorldW: 16384, WorldH: 16384, HeroX: 8192, HeroY: 8192}
 	l := BuildMinimap(a, Default, m)
-	// The tile r01c01 sits at x0 = 0: tx = panelX + 199*(0-view.X0)/ex with view.X0 = 8192-4096.
-	// c=2: tx = 813 + 199*(8192-4096)/8192 = 912.5 -> 913.
-	if !strings.Contains(l.String(), "S1L1W/z0r01c02 @913,") || !strings.Contains(l.String(), "S1L1W/z0r03c01") {
-		t.Fatalf("tiles:\n%s", l)
+	// The hero (8192, 8192) is in tile r02c01 (x 0..8192, y 5461..10922): cx = 200, cy = 99,
+	// window u4 = 100, u5 = -1, u6 = 299; the right neighbour r02c02 supplies the rest and
+	// the row above (u5 < 0) the first pixel row (i10 Q7).
+	for _, want := range []string{"S1L1W/z0r02c01 @813,11 crop 100x199 from 100,0", "S1L1W/z0r02c02 @913,11", "S1L1W/z0r01c01 @813,10 crop 100x1"} {
+		if !strings.Contains(l.String(), want) {
+			t.Fatalf("missing %q:\n%s", want, l)
+		}
 	}
 }

@@ -62,6 +62,9 @@ func blit(dst, src *image.NRGBA, q Quad) {
 					sx, sy = dx*sw/q.W, dy*sh/q.H
 				}
 			}
+			if q.FlipX {
+				sx = sw - 1 - sx
+			}
 			if sx < 0 || sy < 0 || sx >= sw || sy >= sh {
 				continue
 			}

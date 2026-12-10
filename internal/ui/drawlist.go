@@ -57,6 +57,12 @@ type Cmd struct {
 	VBoxH int
 
 	Color color.NRGBA
+	// Turn is the number of clockwise quarter turns a CmdSprite is drawn with
+	// (the rotation argument of 0x633500); CropW/CropH/SrcX/SrcY stay in source
+	// space and the destination W x H swap for odd turns.
+	Turn int
+	// Flip mirrors a CmdImage horizontally (the wipe flag +0x3E).
+	Flip bool
 }
 
 // DrawList is an ordered list of commands, drawn first to last.
@@ -148,6 +154,9 @@ func (l *DrawList) String() string {
 			fmt.Fprintf(&b, "rect L%d @%d,%d %dx%d", c.Layer, c.X, c.Y, c.W, c.H)
 		case CmdImage:
 			fmt.Fprintf(&b, "image L%d %s src %d,%d %dx%d @%d,%d %dx%d", c.Layer, c.Sprite, c.SrcX, c.SrcY, c.CropW, c.CropH, c.X, c.Y, c.W, c.H)
+			if c.Flip {
+				b.WriteString(" flip")
+			}
 		case CmdText:
 			fmt.Fprintf(&b, "text L%d %q font=%s @%d,%d", c.Layer, c.Text, c.Font, c.X, c.Y)
 			if c.BoxW != 0 {
@@ -176,6 +185,7 @@ type Quad struct {
 	SX1, SY1   int
 	SX2, SY2   int
 	Rot        int
+	FlipX      bool // mirrored horizontally (CmdImage with Flip)
 	X, Y, W, H int
 	Color      color.NRGBA
 }
@@ -194,7 +204,7 @@ func (l *DrawList) Expand(a Assets) (quads []Quad, missing []string) {
 			quads = append(quads, Quad{X: c.X, Y: c.Y, W: c.W, H: c.H, Color: c.Color})
 		case CmdImage:
 			quads = append(quads, Quad{Atlas: c.Sprite, SX1: c.SrcX, SY1: c.SrcY, SX2: c.SrcX + c.CropW - 1, SY2: c.SrcY + c.CropH - 1,
-				X: c.X, Y: c.Y, W: c.W, H: c.H, Color: c.Color})
+				X: c.X, Y: c.Y, W: c.W, H: c.H, Color: c.Color, FlipX: c.Flip})
 		case CmdSprite:
 			q, ok := spriteQuad(a, c)
 			if !ok {
@@ -241,7 +251,15 @@ func spriteQuad(a Assets, c Cmd) (Quad, bool) {
 	if dw <= 0 || dh <= 0 {
 		return Quad{}, true
 	}
-	if q.Rot == 0 {
+	if q.Rot == 0 && c.Turn%4 != 0 {
+		// Upright sprite drawn turned: the source rectangle (crop) is kept in
+		// source space and the destination swaps width and height.
+		q.Rot = ((c.Turn % 4) + 4) % 4
+		sx2, sy2 = q.SX1+dw-1, q.SY1+dh-1
+		if q.Rot%2 == 1 {
+			dw, dh = dh, dw
+		}
+	} else if q.Rot == 0 {
 		sx2, sy2 = q.SX1+dw-1, q.SY1+dh-1
 	} else {
 		// Crop of a rotated sprite is not used by the original; keep the

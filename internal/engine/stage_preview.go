@@ -229,6 +229,12 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 				return fmt.Errorf("engine: initialize HUD: %w", err)
 			}
 		}
+		if pv.hud != nil {
+			pv.hud.scenario = ps.scenario
+		}
+		if pv.mission != nil && pv.mission.script != nil {
+			ps.wireProgress(pv.mission.script, pv.hud)
+		}
 		// Warm-up (-anim-ms) with no input, e.g. to capture a cut-scene frame.
 		for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
 			dt := int(TickDeltaMS(tick))

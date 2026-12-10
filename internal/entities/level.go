@@ -76,10 +76,21 @@ func (t *LevelTable) BarWidth(spriteW, xp, level int) int {
 // LevelUp is 0x522C40, run after every XP add: while xp >= rec(level).exp and
 // rec(level+1) exists, level++ and the old level's ATT_POINT / SKI_POINT are
 // added to the point pools (+0x12C / +0x12A, shorts). Level 30 never advances;
-// XP keeps accumulating. There are no automatic stat gains; max HP/EP are
-// recomputed by 0x523320/0x523700 (not modelled here). It returns the number of
-// levels gained.
+// XP keeps accumulating. There are no automatic attribute gains, but after the
+// loop max HP/EP are recomputed (0x523320 / 0x523700: base + equipment bonus,
+// the bonus is not modelled) and current HP and EP are set to the new maxima
+// (0x4FE510 / 0x4FE5D0, i10 Q2): a level-up is a full heal. It returns the
+// number of levels gained. The skill unlock of 0x523240 is not modelled.
 func (t *LevelTable) LevelUp(u *Unit) int {
+	gained := t.advance(u)
+	if gained > 0 {
+		u.refill()
+	}
+	return gained
+}
+
+// advance is the do-while of 0x522C40 (levels and point pools only).
+func (t *LevelTable) advance(u *Unit) int {
 	gained := 0
 	for {
 		level := int(int16(binary.LittleEndian.Uint16(u.Raw[UnitOffLevel:])))
@@ -111,4 +122,39 @@ func UnitXPPoints(u *Unit) int {
 // UnitComboPoints reads the available combo points (+0x12A).
 func UnitComboPoints(u *Unit) int {
 	return int(int16(binary.LittleEndian.Uint16(u.Raw[UnitOffComboPoints:])))
+}
+
+// refill sets current HP and EP to their maxima (0x4FE510(max) / 0x4FE5D0(max):
+// clamp(v, 0, max)) and keeps the raw record in step. The HP mirror +0x139 takes
+// the new maximum as well.
+func (u *Unit) refill() {
+	u.HP, u.MaxHP, u.Energy = u.BaseMaxHP, u.BaseMaxHP, u.MaxEnergy
+	binary.LittleEndian.PutUint32(u.Raw[UnitOffHP:], uint32(u.HP))
+	binary.LittleEndian.PutUint32(u.Raw[UnitOffMaxHP:], uint32(u.MaxHP))
+	binary.LittleEndian.PutUint32(u.Raw[UnitOffEnergy:], uint32(u.Energy))
+}
+
+// Recovery item types of the potion quick-use keys (item type +2): Red = HP
+// (F3, action 0x13), Blue = EP (F4, action 0x14) [C i10 Q3].
+const (
+	ItemTypeHPPotion = 0x15
+	ItemTypeEPPotion = 0x17
+)
+
+// PickRecoveryItem is the selection of 0x43B490 / 0x43B990: among candidates
+// (the amount each potion restores, in list order) it returns the index whose
+// |amount - missing| is smallest, scanning the list downward with <= so a tie
+// goes to the lower index. It returns -1 for an empty list.
+func PickRecoveryItem(amounts []int, missing int) int {
+	best, bestScore := -1, 0
+	for i := len(amounts) - 1; i >= 0; i-- {
+		score := amounts[i] - missing
+		if score < 0 {
+			score = -score
+		}
+		if best < 0 || score <= bestScore {
+			best, bestScore = i, score
+		}
+	}
+	return best
 }

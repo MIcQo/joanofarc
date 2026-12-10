@@ -1,6 +1,9 @@
 package ui
 
-import "image/color"
+import (
+	"image/color"
+	"strings"
+)
 
 // Message log (M, message_log ctor 0x6E0E40, draw 0x6E1130/0x6E22E0) [C:
 // docs/ghidra/i2-map-rts-ui.md sec 3.3]: a two-page book of up to 4 entries per
@@ -26,11 +29,53 @@ const (
 // logPageTint is the colour argument of the page numbers (0,0,0,0xBB).
 var logPageTint = color.NRGBA{0, 0, 0, 0xBB}
 
+// Record kinds of the log (record +2) [C: i10 Q1a].
+const (
+	LogDialog    uint8 = 0 // an add_dialog line
+	LogAttention uint8 = 1 // an attention-call pop-up
+)
+
 // LogEntry is one logged message.
 type LogEntry struct {
 	Mission  int
+	Kind     uint8  // LogDialog or LogAttention
 	Portrait string // MESSAGE sprite, "" = none
 	Text     string
+}
+
+// MsgLog is the persistent message store (msglog.cpp, append 0x4B2D30) [C: i10
+// Q1a]. Only dialog lines and attention pop-ups are ever added; an entry whose
+// (mission, text) already exists (text compared case-insensitively) is
+// refused, there is no capacity limit and no eviction.
+type MsgLog struct{ recs []LogEntry }
+
+// Add appends a record; it returns false when the duplicate rule suppressed it.
+func (l *MsgLog) Add(mission int, kind uint8, text, portrait string) bool {
+	if text == "" {
+		return false
+	}
+	for _, r := range l.recs {
+		if r.Mission == mission && strings.EqualFold(r.Text, text) {
+			return false
+		}
+	}
+	l.recs = append(l.recs, LogEntry{Mission: mission, Kind: kind, Portrait: portrait, Text: text})
+	return true
+}
+
+// Entries returns the records in insertion order.
+func (l *MsgLog) Entries() []LogEntry { return l.recs }
+
+// ClearMission deletes a mission's records (0x4B31F0, only from the in-game
+// menu when the player leaves a mission).
+func (l *MsgLog) ClearMission(mission int) {
+	kept := l.recs[:0]
+	for _, r := range l.recs {
+		if r.Mission != mission {
+			kept = append(kept, r)
+		}
+	}
+	l.recs = kept
 }
 
 // LogPage is one page of the book: at most 4 entries of one mission.

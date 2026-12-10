@@ -1,0 +1,84 @@
+package engine
+
+import (
+	"strings"
+
+	"joanofarc/internal/entities"
+	"joanofarc/internal/rules"
+	"joanofarc/internal/ui"
+)
+
+// controllerModeRTS is DAT_00A5B9F8 == 4: the RTS controller, where XP does not
+// feed the command points.
+const controllerModeRTS = 4
+
+// defaultMaxCom is GAMEPLAY.RES MAX_COM.
+const defaultMaxCom = 2000
+
+// wireProgress installs the XP / level-up reactions of 0x5229A0 and 0x522C40
+// on the script host [C: docs/ghidra/i10-messages-levelup.md Q2]:
+//   - XP of the controlled hero feeds the command points (+amount, capped at
+//     MAX_COM, not in RTS mode) and plays the "EXPUP" sound;
+//   - a level-up of the controlled hero plays the "LEVELUP" sound (0x494810, a
+//     3-D sound by name, never a message) and refills the combat stats that
+//     mirror the record's HP/EP;
+//   - a level-up of a non-controlled hero in control mode 4 posts the CHARMOVE
+//     attention pop-up, which is also logged (kind 1).
+//
+// No level-up or XP line ever goes to the message log.
+func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
+	maxCom := defaultMaxCom
+	if ps.cb != nil && ps.cb.cc.MaxCom > 0 {
+		maxCom = ps.cb.cc.MaxCom
+	}
+	ps.cmd = rules.CommandPoints{Cur: maxCom, Max: maxCom} // refilled at mission start (0x456960)
+	prevXP, prevLU := sc.OnXP, sc.OnLevelUp
+	sc.OnXP = func(u, xp int) {
+		main := int32(u) == ps.recno
+		mode := 0
+		if ps.rts != nil && ps.rts.Active {
+			mode = controllerModeRTS
+		}
+		ps.cmd.AddXP(xp, main, mode)
+		if main {
+			ps.audio.playCodeAt("EXPUP", ps.pos)
+		}
+		if prevXP != nil {
+			prevXP(u, xp)
+		}
+	}
+	sc.OnLevelUp = func(u, gained int) {
+		if int32(u) == ps.recno {
+			ps.audio.playCodeAt("LEVELUP", ps.pos)
+			if ps.cb != nil {
+				if cu := ps.cb.get(u); cu != nil {
+					cu.hp, cu.ep = cu.maxH, cu.maxE // 0x4FE510(max) / 0x4FE5D0(max)
+				}
+			}
+		} else if hud != nil {
+			hud.levelUpNotice(sc, u)
+		}
+		if prevLU != nil {
+			prevLU(u, gained)
+		}
+	}
+}
+
+// levelUpNotice is the attention pop-up of a non-controlled hero in control
+// mode 4 (CHARMOVE|2 male / |3 female, "%1s has advanced to level %2d ...").
+// The sex is not read from the unit type: the male text is used [H].
+func (h *hudRuntime) levelUpNotice(sc *missionScript, rec int) {
+	u, ok := sc.ents.Units.Get(int32(rec))
+	if !ok || u.Raw[entities.UnitOffTier] != controllerModeRTS {
+		return
+	}
+	name := string(u.Raw[0x3D:])
+	if i := strings.IndexByte(name, 0); i >= 0 {
+		name = name[:i]
+	}
+	if len(name) > 32 {
+		name = name[:32]
+	}
+	text := ui.Format(h.assets.String("CHARMOVE", 2), name, entities.UnitLevel(u))
+	h.post(ui.LogAttention, "", text)
+}
