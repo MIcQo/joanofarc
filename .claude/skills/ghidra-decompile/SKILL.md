@@ -34,3 +34,7 @@ For every question: **ANSWER**, **CONFIDENCE**, **EVIDENCE** (addresses, decompi
 - Report prose and formula can disagree (an angle quoted as 33.7 deg vs formula 53.13 deg): recompute from constants and say which you trust.
 - Tables are not always sorted by id; identifiers in scripts are case-insensitive; "result type" fields are not argument classes. Verify such assumptions before encoding them.
 - Original timing assumes a 500 fps variable-timestep loop; state per-frame vs per-second units explicitly in specs.
+
+
+## Raw disassembly
+`scripts/dis.sh 0x7C6240 [count]` prints raw x86 (via lldb on a private copy of joan.exe). Use it when the dump hides `__ftol`/x87 arguments or constants; do not build ad-hoc capstone/lldb tooling.
