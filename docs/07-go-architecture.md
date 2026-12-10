@@ -46,12 +46,12 @@ src/
     platform/        window+GL context (glfw), input devices, audio device (al); the only CGO packages
     format/          byte-exact codecs, one package per format family (S04 and doc 04):
       res/ dbf/ text/ (Key:value, Create{}) mesh/ (smo, am1, am2, am3) level/ (gri, pln, pfd, por, stg)
-      light/ (day, lgt, sca) font/ (fin) image/ (dds, tga, bmp) wave/ (PCM WAV clips from `WAVE.RES` and voice RES entries) script/ (sce lexer/parser/AST + the 407-entry built-in table: `internal/format/script`) mapmarker/ (`.MAP` minimap markers)
+      light/ (day, lgt, sca) font/ (fin: `.fin` bitmap fonts, landed with M11 slice) image/ (dds, tga, bmp) wave/ (PCM WAV clips from `WAVE.RES` and voice RES entries) script/ (sce lexer/parser/AST + the 407-entry built-in table: `internal/format/script`) mapmarker/ (`.MAP` minimap markers)
     resources/       S04: VFS over the install dir (case-insensitive, Windows-1252 names) + media cache; typed
                      catalogues (STD.SET, INTERFAC.SET, GAMEPLAY.RES, item.res, unit.res) and asset loading/caching;
-                     M10 banks: `SoundBank` (`WAVE.RES`), `VoiceBank` (per-scenario voice RES, ids 0x4001+), `.stg` stage sound triggers, music decode from the media cache
+                     UI assets (`ui_assets.go`: INTERFAC.SET sprite tables, fonts, minimap tiles, quality-selected variants; `banks.go` wiring); M10 banks: `SoundBank` (`WAVE.RES`), `VoiceBank` (per-scenario voice RES, ids 0x4001+), `.stg` stage sound triggers, music decode from the media cache
     rendering/       S02: device abstraction, scene/sectors/anti-portals, pass order, materials, GLSL permutations,
-                     lighting stages, shadows, water, particles, render-to-texture, 2D batcher
+                     lighting stages, shadows, water, particles, render-to-texture, 2D batcher (`batch2d.go`) and `atlas2d.go` (atlas textures for UI sprites and fonts)
     animation/       S05: skeletons, clip sampling, blend, skinning palettes, attachments, hit scripts
     entities/        S06: SlotArray (recno, LIFO free list), unit/item/facility/nation/place/projectile state
     world/           S07: stage loading, terrain from .gri, navigation (.pfd, A*), collision, weather, day cycle
@@ -61,7 +61,7 @@ src/
     ai/              S09: native AI (unit-type dispatch, task handlers, order queue); imports only rules (wired into engine play mode via `engine/ai_play.go`)
     input/           S03: bindings (DEFAULTK table + CONFIG.DAT), actions, camera control, RTS selection
     audio/           S10 (M10 done): `System` (SOUND-row play, `WF_RANDMAX` variants, 0x800 event queue, footsteps, stage triggers, voices) over `platform.Mixer` (12 SFX slots, music, 3 env sources, OpenAL device on macOS), music `Director` (8 s fades, battle hysteresis) and `EnvDirector` (5 s fades)
-    ui/              S11: interfaces, INTERFAC.SET sprites, fonts, text, popups, minimap (`ui/minimap`), dialog captions (`ui/caption.go`); 1024×768 virtual canvas
+    ui/              S11 (M11 first slice done 2026-12-10): draw-list framework (`element`, `layout`, `drawlist`, `raster`, `renderer` into the shared 2D batch), `text` (font text, `%N` formats), HUD, minimap (`ui/minimap`, `minimap_draw`), F1 card and inventory (`charcard`), message log, hotkey `Pages`, dialog captions (`dialog.go`); 1024×768 virtual canvas; golden draw lists in `testdata/`
     savecompat/      S12: .SAV / Player.dat / CONFIG.DAT schemas, byte-exact read/write, preview BMP
     rules/           parity vs enhancement switches (§9)
   pkg/               (empty at first) only game-agnostic code that proves stable may move here later
@@ -134,7 +134,7 @@ Why snapshots: `.SAV` sections 1, 2, 4, 15, 16, 17, 19 and 20 hold state owned b
 | `gameplay/ai` | unit-type dispatch, task handlers (engage, attack routine with the 50/30/90 × `_A` chance, group/place), orders 1–22 queued with timeouts | S09 §4 |
 | `animation` | clip sampling (affine keys, ms), `BLEND_TIME` cross-fades, action tables (`UPPERFILE`/`UPPERNAME`), hit scripts (`animscr.res`), bone-name attachments, GPU palettes in a uniform buffer | S05 |
 | `audio` | `SOUND` table (2D for stereo data, 3D for mono, variants `unit.id % WF_RANDMAX` over `SOUND_CODE`-sorted rows), 12-slot mixer, action-row sounds, footsteps, stage sound triggers, voice RES, music director (types N/B/M/C/W/G/endings, 8 s fades, battle hysteresis), ambience by time and weather, `WAVE.RES` bank | S10 (done, M10) |
-| `ui` | screen FSM, popups (deferred), sprite atlas tables, grid and `.fin` fonts, 1024×768 layouts, minimap | S11 |
+| `ui` | screen FSM, popups (deferred), sprite atlas tables, grid and `.fin` fonts, 1024×768 layouts, minimap (first slice done: draw lists, fonts, HUD, minimap, F1 card, message log, dialog; FSM and popups pending) | S11 |
 | `input` | `DEFAULTK` bindings, mouse-look, RTS selection and command points, camera modes and `.cm` tracks | S03 |
 
 ## 8. Save compatibility (`internal/savecompat`, S12)
@@ -179,9 +179,9 @@ Milestone **numbers** stay tied to the deep dives (M*n* = S*n*, `00-plan.md` §2
 7. **M3** input and camera.
 8. **M8a** script VM: lexer/AST, expression semantics, `WAIT` continuations, and the **core query/spawn/task built-ins** used by native AI and mission set-up (`search_for_unit`, `set_unit_mode`, `get_unit_range`, `give_task`, …).
 9. **M9** combat and AI (**done 2026-12-09**: `internal/engine/combat_play.go` over `rules/damage.go`, AI driven from `engine/ai_play.go`; gaps in doc 10 Q4.19-Q4.23).
-10. **M8b** the remaining campaign built-ins (cut scenes, dialogue, economy, UI hooks).
+10. **M8b** the remaining campaign built-ins (cut scenes, dialogue, economy, UI hooks) (**done 2026-12-10 with gaps**: all 407 registered, 6 stubs, i8 population applied, playthrough harness `engine/script_playthrough.go`, end-condition driver `gameplay/script/end_conditions.go`).
 11. **M10** audio (**done 2026-12-09**: `internal/audio`, `platform/mixer*.go`, resources banks; gaps Q1.18-Q1.22).
-12. **M11** UI.
+12. **M11** UI (**first slice 2026-12-10**: `internal/ui`, `format/font`, `rendering/atlas2d.go`, `resources/ui_assets.go`; HUD wired behind `-hud`; the rest is draw lists with golden tests, doc 10 Q4.25/Q4.26).
 13. **M12** savecompat.
 14. **M13** compatibility and parity campaign.
 
