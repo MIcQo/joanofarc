@@ -35,12 +35,11 @@ type aiRuntime struct {
 	order []int // recnos of AI-run units, ascending (deterministic iteration)
 	hero  int
 	names []string
+	dt    int // ms of the tick being run
 
-	// DefChance is the block chance in percent (0x512070 is not dumped; the
-	// original scales 25/50/75/100 by difficulty, Normal = 50).
-	defChance int
-	// Difficulty multiplier for the attack chance (rules.AtkChance).
-	difficulty float32
+	// los is the line-of-sight test of the "E" search (0x560D80, body not
+	// decoded); tests may replace it.
+	los func(a, b *aiEnt) bool
 
 	// Thinks counts dispatcher runs; Executed counts finished orders by id.
 	Thinks   int
@@ -76,6 +75,15 @@ type aiEnt struct {
 	attacking bool
 	action    int
 
+	// COMBO_ATTACK chain: the order's combo string, letters played so far and
+	// the clock when the current step started.
+	comboStr   string
+	comboStep  int
+	comboStart uint32
+	// turnGoal is the heading a TURN order rotates to; blockEnd the clock a
+	// BLOCK may be held no longer than.
+	turnGoal float32
+
 	// Effects holds the AM2 effects scheduled by the last clip started
 	// (animation.EffectsForClip); no particle system renders them yet.
 	Effects []animation.ScheduledEffect
@@ -107,8 +115,12 @@ func (e *Engine) loadAINames() []string {
 func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	rt := &aiRuntime{
 		ps: ps, cb: ps.cb, rng: rng.New(e.RNG.Sim.Seed() ^ 0xA1A1A1A1), ents: map[int]*aiEnt{}, hero: int(ps.recno),
-		defChance: ps.cb.DefChance, difficulty: ps.cb.AIDifficul, Executed: map[int]int{},
-		names: e.loadAINames(),
+		Executed: map[int]int{},
+		names:    e.loadAINames(),
+	}
+	rt.los = rt.navLOS
+	if ps.cb != nil {
+		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
 	}
 	for _, a := range ps.mp.actors {
 		rt.addActor(a)
@@ -186,7 +198,7 @@ func (rt *aiRuntime) get(u int) *aiEnt {
 }
 
 func (rt *aiRuntime) Rand(n int) int {
-	if n <= 0 {
+	if n <= 0 || rt.rng == nil {
 		return 0
 	}
 	return int(rt.rng.Intn(int32(n)))
@@ -245,35 +257,209 @@ func (rt *aiRuntime) nation(unit *aiEnt) int16 {
 	return rt.ps.unitNation(int32(unit.rec), unit.nation)
 }
 
-// Search implements the filters the handlers use that need only positions and
-// teams: "T" (current target), "E" (nearest living enemy within rng, 0 = any).
-// Other filters (leader, gates, siege, fire...) find nothing.
+// Search implements search_for_unit (0x54B480, i4 section 7) for the filters
+// that need only positions: "T" (current target), "P" (main character) and
+// "E" (hostile non-siege living units in range with line of sight). The
+// first letter decides: the second letter is ignored ("EK" == "EGC" == "E")
+// except "xP" (inside a place), which finds nothing (no places yet). Letters
+// L, S, F, O and the catch-all are not implemented and find nothing.
+//
+// "E": range 0 means 1600; candidates are capped by range (<200:2, <1000:5,
+// <2000:10, <3000:20, else 100: the nearest ones are kept [H]); the current
+// target is kept with 96% when still hostile, alive and in range; otherwise
+// the unit's behaviour string picks among the candidates (iterated in recno
+// order as a stand-in for the original's grid order [H]) with the 51% / 81%
+// re-roll rules.
 func (rt *aiRuntime) Search(u int, filter string, r int) int {
 	me := rt.get(u)
-	switch filter {
-	case ai.FilterTarget:
+	if filter == "" {
+		return 0
+	}
+	if len(filter) > 1 && filter[1] == 'P' {
+		return 0
+	}
+	switch filter[0] {
+	case 'T':
 		if t := rt.ents[me.target]; t != nil && !t.dead {
 			if rt.ps.scriptHost() == nil || rt.hostile(me, t) {
 				return t.rec
 			}
 		}
-	case ai.FilterEnemy:
-		best, bestD := 0, float32(math.MaxFloat32)
-		for rec, en := range rt.ents {
-			if rec == u || en.dead || !rt.hostile(me, en) {
-				continue
-			}
-			d := rt.Dist(u, rec)
-			if r > 0 && d > float32(r) {
-				continue
-			}
-			if d < bestD || (d == bestD && rec < best) {
-				best, bestD = rec, d
-			}
+	case 'P':
+		if h := rt.ents[rt.hero]; h != nil && !h.dead && rt.hero != u && rt.Dist(u, rt.hero) <= float32(searchRange(r)) {
+			return rt.hero
 		}
-		return best
+	case 'E':
+		return rt.searchEnemy(me, searchRange(r))
 	}
 	return 0
+}
+
+func searchRange(r int) int {
+	if r <= 0 {
+		return 1600
+	}
+	return r
+}
+
+// candidateCap is the candidate count limit by search range (i4 section 7).
+func candidateCap(r int) int {
+	switch {
+	case r < 200:
+		return 2
+	case r < 1000:
+		return 5
+	case r < 2000:
+		return 10
+	case r < 3000:
+		return 20
+	}
+	return 100
+}
+
+// Selection modes of the unit's +0x16B (set_unit_attack_behaviour).
+const (
+	selNearest = 1
+	selWeakest = 2
+	selTier    = 3
+	selClass   = 4
+	selRanking = 5
+)
+
+// behaviourMode maps the behaviour string to the +0x16B selection mode;
+// NEAREST_ARCHER -> class priority and NEAREST_HIGH_PRIORITY -> ranking
+// priority are assumed [H].
+func behaviourMode(b string) int {
+	switch strings.ToUpper(b) {
+	case ai.BehaviourWeakest:
+		return selWeakest
+	case ai.BehaviourNearestArcher:
+		return selClass
+	case ai.BehaviourNearestHigh:
+		return selRanking
+	}
+	return selNearest
+}
+
+type candidate struct {
+	ent  *aiEnt
+	d    float32
+	hp   int
+	tier int
+	cls  int
+}
+
+func (rt *aiRuntime) searchEnemy(me *aiEnt, r int) int {
+	if t := rt.ents[me.target]; t != nil && !t.dead && t.rec != me.rec && rt.hostile(me, t) &&
+		rt.Dist(me.rec, t.rec) <= float32(r) && rt.Rand(100) < 96 {
+		return t.rec // 96% stickiness
+	}
+	var cs []candidate
+	for rec, en := range rt.ents {
+		if rec == me.rec || en.dead || en.class == rules.ClassSiege || !rt.hostile(me, en) {
+			continue
+		}
+		d := rt.Dist(me.rec, rec)
+		if d > float32(r) {
+			continue
+		}
+		c := candidate{ent: en, d: d, cls: en.class, tier: en.ranking}
+		if cu := rt.cb.get(rec); cu != nil {
+			c.hp, c.tier, c.cls = cu.hp, cu.tier, cu.class
+		}
+		cs = append(cs, c)
+	}
+	sort.Slice(cs, func(i, j int) bool {
+		if cs[i].d != cs[j].d {
+			return cs[i].d < cs[j].d
+		}
+		return cs[i].ent.rec < cs[j].ent.rec
+	})
+	if n := candidateCap(r); len(cs) > n {
+		cs = cs[:n]
+	}
+	sort.Slice(cs, func(i, j int) bool { return cs[i].ent.rec < cs[j].ent.rec })
+	mode := behaviourMode(me.behaviour)
+	var best *candidate
+	for i := range cs {
+		c := &cs[i]
+		if rt.los != nil && !rt.los(me, c.ent) {
+			continue
+		}
+		if best == nil {
+			best = c
+			continue
+		}
+		better, pct := false, 51
+		switch mode {
+		case selNearest:
+			better = c.d < best.d
+		case selWeakest:
+			better = c.hp < best.hp
+		case selTier:
+			better = c.tier > best.tier
+		case selClass:
+			better = isArcherClass(c.cls) && !isArcherClass(best.cls)
+		case selRanking:
+			better, pct = c.tier > best.tier || (c.tier == best.tier && c.d < best.d), 81
+		}
+		if better && rt.Rand(100) < pct {
+			best = c
+		}
+	}
+	if best == nil {
+		return 0
+	}
+	return best.ent.rec
+}
+
+func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.ClassCrossbow }
+
+// navLOS is a stand-in for 0x560D80 [H]: the segment is sampled every 50
+// units and is blocked when a sample leaves the navigation mesh.
+func (rt *aiRuntime) navLOS(a, b *aiEnt) bool {
+	st := rt.ps.mp.stage
+	if st == nil || st.Nav == nil {
+		return true
+	}
+	pa, pb := rt.stagePos(a), rt.stagePos(b)
+	n := int(math.Hypot(float64(pb[0]-pa[0]), float64(pb[1]-pa[1])) / 50)
+	for i := 1; i < n; i++ {
+		f := float32(i) / float32(n)
+		x, y := pa[0]+(pb[0]-pa[0])*f, pa[1]+(pb[1]-pa[1])*f
+		if st.Nav.FindPolygon(x, y, pa[2]+(pb[2]-pa[2])*f, 0) == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// onHit is the combat hook of 0x75D540 step 1: a living victim that is not
+// the hero takes the attacker as target (unless mid-attack), an empty or
+// dead attacker target becomes the victim, and an AI victim's attack chance
+// +0x2DF grows by bump (+10 melee, +5 arrow).
+func (rt *aiRuntime) onHit(v, a *cunit, retarget bool, bump int) {
+	ev, ea := rt.ents[v.rec], rt.ents[a.rec]
+	if ev != nil && !v.hero {
+		if retarget {
+			ev.target = a.rec
+		}
+		if ev.hasRow && ev.aiID != 0 {
+			ev.seed += bump
+		}
+	}
+	if ea != nil {
+		if t := rt.ents[ea.target]; ea.target == 0 || t == nil || t.dead {
+			ea.target = v.rec
+		}
+	}
+}
+
+// onKnockdown is 0x509000's "+0x2DF <<= 1".
+func (rt *aiRuntime) onKnockdown(v *cunit) {
+	if ev := rt.ents[v.rec]; ev != nil && !v.hero {
+		ev.seed = rules.KnockdownAtkSeed(ev.seed)
+	}
 }
 
 func (rt *aiRuntime) SetMode(u int, m ai.Mode)     { rt.get(u).mode = m }
@@ -282,10 +468,10 @@ func (rt *aiRuntime) SetBehaviour(u int, b string) { rt.get(u).behaviour = b }
 func (rt *aiRuntime) SetState(u int, s string)     { rt.get(u).state = s }
 func (rt *aiRuntime) Range(u, kind int) int        { return rules.UnitRange(rt.get(u).class, kind) }
 func (rt *aiRuntime) Queue(u int) *ai.OrderQueue   { return &rt.get(u).queue }
-func (rt *aiRuntime) AtkChance(u int) int          { return rules.AtkChance(rt.get(u).seed, rt.difficulty) }
+func (rt *aiRuntime) AtkChance(u int) int          { return rules.AtkChance(rt.get(u).seed, rt.cb.AIDifficul) }
 func (rt *aiRuntime) AtkSeed(u int) int            { return rt.get(u).seed }
 func (rt *aiRuntime) SetAtkSeed(u, v int)          { rt.get(u).seed = v }
-func (rt *aiRuntime) DefChance(u int) int          { return rt.defChance }
+func (rt *aiRuntime) DefChance(u int) int          { return rt.cb.DefChance }
 func (rt *aiRuntime) TerrainBlocked(u, t int) bool { return false }
 func (rt *aiRuntime) HeroGateRecno114(u int) int   { return 0 }
 func (rt *aiRuntime) CanDownAttack(u int) bool {
@@ -405,6 +591,7 @@ const replanDelayMs = 500
 // idle unit think (ai.Update). Units with pending orders do not think.
 func (rt *aiRuntime) tick(dtMs int) {
 	rt.clock += uint32(dtMs)
+	rt.dt = dtMs
 	for rec, en := range rt.ents {
 		en.dead = rt.cb.dead(rec)
 	}
@@ -420,10 +607,15 @@ func (rt *aiRuntime) tick(dtMs int) {
 			}
 			continue
 		}
-		en.queue.Expire(rt.clock)
+		if en.cur != nil && en.cur.ID == ai.OrderBlock {
+			en.queue.ExpireKeep(rt.clock, ai.OrderBlock) // the BLOCK executor ends itself
+		} else {
+			en.queue.Expire(rt.clock)
+		}
 		rt.execute(en)
 		if ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil) {
 			rt.Thinks++
+			en.think.ForceThink = false
 		}
 	}
 }
@@ -518,14 +710,12 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 		if a.anim.Finished() {
 			rt.pop(en)
 		}
-	case ai.OrderComboAttack, ai.OrderDownAttack, ai.OrderEnergyAttack, ai.OrderRushAttack:
+	case ai.OrderComboAttack:
+		rt.comboChain(en, o)
+	case ai.OrderDownAttack, ai.OrderEnergyAttack, ai.OrderRushAttack:
 		if !en.started {
 			en.started = true
-			combo := ai.ComboA
-			if o.ID == ai.OrderComboAttack && o.P[0] >= 1 && o.P[0] <= len(comboNames) {
-				combo = comboNames[o.P[0]-1]
-			}
-			key, action := animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: combo}, 0x1C
+			key, action := animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: ai.ComboA}, 0x1C
 			switch o.ID {
 			case ai.OrderDownAttack:
 				key, action = animation.ActionKey{Movement: "DOWNATK"}, 0x22
@@ -535,7 +725,7 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 				key, action = animation.ActionKey{Movement: "RUSH"}, 0x53
 			}
 			act := clipFor(a, key)
-			if act == nil && o.ID != ai.OrderComboAttack { // missing special row: plain strike
+			if act == nil { // missing special row: plain strike
 				key, action = animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: ai.ComboA}, 0x1C
 				act = clipFor(a, key)
 			}
@@ -566,26 +756,198 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 			rt.pop(en)
 		}
 	case ai.OrderBlock:
-		if !en.started {
-			en.started = true
-			if act := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "GUARD1"}); act != nil {
-				a.mover = nil
-				rt.playClip(en, act, true)
-			}
-			rt.cb.setGuard(en.rec, true)
-		}
-		// Held until the order's deadline expires it.
+		rt.block(en, o)
+	case ai.OrderShift:
+		rt.shift(en, o)
 	case ai.OrderApproachEnemy, ai.OrderMoveToTarget, ai.OrderMoveToRelative, ai.OrderApproachItem:
 		rt.walk(en, o)
 	case ai.OrderIdle:
 		// Held until the deadline.
 	case ai.OrderTurn:
-		a.heading = float32(math.Mod(float64(a.heading)+float64(o.P[0])+360, 360))
-		a.place()
-		rt.pop(en)
+		rt.turn(en, o)
 	default:
-		// SHIFT, formations, places, special movement: no executor yet.
+		// No executor yet (popped as a no-op): JUMP 3, MOVE 5, MOVE_ON_TRACK 9,
+		// APPROACH_PLACE 14, FOLLOW_FORMATION 15, FOLLOW_UNIT 16, GATE_OPEN 17,
+		// RECRUIT 18, SPECIAL_MOVEMENT 22.
 		rt.pop(en)
+	}
+}
+
+// turnStepDeg is TURN_ANG (6 degrees) per nominal 33 ms tick: the rate the
+// original turns a unit toward its desired facing [H: the AI executor 0x49CEF0
+// only sets the desired facing, the rate is the locomotion's].
+const turnStepDeg = 6
+
+// turnDoneDeg: 0x49CEF0 ends the order when the remaining angle is under 2
+// degrees.
+const turnDoneDeg = 2
+
+// turn is TURN 0x49CEF0: P[0] is the signed rotation from the heading when the
+// order was issued; the unit turns toward it at turnStepDeg per nominal tick
+// until within 2 degrees. The queue deadline ends a turn that did not finish.
+func (rt *aiRuntime) turn(en *aiEnt, o *ai.Order) {
+	a := en.act
+	if !en.started {
+		en.started = true
+		en.turnGoal = float32(math.Mod(float64(a.heading)+float64(o.P[0])+720, 360))
+		a.mover = nil
+	}
+	diff := math.Abs(float64(wrap180(en.turnGoal - a.heading)))
+	if diff < turnDoneDeg {
+		rt.pop(en)
+		return
+	}
+	a.heading = physics.TurnToward(a.heading, en.turnGoal, turnStepDeg*rt.step())
+	a.place()
+}
+
+// lastDt is the dt of the tick being executed, in ms.
+func (rt *aiRuntime) step() float32 { return physics.TickScale(rt.dt) }
+
+// shift is SHIFT 0x4BF780: P[0] 1..4 starts MOVE_L 0x0E / MOVE_R 0x0F / MOVE_B
+// 0x10 / JUMP_B 0x15 (rules.ShiftAction); the order ends when the clip is done
+// or the deadline passed (the original then returns to idle). The clips carry
+// no root motion in this port, so the unit slides along the shift direction at
+// the unit's shift speed (JUMP_B twice that [H]).
+func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
+	a := en.act
+	if !en.started {
+		en.started = true
+		action, ok := rules.ShiftAction(o.P[0])
+		var act *animation.Action
+		if ok {
+			act = clipFor(a, animation.ActionKey{Movement: shiftClip[action]})
+		}
+		if act == nil {
+			rt.pop(en)
+			return
+		}
+		a.mover = nil
+		rt.playClip(en, act, false)
+		en.action = action
+		return
+	}
+	if a.anim.Finished() || o.Deadline < rt.clock {
+		rt.pop(en)
+		return
+	}
+	var gait physics.Gait
+	var off float32
+	switch en.action {
+	case rules.ActionMoveL:
+		gait, off = physics.ShiftLeft, 90
+	case rules.ActionMoveR:
+		gait, off = physics.ShiftRight, -90
+	default:
+		gait, off = physics.ShiftBack, 180
+	}
+	spd := physics.Speed(a.unit, gait) * rt.step()
+	if en.action == rules.ActionJumpB {
+		spd *= 2
+	}
+	rad := float64(a.heading+off) * math.Pi / 180
+	np := a.pos
+	np[0] += float32(math.Cos(rad)) * spd
+	np[1] += float32(math.Sin(rad)) * spd
+	if nav := rt.ps.mp.stage.Nav; nav != nil {
+		if nav.FindPolygon(np[0], np[1], np[2], 0) == nil && nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0) != nil {
+			rt.pop(en) // blocked by the mesh edge
+			return
+		}
+		np[2] = nav.GroundHeight(np[0], np[1], np[2])
+	}
+	a.pos = np
+	a.place()
+}
+
+var shiftClip = map[int]string{rules.ActionMoveL: "MOVE_L", rules.ActionMoveR: "MOVE_R", rules.ActionMoveB: "MOVE_B", rules.ActionJumpB: "JUMP_B"}
+
+// comboChain is COMBO_ATTACK 0x4BBF20 for a foot unit: the order's combo string
+// (P[0] -> comboNames) is played one letter at a time. Step k plays the ATTACK
+// row whose COMBO is the first k letters; the next step starts once the time
+// since the step began reaches the row's END_TIME while the clip is still
+// running, and the chain ends when a clip finishes first or the next row is
+// missing. The p3 counter (+0x2A) belongs to the mounted branch (0x49) only.
+func (rt *aiRuntime) comboChain(en *aiEnt, o *ai.Order) {
+	a := en.act
+	row := func(n int) *animation.Action {
+		return clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: en.comboStr[:n]})
+	}
+	start := func(n int) bool {
+		act := row(n)
+		if act == nil {
+			return false
+		}
+		a.mover = nil
+		rt.playClip(en, act, false)
+		rt.cb.beginSwing(en.rec, 0x1C, act)
+		en.comboStep, en.comboStart = n, rt.clock
+		en.attacking, en.action = true, aiActionAttack
+		return true
+	}
+	if !en.started {
+		en.started = true
+		en.comboStr = ai.ComboA
+		if o.P[0] >= 1 && o.P[0] <= len(comboNames) {
+			en.comboStr = comboNames[o.P[0]-1]
+		}
+		if !start(1) {
+			rt.pop(en)
+		}
+		return
+	}
+	if a.anim.Finished() {
+		rt.pop(en)
+		return
+	}
+	if en.comboStep < len(en.comboStr) {
+		cur := row(en.comboStep)
+		if cur != nil && rt.clock-en.comboStart >= uint32(cur.Row.EndTime) && row(en.comboStep+1) != nil {
+			start(en.comboStep + 1)
+		}
+	}
+}
+
+// blockGraceMs bounds how long a BLOCK is held past its deadline while the
+// enemy keeps winding up [H: the original has no bound].
+const blockGraceMs = 3000
+
+// windingUp is 0x651430: the target is in ATTACK 0x1C / an energy attack
+// 0x1E-0x21 / RUSH 0x53 and I lie within +-90 degrees of its facing.
+func (rt *aiRuntime) windingUp(me, t int) bool {
+	ta := rt.cb.actionOf(t)
+	if ta != 0x1C && !(ta >= 0x1E && ta <= 0x21) && ta != 0x53 {
+		return false
+	}
+	tu, mu := rt.cb.get(t), rt.cb.get(me)
+	if tu == nil || mu == nil {
+		return false
+	}
+	a := rt.cb.relAngle(tu, mu)
+	return a >= -90 && a <= 90
+}
+
+// block is BLOCK 0x4BF240: hold GUARD (0x2B). Once the deadline passed the
+// guard drops unless the target is still winding up; the order also ends when
+// the target is gone. Ending hands over to the AI at once (0x546970: forced
+// think) so the unit follows the block with its attack decision.
+func (rt *aiRuntime) block(en *aiEnt, o *ai.Order) {
+	a := en.act
+	if !en.started {
+		en.started = true
+		if act := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "GUARD1"}); act != nil {
+			a.mover = nil
+			rt.playClip(en, act, true)
+		}
+		rt.cb.setGuard(en.rec, true)
+		return
+	}
+	t := o.P[0]
+	gone := t != 0 && rt.TargetGone(t, false)
+	over := rt.clock > o.Deadline && (!rt.windingUp(en.rec, t) || rt.clock > o.Deadline+blockGraceMs)
+	if gone || over {
+		rt.pop(en)
+		en.think.ForceThink = en.hasRow
 	}
 }
 

@@ -32,6 +32,9 @@ func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
 		maxCom = ps.cb.cc.MaxCom
 	}
 	ps.cmd = rules.CommandPoints{Cur: maxCom, Max: maxCom} // refilled at mission start (0x456960)
+	if ps.cb != nil {
+		ps.cb.grantXP = sc.AddExperience // kill XP -> record XP, command points, level-up
+	}
 	prevXP, prevLU := sc.OnXP, sc.OnLevelUp
 	sc.OnXP = func(u, xp int) {
 		main := int32(u) == ps.recno

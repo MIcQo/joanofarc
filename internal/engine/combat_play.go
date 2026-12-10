@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"math"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/savecompat"
 	"joanofarc/internal/world"
 )
 
@@ -29,13 +31,43 @@ type combatSim struct {
 	// DefChance is BLOCKPER * the _B (== _A) difficulty factor, in percent.
 	DefChance  int
 	AIDifficul float32
-	clock      uint32
-	units      map[int]*cunit
-	order      []int
-	addUnit    func(int, *missionActor, resources.UnitDef, bool, int16)
-	hero       int
-	shots      []*shot
-	local      *world.World // stage-local physics world for knock-back
+	// diff holds the four difficulty tiers and blockPer the BLOCKPER base, so
+	// SetDifficulty can re-index them (DAT_00A57FC2).
+	diff     resources.DifficultyMultipliers
+	blockPer int
+	level    int
+	// Regen constants (0x52C490 phase 1): RECOV_HP/RECOV_T ms, RECOV_MP, DEF_HP_R.
+	recovHP, recovT, recovMP int
+	defHPR                   float32
+	// onHit is the retaliation hook (0x75D540 step 1 and the +0x2DF bumps),
+	// called by the AI runtime owner after a damaging hit on a living victim;
+	// retarget is false when the victim is mid-attack (step 1 exemptions), bump
+	// is +10 melee, +5 arrow.
+	onHit func(victim, attacker *cunit, retarget bool, bump int)
+	// onKnockdown doubles the victim's AI attack chance (+0x2DF <<= 1).
+	onKnockdown func(victim *cunit)
+	clock       uint32
+	units       map[int]*cunit
+	order       []int
+	addUnit     func(int, *missionActor, resources.UnitDef, bool, int16)
+	hero        int
+	shots       []*shot
+	local       *world.World // stage-local physics world for knock-back
+
+	// T2 kill handler: constants, game type (DAT_00A58FA7, 2 = skip rule),
+	// the hero hit-combo counter (DAT_00A5BA62) and the hooks below.
+	kc         killConsts
+	gameType   int
+	hitCombo   int
+	hitComboAt uint32
+	// grantXP is 0x5229A0's per-recipient part (XP, command points, level-up);
+	// wireProgress sets it to the script host's AddExperience.
+	grantXP func(rec, xp int)
+	// dropTreasure is the item spawn of 0x50AFE0 at the victim's position
+	// [H: spawn internals 0x456CD0 / 0x464030 and the unique-random list are
+	// unresolved, i14 Q1.7; nil = no drop].
+	dropTreasure func(v *cunit, item, variant int, pos [3]float32)
+	Reaped       int
 
 	Hits, Blocks, Kills, Knockdowns, ArrowHits, Shots int
 }
@@ -93,6 +125,15 @@ type cunit struct {
 
 	knock    physics.KnockSlot
 	knockDir [2]float32
+
+	// hpStamp/epStamp are the regen timestamps (+0x118 / +0x151), advanced by
+	// whole intervals so regen is independent of the frame length.
+	hpStamp, epStamp uint32
+
+	// exp is unit.res Experience (type +0x15D); died/diedAt the OnDeath stamp.
+	exp    int
+	died   bool
+	diedAt uint32
 }
 
 type shot struct {
@@ -142,10 +183,10 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 		DefFall: gp.DefFall,
 	}
 	cb.arw = gp.Projectiles["ARW"]
-	const normal = 1 // difficulty level (Normal); the setting is not wired yet
-	cb.diffD = gp.Difficulty.Damage[normal]
-	cb.AIDifficul = gp.Difficulty.AI[normal]
-	cb.DefChance = int(float32(gp.BlockPer) * gp.Difficulty.Block[normal])
+	cb.kc = killConstsOf(gp)
+	cb.diff, cb.blockPer = gp.Difficulty, gp.BlockPer
+	cb.recovHP, cb.recovT, cb.recovMP, cb.defHPR = gp.RecovHP, gp.RecovT, gp.RecovMP, gp.DefHPR
+	cb.SetDifficulty(e.loadDifficulty())
 	weaponOf := func(code string) int {
 		if items == nil || code == "" {
 			return 0
@@ -177,7 +218,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 			hp: atoi(r["hp"]), ep: atoi(r["ep"]), str: atoi(r["strength"]), dex: atoi(r["dexterity"]),
 			def: atoi(r["defense"]), morale: atoi(r["morale"]), lead: atoi(r["leadership"]),
 			armour: atoi(r["earmorid"]), weapon: weaponOf(r["pweaponid"]) + weaponOf(r["sweaponid"]), ranged: weaponOf(r["prangeweaponid"]),
-			stability: 100, code: def.Code,
+			stability: 100, code: def.Code, exp: atoi(r["experience"]),
 			wrange: max(weaponRange(r["pweaponid"]), weaponRange(r["sweaponid"])),
 		}
 		if cu.height <= 0 {
@@ -210,11 +251,67 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	return cb, nil
 }
 
+// SetDifficulty selects the difficulty tier (DAT_00A57FC2: 0 Easy, 1 Normal,
+// 2 Hard, 3 Very hard; written by the options menus into CONFIG +0x0A). It
+// re-indexes the _D damage, _A attack-chance and _B block factors. Values
+// outside 0..3 clamp (the original's switch default leaves the base value).
+func (cb *combatSim) SetDifficulty(level int) {
+	level = min(max(level, 0), 3)
+	cb.level = level
+	cb.diffD = cb.diff.Damage[level]
+	cb.AIDifficul = cb.diff.AI[level]
+	cb.DefChance = int(float32(cb.blockPer) * cb.diff.Block[level])
+}
+
+// loadDifficulty reads the profile difficulty (CONFIG.DAT GameLevel, 0..3);
+// Normal when the file is missing.
+func (e *Engine) loadDifficulty() int {
+	if e.FS != nil {
+		if b, err := e.FS.ReadFile("CONFIG.DAT"); err == nil {
+			if c, first := savecompat.LoadConfig(b, 0); !first {
+				return int(min(c.Difficulty(), 3))
+			}
+		}
+	}
+	return 1
+}
+
 func sortInts(s []int) {
 	for i := 1; i < len(s); i++ {
 		for j := i; j > 0 && s[j] < s[j-1]; j-- {
 			s[j], s[j-1] = s[j-1], s[j]
 		}
+	}
+}
+
+// refreshStats mirrors the hero's record attributes into the combat unit
+// (strength +0x155, dexterity +0x157, defense +0x159, leadership +0x15B, max
+// HP/EP): level-up and attribute-point spending (0x50D640) write the record,
+// the damage formula reads cunit. Zero record values (never populated) are
+// ignored; current HP/EP are untouched.
+func (cb *combatSim) refreshStats(cu *cunit) {
+	u, ok := cb.ps.mp.ents.Units.Get(int32(cu.rec))
+	if !ok {
+		return
+	}
+	le := func(off int) int { return int(binary.LittleEndian.Uint16(u.Raw[off:])) }
+	if v := le(0x155); v > 0 {
+		cu.str = v
+	}
+	if v := le(0x157); v > 0 {
+		cu.dex = v
+	}
+	if u.Defense > 0 {
+		cu.def = int(u.Defense)
+	}
+	if u.Leadership > 0 {
+		cu.lead = int(u.Leadership)
+	}
+	if u.BaseMaxHP > 0 {
+		cu.maxH = int(u.BaseMaxHP)
+	}
+	if u.MaxEnergy > 0 {
+		cu.maxE = int(u.MaxEnergy)
 	}
 }
 
@@ -426,14 +523,29 @@ func (cb *combatSim) knockDown(v *cunit, from [3]float32, force float32) {
 	if rules.InDownState(v.action) {
 		return
 	}
+	if v.class == rules.ClassSiege || v.class == 9 { // 0x509000 skips siege and carts
+		return
+	}
 	cb.Knockdowns++
 	v.sw = nil
-	v.action = rules.ActionKnockDn
+	// 0x509000: n = 1 + (row 0x41 exists) + (row 0x42 exists), random(n) picks
+	// 0x40 / 0x41 / 0x42; then the AI attack chance doubles (+0x2DF <<= 1).
+	names := []string{"KNOCKDN"}
+	for _, nm := range []string{"KNOCKDN2", "KNOCKDN3"} {
+		if cb.clip(v, nm) != nil {
+			names = append(names, nm)
+		}
+	}
+	variant := int(cb.rng.Range(uint32(len(names))))
+	v.action = rules.ActionKnockDn + variant
+	if cb.onKnockdown != nil {
+		cb.onKnockdown(v)
+	}
 	v.lock = int32(rules.FellLock(cb.cc, func(n int) int { return int(cb.rng.Range(uint32(n))) }))
 	v.invinc = rules.InvincibilityOnKnockdown(cb.cc, v.tier, v.invinc)
 	v.stability = 0
 	v.downHit = false
-	if cb.play(v, "KNOCKDN", false) == nil {
+	if cb.play(v, names[variant], false) == nil {
 		cb.play(v, "DNATKED", false)
 	}
 }
@@ -502,17 +614,24 @@ func (cb *combatSim) melee(a, v *cunit) {
 	af.K1 = rules.MeleeK1(sw.action)
 	dmg := cb.dc.MeleeDamage(af, cb.fighter(v, 0), cb.diffD, pierce)
 	cb.Hits++
+	cb.noteHeroHit(a)
 	if down {
 		if sw.action == 0x22 { // DOWN attack: stand up as soon as DNATKED ends
 			v.lock = rules.DownAttackLock
 			v.downHit = true
 		}
 		cb.applyDamage(v, dmg)
-		cb.afterDamage(v, a)
+		if !cb.afterDamage(v, a) {
+			cb.retaliate(v, a, dmg, 10)
+		}
 		return
 	}
 	cb.applyDamage(v, dmg)
-	if cb.afterDamage(v, a) || dmg == 0 {
+	died := cb.afterDamage(v, a)
+	if !died {
+		cb.retaliate(v, a, dmg, 10)
+	}
+	if died || dmg == 0 {
 		return // reactions need non-zero damage and a live victim
 	}
 	f, vf := 3000, 500
@@ -532,6 +651,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 			cb.knockDown(v, cb.pos(a), float32(f))
 		} else if sw.action == 0x1C || sw.action == 0x49 {
 			cb.react(v, rules.HitReactionAction(rel))
+			cb.faceAttacker(v, a)
 		}
 	}
 	cb.knockBack(v, cb.pos(a), float32(f), float32(vf), rules.KnockScale(v.action))
@@ -549,12 +669,45 @@ func (cb *combatSim) blockSound(v *cunit) {
 	}
 }
 
+// noRetargetAction lists the victim actions that keep their own target when
+// hit (0x75D540 step 1): ATTACK, lance, and the shoot/load family.
+func noRetargetAction(a int) bool {
+	switch a {
+	case 0x1C, 0x49, 0x30, 0x32, 0x36, 0x33, 0x39, 0x38:
+		return true
+	}
+	return false
+}
+
+// retaliate is 0x75D540 step 1 plus the attack-chance bump: the victim's AI
+// target becomes the attacker (unless it is mid-attack), the attacker's target
+// is filled when empty, and the victim's +0x2DF grows by bump. Only for a hit
+// that did damage and left the victim alive.
+func (cb *combatSim) retaliate(v, a *cunit, dmg, bump int) {
+	if dmg == 0 || !cb.alive(v) || cb.onHit == nil {
+		return
+	}
+	cb.onHit(v, a, !noRetargetAction(v.action), bump)
+}
+
+// faceAttacker is 0x50ABD0 as used by the reaction step: a non-hero victim
+// turns to face its attacker [H: instant, the original sets the desired
+// facing and lets the locomotion rotate].
+func (cb *combatSim) faceAttacker(v, a *cunit) {
+	if v.hero || v.act == nil || !cb.alive(v) || v.class == 9 {
+		return
+	}
+	v.act.heading = physics.HeadingTo(cb.pos(v), cb.pos(a))
+	v.act.place()
+}
+
 // afterDamage handles death; returns true when the victim died.
 func (cb *combatSim) afterDamage(v, a *cunit) bool {
 	if cb.alive(v) {
 		return false
 	}
 	cb.Kills++
+	cb.onDeath(v, a)
 	cb.die(v)
 	return true
 }
@@ -687,11 +840,10 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	dmg := cb.dc.RangedDamage(cb.fighter(a, 0), cb.fighter(v, 0), dist, rules.KindArrow, cb.diffD, rules.PierceFor(rel, 0, 0))
 	cb.ArrowHits++
 	cb.applyDamage(v, dmg)
-	if !cb.alive(v) {
-		cb.Kills++
-		cb.die(v)
+	if cb.afterDamage(v, a) {
 		return
 	}
+	cb.retaliate(v, a, dmg, 5)
 	if rules.InDownState(v.action) {
 		return
 	}
@@ -700,6 +852,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 		cb.knockDown(v, sh.origin, 0)
 	} else if dmg != 0 {
 		cb.react(v, rules.HitReactionAction(rel)) // ordinary arrows flinch, never knock down
+		cb.faceAttacker(v, a)
 	}
 	if dmg != 0 {
 		// Fixed F=3000, V=500 (0x9CFB64 / 0x43FA0000), x0.7 on DNATKED.
@@ -716,6 +869,9 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 // tick advances combat by dtMs: timers, stand-up, hit windows, arrows, knock-back.
 func (cb *combatSim) tick(dt int) {
 	cb.clock += uint32(dt)
+	if h := cb.units[cb.hero]; h != nil {
+		cb.refreshStats(h)
+	}
 	for _, rec := range cb.order {
 		cb.updateUnit(cb.units[rec], dt)
 	}
@@ -728,9 +884,49 @@ func (cb *combatSim) tick(dt int) {
 	}
 	cb.stepShots(dt)
 	cb.stepKnock(dt)
+	if cb.hitCombo > 0 && cb.clock-cb.hitComboAt >= hitComboResetMs {
+		cb.hitCombo = 0
+	}
+	cb.reapCorpses()
+}
+
+// regen is 0x52C490 phase 1: every RECOV_HP ms a living unit gains
+// max(1.0, defense*DEF_HP_R) HP (truncated to whole points [H]) and every
+// RECOV_T ms RECOV_MP energy. The stamps advance by whole intervals (the
+// original stamps the clock, which drifts by up to one frame), so the totals do
+// not depend on the frame length.
+func (cb *combatSim) regen(u *cunit) {
+	if !cb.alive(u) || u.action == rules.ActionDie {
+		u.hpStamp, u.epStamp = cb.clock, cb.clock
+		return
+	}
+	changed := false
+	if cb.recovHP > 0 {
+		for cb.clock-u.hpStamp >= uint32(cb.recovHP) {
+			u.hpStamp += uint32(cb.recovHP)
+			if u.hp < u.maxH {
+				gain := max(1, int(float32(u.def)*cb.defHPR))
+				u.hp = min(u.hp+gain, u.maxH)
+				changed = true
+			}
+		}
+	}
+	if cb.recovT > 0 {
+		for cb.clock-u.epStamp >= uint32(cb.recovT) {
+			u.epStamp += uint32(cb.recovT)
+			if u.ep < u.maxE {
+				u.ep = min(u.ep+cb.recovMP, u.maxE)
+				changed = true
+			}
+		}
+	}
+	if changed {
+		cb.syncRecord(u)
+	}
 }
 
 func (cb *combatSim) updateUnit(u *cunit, dt int) {
+	cb.regen(u)
 	u.invinc = rules.TickInvincibility(u.invinc, int32(dt))
 	if rules.StabilityRegenDue(u.stability, u.stabStamp, cb.clock) {
 		u.stability = rules.StabilityRegen(cb.cc, u.stability, u.action == 0x40 || u.action == 0x41 || u.action == 0x42 || u.action == 0x29, u.def)

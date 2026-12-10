@@ -224,7 +224,9 @@ func (ps *playSession) runMissionScript(m *missionScript, dtMs int) error {
 
 func (ps *playSession) removeMissionActor(a *missionActor) {
 	recno := int(a.recno)
-	ps.rts.Forget(a.recno)
+	if ps.rts != nil {
+		ps.rts.Forget(a.recno)
+	}
 	ps.mp.actors = slices.DeleteFunc(ps.mp.actors, func(x *missionActor) bool { return x == a })
 	delete(ps.cb.units, recno)
 	ps.cb.order = slices.DeleteFunc(ps.cb.order, func(rec int) bool { return rec == recno })

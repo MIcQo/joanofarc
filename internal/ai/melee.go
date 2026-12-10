@@ -48,9 +48,12 @@ func shift(w World, u, dir, prio, timeout int) {
 	order(w, u, OrderShift, prio, dir, timeout)
 }
 
+// turnTimeout is the TURN order deadline: 0x9C4 = 2500 ms at all 147 call
+// sites [C i14 Q8.4].
+const turnTimeout = 2500
+
 func turn(w World, u, target, prio int) {
-	order(w, u, OrderTurn, prio, w.RotationTo(u, target), 0, 0, 0, 1000)
-	// TODO(ghidra h3): TURN timeout not decoded; 1000 ms placeholder.
+	order(w, u, OrderTurn, prio, w.RotationTo(u, target), 0, 0, 0, turnTimeout)
 }
 
 func approach(w World, u, target, a, b, prio int, team bool) {

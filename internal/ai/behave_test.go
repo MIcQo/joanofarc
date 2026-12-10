@@ -376,8 +376,8 @@ func TestCitizen(t *testing.T) {
 	if o.ID != OrderMoveToRelative || o.Prio != -1 || o.Deadline != 2000 || o.P[2] != -200 {
 		t.Errorf("flee %+v", o)
 	}
-	if o.P[0] < 0 {
-		t.Error("dx offset always >= 0 (cos >= 0)")
+	if o.P[1] < 0 {
+		t.Error("p2 = cos*r is always >= 0 (atan, not atan2)")
 	}
 	// 20%: special movement prio 20
 	w = newFake()
@@ -763,5 +763,28 @@ func TestPickSlotAndPush(t *testing.T) {
 		if w.released != gone || w.updated == gone || u.q.Len() != 0 {
 			t.Errorf("gone=%v released=%v updated=%v", gone, w.released, w.updated)
 		}
+	}
+}
+
+// [C i14 Q8.7] p1 = sin(ang)*r, p2 = cos(ang)*r with ang = atan((sy-ey)/(sx-ex)).
+func TestCitizenFleeSinCosOrder(t *testing.T) {
+	w := newFake()
+	u := w.add(1, &fu{task: TaskSpecial})
+	w.add(2, &fu{x: 100, y: 0}) // num = 0, den = -100: ang = 0 -> sin 0, cos 1
+	w.search["E|600"] = 2
+	w.rands = []int{200, 300, 3}
+	Dispatch(w, AICitizen, 1)
+	if o := first(u); o.P[0] != 0 || o.P[1] != 200 {
+		t.Errorf("p1,p2 = %d,%d want 0,200", o.P[0], o.P[1])
+	}
+}
+
+func TestTurnTimeout2500(t *testing.T) {
+	w := newFake()
+	u := w.add(1, &fu{})
+	w.add(2, &fu{x: 10})
+	turn(w, 1, 2, 3)
+	if o := first(u); o.ID != OrderTurn || o.Deadline != 2500 {
+		t.Errorf("%+v", o)
 	}
 }

@@ -76,6 +76,18 @@ func (q *OrderQueue) Expire(now uint32) {
 	q.items = out
 }
 
+// ExpireKeep is Expire except that the order with id keep survives (the BLOCK
+// executor decides for itself when its deadline ends the guard, 0x4BF240).
+func (q *OrderQueue) ExpireKeep(now uint32, keep int) {
+	out := q.items[:0]
+	for _, o := range q.items {
+		if o.Deadline >= now || o.ID == keep {
+			out = append(out, o)
+		}
+	}
+	q.items = out
+}
+
 // Issue is ORDER (0x661340): queue the order on u with deadline clock+timeout,
 // and when team is set (or the order is APPROACH_ENEMY) also on every living
 // member of the leader's team with priority-1, same deadline and P[3] = u.
