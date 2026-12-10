@@ -1,5 +1,7 @@
 package ui
 
+import "image/color"
+
 // Message log (M, message_log ctor 0x6E0E40, draw 0x6E1130/0x6E22E0) [C:
 // docs/ghidra/i2-map-rts-ui.md sec 3.3]: a two-page book of up to 4 entries per
 // page, grouped by mission. Opening it pauses the world (ui.Pause).
@@ -11,12 +13,18 @@ const (
 	TableCommon2 = "COMMELE2"
 )
 
-// Fonts [H] (not resolvable statically): dark text on parchment.
+// Fonts [C: i9 Q1.3]. Page text is the white sheet tinted (0,0,0,0xBB), i.e.
+// dark on the parchment; entry text is a file font (Times_10) wrapped with a
+// 2 px line spacing.
 const (
-	FontLogTitle = "Goudy_bold_24"
-	FontLogText  = "Goudy12(18) black"
-	FontLogPage  = "Goudy_12"
+	FontLogTitle = "Goudy_bold_18"
+	FontLogText  = "Times_10"
+	FontLogPage  = "Goudy14(22) white"
+	logTextGap   = 2 // LINEH spacing argument of the log (0x6E275D)
 )
+
+// logPageTint is the colour argument of the page numbers (0,0,0,0xBB).
+var logPageTint = color.NRGBA{0, 0, 0, 0xBB}
 
 // LogEntry is one logged message.
 type LogEntry struct {
@@ -74,7 +82,7 @@ func BuildMessageLog(a Assets, l Layout, pages []LogPage, spread int) *DrawList 
 		if side == 0 {
 			out.Text(2, FontLogTitle, t, 124, 160, White)
 		} else {
-			out.TextBox(2, FontLogTitle, t, 0, 160, 900, AlignRight, White) // right aligned at x = 900
+			out.Num(2, FontLogTitle, t, 900, 160, White) // NUM, right edge x = 900
 		}
 		for i, e := range pg.Entries {
 			y := 202 + 112*i
@@ -87,13 +95,13 @@ func BuildMessageLog(a Assets, l Layout, pages []LogPage, spread int) *DrawList 
 				out.Sprite(2, TableMessage, e.Portrait, x+dx, y+dx)
 			}
 			out.Sprite(2, TableMessage, "icon_2", x, y)
-			out.TextBox(2, FontLogText, e.Text, x+80, y, 270, AlignLeft, White)
+			out.TextBoxEx(2, FontLogText, e.Text, x+80, y, 270, AlignLeft, White, logTextGap, 0)
 		}
 		txt := Format(pageFmt, idx+1, total)
 		if side == 0 {
-			out.Text(2, FontLogPage, txt, 164, 652, White)
+			out.Text(2, FontLogPage, txt, 164, 652, logPageTint)
 		} else {
-			out.TextBox(2, FontLogPage, txt, 0, 652, 857, AlignRight, White) // right-aligned at 857, before the arrow at 868
+			out.Num(2, FontLogPage, txt, 857, 652, logPageTint) // NUM right edge 857, before the arrow at 868
 		}
 	}
 	if spread > 0 {

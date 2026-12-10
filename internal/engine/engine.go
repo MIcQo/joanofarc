@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"joanofarc/internal/engine/rng"
+	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
 )
@@ -103,8 +105,16 @@ type Engine struct {
 	// (they hold the Engine) or implement FrameUpdater.
 	Frame FrameInfo
 
+	// UIOwnsEscape is set while the in-mission UI is attached: Esc then opens
+	// the ingame menu (pause) instead of quitting; the window close request
+	// still quits.
+	UIOwnsEscape bool
+
 	ClearColor [4]float32
 	preview    *stagePreview
+
+	levels       *entities.LevelTable // STD.SET LEVEL, loaded once (LevelTable)
+	levelsLoaded bool
 
 	savedSpeed   float32 // speed restored by SetPaused(false) (DAT_A500D0)
 	pendingInput *platform.InputSnapshot
@@ -351,7 +361,7 @@ func (e *Engine) handleEvents(input *platform.InputSnapshot) {
 		input.CloseRequested = false
 		e.Window.SetShouldClose(false) // WM_CLOSE does not destroy the window
 	}
-	if input.CloseRequested || e.Window.ShouldClose() || input.IsKeyPressed(platform.KeyEscape) {
+	if input.CloseRequested || e.Window.ShouldClose() || (input.IsKeyPressed(platform.KeyEscape) && !e.UIOwnsEscape) {
 		e.QuitRequested = true
 		e.Window.SetShouldClose(true)
 	}
@@ -486,4 +496,16 @@ func (e *Engine) RenderDT() float32 {
 		return float32(e.Clock.LastDeltaMS) / 1000
 	}
 	return 1.0 / TickHz
+}
+
+// LevelTable returns the STD.SET LEVEL table (nil when the data cannot be
+// read); it is decoded once per engine.
+func (e *Engine) LevelTable() *entities.LevelTable {
+	if !e.levelsLoaded && e.FS != nil {
+		e.levelsLoaded = true
+		if std, err := resources.LoadSTDSet(e.FS); err == nil {
+			e.levels = entities.NewLevelTable(std.Level)
+		}
+	}
+	return e.levels
 }

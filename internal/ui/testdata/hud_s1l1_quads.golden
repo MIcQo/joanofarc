@@ -21,34 +21,28 @@ maingame src(333,304,390,393) rot0 -> 15,660 58x90
 maingame src(814,1,881,8) rot0 -> 141,710 68x8
 maingame src(712,1,761,8) rot0 -> 141,726 50x8
 maingame src(610,1,659,4) rot0 -> 141,748 50x4
-Goudy12(18) yellow src(80,23,86,30) rot0 -> 242,711 7x8
-Goudy12(18) yellow src(98,23,105,31) rot0 -> 249,711 8x9
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 257,711 8x8
-Goudy12(18) yellow src(4,22,9,32) rot0 -> 265,710 6x11
-Goudy12(18) yellow src(116,22,122,30) rot0 -> 271,710 7x9
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 278,711 8x8
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 286,711 8x8
-Goudy12(18) yellow src(133,22,140,30) rot0 -> 242,726 8x9
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 250,727 8x8
-Goudy12(18) yellow src(4,22,9,32) rot0 -> 258,726 6x11
-Goudy12(18) yellow src(42,22,47,30) rot0 -> 264,726 6x9
-Goudy12(18) yellow src(63,23,69,30) rot0 -> 270,727 7x8
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 277,727 8x8
-Goudy12(18) yellow src(42,22,47,30) rot0 -> 242,748 6x9
-Goudy12(18) yellow src(80,23,86,30) rot0 -> 248,749 7x8
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 255,749 8x8
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 263,749 8x8
-Goudy12(18) yellow src(4,22,9,32) rot0 -> 271,748 6x11
-Goudy12(18) yellow src(42,22,47,30) rot0 -> 277,748 6x9
-Goudy12(18) yellow src(133,22,140,30) rot0 -> 283,748 8x9
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 291,749 8x8
-Goudy12(18) yellow src(23,23,30,30) rot0 -> 299,749 8x8
-Goudy12 Bold Black src(63,23,69,30) rot0 -> 110,748 7x8
-Goudy12 Bold Black src(98,23,105,31) rot0 -> 110,716 8x9
+verdana_12_regular_black_outline src(274,3,280,11) rot0 -> 188,709 7x9
+verdana_12_regular_black_outline src(289,3,295,11) rot0 -> 196,709 7x9
+verdana_12_regular_black_outline src(227,3,233,11) rot0 -> 204,709 7x9
+verdana_12_regular_black_outline src(214,2,219,12) rot0 -> 212,708 6x11
+verdana_12_regular_black_outline src(305,3,311,11) rot0 -> 219,709 7x9
+verdana_12_regular_black_outline src(227,3,233,11) rot0 -> 227,709 7x9
+verdana_12_regular_black_outline src(227,3,233,11) rot0 -> 235,709 7x9
+verdana_12_regular_black_outline src(319,3,325,11) rot0 -> 196,725 7x9
+verdana_12_regular_black_outline src(227,3,233,11) rot0 -> 204,725 7x9
+verdana_12_regular_black_outline src(214,2,219,12) rot0 -> 212,724 6x11
+verdana_12_regular_black_outline src(242,3,248,11) rot0 -> 219,725 7x9
+verdana_12_regular_black_outline src(260,3,266,11) rot0 -> 227,725 7x9
+verdana_12_regular_black_outline src(227,3,233,11) rot0 -> 235,725 7x9
+verdana_12_regular_black_outline src(305,3,311,11) rot0 -> 215,747 7x9
+verdana_12_regular_black_outline src(227,3,233,11) rot0 -> 223,747 7x9
+verdana_12_regular_black_outline src(63,3,73,11) rot0 -> 231,747 11x9
+verdana_12_regular_black_outline src(260,3,266,11) rot0 -> 110,746 7x9
+verdana_12_gold_black_outline src(289,3,295,11) rot0 -> 110,714 7x9
 maingame src(342,112,433,211) rot0 -> 753,668 92x100
 maingame src(893,91,928,98) rot0 -> 776,739 36x8
 maingame src(261,304,330,391) rot0 -> 753,648 70x88
-Goudy12 Bold Black src(133,22,140,30) rot0 -> 819,736 8x9
+verdana_12_gold_black_outline src(319,3,325,11) rot0 -> 819,735 7x9
 maingame src(884,101,923,132) rot0 -> 845,678 40x32
 maingame src(988,29,1011,56) rot0 -> 851,747 24x28
 maingame src(517,1,592,28) rot0 -> 847,743 76x28
@@ -61,8 +55,8 @@ maingame src(988,1,992,4) rot0 -> 860,755 5x4
 maingame src(342,112,433,211) rot0 -> 845,668 92x100
 maingame src(918,91,928,98) rot0 -> 893,739 11x8
 maingame src(361,214,430,301) rot0 -> 845,648 70x88
-Goudy12 Bold Black src(42,22,47,30) rot0 -> 908,736 6x9
-Goudy12 Bold Black src(63,23,69,30) rot0 -> 914,737 7x8
+verdana_12_gold_black_outline src(242,3,248,11) rot0 -> 907,735 7x9
+verdana_12_gold_black_outline src(260,3,266,11) rot0 -> 915,735 7x9
 maingame src(884,101,923,132) rot0 -> 937,678 40x32
 maingame src(517,1,592,28) rot0 -> 939,743 76x28
 maingame src(988,1,992,4) rot0 -> 997,755 5x4

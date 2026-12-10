@@ -43,6 +43,29 @@ type unitsHost struct {
 	// Hooks the play session can fill in; nil = defaults.
 	OnQuitRTS func()
 	OrderOf   func(u int) int
+	// OnXP / OnLevelUp report an XP award and the levels it gained (the
+	// "EXPUP" / "LEVELUP" messages of 0x5229A0 / 0x522C40); nil = ignored.
+	OnXP      func(u, xp int)
+	OnLevelUp func(u, gained int)
+
+	fsys *vfs.FS
+	// Levels supplies the STD.SET LEVEL table; the default loads it on first
+	// use from the mounted data (an engine shares one copy).
+	Levels func() *entities.LevelTable
+	levels *entities.LevelTable
+}
+
+// levelTable is the LEVEL table (nil without game data: XP then never levels).
+func (h *unitsHost) levelTable() *entities.LevelTable {
+	if h.Levels != nil {
+		return h.Levels()
+	}
+	if h.levels == nil && h.fsys != nil {
+		if std, err := resources.LoadSTDSet(h.fsys); err == nil {
+			h.levels = entities.NewLevelTable(std.Level)
+		}
+	}
+	return h.levels
 }
 
 // nationSlots are the nation slots the missions use (world.NationForKingdom).
@@ -53,7 +76,7 @@ func newUnitsHost(fsys *vfs.FS, ents *entities.WorldEntities) (*unitsHost, error
 	if err != nil {
 		return nil, err
 	}
-	h := &unitsHost{ents: ents, utypes: entities.BuildUnitTypeTable(units, nil)}
+	h := &unitsHost{ents: ents, fsys: fsys, utypes: entities.BuildUnitTypeTable(units, nil)}
 	h.items, _ = resources.LoadItems(fsys)
 	h.seedNations()
 	return h, nil
@@ -498,12 +521,19 @@ func (h *unitsHost) NewItem(typeID int) int {
 
 func (h *unitsHost) DeleteItem(i int) { h.ents.Items.Delete(int32(i)) }
 
-// AddExperience adds to the XP counter (0x5229A0 also raises levels from the
-// level table and shares XP with the team; neither is modelled).
+// AddExperience adds to the XP counter and runs the level-up of 0x522C40
+// (0x5229A0 also shares XP with the team and feeds the command points, neither
+// is modelled). Level-ups add the LEVEL row's ATT/SKI points to the unit.
 func (h *unitsHost) AddExperience(u, xp int) {
 	if up, ok := h.ents.Units.Get(int32(u)); ok {
 		up.XP += int32(xp)
 		up.SyncToRaw()
+		if h.OnXP != nil {
+			h.OnXP(u, xp)
+		}
+		if gained := h.levelTable().LevelUp(up); gained > 0 && h.OnLevelUp != nil {
+			h.OnLevelUp(u, gained)
+		}
 	}
 }
 

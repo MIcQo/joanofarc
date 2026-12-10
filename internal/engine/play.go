@@ -96,6 +96,9 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	if err != nil {
 		return nil, err
 	}
+	if !e.levelsLoaded {
+		e.levels, e.levelsLoaded = entities.NewLevelTable(std.Level), true
+	}
 	bind, unknown := input.FromDefaultK(std.DefaultK)
 	if len(unknown) > 0 {
 		e.Logger.Warn("DEFAULTK rows without an action", "rows", unknown)

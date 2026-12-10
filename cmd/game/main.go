@@ -54,7 +54,7 @@ func main() {
 		scriptPath  = flag.String("mission-script", "", "VFS path to a script that creates the play population (needs -mission and -play)")
 		noScript    = flag.Bool("no-mission-script", false, "with -play: do not run the mission's own script; populate from the .uni map objects only")
 		scheme      = flag.String("scheme", "", "control scheme for -play: K (keyboard), J (joypad) or FPS (keyboard+mouse); default from joa.toml")
-		hud         = flag.Bool("hud", false, "draw the original in-mission HUD (M11) over -play")
+		hud         = flag.Bool("hud", false, "draw the original in-mission UI (HUD, F1 card, message log, dialog box, wipe) over -play; default on for a windowed -play, off with -headless or -capture")
 		noAI        = flag.Bool("no-ai", false, "disable the native unit AI in -play")
 		playthrough = flag.Bool("script-playthrough", false, "run every shipped scenario script on a synthetic clock and write the coverage report (needs -data or JOA_DATA_DIR), then exit")
 		ptMinutes   = flag.Int("playthrough-minutes", 10, "simulated minutes per script for -script-playthrough")
@@ -130,8 +130,11 @@ func main() {
 	}
 
 	// Only override config booleans when explicitly supplied on the command line.
+	hudSet := false
 	flag.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "hud":
+			hudSet = true
 		case "fullscreen":
 			v := *fullscreen
 			opts.Fullscreen = &v
@@ -141,6 +144,9 @@ func main() {
 		}
 	})
 
+	if !hudSet {
+		opts.HUD = !*headless && *captureOut == "" // windowed play shows the UI by default
+	}
 	if *synthClock {
 		opts.Time = engine.NewSyntheticTime()
 	}

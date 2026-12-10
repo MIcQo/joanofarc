@@ -24,13 +24,14 @@ const (
 	LayerHUD = 9
 )
 
-// Fonts [H]: the original draws HUD text through runtime font handles (the
-// object in ECX of 0x6255D0/0x626080/0x626130, not visible in the decompile);
-// these are the registered fonts whose cell height fits the 16 px row pitch.
+// Fonts [C: docs/ghidra/i9-ui-details.md Q1.3]. The original passes the font
+// object in ECX of the text primitives; i9 recovered it from the registration
+// addresses. Outlines are baked into the font sheets, the colour is only a tint.
 const (
-	FontHUDNumbers = "Goudy12(18) yellow"      // [H] HP / EP / level numbers
-	FontHUDSmall   = "Goudy12 Bold Black"      // [H] hero-slot troop counts
-	FontTarget     = "Goudy12(18) target unit" // target name (the registration name says so)
+	FontHUDNumbers = "verdana_12_regular_black_outline" // HP / EP / XP% labels and the quick-use count (0xA50048), white
+	FontHUDGold    = "verdana_12_gold_black_outline"    // hero level box and the hero-slot squad counts (0xA52848)
+	FontHUDCounter = "Goudy12 Bold Black"               // mission-8 counter at (823, 220) (0xA5D3C8)
+	FontTarget     = "Goudy12(18) target unit"          // target name (0xA56DA0)
 )
 
 // Hero slot x tables at 0x9DE64C..0x9DE6E4 (verified by memory dump, g8):
@@ -51,9 +52,9 @@ type PlayerStats struct {
 	EP, MaxEP int    // unit +0x145 and max EP (0x523700)
 	Level     int    // unit +0x124, 1..30
 	XP        int    // unit +0x126
-	XPPrev    int    // threshold of the current level (0 at level 1)
-	XPNext    int    // threshold of the next level (table 0x4A4E60)
-	Items     int    // [H] value of the second boxed counter (0x497580, "0" without a quick-use item)
+	XPPrev    int    // rec(level-1).exp (0 at level 1)
+	XPNext    int    // rec(level).exp, the XP at which this level ends (table 0x4A4E60)
+	Items     int    // box A: quick-use item count (0x4E1360(item+2) of 0x497580(equip(unit+0x1C1)); "0" without one)
 }
 
 // HeroSlot is one entry of the right-aligned hero strip.
@@ -88,6 +89,29 @@ type HUDModel struct {
 	Counter  string // mission-8 text at (823, 220)
 	RTSBack  bool   // the BACK button sprite at (18, H-77) (param & 1 branch)
 	Minimap  *MinimapModel
+}
+
+// XPPercent is the HUD level-bar label: ftol(float(xp-prev)/float(next-prev)*100)
+// [C 0x6F9B60, i9 Q3].
+func XPPercent(xp, prev, next int) int {
+	if next <= prev {
+		return 0
+	}
+	return int(float32(xp-prev) / float32(next-prev) * 100)
+}
+
+// Thousands is decimal formatting with thousand commas (0x58FCA0 mode 1), the
+// format of the HP/EP labels.
+func Thousands(n int) string {
+	s := strconv.Itoa(n)
+	neg := ""
+	if n < 0 {
+		neg, s = "-", s[1:]
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return neg + s
 }
 
 func barWidth(full, val, max int) int {
@@ -167,20 +191,22 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 		}
 		bar("PLVLBAR", H-0x14, w)
 	}
-	// Numbers (0x626080 at x = 242). "%d/%d" uses '/' (0x2F).
-	out.Text(LayerHUD, FontHUDNumbers, strconv.Itoa(p.HP)+"/"+strconv.Itoa(p.MaxHP), 0xF2, H-0x3D, White)
-	out.Text(LayerHUD, FontHUDNumbers, strconv.Itoa(p.EP)+"/"+strconv.Itoa(p.MaxEP), 0xF2, H-0x2D, White)
+	// Numbers (NUM 0x626080, right edge x = 242, white). Labels are "%s/%s" with
+	// thousand commas; the level-bar label is "NN%" and absent at level 30.
+	out.Num(LayerHUD, FontHUDNumbers, Thousands(p.HP)+"/"+Thousands(p.MaxHP), 0xF2, H-0x3D, White)
+	out.Num(LayerHUD, FontHUDNumbers, Thousands(p.EP)+"/"+Thousands(p.MaxEP), 0xF2, H-0x2D, White)
 	if p.Level != 30 {
-		out.Text(LayerHUD, FontHUDNumbers, strconv.Itoa(p.XP)+"/"+strconv.Itoa(p.XPNext), 0xF2, H-0x17, White)
+		out.Num(LayerHUD, FontHUDNumbers, strconv.Itoa(XPPercent(p.XP, p.XPPrev, p.XPNext))+"%", 0xF2, H-0x17, White)
 	}
-	// Two 19 px wide boxed counters (0x626130 at x 0x68/0x69) [H roles].
-	out.TextBox(LayerHUD, FontHUDSmall, strconv.Itoa(p.Items), 0x68, H-0x18, 0x7B-0x68, AlignCenter, White)
-	out.TextBox(LayerHUD, FontHUDSmall, strconv.Itoa(p.Level), 0x69, H-0x38, 0x7B-0x69, AlignCenter, White)
+	// Boxed counters (BOX 0x626130, centred both ways): A = quick-use item
+	// count (0x68,H-0x18)-(0x7B,H-0xD), B = hero level (0x69,H-0x38)-(0x7B,H-0x2D).
+	out.BoxText(LayerHUD, FontHUDNumbers, strconv.Itoa(p.Items), 0x68, H-0x18, 0x7B, H-0xD, White)
+	out.BoxText(LayerHUD, FontHUDGold, strconv.Itoa(p.Level), 0x69, H-0x38, 0x7B, H-0x2D, White)
 	if m.RTSBack {
 		out.Sprite(LayerHUD, TableMainGame, "BACK", 18, H-0x4D)
 	}
 	if m.Scenario == 8 && m.Counter != "" {
-		out.Text(LayerHUD, FontHUDNumbers, m.Counter, 0x337, 0xDC, White)
+		out.Text(LayerHUD, FontHUDCounter, m.Counter, 0x337, 0xDC, White)
 	}
 
 	// Hero strip: n slots right-aligned into the last n of 8 positions.
@@ -222,7 +248,7 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 			out.SpriteTint(LayerHUD, TableMainGame, s.Portrait, tbl64C(i)+shift, H-0x78, tint)
 		}
 		if s.Squad > 0 {
-			out.TextBox(LayerHUD, FontHUDSmall, strconv.Itoa(s.Squad), tbl6E4(i)+shift, H-0x23, 0x10, AlignCenter, tint)
+			out.TextBox(LayerHUD, FontHUDGold, strconv.Itoa(s.Squad), tbl6E4(i)+shift, H-0x23, 0x10, AlignCenter, tint)
 		}
 	}
 

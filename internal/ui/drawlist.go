@@ -13,6 +13,7 @@ const (
 	CmdSprite CmdKind = iota // an INTERFAC.SET sprite, optionally cropped
 	CmdText                  // a string in a registered font
 	CmdRect                  // a solid rectangle
+	CmdImage                 // a raw int8x6 atlas region stretched to W x H (the cut-scene wipe texture)
 )
 
 // Align is the horizontal text alignment inside Cmd.BoxW.
@@ -48,6 +49,12 @@ type Cmd struct {
 	Font, Text string // CmdText
 	Align      Align
 	BoxW       int // CmdText: wrap width and alignment box (0 = one unbounded line)
+	// LineGap is the extra pixel spacing between wrapped lines: the spacing
+	// argument of LINEH 0x6253F0 (2 for the log and tooltips, 4 for dialogs).
+	LineGap int
+	// VBoxH, when > 0, centres the text block vertically in a box of that
+	// height starting at Y (the BOX primitive 0x626130 / BOX2 0x626E00).
+	VBoxH int
 
 	Color color.NRGBA
 }
@@ -90,6 +97,30 @@ func (l *DrawList) TextBox(layer int, font, text string, x, y, boxW int, a Align
 	l.Cmds = append(l.Cmds, Cmd{Kind: CmdText, Layer: layer, Font: font, Text: text, X: x, Y: y, BoxW: boxW, Align: a, Color: c})
 }
 
+// TextBoxEx is TextBox with the wrapped-line spacing and an optional vertical
+// centring height (see Cmd.LineGap / Cmd.VBoxH).
+func (l *DrawList) TextBoxEx(layer int, font, text string, x, y, boxW int, a Align, c color.NRGBA, lineGap, vBoxH int) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdText, Layer: layer, Font: font, Text: text, X: x, Y: y, BoxW: boxW, Align: a, Color: c, LineGap: lineGap, VBoxH: vBoxH})
+}
+
+// Num is the right-aligned NUM primitive 0x626080: the text ends at pixel
+// rightX, i.e. it starts at rightX - width + 1 (the box is rightX+1 wide from 0).
+func (l *DrawList) Num(layer int, font, text string, rightX, y int, c color.NRGBA) {
+	l.TextBox(layer, font, text, 0, y, rightX+1, AlignRight, c)
+}
+
+// BoxText is the BOX primitive 0x626130 for the inclusive rectangle
+// (x1,y1)-(x2,y2): the text is centred both ways.
+func (l *DrawList) BoxText(layer int, font, text string, x1, y1, x2, y2 int, c color.NRGBA) {
+	l.TextBoxEx(layer, font, text, x1, y1, x2-x1+1, AlignCenter, c, 0, y2-y1+1)
+}
+
+// Image appends a raw atlas region (source rectangle sw x sh at (sx, sy)) drawn
+// stretched into a w x h rectangle at (x, y).
+func (l *DrawList) Image(layer int, atlas string, sx, sy, sw, sh, x, y, w, h int) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdImage, Layer: layer, Sprite: atlas, SrcX: sx, SrcY: sy, CropW: sw, CropH: sh, X: x, Y: y, W: w, H: h, Color: White})
+}
+
 // Append adds another list's commands.
 func (l *DrawList) Append(o *DrawList) {
 	if o != nil {
@@ -115,10 +146,18 @@ func (l *DrawList) String() string {
 			}
 		case CmdRect:
 			fmt.Fprintf(&b, "rect L%d @%d,%d %dx%d", c.Layer, c.X, c.Y, c.W, c.H)
+		case CmdImage:
+			fmt.Fprintf(&b, "image L%d %s src %d,%d %dx%d @%d,%d %dx%d", c.Layer, c.Sprite, c.SrcX, c.SrcY, c.CropW, c.CropH, c.X, c.Y, c.W, c.H)
 		case CmdText:
 			fmt.Fprintf(&b, "text L%d %q font=%s @%d,%d", c.Layer, c.Text, c.Font, c.X, c.Y)
 			if c.BoxW != 0 {
 				fmt.Fprintf(&b, " box=%d align=%d", c.BoxW, c.Align)
+			}
+			if c.LineGap != 0 {
+				fmt.Fprintf(&b, " gap=%d", c.LineGap)
+			}
+			if c.VBoxH != 0 {
+				fmt.Fprintf(&b, " vbox=%d", c.VBoxH)
 			}
 		}
 		if c.Color != White {
@@ -153,6 +192,9 @@ func (l *DrawList) Expand(a Assets) (quads []Quad, missing []string) {
 		switch c.Kind {
 		case CmdRect:
 			quads = append(quads, Quad{X: c.X, Y: c.Y, W: c.W, H: c.H, Color: c.Color})
+		case CmdImage:
+			quads = append(quads, Quad{Atlas: c.Sprite, SX1: c.SrcX, SY1: c.SrcY, SX2: c.SrcX + c.CropW - 1, SY2: c.SrcY + c.CropH - 1,
+				X: c.X, Y: c.Y, W: c.W, H: c.H, Color: c.Color})
 		case CmdSprite:
 			q, ok := spriteQuad(a, c)
 			if !ok {

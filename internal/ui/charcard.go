@@ -15,13 +15,16 @@ const (
 	TableInventory = "INVENT"
 )
 
-// Fonts [H]: i2 notes that none of the card fonts resolve statically
-// (`DAT_00A51608` plus `0x42A260(r,g,b,a)` colours; the hero name uses font id
-// 5). Registered fonts of matching size are used.
+// Fonts [C: i9 Q1.3]. The card's numbers are grid fonts of digits only
+// (glyphs '"'..'9'); labels are part of the IUNITATT art.
 const (
-	FontCardName   = "Goudy_bold_18" // [H] hero name (font id 5)
-	FontCardLabel  = "Goudy_12"      // [H] attribute labels
-	FontCardNumber = "Goudy12(18) yellow"
+	FontCardName     = "Goudy_Bold_Gold_24"          // hero name and level number
+	FontCardExp      = "18pt dark numbers"           // Experience, Next Level and the troop boxes
+	FontCardGold     = "24pt large numbers gold"     // gold amount
+	FontCardAttr     = "18pt attribute numbers out"  // HP/EP/STR/DEF/DEX/LDS values
+	FontCardAttrOver = "18pt attribute numbers over" // the hovered row
+	FontCardPoints   = "18pt light numbers"          // available XP / combo points
+	FontCardStack    = "font_verdana_10_gold"        // inventory stack counts
 )
 
 // Attribute rows of the card: y of the hit/highlight sprite and the y of the
@@ -77,9 +80,11 @@ func BuildCard(a Assets, l Layout, m *CardModel) *DrawList {
 	out := &DrawList{}
 	str := func(i int) string { return a.String("UNITATT", i) }
 	out.Sprite(1, TableCard, "BG", 8, 8)
-	out.TextBox(1, FontCardName, m.Name, 36, 31, 264-36, AlignCenter, White)
-	out.TextBox(1, FontCardNumber, strconv.Itoa(m.Level), 26, 123, 68-26, AlignCenter, White)
+	// Hero name: BOX2 in (0x24,0x1F)-(0x108,0x66); level: BOX (0x1A,0x7B)-(0x44,0xAD).
+	out.BoxText(1, FontCardName, m.Name, 0x24, 0x1F, 0x108, 0x66, White)
+	out.BoxText(1, FontCardName, strconv.Itoa(m.Level), 0x1A, 0x7B, 0x44, 0xAD, White)
 	if m.Level < MaxLevel {
+		// EXPBAR at (74,168): same integer formula as the HUD bar.
 		if span := m.XPNext - m.XPPrev; span > 0 {
 			bar, _ := a.Sprite(TableCard, "EXPBAR")
 			if w := bar.Width * (m.XP - m.XPPrev) / span; w > 0 {
@@ -89,15 +94,15 @@ func BuildCard(a Assets, l Layout, m *CardModel) *DrawList {
 	}
 	// The attribute / Experience / Next Level / Available ... captions are part
 	// of the IUNITATT BG art; UNITATT 1..20 are the hover tooltip titles/bodies.
-	out.TextBox(1, FontCardNumber, strconv.Itoa(m.XP), 0, 122, 264, AlignRight, White)
+	out.Num(1, FontCardExp, strconv.Itoa(m.XP), 0x108, 122, White)
 	next := str(21) // "MAX" at the level cap
 	if m.Level < MaxLevel {
 		next = strconv.Itoa(m.XPNext)
 	}
-	out.TextBox(1, FontCardNumber, next, 0, 143, 264, AlignRight, White)
+	out.Num(1, FontCardExp, next, 0x108, 143, White)
 
 	out.Sprite(1, TableCard, CoinsSprite(m.Gold), 24, 204)
-	out.TextBox(1, FontCardNumber, strconv.Itoa(m.Gold), 0, 210, 264, AlignRight, White)
+	out.Num(1, FontCardGold, strconv.Itoa(m.Gold), 0x108, 210, White)
 
 	vals := [6]string{
 		strconv.Itoa(m.HP) + "/" + strconv.Itoa(m.MaxHP),
@@ -105,16 +110,19 @@ func BuildCard(a Assets, l Layout, m *CardModel) *DrawList {
 		strconv.Itoa(m.Strength), strconv.Itoa(m.Defense), strconv.Itoa(m.Dexterity), strconv.Itoa(m.Leader),
 	}
 	for i := range vals {
+		font := FontCardAttr
 		if m.HoverRow == i {
 			out.Sprite(1, TableCard, "highligh", 8, cardRowY[i])
+			font = FontCardAttrOver
 		}
-		out.TextBox(1, FontCardNumber, vals[i], 0, cardValueY[i], 262, AlignRight, White)
+		out.Num(1, font, vals[i], 262, cardValueY[i], White)
 	}
+	// Troop boxes (216..283, y 418/446/474/501): BOX, centred.
 	for i, n := range m.Kills {
-		out.TextBox(1, FontCardNumber, strconv.Itoa(n), 216, cardKillY[i], 67, AlignRight, White)
+		out.TextBox(1, FontCardExp, strconv.Itoa(n), 216, cardKillY[i], 283-216+1, AlignCenter, White)
 	}
-	out.TextBox(1, FontCardNumber, strconv.Itoa(m.XPPoints), 0, 540, 264, AlignRight, White)
-	out.TextBox(1, FontCardNumber, strconv.Itoa(m.ComboPoints), 0, 560, 264, AlignRight, White)
+	out.Num(1, FontCardPoints, strconv.Itoa(m.XPPoints), 0x108, 540, White)
+	out.Num(1, FontCardPoints, strconv.Itoa(m.ComboPoints), 0x108, 560, White)
 
 	// Page toggles at (246,19) [C]; the second button sits right of the first [H].
 	cb, wp := "cb_ot", "wp_dw"
@@ -197,7 +205,7 @@ func buildInventory(a Assets, m *InventoryModel) *DrawList {
 		}
 		out.Sprite(2, table, it.Sprite, x, y)
 		if it.Stack > 1 {
-			out.Text(2, FontCardNumber, strconv.Itoa(it.Stack), x, y, White)
+			out.Text(2, FontCardStack, strconv.Itoa(it.Stack), x, y, White)
 		}
 	}
 	if m.HeldSprite != "" {

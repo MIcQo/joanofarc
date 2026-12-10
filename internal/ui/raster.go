@@ -58,6 +58,9 @@ func blit(dst, src *image.NRGBA, q Quad) {
 				sx, sy = sw-1-dy, dx
 			default:
 				sx, sy = dx, dy
+				if q.W != sw || q.H != sh { // stretched quad (wipe texture)
+					sx, sy = dx*sw/q.W, dy*sh/q.H
+				}
 			}
 			if sx < 0 || sy < 0 || sx >= sw || sy >= sh {
 				continue

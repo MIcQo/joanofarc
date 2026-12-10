@@ -29,7 +29,7 @@ type stagePreview struct {
 	play    *playSession    // M3/VS1: player control (-play)
 	voice   *dialogVoice
 	caption *ui.Caption
-	hud     *hudRuntime // M11 in-mission HUD (-hud)
+	hud     *hudRuntime // M11 in-mission UI (-hud, default on for windowed play)
 }
 
 // refreshActors hands the populated units and the -actor to the scene.
@@ -88,10 +88,15 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 			if err != nil {
 				return err
 			}
+			host.Levels = e.LevelTable
 			scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused)
 			if err != nil {
 				return err
 			}
+			scenario.State().CutMoveMs = cutMoveMs(e.FS)
+			// With the UI attached the player closes the brief, buy and letter
+			// interfaces (dialog waits keep their deterministic reveal, i8).
+			scenario.State().ManualModal = opts.HUD
 			scriptedHero, err = scenario.selectHero(opts.Actor)
 			if err != nil {
 				return err
@@ -272,11 +277,13 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		return nil
 	}
 	if scenario != nil {
-		caption, err := ui.NewCaption()
-		if err != nil {
-			return fmt.Errorf("engine: initialize dialog captions: %w", err)
+		if pv.hud == nil { // the UI's own dialog box replaces the plain caption
+			caption, err := ui.NewCaption()
+			if err != nil {
+				return fmt.Errorf("engine: initialize dialog captions: %w", err)
+			}
+			pv.caption = caption
 		}
-		pv.caption = caption
 		if e.Audio != nil {
 			pv.voice = newDialogVoice(e.Audio, e.FS.ReadFile, e.Logger)
 			if vb, err := resources.OpenVoiceBank(e.FS, resources.ScriptBaseName(opts.MissionScript)); err == nil {
@@ -292,13 +299,19 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 		},
 		OnInput: func(in platform.InputSnapshot) {
 			if pv.play != nil {
+				if pv.hud != nil && pv.hud.input(in, scenario) {
+					return // a page or modal owns the input; the world is paused
+				}
 				pv.play.feed(in)
 			}
 		},
 		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
 			if pv.play != nil {
-				if scenario != nil && e.Paused() {
-					return
+				if pv.hud != nil {
+					pv.hud.update(dtMS, scenario) // UI stays alive while paused
+				}
+				if e.Paused() {
+					return // SetPaused: the world does not update
 				}
 				pv.mission.advanceUnits(int(dtMS))
 				pv.play.tick(int(dtMS))
@@ -319,9 +332,9 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 				pv.play.fbW, pv.play.fbH = fbW, fbH
 			}
 			if pv.hud != nil && pv.play != nil {
-				pv.hud.draw(pv.play, int(e.RenderDT()*1000))
+				pv.hud.draw(pv.play, scenario, int(e.RenderDT()*1000))
 			}
-			if pv.caption != nil {
+			if pv.caption != nil && pv.hud == nil {
 				pv.caption.Draw(pv.stage.Scene, scenario.captionText())
 			}
 			cam := rendering.NewCamera(pv.pose, fbW, fbH)

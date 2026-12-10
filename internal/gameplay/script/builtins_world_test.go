@@ -171,7 +171,7 @@ func TestWorldCutScene(t *testing.T) {
 	if v, _ := vm.Var("fin"); v.I != 0 || h.CutState() != 1 {
 		t.Fatalf("camera track must run first (state %d)", h.CutState())
 	}
-	for i := 0; i < 10 && func() bool { v, _ := vm.Var("fin"); return v.I == 0 }(); i++ {
+	for i := 0; i < 20 && func() bool { v, _ := vm.Var("fin"); return v.I == 0 }(); i++ {
 		h.Now += 500
 		vm.Tick()
 	}

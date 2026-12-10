@@ -21,21 +21,24 @@ import (
 
 // Port-side constants (the original's values are noted where known).
 const (
-	// CutMoveMs is how long a moving cut-scene camera state (1 and 3) lasts
-	// before it settles in state 2. The original plays the cut_scene_move
-	// template track, whose key times are not extracted [H].
-	CutMoveMs = 1000
+	// DefaultCutMoveMs is how long a moving cut-scene camera state (1 and 3)
+	// lasts before it settles in state 2: the cut_scene_move track of
+	// Resource/cutscene.cm runs 15 keys over 0..5200 ms [C i9 Q6]. The engine
+	// overrides it with the value read from the file (WorldState.CutMoveMs).
+	DefaultCutMoveMs = 5200
 	// CameraPathMs is the duration of a start_cut_scene_camera path (the
 	// original plays a named path asset of unknown length) [H].
 	CameraPathMs = 3000
-	// DialogMsPerChar is the typewriter rate of unvoiced dialogs. The original
-	// reveals text at a float rate of the dialog manager (+2) on the real
-	// clock and finishes when the progress reaches strlen(text) (0x63B830);
-	// the rate itself is unresolved, this is the port's old value [H].
-	DialogMsPerChar = 60
-	// WipeWidth is the screen width of the cut-scene wipe (DAT_A4885C) and the
-	// assumed width of the captured cut_scene_texture [S].
+	// DialogMsPerChar is the typewriter rate of unvoiced dialogs: the dialog
+	// manager (ctor 0x63C000, +2) holds 40.0 chars/s and the entry finishes
+	// when ftol(progress) reaches strlen(text) (0x63B830) [C i9 Q5]. The script
+	// clock steps the wait; the UI reveals the text on the frame clock.
+	DialogMsPerChar = 1000 / 40
+	// WipeWidth is the screen width of the cut-scene wipe (DAT_A4885C).
 	WipeWidth = 1024
+	// WipeTexW is the width of int8x6/cut_scene_texture.dds (512 x 1024, DXT5)
+	// [C file header, S that +0x3C is the width] (i9 Q6).
+	WipeTexW = 512
 	// WipeBlackHoldMs is the black hold of the wipe, state 7: it ends when the
 	// hold is longer than 749 ms (0x6CA660).
 	WipeBlackHoldMs = 749
@@ -120,28 +123,32 @@ type CutScene struct {
 	CamMove    bool    // +0x13: a camera track follows the wipe
 	Alpha      float64 // +0xB, 0..255 (255 = full black in state 7)
 	WipeOffset int     // +0x34
-	TexW       int     // width of the captured frame (+0x3C)
+	TexW       int     // width of the wipe texture (+0x3C), WipeTexW
 	StateStart int64   // +0x36: clock when state 7 began
+	moveMs     int64   // camera track length captured at start
 	Clock      int64   // clock up to which the machine has run
 }
 
-// BlackOverlay is what a renderer draws over the frame: the wipe edge position
-// and the black alpha (0..1). Visible is false when nothing is drawn.
+// BlackOverlay is what a renderer draws over the frame: the black alpha (0..1)
+// and, in the wipe states, the sweeping texture's left edge. Visible is false
+// when nothing is drawn.
 type BlackOverlay struct {
 	Visible bool
 	Alpha   float64
-	Offset  int // wipe edge, 0..WipeWidth screen pixels (state 6/8); 0 in state 7
+	Sweep   bool // states 6/8: draw the cut_scene_texture sweep at Offset, black to its right
+	Offset  int  // screen x of the texture's left edge, -TexW..WipeWidth
+	TexW    int  // width of the sweeping texture
 }
 
-// Overlay returns the full-screen black quad of the current cut-scene state:
-// state 7 is fully black; in the wipe states the covered part is the screen
-// minus the offset (a plain black quad stands in for the captured frame).
+// Overlay returns what 0x6CA230 draws for the current cut-scene state: state 7
+// is a full-screen black quad; in the wipe states the 512 px soft-edged
+// texture sweeps across with solid black behind it; state 4 is the plain fade.
 func (c *CutScene) Overlay() BlackOverlay {
 	switch c.State {
 	case 7:
 		return BlackOverlay{Visible: true, Alpha: 1}
 	case 6, 8:
-		return BlackOverlay{Visible: true, Alpha: 1, Offset: c.WipeOffset}
+		return BlackOverlay{Visible: true, Alpha: 1, Sweep: true, Offset: c.WipeOffset, TexW: c.TexW}
 	case 4:
 		return BlackOverlay{Visible: c.Alpha > 0, Alpha: c.Alpha / 255}
 	}
@@ -265,7 +272,13 @@ type WorldState struct {
 	// CloseBuy/CloseBrief/CloseLetter and ChooseDialog/FinishDialog is
 	// attached. Without it (harness, tests) they are dismissed on the next
 	// clock step after opening and dialogs reveal at DialogMsPerChar.
-	ManualClose        bool
+	ManualClose bool
+	// ManualModal makes only the buy/brief/letter interfaces wait for the
+	// player (CloseBuy/CloseBrief/CloseLetter) while dialogs keep their
+	// deterministic reveal; a UI that can dismiss them sets it.
+	ManualModal bool
+	// CutMoveMs is the length of the cut_scene_move camera track (0 = DefaultCutMoveMs).
+	CutMoveMs          int
 	Buy, Brief, Letter Modal
 	// TitleUntil is the end of the title screen on the game clock: total ms
 	// of the script call (0x761630: gone when start+total < now).
@@ -279,7 +292,7 @@ type Modal struct {
 }
 
 func (w *WorldState) modalOpen(m *Modal, now int64) bool {
-	if m.Open && !w.ManualClose && now > m.Since {
+	if m.Open && !w.ManualClose && !w.ManualModal && now > m.Since {
 		m.Open = false
 	}
 	return m.Open
@@ -446,10 +459,18 @@ func (c *CutScene) step(dt int) {
 // finishOpen ends the opening wipe: camera track (state 1) or settled (2).
 func (c *CutScene) finishOpen() {
 	if c.CamMove {
-		c.State, c.Until = 1, c.Clock+CutMoveMs
+		c.State, c.Until = 1, c.Clock+c.moveMs
 	} else {
 		c.State = 2
 	}
+}
+
+// cutMoveMs is the cut_scene_move track length in ms.
+func (w *WorldState) cutMoveMs() int64 {
+	if w.CutMoveMs > 0 {
+		return int64(w.CutMoveMs)
+	}
+	return DefaultCutMoveMs
 }
 
 // CutStateAt is the cut-scene state byte (0x65AFB0).
@@ -464,14 +485,14 @@ func (w *WorldState) startCut(now int64, move, wipe bool) bool {
 	if w.Cut.Busy {
 		return false
 	}
-	w.Cut = CutScene{Skip: w.Cut.Skip, Aux: w.Cut.Aux, CameraEnd: w.Cut.CameraEnd, Busy: true, Active: true, Clock: now, CamMove: move}
+	w.Cut = CutScene{Skip: w.Cut.Skip, Aux: w.Cut.Aux, CameraEnd: w.Cut.CameraEnd, Busy: true, Active: true, Clock: now, CamMove: move, moveMs: w.cutMoveMs()}
 	switch {
 	case wipe:
 		c := &w.Cut
-		c.Wipe, c.Closing, c.TexW = true, true, WipeWidth
+		c.Wipe, c.Closing, c.TexW = true, true, WipeTexW
 		c.State, c.WipeOffset = 6, WipeWidth
 	case move:
-		w.Cut.State, w.Cut.Until = 1, now+CutMoveMs
+		w.Cut.State, w.Cut.Until = 1, now+w.cutMoveMs()
 	default:
 		w.Cut.State = 2
 	}
@@ -489,7 +510,7 @@ func (w *WorldState) endCut(now int64, wipe bool) bool {
 	}
 	c.Clock = now
 	if wipe {
-		c.Wipe, c.Closing, c.TexW = true, false, WipeWidth
+		c.Wipe, c.Closing, c.TexW = true, false, WipeTexW
 		c.State, c.WipeOffset = 8, -c.TexW
 	} else {
 		c.State, c.Alpha = 4, 255
@@ -1195,7 +1216,7 @@ func registerWorld(r Registry, p Predicates) {
 		if w.Cut.State != 2 && w.Cut.State != 7 { // refused unless settled
 			return Int(0), nil
 		}
-		w.Cut.State, w.Cut.Until = 3, t+CutMoveMs
+		w.Cut.State, w.Cut.Until = 3, t+w.cutMoveMs()
 		w.Camera = append(w.Camera, CameraCmd{Clock: t, Name: "change_camera", Args: argStrings(a)})
 		return Int(1), nil
 	})

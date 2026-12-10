@@ -73,11 +73,10 @@ func WrapText(f *resources.UIFont, s string, maxW int) []string {
 	return lines
 }
 
-// LineHeight is the vertical step between wrapped lines: the font line height
-// m1 plus the spacing [H] (0x626130 not decompiled).
-const lineGap = 0
-
-func lineStep(f *resources.UIFont) int { return f.LineHeight() + lineGap }
+// lineStep is the vertical step between wrapped lines: the font line height
+// plus the spacing argument of LINEH 0x6253F0 (block height = h*n + gap*(n-1))
+// [C i9 Q1.2]; gap is Cmd.LineGap.
+func lineStep(f *resources.UIFont, gap int) int { return f.LineHeight() + gap }
 
 func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 	f, err := a.Font(c.Font)
@@ -89,15 +88,21 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 		lines = WrapText(f, c.Text, c.BoxW)
 	}
 	var out []Quad
+	y0 := c.Y
+	if c.VBoxH > 0 {
+		// BOX: y = y1 + ((y2-y1+1) - blockHeight)/2 (C integer division).
+		block := len(lines)*f.LineHeight() + (len(lines)-1)*c.LineGap
+		y0 += (c.VBoxH - block) / 2
+	}
 	for li, line := range lines {
 		x := c.X
 		switch c.Align {
 		case AlignCenter:
-			x += (c.BoxW - MeasureText(f, line)) / 2
+			x += max(0, (c.BoxW-MeasureText(f, line))/2) // clamped to the box's left edge
 		case AlignRight:
 			x += c.BoxW - MeasureText(f, line)
 		}
-		y := c.Y + li*lineStep(f)
+		y := y0 + li*lineStep(f, c.LineGap)
 		for _, ch := range []byte(encode1252(line)) {
 			if g, ok := f.Glyph(int(ch)); ok && ch != ' ' {
 				out = append(out, Quad{Atlas: f.Atlas, SX1: g.X1, SY1: g.Y1, SX2: g.X2, SY2: g.Y2,

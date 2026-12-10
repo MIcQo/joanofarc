@@ -220,17 +220,82 @@ func TestRealCardAndLog(t *testing.T) {
 
 func TestRealDialog(t *testing.T) {
 	a := realAssets(t)
-	l := BuildDialog(a, Default, "Follow the path to the river and do not look back.")
-	if len(l.Cmds) < 2 || l.Cmds[0].Kind != CmdRect {
+	text := "Follow the path to the river and do not look back."
+	l := BuildDialog(a, Default, &DialogModel{Text: text, Shown: -1, Portrait: "ALENCON1"})
+	if len(l.Cmds) < 4 || l.Cmds[0].Kind != CmdRect {
 		t.Fatalf("dialog = %s", l.String())
 	}
 	checkResolved(t, a, l)
 	dump(t, a, "dialog", l)
+	// Panel 892 x 105 at (104, H-105); text at (+15,+30), 848 wide, spacing 4.
 	box := l.Cmds[0]
-	if box.X+box.W/2 != Default.W/2 || box.Y+box.H != Default.H-dialogBottomGap {
-		t.Fatalf("dialog box not bottom-centred: %+v", box)
+	if box.X != 104 || box.Y != Default.H-105 || box.W != 892 || box.H != 105 {
+		t.Fatalf("dialog panel: %+v", box)
 	}
-	if len(BuildDialog(a, Default, "").Cmds) != 0 {
+	txt := l.Cmds[len(l.Cmds)-1]
+	if txt.Kind != CmdText || txt.Font != FontDialog || txt.X != 104+15 || txt.Y != Default.H-105+30 || txt.BoxW != 848 || txt.LineGap != 4 {
+		t.Fatalf("dialog text: %+v", txt)
+	}
+	golden(t, "dialog_full", l.String())
+	// Portrait: ICON_1, the speaker, ICON_2 at (28, 689); "!NONE" draws no speaker.
+	if s := l.String(); !strings.Contains(s, "MESSAGE/ALENCON1 @28,689") {
+		t.Fatalf("speaker sprite missing:\n%s", s)
+	}
+	if s := BuildDialog(a, Default, &DialogModel{Text: text, Shown: -1, Portrait: "!NONE"}).String(); strings.Contains(s, "NONE") {
+		t.Fatalf("!NONE must be skipped:\n%s", s)
+	}
+	// The typewriter prefix is revealed, not the whole text.
+	part := BuildDialog(a, Default, &DialogModel{Text: text, Shown: 6})
+	if got := part.Cmds[len(part.Cmds)-1].Text; got != "Follow" {
+		t.Fatalf("revealed prefix = %q", got)
+	}
+	if len(BuildDialog(a, Default, &DialogModel{Text: "", Shown: -1}).Cmds) != 0 || len(BuildDialog(a, Default, nil).Cmds) != 0 {
 		t.Fatal("empty text must draw nothing")
+	}
+	// A long text grows the panel: widened by 10 until W-100, then raised.
+	long := strings.Repeat("The English are camped beyond the river and the bridge is held. ", 8)
+	p, lines := DialogPanel(a, Default, long)
+	if p.W <= 892 && p.H <= 105 || len(lines) == 0 {
+		t.Fatalf("grow loop did not grow the panel: %+v (%d lines)", p, len(lines))
+	}
+	if p.W > Default.W-100+10 {
+		t.Fatalf("panel wider than the canvas rule: %+v", p)
+	}
+}
+
+// The original fonts of i9 Q1 are all registered and resolve to metrics.
+func TestRealFontsOfI9(t *testing.T) {
+	a := realAssets(t)
+	for _, n := range []string{FontHUDNumbers, FontHUDGold, FontHUDCounter, FontTarget, FontCardName, FontCardExp, FontCardGold,
+		FontCardAttr, FontCardAttrOver, FontCardPoints, FontLogTitle, FontLogText, FontLogPage, FontDialog} {
+		if f, err := a.Font(n); err != nil || f == nil || f.LineHeight() <= 0 {
+			t.Errorf("font %q: %v", n, err)
+		}
+	}
+}
+
+// The wipe texture is the 512 x 1024 cut_scene_texture atlas.
+func TestRealWipeTexture(t *testing.T) {
+	a := realAssets(t)
+	img, err := a.Atlas(WipeAtlas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := img.Bounds(); b.Dx() != WipeTexW || b.Dy() != WipeTexH {
+		t.Fatalf("cut_scene_texture is %dx%d, want %dx%d", b.Dx(), b.Dy(), WipeTexW, WipeTexH)
+	}
+	for _, m := range []WipeModel{
+		{Visible: true, Sweep: true, Offset: 300, TexW: WipeTexW},
+		{Visible: true, Sweep: true, Offset: -200, TexW: WipeTexW},
+		{Visible: true, Alpha: 1},
+	} {
+		l := BuildWipe(Default, m)
+		quads, missing := l.Expand(a)
+		if len(missing) != 0 || len(quads) == 0 {
+			t.Fatalf("wipe %+v: missing %v quads %d", m, missing, len(quads))
+		}
+		if img, miss := Rasterize(quads, a, Default.W, Default.H); img == nil || len(miss) != 0 {
+			t.Fatalf("rasterise wipe: %v", miss)
+		}
 	}
 }

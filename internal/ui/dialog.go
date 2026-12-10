@@ -1,45 +1,142 @@
 package ui
 
-import "image/color"
-
-// Dialog caption drawn with the original fonts. The authored-dialogue box of
-// the original (message_array / short_message `QLC_BAR` at (0, 516) with a
-// portrait from the MESSAGE table, subtitles 0x63C8A0) is only partly
-// extracted; this is the bottom-centre text box used until its geometry is
-// resolved [H]. The dialog state (text, expiry) comes from the script's
-// WorldState; the engine owns the timing (the original rule is in i8, not yet
-// documented).
-const (
-	FontDialog      = "Goudy_bold_18" // [H]
-	dialogMaxWidth  = 720
-	dialogInset     = 24
-	dialogBottomGap = 48
+import (
+	"image/color"
+	"strings"
 )
 
+// Authored dialogue box (dialog manager global 0xA51298, ctor 0x63C000, layout
+// 0x63DA60, draw 0x63B830) [C: docs/ghidra/i9-ui-details.md Q5]. The dialog
+// state (text, speaker, expiry) comes from the script's WorldState; the
+// typewriter reveals the text on the real frame clock and the script's own
+// dialog waits never depend on it (i8).
+const (
+	FontDialog = "Goudy14(22) white" // speech text (0xA51608), tinted white
+
+	DialogX, DialogW, DialogH = 104, 892, 105 // panel (x, width, height); y = H - 105
+	DialogTextX, DialogTextY  = 15, 30        // text origin inside the panel
+	dialogTextRight           = 29            // text width = panelW - 15 - 29 = 848
+	DialogLineGap             = 4             // LINEH spacing argument of the dialog
+	dialogEntryGap            = 4             // entries stack with 4 px gaps
+	dialogGrowStep            = 10            // widen / move up per grow-loop pass
+	dialogGrowMargin          = 0x20          // grow while text height > panelH - 0x20
+	dialogMinCanvasMargin     = 100           // widen only while panelW < W - 100
+
+	// DialogCharsPerSec is the typewriter rate (float at +2 = 0x42200000).
+	DialogCharsPerSec = 40
+	// PortraitX/Y is the speaker sprite's absolute position, layer 5.
+	DialogPortraitX, DialogPortraitY = 28, 689
+	// DialogLayer is the draw layer of the box.
+	DialogLayer = 5
+)
+
+// dialogBack is the panel fill [H]: the panel sprite is not identified in the
+// decompile, a translucent dark rectangle stands in.
 var dialogBack = color.NRGBA{18, 23, 30, 235}
 
-// BuildDialog lays text out in a centred box at the bottom of the canvas.
-func BuildDialog(a Assets, l Layout, text string) *DrawList {
-	out := &DrawList{}
-	if text == "" {
-		return out
+// DialogModel is one dialog entry to draw.
+type DialogModel struct {
+	Text string
+	// Shown is the number of characters revealed (Typewriter.Shown); negative
+	// shows everything.
+	Shown int
+	// Portrait is the MESSAGE sprite of the speaker ("" = none, "!NONE" skipped).
+	Portrait string
+}
+
+// Typewriter reveals dialog text at DialogCharsPerSec on the real clock
+// (DAT_A500B6, unscaled ms): shown = ftol(progress), progress += dt*40/1000.
+// Progress is kept in whole milliseconds so the result only depends on the
+// total elapsed time, not on the frame size (2 ms or 33 ms frames agree).
+type Typewriter struct {
+	ms int64
+}
+
+// Advance adds a frame's real dt in ms.
+func (t *Typewriter) Advance(dtMs int64) {
+	if dtMs > 0 {
+		t.ms += dtMs
 	}
+}
+
+// Shown is the number of characters revealed so far.
+func (t *Typewriter) Shown() int { return int(t.ms * DialogCharsPerSec / 1000) }
+
+// Done reports whether a text of n characters is fully shown (+0x334).
+func (t *Typewriter) Done(n int) bool { return t.Shown() >= n }
+
+// Reset restarts the reveal for a new entry.
+func (t *Typewriter) Reset() { t.ms = 0 }
+
+// DialogPanel lays the panel out for a canvas and text: the 892x105 box at
+// (104, H-105), widened and raised by the grow loop of 0x63DA60 when the
+// wrapped text does not fit. It returns the panel rectangle and the wrapped
+// lines (width 848 at the default size).
+func DialogPanel(a Assets, l Layout, text string) (panel Rect, lines []string) {
+	panel = Rect{DialogX, l.H - DialogH, DialogW, DialogH}
 	f, err := a.Font(FontDialog)
 	if err != nil || f == nil {
+		return panel, nil
+	}
+	for range 64 { // the loop converges long before; the cap guards a degenerate font
+		lines = WrapText(f, text, panel.W-DialogTextX-dialogTextRight)
+		h := len(lines)*f.LineHeight() + (len(lines)-1)*DialogLineGap
+		if h <= panel.H-dialogGrowMargin {
+			break
+		}
+		if panel.W < l.W-dialogMinCanvasMargin {
+			panel.W += dialogGrowStep
+		} else {
+			panel.Y -= dialogGrowStep
+			panel.H += dialogGrowStep
+		}
+	}
+	return panel, lines
+}
+
+// BuildDialog draws the dialog box: panel, speaker portrait with its ICON_1 /
+// ICON_2 frames and the revealed part of the text.
+func BuildDialog(a Assets, l Layout, m *DialogModel) *DrawList {
+	out := &DrawList{}
+	if m == nil || m.Text == "" {
 		return out
 	}
-	lines := WrapText(f, text, dialogMaxWidth-2*dialogInset)
-	inner := 0
-	for _, ln := range lines {
-		inner = max(inner, MeasureText(f, ln))
+	panel, lines := DialogPanel(a, l, m.Text)
+	if lines == nil {
+		return out
 	}
-	step := f.LineHeight()
-	h := len(lines)*step + 2*dialogInset/2
-	w := inner + 2*dialogInset
-	x, y := (l.W-w)/2, l.H-dialogBottomGap-h
-	out.Rect(6, x, y, w, h, dialogBack)
-	for i, ln := range lines {
-		out.TextBox(6, FontDialog, ln, x+dialogInset, y+dialogInset/2+i*step, inner, AlignCenter, White)
+	out.Rect(DialogLayer, panel.X, panel.Y, panel.W, panel.H, dialogBack)
+	out.Sprite(DialogLayer, TableMessage, "icon_1", DialogPortraitX, DialogPortraitY)
+	if m.Portrait != "" && !strings.EqualFold(m.Portrait, "!NONE") {
+		out.Sprite(DialogLayer, TableMessage, m.Portrait, DialogPortraitX, DialogPortraitY)
+	}
+	out.Sprite(DialogLayer, TableMessage, "icon_2", DialogPortraitX, DialogPortraitY)
+
+	left := m.Shown
+	if left < 0 {
+		left = len(m.Text)
+	}
+	var shown []string
+	for _, ln := range lines {
+		n := len([]rune(ln))
+		if left >= n {
+			shown = append(shown, ln)
+			left -= n + 1 // the break consumes the separating space / newline
+			if left < 0 {
+				break
+			}
+			continue
+		}
+		if left > 0 {
+			shown = append(shown, string([]rune(ln)[:left]))
+		}
+		break
+	}
+	if len(shown) > 0 {
+		// WRAP 0x626320 with spacing 4: the lines are already broken at the
+		// full-text width, so a partly revealed line never re-flows.
+		out.TextBoxEx(DialogLayer, FontDialog, strings.Join(shown, "\n"), panel.X+DialogTextX, panel.Y+DialogTextY,
+			panel.W-DialogTextX-dialogTextRight, AlignLeft, White, DialogLineGap, 0)
 	}
 	return out
 }

@@ -1,7 +1,8 @@
 // Package minimap holds the pure minimap marker placement [C: docs/ghidra/
 // i2-map-rts-ui.md sec 1.5, 0x714040 / FUN_0070FA70 / 0x716010]. The window
-// extents (minires+0x21.. = world size / tile counts, zoom 0/1) are
-// unresolved in the report, so they are parameters.
+// extents (minires+0x21.. = ftol(world size)/tile counts per zoom, i9 Q2, world
+// size = .wor CreateGrid X/Y << 11) are computed by the caller and passed in.
+// Rotation r=1 turns the map 90 deg counter-clockwise (east up), r=3 clockwise.
 package minimap
 
 import "math"

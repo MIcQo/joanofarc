@@ -24,9 +24,9 @@ type MinimapMarker struct {
 type MinimapModel struct {
 	// Stage selects the tile table "<Stage>W" of INTERFAC.SET (S1L1W ...).
 	Stage string
-	// WorldW/WorldH are the stage world size from which the original derives
-	// the per-tile extents (stage record +0x54/+0x58 divided by the tile grid,
-	// 0x71B6A0). The record itself is [U]: the engine passes the terrain size.
+	// WorldW/WorldH are the world_array record +0x54/+0x58: the .wor file's
+	// CreateGrid X/Y times 2048 (0x44E8C0, i9 Q2), e.g. 16384 for S1L1. The
+	// per-tile extents are ftol(world)/tileCount (0x71B6A0).
 	WorldW, WorldH float32
 	Zoom           int // 0 or 1 (minires +0x21/+0x29 sets)
 	HeroX, HeroY   float32
@@ -73,7 +73,8 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 	// for zoom 1).
 	rows, cols := tileGrid(a, table, m.Zoom)
 	if rows > 0 && cols > 0 && m.WorldW > 0 && m.WorldH > 0 {
-		ex, ey := m.WorldW/float32(cols), m.WorldH/float32(rows)
+		// idiv truncates: ex = ftol(+0x54)/maxCol, ey = ftol(+0x58)/maxRow [C].
+		ex, ey := float32(int(m.WorldW)/cols), float32(int(m.WorldH)/rows)
 		view := minimap.NewView(m.HeroX, m.HeroY, ex, ey)
 		// Background tile (z<n>b) fills the panel first [H: tiled from the panel origin].
 		if bg, ok := a.Sprite(table, fmt.Sprintf("z%db", m.Zoom)); ok {
@@ -90,7 +91,8 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 					continue
 				}
 				// Tile world rect: x0 = ex*(c-1), top y = ey*(rows-(r-1)) (0x71B6A0);
-				// drawn 1:1 [H: the original blits its render target at 1:1].
+				// one tile spans ex world units = 199 panel px, and the shipped tile
+				// images are 200x200, so the blit is 1:1 [C i9 Q2].
 				tx := float32(panel.X) + minimap.PanelSize*(ex*float32(c-1)-view.X0)/ex
 				ty := float32(panel.Y) + minimap.PanelSize*(view.YTop-ey*float32(rows-(r-1)))/ey
 				out.SpriteClip(LayerHUD, table, name, int(tx+0.5), int(ty+0.5), panel)
@@ -122,7 +124,8 @@ func markers(a Assets, l Layout, m *MinimapModel, view minimap.View) *DrawList {
 			if pulse {
 				tint = color.NRGBA{255, 255, 255, m.PulseAlpha}
 			}
-			// Icons are centred on the point [S]; static icon rotation (-w-180 deg) is [H] and omitted.
+			// Icons are centred on the point [S]. The hero marker (!joan_H/_M) is upright and does
+			// not pulse [C i9 Q2]; only flag +0xA0 .map icons pulse.
 			out.SpriteTint(LayerHUD+1, TableMapIcon, mk.Icon, int(sx)-row.Width/2, int(sy)-row.Height/2, tint)
 		}
 	}
