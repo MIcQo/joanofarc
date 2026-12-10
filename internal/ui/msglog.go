@@ -41,6 +41,7 @@ type LogEntry struct {
 	Kind     uint8  // LogDialog or LogAttention
 	Portrait string // MESSAGE sprite, "" = none
 	Text     string
+	Stamp    uint32 // game clock ms when the record was added (record +0xF)
 }
 
 // MsgLog is the persistent message store (msglog.cpp, append 0x4B2D30) [C: i10
@@ -51,6 +52,12 @@ type MsgLog struct{ recs []LogEntry }
 
 // Add appends a record; it returns false when the duplicate rule suppressed it.
 func (l *MsgLog) Add(mission int, kind uint8, text, portrait string) bool {
+	return l.AddAt(0, mission, kind, text, portrait)
+}
+
+// AddAt is Add with the game-clock stamp of the record (saved in .SAV
+// section 20).
+func (l *MsgLog) AddAt(stamp uint32, mission int, kind uint8, text, portrait string) bool {
 	if text == "" {
 		return false
 	}
@@ -59,9 +66,12 @@ func (l *MsgLog) Add(mission int, kind uint8, text, portrait string) bool {
 			return false
 		}
 	}
-	l.recs = append(l.recs, LogEntry{Mission: mission, Kind: kind, Portrait: portrait, Text: text})
+	l.recs = append(l.recs, LogEntry{Mission: mission, Kind: kind, Portrait: portrait, Text: text, Stamp: stamp})
 	return true
 }
+
+// Restore replaces the whole log with recs (a loaded save).
+func (l *MsgLog) Restore(recs []LogEntry) { l.recs = append([]LogEntry(nil), recs...) }
 
 // Entries returns the records in insertion order.
 func (l *MsgLog) Entries() []LogEntry { return l.recs }

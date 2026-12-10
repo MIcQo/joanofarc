@@ -34,6 +34,9 @@ func (s *Stage) ToLocal(x, y float32) (float32, float32) { return x - s.Origin[0
 // navigation and placement data, the world map's territories and the
 // world-level day schedule.
 type World struct {
+	// Mission is the campaign mission number (1..8, DAT_00A58FA7) when the
+	// world was loaded by LoadMission; Step.StepNo is the stage index inside it.
+	Mission     int
 	Step        *resources.ScenarioStep
 	Name        string // map-relative world name, e.g. scenario3\S3L1w
 	MapDir      string // e.g. scenario3
@@ -56,6 +59,7 @@ func LoadMission(fsys *vfs.FS, n int) (*World, error) {
 		return nil, err
 	}
 	w.Step = step
+	w.Mission = n
 	return w, nil
 }
 

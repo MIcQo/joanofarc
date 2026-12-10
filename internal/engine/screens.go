@@ -16,9 +16,18 @@ import (
 	"joanofarc/internal/ui"
 )
 
-// errSaveUnsupported is what the save backend answers to Save and Load: the
-// menus are real, the world snapshot and restore are not built (M12).
-var errSaveUnsupported = errors.New("saving and loading the world is not supported yet")
+// errSaveUnsupported is what the save backend answers to Save and Load when no
+// mission is bound to it (the menus open outside a running mission).
+var errSaveUnsupported = errors.New("saving and loading needs a running mission")
+
+// manualSaveBase is the file name prefix of manual saves ("joan0000.SAV").
+const manualSaveBase = "joan"
+
+// saveHost is the running mission as the save backend sees it.
+type saveHost interface {
+	SaveBytes(now time.Time, desc string, auto bool) ([]byte, error)
+	Load(sf *savecompat.SAVFile) (loadReport, error)
+}
 
 // screenHooks are the mission-flow actions the engine cannot perform itself.
 // A nil hook is logged and ignored.
@@ -118,6 +127,9 @@ type saveDirBackend struct {
 	dir   string
 	files []string
 	slots []ui.SaveSlot
+	host  saveHost // nil = no mission bound
+	// OnLoaded runs after a successful load (the HUD resets its auto-save latch).
+	OnLoaded func()
 }
 
 func newSaveDirBackend(dir string) *saveDirBackend {
@@ -169,9 +181,92 @@ func (b *saveDirBackend) refresh() {
 	}
 }
 
-func (b *saveDirBackend) Slots() []ui.SaveSlot          { return b.slots }
-func (b *saveDirBackend) Save(i int, desc string) error { return errSaveUnsupported }
-func (b *saveDirBackend) Load(i int) error              { return errSaveUnsupported }
+func (b *saveDirBackend) Slots() []ui.SaveSlot { return b.slots }
+
+func (b *saveDirBackend) exists(name string) bool {
+	_, err := os.Stat(filepath.Join(b.dir, name))
+	return err == nil
+}
+
+// Save writes the running mission: a new manual slot (SAVE\joanNNNN.SAV, first
+// free 0..9999) for i < 0, else over slot i (auto-saves cannot be overwritten).
+// It fails with savecompat.ErrWorldSynthUnavailable while section 3 has no
+// recipe: no partial or guessed file is ever written.
+func (b *saveDirBackend) Save(i int, desc string) error {
+	if b.host == nil || b.dir == "" {
+		return errSaveUnsupported
+	}
+	name := ""
+	if i < 0 {
+		name = savecompat.NextManualSaveName(manualSaveBase, b.exists)
+	} else if i < len(b.files) {
+		if b.slots[i].Auto {
+			return errors.New("an auto-save cannot be overwritten")
+		}
+		name = b.files[i]
+	} else {
+		return errors.New("no such save")
+	}
+	data, err := b.host.SaveBytes(time.Now(), desc, false)
+	if err != nil {
+		return err
+	}
+	return b.write(name, data)
+}
+
+// AutoSave writes SAVE\Mission<N>-AutoSave.SAV (0x472D10; names are the
+// t_interf AUTOSAVE formats) with the auto flag set.
+func (b *saveDirBackend) AutoSave(mission int) error {
+	if b.host == nil || b.dir == "" {
+		return errSaveUnsupported
+	}
+	data, err := b.host.SaveBytes(time.Now(), savecompat.AutoSaveDescription("", mission), true)
+	if err != nil {
+		return err
+	}
+	return b.write(savecompat.AutoSaveFileName("", mission), data)
+}
+
+func (b *saveDirBackend) write(name string, data []byte) error {
+	if err := os.MkdirAll(b.dir, 0o755); err != nil {
+		return err
+	}
+	tmp := filepath.Join(b.dir, name+".tmp")
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, filepath.Join(b.dir, name)); err != nil {
+		return err
+	}
+	b.refresh()
+	return nil
+}
+
+// Load restores slot i into the running mission (0x41EA60 semantics, see
+// savegame.go); a save of another mission is refused.
+func (b *saveDirBackend) Load(i int) error {
+	if b.host == nil {
+		return errSaveUnsupported
+	}
+	if i < 0 || i >= len(b.files) {
+		return errors.New("no such save")
+	}
+	data, err := os.ReadFile(filepath.Join(b.dir, b.files[i]))
+	if err != nil {
+		return err
+	}
+	sf, err := savecompat.ParseSAV(data, savecompat.ParseOptions{})
+	if err != nil {
+		return err
+	}
+	if _, err := b.host.Load(sf); err != nil {
+		return err
+	}
+	if b.OnLoaded != nil {
+		b.OnLoaded()
+	}
+	return nil
+}
 func (b *saveDirBackend) Delete(i int) error {
 	if i < 0 || i >= len(b.files) {
 		return errors.New("no such save")
@@ -462,6 +557,14 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			s.opt = &ui.OptionsModel{Shift: ui.MissionShift, Store: s.store}
 		case ui.PageSave, ui.PageLoad:
 			s.saves = newSaveDirBackend(h.e.Config.SaveDir)
+			if ss := h.saveSess(sc, h.ps); ss != nil {
+				s.saves.host = ss
+				s.saves.OnLoaded = func() {
+					h.autoSaveDone = true
+					clear(h.seenDialog)
+					clear(h.seenAttn)
+				}
+			}
 			s.sl = ui.NewSaveLoad(s.page == ui.PageSave, ui.MissionShift, s.saves)
 		case ui.PageBrief:
 			if sc != nil {

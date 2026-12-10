@@ -10,6 +10,7 @@ import (
 	"joanofarc/internal/entities"
 	fscript "joanofarc/internal/format/script"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
@@ -25,6 +26,13 @@ type missionScript struct {
 	log      *slog.Logger
 	playHero int32
 	failure  error
+
+	// What a load needs to rebuild the VM like 0x41EA60 does: the opener, the
+	// seed and the config hooks, and the world whose step names the _des script.
+	open  fscript.Opener
+	seed  uint32
+	cfgs  []func(*gscript.Config)
+	world *world.World
 }
 
 // newMissionScript loads the script at path over the host. cfgs adjust the VM
@@ -34,7 +42,8 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 	if err != nil {
 		return nil, err
 	}
-	m := &missionScript{unitsHost: host, path: path, changes: make(map[int32]bool), log: log}
+	m := &missionScript{unitsHost: host, path: path, changes: make(map[int32]bool), log: log,
+		open: open, seed: seed, cfgs: cfgs, world: w}
 	cfg := gscript.Config{Host: m, Seed: seed, Log: log}
 	for _, f := range cfgs {
 		f(&cfg)
@@ -218,5 +227,29 @@ func (ps *playSession) removeMissionActor(a *missionActor) {
 	if ps.ai != nil {
 		delete(ps.ai.ents, recno)
 		ps.ai.order = slices.DeleteFunc(ps.ai.order, func(rec int) bool { return rec == recno })
+	}
+}
+
+// dropAllActors removes every populated-unit actor before a load replaces the
+// unit table; the next script tick re-creates the ones the save holds.
+func (ps *playSession) dropAllActors() {
+	for _, a := range slices.Clone(ps.mp.actors) {
+		ps.removeMissionActor(a)
+	}
+}
+
+// afterLoad re-binds the play session to the loaded main character.
+func (ps *playSession) afterLoad() {
+	sc := ps.mp.script
+	if sc == nil {
+		return
+	}
+	ps.recno = sc.playHero
+	ps.rts.Heroes[input.ActHero1] = ps.recno
+	if u, ok := sc.ents.Units.Get(ps.recno); ok {
+		x, y := ps.mp.stage.ToLocal(u.X, u.Y)
+		ps.pos, ps.heading = [3]float32{x, y, u.Z}, u.Heading
+		ps.body = physics.Body{Z: u.Z / physics.UnitsPerMetre}
+		ps.placeHero()
 	}
 }

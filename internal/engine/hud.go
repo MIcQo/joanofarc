@@ -14,6 +14,7 @@ import (
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/rules"
 	"joanofarc/internal/ui"
 )
 
@@ -58,6 +59,52 @@ type hudRuntime struct {
 
 	tw       ui.Typewriter // dialog reveal on the real frame clock
 	twDialog int           // dialog id the typewriter is revealing (0 = none)
+
+	// save binds the running mission to the save code; ps is the play session
+	// of the current frame; autoSaveDone latches the mission-start auto-save
+	// (taken once per new mission start, never after a load).
+	save         *saveSession
+	ps           *playSession
+	autoSaveDone bool
+}
+
+// saveSess returns the mission's save binding (nil outside a campaign mission).
+func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
+	if h.save != nil || sc == nil {
+		return h.save
+	}
+	var cmd *rules.CommandPoints
+	if ps != nil {
+		cmd = &ps.cmd
+	}
+	s, err := newSaveSession(sc, &h.msgLog, cmd)
+	if err != nil {
+		return nil
+	}
+	if ps != nil && ps.pv != nil {
+		s.minute = func() float32 { return ps.pv.minute }
+		s.dropActors = ps.dropAllActors
+		s.afterLoad = ps.afterLoad
+	}
+	h.save = s
+	return s
+}
+
+// autoSave is the first game frame of a new mission (0x4D48F0 -> 0x472D10).
+func (h *hudRuntime) autoSave(sc *missionScript, ps *playSession) {
+	if h.autoSaveDone || sc == nil || h.e.Config.SaveDir == "" {
+		return
+	}
+	s := h.saveSess(sc, ps)
+	if s == nil || sc.driver.VM.State().Stage < 1 { // wait for the first driver tick (stage value 1)
+		return
+	}
+	h.autoSaveDone = true
+	b := newSaveDirBackend(h.e.Config.SaveDir)
+	b.host = s
+	if err := b.AutoSave(s.mission); err != nil {
+		h.log.Warn("mission auto-save skipped", "mission", s.mission, "err", err)
+	}
 }
 
 // worldGridUnits is the .wor grid cell in world units: size = CreateGrid << 11.
@@ -262,7 +309,7 @@ func (h *hudRuntime) post(kind uint8, portrait, text string) {
 	if mission == 0 {
 		mission = h.e.missionNumber()
 	}
-	h.msgLog.Add(mission, kind, text, portrait)
+	h.msgLog.AddAt(uint32(h.e.Clock.GameTimeMS), mission, kind, text, portrait)
 }
 
 // Notice queues a line on the unlogged SMS ticker (pickups, area enter/leave,
@@ -272,6 +319,9 @@ func (h *hudRuntime) Notice(text string, kind, flag int) { h.sms.Push(text, kind
 // missionNumber is the campaign step the log groups its entries under.
 func (e *Engine) missionNumber() int {
 	if e.preview != nil && e.preview.mission != nil && e.preview.mission.world != nil && e.preview.mission.world.Step != nil {
+		if n := e.preview.mission.world.Mission; n > 0 {
+			return n // the campaign mission (DAT_00A58FA7), not the stage index
+		}
 		return e.preview.mission.world.Step.StepNo
 	}
 	return 0
@@ -299,6 +349,8 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 	click := down && !h.mouseDown
 	h.mouseDown = down
 	pressed := in.IsKeyPressed
+	h.ps = ps
+	h.autoSave(sc, ps)
 
 	modal := h.modalInput(in, click, sc, ps) && h.modalOpen(sc)
 	if !modal {

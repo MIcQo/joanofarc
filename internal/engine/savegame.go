@@ -1,0 +1,607 @@
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"joanofarc/internal/entities"
+	fscript "joanofarc/internal/format/script"
+	"joanofarc/internal/format/text"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
+	"joanofarc/internal/savecompat"
+	"joanofarc/internal/ui"
+	"joanofarc/internal/world"
+)
+
+// M12 save/load (docs/ghidra/i11-save-state.md). The engine maps live state to
+// the typed views of internal/savecompat (savecompat imports nothing from the
+// game, docs/07) and back. A load restores what the original restores (units,
+// items, places, facilities, nations, projectiles, the B/stage records, flag
+// banks, the objectives, the message log, command points, territories) and then
+// does what 0x41EA60 does to scripts: it runs the step's _des script again
+// (its get_scenario_stage guard is false after a load) and rebuilds the main
+// VM without running it, so init{} re-runs on the next tick over the restored
+// world. VM state itself is never saved.
+
+// ErrSaveMission is returned when a save belongs to another mission than the
+// one that is running: switching missions needs the restart hook.
+var ErrSaveMission = errors.New("the save belongs to another mission")
+
+// saveShadow keeps what a loaded save held that the engine has no live model
+// for yet, so saving again does not lose it (all of it is listed in missing()).
+type saveShadow struct {
+	World    *savecompat.WorldArraySnapshot // section 3 of the loaded save (template)
+	Triggers []savecompat.Trigger           // section 19: pending triggers
+	Light    savecompat.LightView           // section 16
+	Hud      savecompat.HudView             // section 17
+	Ending   uint32                         // section 5
+}
+
+// saveSession is the headless binding between one running mission and the
+// save code (no window needed).
+type saveSession struct {
+	mission int
+	m       *missionScript
+	log     *ui.MsgLog
+	cmd     *rules.CommandPoints
+	minute  func() float32 // time of day (minutes), nil = 720
+	speed   func() float32 // game speed, nil = 1
+
+	profile   savecompat.ProfileView
+	listA     []uint16 // the profile lists copied into B at mission start
+	listB     []uint16
+	worldSrc  savecompat.WorldSource // the section 3 recipe (i12), nil = template of a retail load only
+	shadow    saveShadow
+	textTab   map[string]string
+	stopUnits uint8 // B+0x71B stop-unit-process flag (script/UI set, only carried)
+
+	// dropActors removes the visual actors of the play session before a load
+	// replaces the unit table; nil in headless use.
+	dropActors func()
+	// afterLoad refreshes the play session (hero recno, camera) after a load.
+	afterLoad func()
+}
+
+// newSaveSession binds the live mission. A nil log or command points are
+// replaced by private ones.
+func newSaveSession(m *missionScript, log *ui.MsgLog, cmd *rules.CommandPoints) (*saveSession, error) {
+	if m == nil || m.world == nil || m.world.Step == nil {
+		return nil, errors.New("engine: saving needs a campaign mission")
+	}
+	if log == nil {
+		log = &ui.MsgLog{}
+	}
+	if cmd == nil {
+		cmd = &rules.CommandPoints{}
+	}
+	mission := m.world.Mission
+	if mission == 0 {
+		mission = m.world.Step.StepNo
+	}
+	return &saveSession{mission: mission, m: m, log: log, cmd: cmd, profile: savecompat.NewGameProfile("Player"),
+		shadow: saveShadow{Light: savecompat.LightView{Words: savecompat.DefaultLightWords}}}, nil
+}
+
+// missingSaveState lists what a save written by this build does not carry from
+// live state (shadowed from a loaded save when there was one).
+func missingSaveState() []string {
+	return []string{
+		"section 3 world array (needs the i12 recipe or a template of a retail load)",
+		"sections 15/16/17: controller extras, light stage and HUD records beyond the typed fields",
+		"section 19 triggers: .stg trigger consumption is not tracked",
+		"B: bribed counters, profile lists A/B changes (carried from the load only)",
+		"profile roster (surviving heroes with inventories) between missions",
+		"calendar day roll-over, section 2 speed (always 1.0)",
+		"recno-keyed script side state has no saved form: WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags",
+		"territory ownership is runtime state in the original; only script set_territory_nation overrides and loaded owners are kept",
+	}
+}
+
+// saveText is the text the original stores: a "[0001N]" string of a script is
+// resolved through the script's *EX.res table, and bytes of a Windows-1252
+// script literal become text (strings that already are UTF-8 stay).
+func (s *saveSession) saveText(str string) string {
+	if strings.HasPrefix(str, "[") {
+		if end := strings.IndexByte(str, ']'); end > 0 {
+			if t, ok := s.texts()[str[1:end]]; ok {
+				return t
+			}
+		}
+	}
+	if !utf8.ValidString(str) {
+		return savecompat.DecodeCP1252([]byte(str))
+	}
+	return str
+}
+
+// texts loads the dialogue tables of the step's scripts (<name>EX.res).
+func (s *saveSession) texts() map[string]string {
+	if s.textTab != nil || s.m.open == nil {
+		return s.textTab
+	}
+	s.textTab = map[string]string{}
+	step := s.m.world.Step
+	for _, name := range []string{step.ScriptFileName, step.DescriptionFileName} {
+		if name == "" {
+			continue
+		}
+		b, err := s.m.open("script/scenario/" + name + "EX.res")
+		if err != nil {
+			continue
+		}
+		ents, err := text.ParseDialogue(b)
+		if err != nil {
+			continue
+		}
+		for _, e := range ents {
+			s.textTab[e.ID] = e.Text
+		}
+	}
+	return s.textTab
+}
+
+func (s *saveSession) stageViewOf(w *world.World, sc *gscript.Scenario, ws *gscript.WorldState) savecompat.StageView {
+	st := w.Step
+	v := savecompat.StageView{
+		World: st.WorldFileName, Uni: st.UnitFileName, Script: st.ScriptFileName, Desc: st.DescriptionFileName,
+		Obj: st.ObjectiveFileName, Map: st.ObjectiveMapFileName,
+		Bits:  [4]uint32{sc.Flags, sc.Event[0], sc.Event[1], sc.Event[2]},
+		Value: int32(sc.Stage), Title: s.saveText(ws.ScenarioName), Subtitle: s.saveText(ws.ScenarioDesc),
+		TimeLimit: -1, Remaining: -1, Mode: int32(sc.Mode),
+	}
+	if ws.GameTimeLimit != [2]int{} {
+		v.TimeLimit, v.Remaining = int32(ws.GameTimeLimit[0]), int32(ws.GameTimeLimit[1])
+	}
+	return v
+}
+
+// battleView maps the live script/world state to section 4 (B).
+func (s *saveSession) battleView() savecompat.BattleView {
+	ws, sc := s.m.State(), s.m.driver.VM.State()
+	clock := s.m.Clock()
+	target := int32(1)
+	if r := ws.Misc.StepRequest; r > 0 {
+		target = int32(r)
+	}
+	b := savecompat.BattleView{
+		Mission: int32(s.mission), Stage: 1, TargetStage: target,
+		HeroesAvailable: s.mission >= 2,
+		FlagBackup:      sc.FlagBackup,
+		Stages:          []savecompat.StageView{s.stageViewOf(s.m.world, sc, ws)},
+		StartClock:      uint32(ws.Misc.RealStart),
+		PlayMs:          uint32(max(0, clock-ws.Misc.RealStart)),
+		CitizenKilled:   uint32(ws.CitizenKilled), FCitizenKilled: uint32(ws.Misc.FCitizenKilled), HouseBurnt: uint32(ws.Misc.HouseBurnt),
+		GoldCrates: uint32(ws.GoldCratesGot), TotalFood: uint32(ws.TotalFood), FoodCrates: uint32(ws.FoodCratesGot), FoodPicked: uint32(ws.FoodPicked),
+		FoodCanBePicked: ws.FoodCanBePicked, ObjMenuOpened: ws.ObjectiveMenuOpen,
+		CitizenSaved: uint32(ws.CitizenSaved), ObjCountTime: uint32(ws.ObjectiveCountTime),
+		RescueCount: uint32(ws.RescueCount), RescueLimit: uint32(ws.RescueLimit),
+		Reputation: int32(ws.Reputation), GeneralCount: int16(ws.Misc.GeneralCount), Challenge: ws.Misc.Challenge,
+		Result: uint8(ws.Result), Gold: int32(ws.Gold), DelayBeforeWin: uint32(ws.DelayBeforeWin), WinSince: uint32(ws.WinSince),
+		StopUnits:   s.stopUnits,
+		TotalPlayMs: uint32(int64(s.profile.PlayMs) + max(0, clock-ws.Misc.RealStart)),
+		ListA:       s.listA, ListB: s.listB,
+	}
+	for i := range b.CountTime {
+		b.CountTime[i] = uint32(ws.CountTime[i])
+	}
+	for i, g := range ws.Misc.Generals {
+		b.Generals[i] = int16(g)
+	}
+	for i := 0; i < ws.EndCount; i++ {
+		c := ws.EndCond[i]
+		b.EndConds = append(b.EndConds, savecompat.EndCondView{Type: uint8(c.Type), Desc: s.saveText(c.Desc), DescSet: c.DescSet,
+			Link: s.saveText(c.TerritoryLink), LinkSet: c.TerritoryLink != "", Finish: int16(c.Finish), Para1: int16(c.Para1), Para2: int16(c.Para2), Enabled: int16(c.Enabled),
+			Gold: int32(c.GoldAward), Exp: int32(c.ExpAward), Paid: c.Paid})
+	}
+	return b
+}
+
+// applyBattle restores the script-visible part of B into the live state.
+func (s *saveSession) applyBattle(b savecompat.BattleView) {
+	ws, sc := s.m.State(), s.m.driver.VM.State()
+	if len(b.Stages) > 0 && b.Stage >= 1 && int(b.Stage) <= len(b.Stages) {
+		st := b.Stages[b.Stage-1]
+		*sc = gscript.Scenario{Stage: int(st.Value), Mode: int(st.Mode), Flags: st.Bits[0], Event: [3]uint32{st.Bits[1], st.Bits[2], st.Bits[3]},
+			FlagBackup: b.FlagBackup}
+		// The subtitle text is lost by the writer bug (only its length is saved),
+		// so the live description is kept.
+		ws.ScenarioName = st.Title
+		ws.GameTimeLimit = [2]int{}
+		if st.TimeLimit >= 0 || st.Remaining >= 0 {
+			ws.GameTimeLimit = [2]int{int(st.TimeLimit), int(st.Remaining)}
+		}
+	}
+	for i := range ws.EndCond {
+		ws.EndCond[i] = gscript.EndCondition{}
+	}
+	ws.EndCount = len(b.EndConds)
+	for i, c := range b.EndConds {
+		ws.EndCond[i] = gscript.EndCondition{Type: int(c.Type), Finish: int(c.Finish), Para1: int(c.Para1), Para2: int(c.Para2),
+			Enabled: int(c.Enabled), GoldAward: int(c.Gold), ExpAward: int(c.Exp), Paid: c.Paid, DescSet: c.DescSet,
+			Desc: c.Desc, TerritoryLink: c.Link}
+	}
+	ws.Misc.StepRequest = int(b.TargetStage)
+	for i := range ws.CountTime {
+		ws.CountTime[i] = int(b.CountTime[i])
+	}
+	ws.CitizenKilled, ws.Misc.FCitizenKilled, ws.Misc.HouseBurnt = int(b.CitizenKilled), int(b.FCitizenKilled), int(b.HouseBurnt)
+	ws.GoldCratesGot, ws.TotalFood, ws.FoodCratesGot, ws.FoodPicked = int(b.GoldCrates), int(b.TotalFood), int(b.FoodCrates), int(b.FoodPicked)
+	ws.FoodCanBePicked, ws.ObjectiveMenuOpen = b.FoodCanBePicked, b.ObjMenuOpened
+	ws.CitizenSaved, ws.ObjectiveCountTime = int(b.CitizenSaved), int(b.ObjCountTime)
+	ws.RescueCount, ws.RescueLimit, ws.Reputation = int(b.RescueCount), int(b.RescueLimit), int(b.Reputation)
+	for i, g := range b.Generals {
+		ws.Misc.Generals[i] = int(g)
+	}
+	ws.Misc.GeneralCount, ws.Misc.Challenge = int(b.GeneralCount), b.Challenge
+	ws.Result, ws.Gold = int(b.Result), int(b.Gold)
+	ws.DelayBeforeWin, ws.WinSince = int(b.DelayBeforeWin), int64(b.WinSince)
+	s.listA, s.listB = append([]uint16(nil), b.ListA...), append([]uint16(nil), b.ListB...)
+	s.stopUnits = b.StopUnits
+	// 0x41EA60: the mission real-time clock restarts at the load.
+	ws.Misc.RealStart = s.m.Clock()
+}
+
+// ---- places, projectiles ----
+
+func exportPlaces(a *entities.SlotArray[entities.Place], units *entities.SlotArray[entities.Unit]) *savecompat.PlaceArraySnapshot {
+	slots, free := a.Snapshot()
+	out := &savecompat.PlaceArraySnapshot{Slots: make([]savecompat.PlaceSlot, len(slots)), FreeList: toCompatFreeList(free)}
+	for i, e := range slots {
+		if !e.Live {
+			continue
+		}
+		raw := e.Value.Raw
+		link := e.Value.Extra
+		// +0x1DE is a pointer to the linked object. The port flags it on every
+		// seeded place without a link target; a link to nothing is not saved.
+		if link == 0 || !units.IsLive(int32(link)) {
+			putU32(raw[:], 0x1DE, 0)
+			link = 0
+		}
+		p := savecompat.NewPlaceFromRaw(raw)
+		p.ZeroStale()
+		out.Slots[i] = savecompat.PlaceSlot{Live: true, Place: p, LinkID: int16(link)}
+	}
+	return out
+}
+
+func importPlaces(s *savecompat.PlaceArraySnapshot) *entities.SlotArray[entities.Place] {
+	slots := make([]entities.SlotEntry[entities.Place], len(s.Slots))
+	for i, sl := range s.Slots {
+		if sl.Live {
+			slots[i] = entities.SlotEntry[entities.Place]{Live: true, Value: entities.Place{Raw: sl.Place.Raw, Extra: uint16(sl.LinkID)}}
+		}
+	}
+	return entities.RestoreSlotArray(slots, toEntityFreeList(s.FreeList))
+}
+
+func exportThrows(a *entities.SlotArray[entities.Projectile]) *savecompat.ThrowItemArraySnapshot {
+	slots, free := a.Snapshot()
+	out := &savecompat.ThrowItemArraySnapshot{Slots: make([]savecompat.ThrowSlot, len(slots)), FreeList: toCompatFreeList(free)}
+	for i, e := range slots {
+		if e.Live {
+			out.Slots[i] = savecompat.ThrowSlot{Live: true, Item: savecompat.ThrowItem{Raw: e.Value.Raw}}
+			out.Slots[i].Item.ZeroStale()
+		}
+	}
+	return out
+}
+
+func importThrows(s *savecompat.ThrowItemArraySnapshot) *entities.SlotArray[entities.Projectile] {
+	slots := make([]entities.SlotEntry[entities.Projectile], len(s.Slots))
+	for i, sl := range s.Slots {
+		if sl.Live {
+			slots[i] = entities.SlotEntry[entities.Projectile]{Live: true, Value: entities.Projectile{Raw: sl.Item.Raw}}
+		}
+	}
+	return entities.RestoreSlotArray(slots, toEntityFreeList(s.FreeList))
+}
+
+// ---- territories ----
+
+var (
+	territoryScale = map[string]uint8{"settlement": 0, "small_camp": 1, "large_camp": 2, "castle": 3, "paris": 4}
+	territoryType  = map[string]uint8{"camp": 0, "town": 1, "city": 2, "castle": 3, "church": 4, "forest": 5}
+)
+
+const (
+	shapeRect, shapeCircle, shapeQuad = 0, 1, 2
+)
+
+// territoryFromDef maps a .ter CreateTerritory block to the 0xE0 record
+// (0x4F9330, retail checked on S1L1w and S3L1w): bbox = centre then
+// coordinate, shapes by area type, radius in coordinate slot 8.
+func territoryFromDef(d resources.TerritoryDef, owner int32) savecompat.Territory {
+	t := savecompat.Territory{
+		SettlementType: territoryScale[strings.ToLower(d.Scale)], Terrain: territoryType[strings.ToLower(d.Type)],
+		BBox:  [4]int32{int32(d.Center[0]), int32(d.Center[1]), int32(d.Coordinate[0]), int32(d.Coordinate[1])},
+		Owner: owner,
+	}
+	copy(t.Name[:], savecompat.EncodeCP1252(d.Name))
+	copy(t.ScrName[:], d.ScrName)
+	if v, ok := d.Flags["DisableBeingAttacked"]; ok && v != "" && v != "0" {
+		t.DisableBeingAttacked = 1
+	}
+	for i, a := range d.Areas {
+		if i >= 4 {
+			break
+		}
+		t.ShapeCount++
+		switch a.Type {
+		case "circle":
+			t.ShapeType[i] = shapeCircle
+			t.Coord[0][i], t.Coord[1][i], t.Coord[8][i] = int32(a.Center[0]), int32(a.Center[1]), int32(a.Radius)
+		case "rectangle":
+			t.ShapeType[i] = shapeRect
+			if len(a.Points) >= 2 {
+				t.Coord[0][i], t.Coord[1][i] = int32(a.Points[0][0]), int32(a.Points[0][1])
+				t.Coord[2][i], t.Coord[3][i] = int32(a.Points[1][0]), int32(a.Points[1][1])
+			}
+		default: // polygon / quadrilateral [H]: x0 y0 x1 y1 ... in slots 0..7
+			t.ShapeType[i] = shapeQuad
+			for k := 0; k < 4 && k < len(a.Points); k++ {
+				t.Coord[2*k][i], t.Coord[2*k+1][i] = int32(a.Points[k][0]), int32(a.Points[k][1])
+			}
+		}
+	}
+	return t
+}
+
+func territoryKey(recno int) string { return "terr:" + strconv.Itoa(recno) + ":nation" }
+
+// territories is section 18: the world's .ter territories with the owner the
+// script set (set_territory_nation, kept in the side state).
+func (s *saveSession) territories() []savecompat.Territory {
+	defs := s.territoryOrder()
+	var out []savecompat.Territory
+	side := s.m.Side()
+	for i, d := range defs {
+		owner := int32(world.NationForKingdom(d.Kingdom))
+		if v, ok := side.N[territoryKey(i+1)]; ok {
+			owner = int32(v)
+		}
+		out = append(out, territoryFromDef(d, owner))
+	}
+	return out
+}
+
+// territoryOrder is the recno order of the territories: the retail saves list
+// them by centre Y descending (S3L1: file order Orleans, Bourges, Blois is
+// saved Blois, Bourges, Orleans; S1L1 is saved in file order) [H, two data points].
+func (s *saveSession) territoryOrder() []resources.TerritoryDef {
+	defs := append([]resources.TerritoryDef(nil), s.m.world.Territories...)
+	sort.SliceStable(defs, func(i, j int) bool { return defs[i].Center[1] > defs[j].Center[1] })
+	return defs
+}
+
+// ---- snapshot ----
+
+// synthInput builds the typed save input from the live state.
+func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecompat.SynthInput, error) {
+	ents := s.m.ents
+	snaps := ExportEntitySnapshots(ents)
+	ws := s.m.State()
+	clock := s.m.Clock()
+	minute := float32(720)
+	if s.minute != nil {
+		minute = s.minute()
+	}
+	sd := ws.StartDate
+	if sd == [6]int{} {
+		sd = [6]int{1429, 4, 29}
+	}
+	// The time of day rolls into the date past 1440 minutes.
+	date := time.Date(sd[0], time.Month(sd[1]), sd[2], 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(minute)/1440)
+	minute -= float32(int(minute) / 1440 * 1440)
+	speed := float32(1)
+	if s.speed != nil {
+		speed = s.speed()
+	}
+	var flag byte
+	if auto {
+		flag = 1
+	}
+	bv := s.battleView()
+	in := savecompat.SynthInput{
+		Now: now, Local: time.Local, Description: desc, AutoFlag: flag,
+		Calendar: savecompat.NewCalendarView(date.Year(), int(date.Month()), date.Day(), minute, int32(max(0, clock-ws.Misc.RealStart)/1000), int32(now.Unix())),
+		Sys:      savecompat.SysView{Speed: speed, SavedSpeed: 1, Running: 1, ClockMs: uint32(clock)},
+		Ending:   s.shadow.Ending,
+		World:    s.worldSource(),
+		Battle:   bv,
+		Nations:  snaps.Nations, Facilities: snaps.Facilities, Items: snaps.Items, Units: snaps.Units,
+		Places: exportPlaces(ents.Places, ents.Units), Throws: exportThrows(ents.Projectiles),
+		Profile:    s.profile,
+		Controller: savecompat.ControllerView{MainChar: int32(ws.Main[1]), CommandPoints: int32(s.cmd.Cur)},
+		Light:      s.shadow.Light, Hud: s.shadow.Hud,
+		Territories: s.territories(), Triggers: s.shadow.Triggers,
+	}
+	in.Messages.CurrentMission = uint32(s.mission)
+	for _, e := range s.log.Entries() {
+		in.Messages.Entries = append(in.Messages.Entries, savecompat.MsgView{Mission: int16(e.Mission), Kind: e.Kind, Stamp: e.Stamp, Text: e.Text, Portrait: e.Portrait})
+	}
+	return in, nil
+}
+
+// worldSource is the section 3 hook: the i12 recipe when one is installed,
+// otherwise the template of the retail save this session was loaded from.
+func (s *saveSession) worldSource() savecompat.WorldSource {
+	if s.worldSrc != nil {
+		return s.worldSrc
+	}
+	return savecompat.WorldTemplate(s.shadow.World)
+}
+
+// SaveBytes writes the current state as .SAV bytes; it fails with
+// savecompat.ErrWorldSynthUnavailable while section 3 cannot be produced.
+func (s *saveSession) SaveBytes(now time.Time, desc string, auto bool) ([]byte, error) {
+	in, err := s.synthInput(now, desc, auto)
+	if err != nil {
+		return nil, err
+	}
+	return savecompat.SynthesizeSAV(in)
+}
+
+// ---- load ----
+
+// loadReport is what a load observed, for tests and the log.
+type loadReport struct {
+	EndCountBefore, EndCountAfter int
+	Units, Items                  int
+}
+
+// Load restores a parsed save into the running mission.
+func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
+	var rep loadReport
+	bt := sf.Sections[3].Battle
+	if bt == nil || sf.Sections[12].Units == nil || sf.Sections[9].Items == nil {
+		return rep, errors.New("engine: the save lacks sections 4, 10 or 13")
+	}
+	bv := savecompat.ViewFromBattle(bt)
+	if int(bv.Mission) != s.mission {
+		return rep, fmt.Errorf("%w (save: mission %d, running: mission %d)", ErrSaveMission, bv.Mission, s.mission)
+	}
+	if bv.Stage >= 1 && int(bv.Stage) <= len(bv.Stages) {
+		if st := bv.Stages[bv.Stage-1]; !strings.EqualFold(st.Script, s.m.world.Step.ScriptFileName) {
+			return rep, fmt.Errorf("%w: script %q, running %q", ErrSaveMission, st.Script, s.m.world.Step.ScriptFileName)
+		}
+	}
+	m := s.m
+	// clear + read: the entity arrays replace the live ones in place so every
+	// holder of the pointer (host, AI, combat) sees the loaded world.
+	old := map[int32]bool{}
+	m.ents.Units.ForEachLive(func(r int32, _ *entities.Unit) { old[r] = true })
+	if s.dropActors != nil {
+		s.dropActors()
+	}
+	loaded := ImportEntitySnapshots(EntitySnapshots{Nations: sf.Sections[6].Nations, Facilities: sf.Sections[8].Facilities,
+		Items: sf.Sections[9].Items, Units: sf.Sections[12].Units})
+	if p := sf.Sections[7].Places; p != nil {
+		loaded.Places = importPlaces(p)
+	}
+	if t := sf.Sections[11].Throws; t != nil {
+		loaded.Projectiles = importThrows(t)
+	}
+	loaded.Difficulty = m.ents.Difficulty
+	*m.ents = *loaded
+	m.synced = nil
+	rep.Units, rep.Items = m.ents.Units.LiveCount(), m.ents.Items.LiveCount()
+	clear(m.changes)
+	hero := int32(0)
+	if c := sf.Sections[14].FixedRecs; len(c) > 0 {
+		hero = savecompat.ViewFromController(c).MainChar
+	}
+	m.ents.Units.ForEachLive(func(r int32, _ *entities.Unit) { old[r] = true })
+	for r := range old {
+		m.changes[r] = r != hero // the controlled actor is only "moved", never recreated
+	}
+
+	// 0x41EA60 clears the controller and the cut-scene object before reading:
+	// nothing transient of the live game may stall the restarted script.
+	ws := m.State()
+	resetTransient(ws)
+	// scenario state, objectives, counters; the main hero comes from section 15.
+	s.applyBattle(bv)
+	ws.Main[1] = int(hero)
+	m.main, m.playHero = int(hero), hero
+	if c := sf.Sections[14].FixedRecs; len(c) > 0 {
+		s.cmd.Cur = int(savecompat.ViewFromController(c).CommandPoints)
+	}
+
+	// message log, profile, territory owners, shadows.
+	if msgs := sf.Sections[19].Messages; msgs != nil {
+		var recs []ui.LogEntry
+		for _, e := range savecompat.ViewFromMessageLog(msgs).Entries {
+			recs = append(recs, ui.LogEntry{Mission: int(e.Mission), Kind: e.Kind, Stamp: e.Stamp, Text: e.Text, Portrait: e.Portrait})
+		}
+		s.log.Restore(recs)
+	}
+	if pr := sf.Sections[13].Profiles; pr != nil {
+		if v, ok := savecompat.ViewFromProfile(pr); ok {
+			s.profile = v
+		}
+	}
+	if t := sf.Sections[17].Territory; t != nil {
+		defs := s.territoryOrder()
+		for i, rec := range t.Recs {
+			if i < len(defs) && rec.Owner != int32(world.NationForKingdom(defs[i].Kingdom)) {
+				m.Side().Set(territoryKey(i+1), int(rec.Owner))
+			}
+		}
+	}
+	s.shadow.World = sf.Sections[2].World
+	if t := sf.Sections[18].Triggers; t != nil {
+		s.shadow.Triggers = append([]savecompat.Trigger(nil), t.Recs...)
+	}
+	if l := sf.Sections[15].FixedRecs; len(l) == 11 {
+		s.shadow.Light = savecompat.LightView{Stage: l[8], Weather: [2][]byte{l[9], l[10]}}
+		for i := 0; i < 8; i++ {
+			s.shadow.Light.Words[i] = binaryLE32(l[i])
+		}
+	}
+	if h := sf.Sections[16].FixedRecs; len(h) == 9 {
+		copy(s.shadow.Hud.Recs[:], h)
+	}
+	if e := sf.Sections[4].FixedRecs; len(e) == 1 {
+		s.shadow.Ending = binaryLE32(e[0])
+	}
+
+	// 0x41EA60: the step's _des script runs once over the restored scenario
+	// state (its stage guard is false now) and the main VM is rebuilt without
+	// running it; init{} runs on the next tick.
+	rep.EndCountBefore = ws.EndCount
+	if err := m.rerunDescription(m.driver.VM.State()); err != nil {
+		return rep, err
+	}
+	rep.EndCountAfter = ws.EndCount
+	m.driver.VM.Reload()
+	m.failure = nil
+	if s.afterLoad != nil {
+		s.afterLoad()
+	}
+	return rep, nil
+}
+
+// resetTransient clears the cut-scene, the modal interfaces and the queued
+// UI/camera requests; none of them has a saved form.
+func resetTransient(ws *gscript.WorldState) {
+	ws.Cut = gscript.CutScene{}
+	ws.Buy, ws.Brief, ws.Letter = gscript.Modal{}, gscript.Modal{}, gscript.Modal{}
+	ws.BuyShop, ws.BuySeller, ws.LetterItem = 0, 0, 0
+	ws.TitleUntil = 0
+	ws.Dialogs, ws.Attention, ws.Camera, ws.Events = nil, nil, nil, nil
+	ws.Triggers, ws.HUDText, ws.Saves = nil, nil, nil
+}
+
+func binaryLE32(b []byte) uint32 {
+	return uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16 | uint32(b[3])<<24
+}
+
+// rerunDescription runs the _des script of the step once, like the loader.
+func (m *missionScript) rerunDescription(state *gscript.Scenario) error {
+	step := m.world.Step
+	if step == nil || step.DescriptionFileName == "" || m.open == nil {
+		return nil
+	}
+	des, err := gscript.Load(gscript.ScenarioPath(step.DescriptionFileName), fscript.Opener(m.open))
+	if err != nil {
+		return err
+	}
+	cfg := gscript.Config{Host: m, Seed: m.seed, Log: m.log, State: state}
+	for _, f := range m.cfgs {
+		f(&cfg)
+	}
+	dvm := gscript.New(des, cfg)
+	dvm.Tick()
+	if dvm.Err != nil {
+		return fmt.Errorf("description script %q: %w", step.DescriptionFileName, dvm.Err)
+	}
+	return nil
+}
