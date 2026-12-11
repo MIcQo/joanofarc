@@ -125,14 +125,16 @@ func meleeFamily(w World, aiID, u int) int {
 		return rtsMoveTo(w, u)
 	case TaskApproachPlace:
 		return approachPlace(w, u)
+	}
+	if aiID == AIArcher || aiID == AIArcherGeneral {
+		return archerTask(w, aiID, u, task, r.Addr) // one body per row [C i34 1.1]
+	}
+	switch task {
 	case TaskRTSAttackUnit, TaskRTSAttackItem:
 		return rtsAttack(w, aiID, u, task)
 	}
 	// TODO(ghidra h3 2.3): task 6/10/18/19 bodies are "type 1's with the circling
 	// block removed"; routed to the engage handler of the family.
-	if aiID == AIArcher || aiID == AIArcherGeneral {
-		return engageArcher(w, aiID, u)
-	}
 	return engage(w, aiID, u, task)
 }
 

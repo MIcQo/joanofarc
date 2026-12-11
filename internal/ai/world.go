@@ -76,6 +76,16 @@ type World interface {
 	CutSceneActive() bool            // 0x4301C0 byte +0x744
 	CanProcessInCutScene(u int) bool // unit +0x2E
 
+	// Items (gates, walls, siege targets; i34 1.1 / 1.2).
+	SearchItem(u int, filter string, rng int) int // 0x6519D0 ("EC", "EGC", "EK"), third argument 0
+	ItemDist(u, i int) int                        // 0x653060: 3-D distance to item +0x56, truncated; 0 invalid
+	ItemClass(i int) int                          // item +0x4E (1 gate, 4 wall, 10 ...), 0 invalid
+	ItemHP(i int) int                             // class 1: +0xC2, class 4: +0xC6 of the item's sub-record
+	ItemSize(i int) int                           // short(item type +0x24)
+	RotationToItem(u, i int) int                  // 0x653000: bearing to the item (TURN argument)
+	RelAngleItem(u, i int) int                    // 0x65F0F0: relative angle to the item, truncated
+	GateState(i int) int                          // 0x6524A0: gate +0xD1 (0 closed), -1 not a gate
+
 	// Siege.
 	HasSlot(u int, kind string) int // 0x656BB0: -1 gone, 0 not crewed, 1 crewed
 	EngineItemClass(u int) int      // weapon item class (+0x309)

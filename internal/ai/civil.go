@@ -41,12 +41,13 @@ func citizenIdle(w World, u int) {
 		ex, ey, _ := w.Pos(e)
 		// [C i14 Q8.7] num = self.y-enemy.y, den = self.x-enemy.x, atan (not
 		// atan2, so cos >= 0); p1 = sin*r, p2 = cos*r (0x7B2404 sin, 0x7B24B4 cos).
-		ang := math.Atan(float64(uy-ey) / float64(ux-ex))
+		// The subtraction runs in x87 precision (i34 1.3).
+		ang := math.Atan((float64(uy) - float64(ey)) / (float64(ux) - float64(ex)))
 		// 0x545647 draws the third parameter first, then the planar magnitude [C i17 Q4.17].
 		dz := pushOut(w.Rand(400)-400, 100)
 		r := w.Rand(400)
-		dx := int(math.Sin(ang) * float64(r))
-		dy := int(math.Cos(ang) * float64(r))
+		dx := ftol(math.Sin(ang) * float64(r))
+		dy := ftol(math.Cos(ang) * float64(r))
 		q := w.Queue(u)
 		q.Clear()
 		if w.Rand(5) <= 3 {
@@ -219,4 +220,14 @@ func rtsAttack(w World, aiID, u, task int) int {
 	w.SetMode(u, ModeAttack)
 	turn(w, u, t, 4)
 	return Attack(w, aiID, u, t)
+}
+
+// ftol is __ftol: truncation toward zero, 0x80000000 (MinInt32) for NaN or
+// out-of-range values (same enemy position gives atan(0/0) = NaN, i34 1.3).
+// Go's int(NaN) is platform dependent.
+func ftol(v float64) int {
+	if math.IsNaN(v) || v >= 2147483648 || v < -2147483648 {
+		return math.MinInt32
+	}
+	return int(v)
 }

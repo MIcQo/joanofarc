@@ -38,6 +38,8 @@ type aiRuntime struct {
 	names []string
 	dt    int // ms of the tick being run
 
+	idle2Ch, idle3Ch float32 // GAMEPLAY IDLE2_CH / IDLE3_CH
+
 	// los is the line-of-sight test of the "E" search (0x560D80, body not
 	// decoded); tests may replace it.
 	los func(a, b *aiEnt) bool
@@ -147,6 +149,9 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	rt.RecruitHook = rt.recruitOne
 	rt.mission = e.missionNumber
 	rt.items, _ = resources.LoadItems(e.FS)
+	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
+		rt.idle2Ch, rt.idle3Ch = gp.Idle2Ch, gp.Idle3Ch
+	}
 	if ps.cb != nil {
 		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
 		ps.cb.heal = rt.autoHeal
@@ -286,11 +291,12 @@ func (rt *aiRuntime) nation(unit *aiEnt) int16 {
 }
 
 // Search implements search_for_unit (0x54B480, i4 section 7) for the filters
-// that need only positions: "T" (current target), "P" (main character) and
-// "E" (hostile non-siege living units in range with line of sight). The
-// first letter decides: the second letter is ignored ("EK" == "EGC" == "E")
-// except "xP" (inside a place), which finds nothing (no places yet). Letters
-// S, F, O and the catch-all are not implemented and find nothing.
+// that need only positions: "T" (current target), "P" (main character),
+// "E" (hostile non-siege living units in range with line of sight) and "S"
+// (hostile siege units); "E" / "S" run through SearchEx (ai_search.go) with
+// the extra arguments zero. The second letter 'P' restricts to a place; other
+// second letters are ignored. Letters F, O and the catch-all are not
+// implemented and find nothing.
 //
 // "E": range 0 means 1600; candidates are capped by range (<200:2, <1000:5,
 // <2000:10, <3000:20, else 100: the nearest ones are kept [H]); the current
@@ -301,9 +307,6 @@ func (rt *aiRuntime) nation(unit *aiEnt) int16 {
 func (rt *aiRuntime) Search(u int, filter string, r int) int {
 	me := rt.get(u)
 	if filter == "" {
-		return 0
-	}
-	if len(filter) > 1 && filter[1] == 'P' {
 		return 0
 	}
 	switch filter[0] {
@@ -317,8 +320,8 @@ func (rt *aiRuntime) Search(u int, filter string, r int) int {
 		if h := rt.ents[rt.hero]; h != nil && !h.dead && rt.hero != u && rt.Dist(u, rt.hero) <= float32(searchRange(r)) {
 			return rt.hero
 		}
-	case 'E':
-		return rt.searchEnemy(me, searchRange(r))
+	case 'E', 'S':
+		return rt.SearchEx(u, filter, r, 0, 0, 0, 0) // ai_search.go
 	case 'L':
 		// -1 when the unit has no leader or is the leader, else the leader when
 		// alive and within range (search_unit.go, i4 section 7).
@@ -381,70 +384,6 @@ type candidate struct {
 	cls  int
 }
 
-func (rt *aiRuntime) searchEnemy(me *aiEnt, r int) int {
-	if t := rt.ents[me.target]; t != nil && !t.dead && t.rec != me.rec && rt.hostile(me, t) &&
-		rt.Dist(me.rec, t.rec) <= float32(r) && rt.Rand(100) < 96 {
-		return t.rec // 96% stickiness
-	}
-	var cs []candidate
-	for rec, en := range rt.ents {
-		if rec == me.rec || en.dead || en.class == rules.ClassSiege || !rt.hostile(me, en) {
-			continue
-		}
-		d := rt.Dist(me.rec, rec)
-		if d > float32(r) {
-			continue
-		}
-		c := candidate{ent: en, d: d, cls: en.class, tier: en.ranking}
-		if cu := rt.cb.get(rec); cu != nil {
-			c.hp, c.tier, c.cls = cu.hp, cu.tier, cu.class
-		}
-		cs = append(cs, c)
-	}
-	sort.Slice(cs, func(i, j int) bool {
-		if cs[i].d != cs[j].d {
-			return cs[i].d < cs[j].d
-		}
-		return cs[i].ent.rec < cs[j].ent.rec
-	})
-	if n := candidateCap(r); len(cs) > n {
-		cs = cs[:n]
-	}
-	sort.Slice(cs, func(i, j int) bool { return cs[i].ent.rec < cs[j].ent.rec })
-	mode := behaviourMode(me.behaviour)
-	var best *candidate
-	for i := range cs {
-		c := &cs[i]
-		if rt.los != nil && !rt.los(me, c.ent) {
-			continue
-		}
-		if best == nil {
-			best = c
-			continue
-		}
-		better, pct := false, 51
-		switch mode {
-		case selNearest:
-			better = c.d < best.d
-		case selWeakest:
-			better = c.hp < best.hp
-		case selTier:
-			better = c.tier > best.tier
-		case selClass:
-			better = isArcherClass(c.cls) && !isArcherClass(best.cls)
-		case selRanking:
-			better, pct = c.tier > best.tier || (c.tier == best.tier && c.d < best.d), 81
-		}
-		if better && rt.Rand(100) < pct {
-			best = c
-		}
-	}
-	if best == nil {
-		return 0
-	}
-	return best.ent.rec
-}
-
 func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.ClassCrossbow }
 
 // onHit is the combat hook of 0x75D540 step 1: a living victim that is not
@@ -500,13 +439,6 @@ func (rt *aiRuntime) ScenarioIndex() int {
 	return rt.mission()
 }
 
-// SearchEx is 0x6517C0 with all seven arguments. The "E" search does not
-// model fromLeader, the place filter or the angle windows yet (REMAINING
-// A.12), so it falls back to Search [H].
-func (rt *aiRuntime) SearchEx(u int, filter string, r, fromLeader, place, ang1, ang2 int) int {
-	return rt.Search(u, filter, r)
-}
-
 // CurrentOrder is the running order id (queue +0x1D), 0 none.
 func (rt *aiRuntime) CurrentOrder(u int) int {
 	if en := rt.get(u); en.cur != nil {
@@ -524,7 +456,7 @@ func (rt *aiRuntime) StopUnit(u int) {
 	rt.stopWalk(en)
 	en.walking = false
 	if a := en.act; a.idle != nil && !rt.idlePlaying(a) {
-		a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+		rt.playIdle(en)
 	}
 }
 
@@ -704,6 +636,9 @@ func (rt *aiRuntime) tick(dtMs int) {
 		} else {
 			en.queue.Expire(rt.clock)
 		}
+		if a := en.act; a != nil && en.cur == nil && a.mover == nil && a.idle != nil && a.anim.Finished() && rt.idlePlaying(a) {
+			rt.playIdle(en) // a non-looping IDLE2/IDLE3 ended: pick the next idle
+		}
 		rt.execute(en)
 		if ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil) {
 			rt.Thinks++
@@ -719,13 +654,55 @@ func (rt *aiRuntime) pop(en *aiEnt) {
 	en.queue.Remove(en.cur.ID)
 	en.cur, en.started, en.attacking, en.action, en.walking = nil, false, false, aiActionIdle, false
 	if a := en.act; a != nil && a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
-		a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+		rt.playIdle(en)
 	}
 }
 
 func (rt *aiRuntime) idlePlaying(a *missionActor) bool {
 	_, c, ok := a.anim.Clip()
-	return ok && a.idle != nil && c.Name == a.idle.Clip.Name
+	if !ok || a.idle == nil {
+		return false
+	}
+	if c.Name == a.idle.Clip.Name {
+		return true
+	}
+	for _, m := range []string{"IDLE2", "IDLE3"} {
+		if v := clipFor(a, animation.ActionKey{Position: "STAND", Movement: m}); v != nil && c.Name == v.Clip.Name {
+			return true
+		}
+	}
+	return false
+}
+
+// defIdle2Ch / defIdle3Ch are the shipped GAMEPLAY IDLE2_CH / IDLE3_CH, used
+// when GAMEPLAY.RES is unavailable.
+const defIdle2Ch, defIdle3Ch = 0.2, 0.4
+
+// playIdle is the return-to-idle clip pick of 0x508B90 / 0x429EC0: IDLE2 /
+// IDLE3 / IDLE at 20 / 20 / 60 %. IDLE2 and IDLE3 do not loop (action ids 2
+// and 3 are in the default arm of 0x4FF9F0); tick restarts the pick when they
+// end. A unit lacking the variant row plays plain IDLE [H].
+func (rt *aiRuntime) playIdle(en *aiEnt) {
+	a := en.act
+	act := a.idle
+	if rt.rng != nil {
+		i2, i3 := rt.idle2Ch, rt.idle3Ch
+		if i2 == 0 && i3 == 0 {
+			i2, i3 = defIdle2Ch, defIdle3Ch
+		}
+		switch animation.IdleVariant(rt.rng.Float32(), i2, i3) {
+		case 2:
+			if v := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "IDLE2"}); v != nil {
+				act = v
+			}
+		case 3:
+			if v := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "IDLE3"}); v != nil {
+				act = v
+			}
+		}
+	}
+	id, _ := animation.ActionID(act.Row.Movement)
+	a.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: animation.LoopForAction(id), BlendMs: act.BlendMs()})
 }
 
 // clipFor finds the actor's action for the order (nil when the unit has none).
@@ -740,7 +717,14 @@ func clipFor(a *missionActor, k animation.ActionKey) *animation.Action {
 }
 
 // playClip starts an action on the actor and records its AM2 effects.
+//
+// The loop flag comes from the 0x4FF9F0 action-id table (animation.LoopForAction).
+// The caller's loop argument only forces a loop for locomotion and guard clips,
+// which the original starts through its own movement paths rather than that
+// table [H].
 func (rt *aiRuntime) playClip(en *aiEnt, act *animation.Action, loop bool) {
+	id, _ := animation.ActionID(act.Row.Movement)
+	loop = loop || animation.LoopForAction(id)
 	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, BlendMs: act.BlendMs()})
 	en.Effects = effectsOf(act)
 	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)

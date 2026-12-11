@@ -61,6 +61,15 @@ type fakeWorld struct {
 	stopped           []int
 	followR           int
 	searchEx          [][7]int // u, rng, fromLeader, place, ang1, ang2, result
+	searchExF         []string // filter of each SearchEx call
+	searchItem        []string // "filter|range" of each SearchItem call
+	itemDist          int
+	itClass           int
+	itemHP            int
+	itemSize          int
+	rotItem           int
+	relItem           int
+	gate              int
 }
 
 func newFake() *fakeWorld {
@@ -127,8 +136,20 @@ func (w *fakeWorld) Search(u int, f string, r int) int {
 func (w *fakeWorld) SearchEx(u int, f string, r, fl, pl, a1, a2 int) int {
 	v := w.Search(u, f, r)
 	w.searchEx = append(w.searchEx, [7]int{u, r, fl, pl, a1, a2, v})
+	w.searchExF = append(w.searchExF, f)
 	return v
 }
+func (w *fakeWorld) SearchItem(u int, f string, r int) int {
+	w.searchItem = append(w.searchItem, f+"|"+itoa(r))
+	return w.Search(u, f, r)
+}
+func (w *fakeWorld) ItemDist(u, i int) int                 { return w.itemDist }
+func (w *fakeWorld) ItemClass(i int) int                   { return w.itClass }
+func (w *fakeWorld) ItemHP(i int) int                      { return w.itemHP }
+func (w *fakeWorld) ItemSize(i int) int                    { return w.itemSize }
+func (w *fakeWorld) RotationToItem(u, i int) int           { return w.rotItem }
+func (w *fakeWorld) RelAngleItem(u, i int) int             { return w.relItem }
+func (w *fakeWorld) GateState(i int) int                   { return w.gate }
 func (w *fakeWorld) CurrentOrder(u int) int                { return w.units[u].cur }
 func (w *fakeWorld) FollowRadius(f int) int                { return w.followR }
 func (w *fakeWorld) StopUnit(u int)                        { w.stopped = append(w.stopped, u) }
