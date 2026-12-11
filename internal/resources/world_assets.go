@@ -63,6 +63,9 @@ type WorldDef struct {
 	Nodes        []WorldNode
 	// OtherKinds counts blocks other than CreateGrid/CreateNode, by kind.
 	OtherKinds map[string]int
+	// Waters are the CreateWater blocks in world coordinates (water.cpp
+	// 0x4F5210 [C i24 s8]); they also count in OtherKinds.
+	Waters []WaterRegion
 }
 
 // UnitPlacement is one CreateUnit block of a stage .uni file (S06, S07 §1).
@@ -229,6 +232,14 @@ func worldFromBlocks(blocks []text.CreateBlock) *WorldDef {
 			})
 		default:
 			w.OtherKinds[blk.Kind]++
+			if blk.Kind == "CreateWater" {
+				sound := str("WaterSoundCode")
+				if strings.EqualFold(sound, "none") {
+					sound = ""
+				}
+				w.Waters = append(w.Waters, WaterRegion{Name: str("WaterName"), SoundCode: sound,
+					X: f32("X"), Y: f32("Y"), Z: f32("Z"), Width: f32("WIDTH"), Length: f32("LENGTH")})
+			}
 		}
 	}
 	return w

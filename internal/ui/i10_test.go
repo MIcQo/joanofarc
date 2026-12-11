@@ -234,3 +234,11 @@ func TestSpriteTurnQuad(t *testing.T) {
 		t.Fatalf("quad %+v (%v)", q, miss)
 	}
 }
+
+// The original tests left, up, down, right, then UL, UR, DL, DR [C i24 s3].
+func TestNeighbourOrder(t *testing.T) {
+	want := [8]minimap.Neighbour{{DCol: -1}, {DRow: -1}, {DRow: 1}, {DCol: 1}, {DCol: -1, DRow: -1}, {DCol: 1, DRow: -1}, {DCol: -1, DRow: 1}, {DCol: 1, DRow: 1}}
+	if minimap.NeighbourTable != want {
+		t.Fatalf("%v", minimap.NeighbourTable)
+	}
+}

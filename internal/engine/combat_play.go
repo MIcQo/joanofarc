@@ -639,6 +639,41 @@ func (cb *combatSim) hDrop(v *cunit) {
 	}
 }
 
+// clearGround is the probe 0x693170: a ground polygon under the model (the
+// port's actors always stand on ground [H]) and no other live model whose body
+// overlaps (2D cylinder test with the unit radii [H] for 0x6A31D0).
+func (cb *combatSim) clearGround(v *cunit) bool {
+	p := cb.pos(v)
+	for _, o := range cb.units {
+		if o == v || !cb.alive(o) {
+			continue
+		}
+		q := cb.pos(o)
+		dx, dy := p[0]-q[0], p[1]-q[1]
+		if r := v.radius + o.radius; dx*dx+dy*dy < r*r {
+			return false
+		}
+	}
+	return true
+}
+
+// explosiveReaction is the 0x2000 branch of 0x75D540 [C i24 s5]: a mounted
+// victim on clear ground falls (0x501190(0x4E,0,1) = H_DROP); a mounted victim
+// with the probe blocked flinches; an unmounted one takes the 0x509000 knock-down.
+func (cb *combatSim) explosiveReaction(v *cunit, from [3]float32, force float32) {
+	if cb.mounted(v) {
+		if cb.clearGround(v) {
+			if _, ok := cb.requestAllowed(v, rules.ActionHDrop); ok && !rules.InDownState(v.action) {
+				cb.hDrop(v)
+			}
+		} else if !rules.InDownState(v.action) {
+			cb.react(v, 0x23) // [H] the original takes the shared flinch/0x509000 branch
+		}
+		return
+	}
+	cb.knockDown(v, from, force)
+}
+
 // attackAction is 0x510F80: the actions that count as an attack in progress.
 func attackAction(a int) bool {
 	switch {

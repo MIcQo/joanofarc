@@ -3,6 +3,7 @@ package engine
 import (
 	"io/fs"
 	"log/slog"
+	"strings"
 
 	"joanofarc/internal/animation"
 	"joanofarc/internal/audio"
@@ -34,6 +35,9 @@ type AudioRuntime struct {
 	// FootEnvAt returns the surface state under a stage-local position (water,
 	// rain, terrain texture; 0x50DB80). Nil gives the default GROUND footstep.
 	FootEnvAt func(pos [3]float32) audio.FootstepEnv
+	// ShooterInfo returns the shooter's unit-type Special name and the item
+	// type text of its equipped bow slot (RangedSoundGate); nil = ungated.
+	ShooterInfo func(rec int) (special, bowType string)
 
 	loader audio.TrackLoader
 	log    *slog.Logger
@@ -150,14 +154,20 @@ func (a *AudioRuntime) actionSounds(rec int, pos [3]float32, act *animation.Acti
 	if a == nil || act == nil {
 		return
 	}
-	for _, s := range [...]struct {
+	for i, s := range [...]struct {
 		code  string
 		delay int
 	}{{act.Row.Sound1, act.Row.SoundTime1}, {act.Row.Sound2, act.Row.SoundTime2}} {
 		if footstepsOnly && s.delay != -1 {
 			continue
 		}
-		a.Sys.PostActionSound(audio.ActionSound{Unit: int16(rec), Pos: pos, Code: s.code, DelayMs: s.delay, Env: a.footEnv(pos)})
+		as := audio.ActionSound{Unit: int16(rec), Pos: pos, Code: s.code, DelayMs: s.delay, Env: a.footEnv(pos)}
+		// 0x33/0x38 are the SHTOUT / SHTOUTH movements [H: name to id].
+		if mv := strings.ToUpper(strings.TrimSpace(act.Row.Movement)); (mv == "SHTOUT" || mv == "SHTOUTH") && a.ShooterInfo != nil {
+			special, bow := a.ShooterInfo(rec)
+			as.Gated, as.Pass = true, audio.RangedSoundGate(special, bow, i == 1)
+		}
+		a.Sys.PostActionSound(as)
 	}
 }
 

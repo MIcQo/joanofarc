@@ -75,11 +75,11 @@ func (w Window) Dest(r, left int) (x, y int) {
 type Neighbour struct{ DCol, DRow int }
 
 // NeighbourTable lists the neighbours in the order the original tests them:
-// left, up, right, down, then the four diagonals [H: the order and the
-// diagonal tables of the seven non-left neighbours were not individually
-// verified; they follow the left-neighbour pattern].
+// left, up, down, right, then up-left, up-right, down-left, down-right
+// [C i24 s3]. The three unknown diagonal x-bases (up-right r1, down-right r2/r3)
+// follow the generic shifted-window rule [H].
 var NeighbourTable = [8]Neighbour{
-	{-1, 0}, {0, -1}, {1, 0}, {0, 1},
+	{-1, 0}, {0, -1}, {0, 1}, {1, 0},
 	{-1, -1}, {1, -1}, {-1, 1}, {1, 1},
 }
 

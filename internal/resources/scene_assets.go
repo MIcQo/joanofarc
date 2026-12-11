@@ -19,6 +19,7 @@ import (
 type (
 	GRI            = lvlfmt.GRI
 	Stage          = lvlfmt.Stage
+	WaterRegion    = lvlfmt.WaterRegion
 	SceneSector    = lvlfmt.SceneSector
 	StageProp      = lvlfmt.StageProp
 	AntiPortal     = lvlfmt.AntiPortal

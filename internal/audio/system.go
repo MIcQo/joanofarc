@@ -298,14 +298,26 @@ func RangedBodyGate(special string) bool {
 	return false
 }
 
+// RangedSoundGate is the full 0x50DB80 gate of a ranged action (0x33/0x38)
+// [C i24 s6]. SOUND (second=false) passes for the six shooter Special names or
+// when the equipped bow item type is "Normal Range Weapon" (item type 0x0B);
+// SOUND2 passes for "Normal Crossbow Weapon" (0x0C). equippedType is the item
+// type text of the equipped bow slot, "" without equipment.
+func RangedSoundGate(special, equippedType string, second bool) bool {
+	t := strings.TrimSpace(equippedType)
+	if second {
+		return strings.EqualFold(t, "Normal Crossbow Weapon")
+	}
+	return RangedBodyGate(special) || strings.EqualFold(t, "Normal Range Weapon")
+}
+
 // PostActionSound is 0x50DB80 for one sound column. A resolvable code is
 // posted as a 0x800 event at now+DelayMs; an unresolvable one (the original's
 // id -99) with DelayMs == -1 is a terrain footstep whose row code is
 // Code + "_" + suffix. Rows flagged MAIN_CHAR only play for the controlled hero.
 //
-// [H] The branch that gates ranged-attack actions 0x33/0x38 on the target body
-// kind (4,5,6,9,10,12 or a unit hit-target of kind 0xB) is not reproduced: it
-// needs the body-kind table of 0x42D0A0, so ranged sounds always post.
+// Ranged-attack columns (0x33/0x38) are gated by the caller through Gated/Pass
+// (RangedSoundGate).
 func (s *System) PostActionSound(a ActionSound) {
 	code := strings.TrimSpace(a.Code)
 	if code == "" || (a.Gated && !a.Pass) {

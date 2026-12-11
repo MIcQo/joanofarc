@@ -27,6 +27,7 @@ func (ps *playSession) attachAudio(e *Engine, opts BootOptions) {
 	a.Sys.SetMainChar(int(ps.recno))
 	a.Sys.ClearTriggers()
 	a.FootEnvAt = ps.footEnvAt
+	a.ShooterInfo = ps.shooterInfo
 	if ps.mp == nil || ps.mp.stage == nil || ps.mp.world == nil {
 		return
 	}
@@ -111,17 +112,48 @@ func (ps *playSession) raining() bool {
 }
 
 // footEnvAt is the surface query of 0x50DB80 at a stage-local position: rain
-// (0x41BF10(1)) and the base terrain texture of the grid cell. [H] The water
-// region test (0x469D10, descending slot scan, strictly below +0xC) needs the
-// world's water regions, which the Go stage does not expose, so Water stays
-// false; the texture name is the first of the GRI texture pair.
+// (0x41BF10(1)), the water test of the stage's CreateWater blocks and the base
+// terrain texture of the grid cell (the first of the GRI texture pair). [H]
+// Regions come from the stage .stg (stage-local); the .wor world-level blocks
+// and the world origin offset are not used.
 func (ps *playSession) footEnvAt(pos [3]float32) audio.FootstepEnv {
 	env := audio.FootstepEnv{Raining: ps.raining()}
+	env.Water = inWater(ps.waterRegions(), pos)
 	if ps.pv == nil || ps.pv.stage == nil || ps.pv.stage.GRI == nil {
 		return env
 	}
 	env.Terrain = terrainTextureAt(ps.pv.stage.GRI, pos[0], pos[1])
 	return env
+}
+
+// waterRegions lists the water boxes in the stage-local frame in slot order:
+// the stage's own .stg CreateWater blocks, then the .wor ones (world frame,
+// shifted by the stage origin [H: one global list in the original]).
+func (ps *playSession) waterRegions() []resources.WaterRegion {
+	var out []resources.WaterRegion
+	if ps.pv != nil && ps.pv.stage != nil && ps.pv.stage.Stage != nil {
+		out = append(out, ps.pv.stage.Stage.WaterRegions...)
+	}
+	if ps.mp != nil && ps.mp.world != nil && ps.mp.world.Def != nil && ps.mp.stage != nil {
+		for _, w := range ps.mp.world.Def.Waters {
+			w.X, w.Y = ps.mp.stage.ToLocal(w.X, w.Y)
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// inWater is the footstep water test 0x469D10 (margin 0): the last region
+// (highest slot first) whose XY box contains pos, and then pos z strictly
+// below the region z [C i24 s8].
+func inWater(regs []resources.WaterRegion, pos [3]float32) bool {
+	for i := len(regs) - 1; i >= 0; i-- {
+		x0, y0, x1, y1 := regs[i].Bounds()
+		if pos[0] >= x0 && pos[0] <= x1 && pos[1] >= y0 && pos[1] <= y1 {
+			return pos[2] < regs[i].Z
+		}
+	}
+	return false
 }
 
 // terrainTextureAt is the base texture name of the grid cell under (x, y).
@@ -160,4 +192,21 @@ func (ps *playSession) heroPlaceAudio() (church, city bool) {
 	church = flag != 0 && typ == 4
 	city = flag != 0 && alt != -1 && (typ == 3 || typ == 4)
 	return church, city
+}
+
+// shooterInfo feeds audio.RangedSoundGate: the shooter's Special name and the
+// item type of its equipped bow slot (0x497560 -> 0x425CE0).
+func (ps *playSession) shooterInfo(rec int) (special, bowType string) {
+	cb := ps.cb
+	if cb == nil {
+		return "", ""
+	}
+	cu := cb.units[rec]
+	if cu == nil {
+		return "", ""
+	}
+	if it, ok := cb.slotItem(cb.equipment(cu), eqBow); ok {
+		bowType = it.def.ItemType
+	}
+	return cu.special, bowType
 }

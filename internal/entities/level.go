@@ -80,7 +80,8 @@ func (t *LevelTable) BarWidth(spriteW, xp, level int) int {
 // loop max HP/EP are recomputed (0x523320 / 0x523700: base + equipment bonus,
 // the bonus is not modelled) and current HP and EP are set to the new maxima
 // (0x4FE510 / 0x4FE5D0, i10 Q2): a level-up is a full heal. It returns the
-// number of levels gained. The skill unlock of 0x523240 is not modelled.
+// number of levels gained. The skill unlock of 0x523240 (SkillTable.Unlock with the OLD level of each
+// step) is applied by the engine host after this returns.
 func (t *LevelTable) LevelUp(u *Unit) int {
 	gained := t.advance(u)
 	if gained > 0 {

@@ -122,12 +122,12 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 		row, ok := a.Sprite(table, name)
 		return row.Width, row.Height, ok
 	}
-	blit := func(name string, w minimap.Window, tw, th int) {
+	blit := func(name string, w, dw minimap.Window, tw, th int) {
 		sx0, sy0, sx1, sy1, ok := w.Crop(tw, th)
 		if !ok {
 			return
 		}
-		x, y := w.Dest(rot, left)
+		x, y := dw.Dest(rot, left)
 		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD, Table: table, Sprite: name, X: x, Y: y,
 			SrcX: sx0, SrcY: sy0, CropW: sx1 - sx0 + 1, CropH: sy1 - sy0 + 1, Turn: turn, Clip: panel, Color: White})
 	}
@@ -137,7 +137,7 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 		return out
 	}
 	win := minimap.TileWindow(hx, hy, x0, x1, yTop, yBot, tw, th)
-	blit(name, win, tw, th)
+	blit(name, win, win, tw, th)
 	for _, n := range minimap.NeighbourTable {
 		if !win.Needed(n, tw, th) {
 			continue
@@ -146,27 +146,29 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 		nn := tileName(m.Zoom, nr, nc)
 		ntw, nth, ok := size(nn)
 		if nr < 1 || nc < 1 || nr > rows || nc > cols || !ok {
-			nn = fmt.Sprintf("z%db", m.Zoom) // border tile
-			if ntw, nth, ok = size(nn); !ok {
-				continue
-			}
+			continue // a missing neighbour draws nothing; the border is the hero tile's only [C i24 s3]
 		}
 		// The window in the neighbour's pixel space: the tile left/above uses
 		// its own size, the tile right/below the current tile's [H].
-		dx, dy := 0, 0
+		// The original crops with the neighbour's real size on the left/up
+		// side but hard-codes 200 in the destination terms [C i24 s3].
+		dx, dy, ddx, ddy := 0, 0, 0, 0
 		switch {
 		case n.DCol < 0:
-			dx = ntw
+			dx, ddx = ntw, 200
 		case n.DCol > 0:
-			dx = -tw
+			dx, ddx = -tw, -tw
 		}
 		switch {
 		case n.DRow < 0:
-			dy = nth
+			dy, ddy = nth, 200
 		case n.DRow > 0:
-			dy = -th
+			dy, ddy = -th, -th
 		}
-		blit(nn, win.Shift(dx, dy), ntw, nth)
+		if n.DCol > 0 && n.DRow < 0 && rot == 3 {
+			ddx = -200 // up-right r3 y = 210-u4 hard-codes 200 [C]
+		}
+		blit(nn, win.Shift(dx, dy), win.Shift(ddx, ddy), ntw, nth)
 	}
 	return out
 }

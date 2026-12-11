@@ -275,3 +275,15 @@ func TestUsePLN(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSTGWaterRegions(t *testing.T) {
+	st, err := ParseSTG([]byte("CreateWater\n{\n\tWaterName:Water 6;\n\tWaterSoundCode:none;\n\tX:100.0;\n\tY:200.0;\n\tZ:8.0;\n\tWIDTH:40.0;\n\tLENGTH:20.0;\n}\n"))
+	if err != nil || st.Waters != 1 || len(st.WaterRegions) != 1 {
+		t.Fatalf("%v %+v", err, st)
+	}
+	w := st.WaterRegions[0]
+	x0, y0, x1, y1 := w.Bounds()
+	if w.SoundCode != "" || w.Z != 8 || x0 != 80 || x1 != 120 || y0 != 190 || y1 != 210 {
+		t.Fatalf("%+v", w)
+	}
+}

@@ -31,6 +31,20 @@ type StageProp struct {
 	FinalState int
 }
 
+// WaterRegion is one CreateWater block: centre X/Y, height Z, extents WIDTH
+// (x) and LENGTH (y), the optional WaterSoundCode ("none" = "").
+type WaterRegion struct {
+	Name, SoundCode        string
+	X, Y, Z, Width, Length float32
+}
+
+// Bounds are the region box [minX,maxX] x [minY,maxY]: centre +/- half extent
+// (the original adds the stage origin world+0x44/+0x48, zero in the stage-local
+// frame [H]).
+func (w WaterRegion) Bounds() (minX, minY, maxX, maxY float32) {
+	return w.X - w.Width/2, w.Y - w.Length/2, w.X + w.Width/2, w.Y + w.Length/2
+}
+
 // Stage represents a parsed .stg (or scenarioN.res *_STG) static scene description.
 type Stage struct {
 	GridX   int
@@ -39,7 +53,10 @@ type Stage struct {
 	// Waters counts the CreateWater blocks (with the sectors they are the
 	// node's scene handles, section 3 node +0x64/+0x68).
 	Waters int
-	Props  []StageProp
+	// WaterRegions are the CreateWater blocks in file order (water.cpp
+	// 0x4F5210 [C i24 s8]); the footstep scan walks them last to first.
+	WaterRegions []WaterRegion
+	Props        []StageProp
 }
 
 // CameraKeyframe is one pose point inside a .cm CreateCameraAnimatedTrack
@@ -182,6 +199,28 @@ func ParseSTG(b []byte) (*Stage, error) {
 			st.Sectors = append(st.Sectors, sec)
 		case "createwater":
 			st.Waters++
+			var wr WaterRegion
+			for _, kv := range blk.items {
+				switch strings.ToLower(kv[0]) {
+				case "watername":
+					wr.Name = kv[1]
+				case "watersoundcode":
+					if !strings.EqualFold(strings.TrimSpace(kv[1]), "none") {
+						wr.SoundCode = strings.TrimSpace(kv[1])
+					}
+				case "x":
+					wr.X = parseF32Str(kv[1])
+				case "y":
+					wr.Y = parseF32Str(kv[1])
+				case "z":
+					wr.Z = parseF32Str(kv[1])
+				case "width":
+					wr.Width = parseF32Str(kv[1])
+				case "length":
+					wr.Length = parseF32Str(kv[1])
+				}
+			}
+			st.WaterRegions = append(st.WaterRegions, wr)
 		default:
 			// Static prop/object placement blocks carry ObjectFile (or NodeFile).
 			prop := StageProp{Kind: blk.kind, Scale: 1.0}

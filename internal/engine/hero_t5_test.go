@@ -178,7 +178,7 @@ func TestMountedHeavyNeedsRowAndEP(t *testing.T) {
 func TestSwitchTargetCyclesAndRefuses(t *testing.T) {
 	cb, a, v := synthetic(t)
 	h := cb.units[cb.hero]
-	h.code, a.code, v.code = "JOAN_OF_ARC", "LA_HIRE", "ALENCON"
+	h.code, a.code, v.code = "JOAN_OF_ARC", "LAHIRE", "ALENCON"
 	find := func(code string) int {
 		for _, rec := range cb.order {
 			if cb.units[rec].code == code {

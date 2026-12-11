@@ -99,9 +99,9 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 
 // switchHero is 0x432300(arg): every caller (the script built-in, the dead
 // main character, the SWITCH CHARACTER key, the RTS exit) comes here. It
-// resolves the target hero unit and records the request; rebinding the live
-// controller (model, camera, HUD) needs a second hero actor and is not done
-// [H, not done].
+// resolves the target hero unit and records the request; the unit-record state
+// is rebound by rebindState; the live controller (model, camera, HUD) needs a
+// second hero actor and is not done [H, not done].
 func (ps *playSession) switchHero(arg int) int {
 	ps.SwitchRequests++
 	sc := ps.mp.script
@@ -115,8 +115,53 @@ func (ps *playSession) switchHero(arg int) int {
 	ps.SwitchTarget = target
 	if ps.rebind != nil {
 		ps.rebind(target)
+	} else {
+		ps.rebindState(target)
 	}
 	return target
+}
+
+// rebindState is the unit-record part of the rebind sequence 0x42F9C0 /
+// 0x432300 [C i24 s7]: the controller id (WorldState.Main[1] = DAT_00A47C36),
+// the old unit becomes AI driven (+0x102 = 1) and keeps its saved order record,
+// the new unit is directly controlled (+0x102 = 0), its own order record is
+// saved (+0x2A5 -> +0x2BE) and cleared (0x4E4520 with no order). The camera
+// swing, HUD / portrait copy, minimap hero and the live hero actor (ps.recno,
+// physics body, model) are NOT rebound [H, not done]: the port has a single
+// hero body.
+func (ps *playSession) rebindState(target int) {
+	if ps.mp == nil || ps.mp.script == nil || ps.mp.ents == nil {
+		return
+	}
+	ws := ps.mp.script.State()
+	old := ws.Main[1]
+	nu, ok := ps.mp.ents.Units.Get(int32(target))
+	if !ok || old == target {
+		return
+	}
+	const orderOff, orderLen, savedOff = 0x2A5, 0x19, 0x2BE
+	nu.Raw[0x102], nu.Raw[0x103] = 0, 0 // directly controlled
+	copy(nu.Raw[savedOff:savedOff+orderLen], nu.Raw[orderOff:orderOff+orderLen])
+	clear(nu.Raw[orderOff : orderOff+orderLen])
+	if ou, ok := ps.mp.ents.Units.Get(int32(old)); ok {
+		ou.Raw[0x102], ou.Raw[0x103] = 1, 0 // AI driven
+		saved := ou.Raw[savedOff : savedOff+orderLen]
+		if !allZero(saved) || allZero(ou.Raw[orderOff:orderOff+orderLen]) {
+			copy(ou.Raw[orderOff:orderOff+orderLen], saved)
+		}
+		ou.SyncFromRaw()
+	}
+	nu.SyncFromRaw()
+	ws.Main[1] = target
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // refreshEquipment re-reads the unit's weapon reach after the script recreated

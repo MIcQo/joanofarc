@@ -65,6 +65,45 @@ type unitsHost struct {
 	// use from the mounted data (an engine shares one copy).
 	Levels func() *entities.LevelTable
 	levels *entities.LevelTable
+	// Skills is the player-wide skill table (0x531360); std loads the
+	// STD.SET UPGRADE/UPITEM lists on first use. Only the four hero types
+	// feed it [H: the original does it for every leveling unit].
+	Skills *entities.SkillTable
+	std    *resources.STDSet
+	stdTry bool
+}
+
+// heroUpRows is the resolved UPGRADE list of a hero unit type (nil for any
+// other type or without data).
+func (h *unitsHost) heroUpRows(code string) []entities.UpRow {
+	// The list name is unit.res UpgradeList (JOAN, JEAN, LA_HIRE ... = UPGRADE CODE).
+	list := code
+	if ut, ok := h.utypes.ByCode(code); ok && ut.Def.Raw["upgradelist"] != "" {
+		list = ut.Def.Raw["upgradelist"]
+	}
+	isHero := false
+	for _, c := range heroTypeCodes {
+		isHero = isHero || strings.EqualFold(c, code)
+	}
+	if !isHero {
+		return nil
+	}
+	if h.std == nil && !h.stdTry && h.fsys != nil {
+		h.stdTry = true
+		h.std, _ = resources.LoadSTDSet(h.fsys)
+	}
+	if h.std == nil {
+		return nil
+	}
+	rows, _ := h.std.UpgradeTableByCode(list)
+	return entities.ResolveUpRows(h.std, rows)
+}
+
+func (h *unitsHost) skillTable() *entities.SkillTable {
+	if h.Skills == nil {
+		h.Skills = &entities.SkillTable{}
+	}
+	return h.Skills
 }
 
 // levelTable is the LEVEL table (nil without game data: XP then never levels).
@@ -301,6 +340,12 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	}
 	u.SyncFromRaw()
 	h.rollDrop(u, r)
+	// 0x4F8550: level-0 upgrades become slots and are taken at once.
+	if rows := h.heroUpRows(code); rows != nil {
+		st := h.skillTable()
+		st.Unlock(0, rows)
+		st.AutoTake()
+	}
 }
 
 // rollDrop is the treasure roll of 0x4F8550: a type with a drop list (the
@@ -632,8 +677,20 @@ func (h *unitsHost) AddExperience(u, xp int) {
 		if h.OnXP != nil {
 			h.OnXP(u, xp)
 		}
-		if gained := h.levelTable().LevelUp(up); gained > 0 && h.OnLevelUp != nil {
-			h.OnLevelUp(u, gained)
+		before := entities.UnitLevel(up)
+		gained := h.levelTable().LevelUp(up)
+		if gained > 0 {
+			// 0x523240 runs with the OLD level of every step of the loop.
+			if ut, ok := h.utypes.ByID(int(up.Raw[entities.UnitOffType]) | int(up.Raw[entities.UnitOffType+1])<<8); ok {
+				if rows := h.heroUpRows(ut.Code); rows != nil {
+					for l := max(before, 1); l < max(before, 1)+gained; l++ {
+						h.skillTable().Unlock(l, rows)
+					}
+				}
+			}
+			if h.OnLevelUp != nil {
+				h.OnLevelUp(u, gained)
+			}
 		}
 	}
 }

@@ -47,13 +47,15 @@ type hudRuntime struct {
 	// msgLog is the persistent message log: only add_dialog lines and attention
 	// pop-ups, de-duplicated by (mission, text) [C i10 Q1a]. sms is the separate,
 	// unlogged ticker of pickups / area notices / "Loading map..." (i10 Q1c).
-	msgLog     ui.MsgLog
-	sms        ui.SMSTicker
-	banner     ui.LevelBanner // level-up banner (0x6FFED0), game-time driven
-	bannerPrev int64
-	logSpread  int
-	seenDialog map[int]bool
-	seenAttn   map[int]bool
+	msgLog ui.MsgLog
+	sms    ui.SMSTicker
+	// hireRefused is DAT_00A591B5: MESSAGE 2 posts once per game/load.
+	hireRefused bool
+	banner      ui.LevelBanner // level-up banner (0x6FFED0), game-time driven
+	bannerPrev  int64
+	logSpread   int
+	seenDialog  map[int]bool
+	seenAttn    map[int]bool
 	// scenario is DAT_00A58FA7, the mission the log files its records under
 	// (0 = fall back to the campaign step number).
 	scenario int
@@ -342,15 +344,14 @@ func (h *hudRuntime) post(kind uint8, portrait, text string) {
 	h.msgLog.AddAt(uint32(h.e.Clock.GameTimeMS), mission, kind, text, portrait)
 }
 
-// Notice queues a line on the unlogged SMS ticker (pickups, area enter/leave,
-// map loading); kind 1/2 interrupt the line being shown.
+// Notice queues a line on the unlogged SMS ticker (pickups, map loading; the original never posts "entering/leaving" rows 1/2); kind 1/2 interrupt the line being shown.
 func (h *hudRuntime) Notice(text string, kind, flag int) { h.sms.Push(text, kind, flag) }
 
 // attentionMessage posts t_interf MESSAGE row n as an attention pop-up that is
 // also logged (kind 1), the producer path of 0x4AD710 for the engine refusals:
 // 1 bribe gold, 2 gold from enemy locations, 3 produce for villagers, 4 sword
-// socketed (%1s = arg). The call sites (shop, food pickup, sword socket) have
-// no Go counterpart yet.
+// socketed (%1s = arg). The conditions live in attention_hooks.go; the recruit,
+// food-pickup and socket flows have no Go call site yet.
 func (h *hudRuntime) attentionMessage(n int, arg string) {
 	text := h.assets.String("MESSAGE", n)
 	if arg != "" {
