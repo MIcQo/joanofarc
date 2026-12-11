@@ -7,6 +7,7 @@ import (
 
 	"joanofarc/internal/audio"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
 )
 
 // battleRadius is _DAT_009CFC2C (69): an enemy this close to the hero makes
@@ -25,6 +26,7 @@ func (ps *playSession) attachAudio(e *Engine, opts BootOptions) {
 	a.Scenario = ps.scenario
 	a.Sys.SetMainChar(int(ps.recno))
 	a.Sys.ClearTriggers()
+	a.FootEnvAt = ps.footEnvAt
 	if ps.mp == nil || ps.mp.stage == nil || ps.mp.world == nil {
 		return
 	}
@@ -69,7 +71,13 @@ func (ps *playSession) updateAudio(dtMs int) {
 		Yaw: p.HDir * rad, Pitch: p.VDir * rad, // pitch sign convention [H]
 	}
 	sit := audio.Situation{Scenario: ps.scenario, Battle: ps.battleNow()}
-	env := audio.EnvSituation{Battle: sit.Battle, Scenario: ps.scenario, Minutes: ps.pv.minute}
+	church, city := ps.heroPlaceAudio()
+	sit.Church = church
+	env := audio.EnvSituation{Battle: sit.Battle, Scenario: ps.scenario, Minutes: ps.pv.minute,
+		Raining: ps.raining(), City: city, SideEnv: true}
+	if host := ps.scriptHost(); host != nil && host.State() != nil {
+		env.SideEnv = host.State().MusicSideEnv // set_music_side_environment_enable
+	}
 	a.Update(dtMs, cam, sit, env)
 }
 
@@ -95,4 +103,61 @@ func (ps *playSession) battleNow() bool {
 		}
 	}
 	return false
+}
+
+// raining is 0x41BF10(1): the day cycle's current weather is rain.
+func (ps *playSession) raining() bool {
+	return ps.mp != nil && ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Rain
+}
+
+// footEnvAt is the surface query of 0x50DB80 at a stage-local position: rain
+// (0x41BF10(1)) and the base terrain texture of the grid cell. [H] The water
+// region test (0x469D10, descending slot scan, strictly below +0xC) needs the
+// world's water regions, which the Go stage does not expose, so Water stays
+// false; the texture name is the first of the GRI texture pair.
+func (ps *playSession) footEnvAt(pos [3]float32) audio.FootstepEnv {
+	env := audio.FootstepEnv{Raining: ps.raining()}
+	if ps.pv == nil || ps.pv.stage == nil || ps.pv.stage.GRI == nil {
+		return env
+	}
+	env.Terrain = terrainTextureAt(ps.pv.stage.GRI, pos[0], pos[1])
+	return env
+}
+
+// terrainTextureAt is the base texture name of the grid cell under (x, y).
+func terrainTextureAt(g *resources.GRI, x, y float32) string {
+	if g == nil || g.W <= 0 || g.H <= 0 || x < 0 || y < 0 {
+		return ""
+	}
+	ix, iy := int(x/resources.GridCellSize), int(y/resources.GridCellSize)
+	if ix >= g.W || iy >= g.H {
+		return ""
+	}
+	if t := int(g.BaseTex(ix, iy)); t < len(g.Textures) {
+		return g.Textures[t][0]
+	}
+	return ""
+}
+
+// heroPlaceAudio is the place query of the music director 0x4E6FE0 (i19 Q1.18):
+// the place of the controlled unit (short at unit +8) is church when +0x47 != 0
+// and +0x25 == 4; the city flag needs +0x47 != 0, +0x38 != -1 and +0x25 in {3,4}.
+// [H] the place field of a unit is only set from the .UNI placement, it is not
+// updated as the hero walks.
+func (ps *playSession) heroPlaceAudio() (church, city bool) {
+	if ps.mp == nil || ps.mp.ents == nil {
+		return false, false
+	}
+	u, ok := ps.mp.ents.Units.Get(ps.recno)
+	if !ok {
+		return false, false
+	}
+	pl, ok := ps.mp.ents.Places.Get(int32(int16(uint16(u.Raw[8]) | uint16(u.Raw[9])<<8)))
+	if !ok {
+		return false, false
+	}
+	typ, flag, alt := pl.Raw[0x25], pl.Raw[0x47], int8(pl.Raw[0x38])
+	church = flag != 0 && typ == 4
+	city = flag != 0 && alt != -1 && (typ == 3 || typ == 4)
+	return church, city
 }

@@ -49,6 +49,8 @@ type hudRuntime struct {
 	// unlogged ticker of pickups / area notices / "Loading map..." (i10 Q1c).
 	msgLog     ui.MsgLog
 	sms        ui.SMSTicker
+	banner     ui.LevelBanner // level-up banner (0x6FFED0), game-time driven
+	bannerPrev int64
 	logSpread  int
 	seenDialog map[int]bool
 	seenAttn   map[int]bool
@@ -289,6 +291,9 @@ func dialogBody(s string) string {
 // typewriter and the message-log feed.
 func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.sms.Advance(int(realDtMs))
+	gt := h.e.Clock.GameTimeMS
+	h.banner.Advance(max(0, gt-h.bannerPrev))
+	h.bannerPrev = gt
 	d := currentDialog(sc)
 	switch {
 	case d == nil:
@@ -320,6 +325,11 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 			h.post(ui.LogAttention, "", a.Text)
 		}
 	}
+	// SMS ticker lines raised by built-ins (give_item_to_unit: SMS 4).
+	for _, n := range ws.Notices {
+		h.Notice(ui.Format(h.assets.String("SMS", n.Row), n.Arg), 0, 0)
+	}
+	ws.Notices = ws.Notices[:0]
 }
 
 // post appends a record to the message log (append 0x4B2D30): dialog lines and
@@ -335,6 +345,19 @@ func (h *hudRuntime) post(kind uint8, portrait, text string) {
 // Notice queues a line on the unlogged SMS ticker (pickups, area enter/leave,
 // map loading); kind 1/2 interrupt the line being shown.
 func (h *hudRuntime) Notice(text string, kind, flag int) { h.sms.Push(text, kind, flag) }
+
+// attentionMessage posts t_interf MESSAGE row n as an attention pop-up that is
+// also logged (kind 1), the producer path of 0x4AD710 for the engine refusals:
+// 1 bribe gold, 2 gold from enemy locations, 3 produce for villagers, 4 sword
+// socketed (%1s = arg). The call sites (shop, food pickup, sword socket) have
+// no Go counterpart yet.
+func (h *hudRuntime) attentionMessage(n int, arg string) {
+	text := h.assets.String("MESSAGE", n)
+	if arg != "" {
+		text = ui.Format(text, arg)
+	}
+	h.post(ui.LogAttention, "", text)
+}
 
 // missionNumber is the campaign step the log groups its entries under.
 func (e *Engine) missionNumber() int {
@@ -472,6 +495,9 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	}
 	if ps.rts.Active && h.pages.Current == ui.PageNone {
 		h.renderer.Draw(ui.BuildRTS(h.assets, ui.Default, h.rtsModel(ps)))
+	}
+	if !ps.rts.Active && ps.cb != nil && !ps.cb.dead(int(ps.recno)) { // 0x6FFED0 gate: not RTS mode, hero alive
+		h.renderer.Draw(ui.BuildLevelBanner(h.assets, ui.Default, &h.banner))
 	}
 	if ws == nil || !ui.SMSSuppressed(ws.Cut.Active) {
 		h.renderer.Draw(ui.BuildSMS(h.assets, ui.Default, &h.sms)) // 0x6E5280: not drawn during cut scenes

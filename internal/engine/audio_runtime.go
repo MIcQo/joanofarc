@@ -31,6 +31,10 @@ type AudioRuntime struct {
 	InMission bool
 	Scenario  int
 
+	// FootEnvAt returns the surface state under a stage-local position (water,
+	// rain, terrain texture; 0x50DB80). Nil gives the default GROUND footstep.
+	FootEnvAt func(pos [3]float32) audio.FootstepEnv
+
 	loader audio.TrackLoader
 	log    *slog.Logger
 }
@@ -131,10 +135,13 @@ func newAudioRuntime(mix *platform.Mixer, tab audio.Table, rows []resources.Musi
 	}
 }
 
-// footEnv is the terrain state for footstep names. [H] The terrain texture,
-// water height and rain state are not exposed by the world layer yet, so the
-// default GROUND footstep is used.
-func (a *AudioRuntime) footEnv() audio.FootstepEnv { return audio.FootstepEnv{} }
+// footEnv is the terrain state for footstep names at pos (i19 Q1.18).
+func (a *AudioRuntime) footEnv(pos [3]float32) audio.FootstepEnv {
+	if a == nil || a.FootEnvAt == nil {
+		return audio.FootstepEnv{}
+	}
+	return a.FootEnvAt(pos)
+}
 
 // actionSounds posts the SOUND/SOUND2 columns of a unit's action row at the
 // unit position (0x50DB80 via 0x501190 on action start). footstepsOnly posts
@@ -150,7 +157,7 @@ func (a *AudioRuntime) actionSounds(rec int, pos [3]float32, act *animation.Acti
 		if footstepsOnly && s.delay != -1 {
 			continue
 		}
-		a.Sys.PostActionSound(audio.ActionSound{Unit: int16(rec), Pos: pos, Code: s.code, DelayMs: s.delay, Env: a.footEnv()})
+		a.Sys.PostActionSound(audio.ActionSound{Unit: int16(rec), Pos: pos, Code: s.code, DelayMs: s.delay, Env: a.footEnv(pos)})
 	}
 }
 

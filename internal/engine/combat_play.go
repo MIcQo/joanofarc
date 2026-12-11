@@ -727,6 +727,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 	if cb.dc.Blocked(v.action, rel) {
 		// i4: the original also re-triggers the victim's GUARD2 (0x2D) action.
 		cb.Blocks++
+		cb.ps.audio.playCodeAt("GUARD", cb.pos(v)) // 0x504E68 (i17 Q1.21)
 		cb.blockSound(v)
 		return
 	}
@@ -992,6 +993,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	rel := cb.relAngle(v, a)
 	if cb.dc.Blocked(v.action, rel) { // "GUARDARR": no damage, arrow consumed
 		cb.Blocks++
+		cb.ps.audio.playCodeAt("GUARDARR", cb.pos(v)) // 0x505441 (i17 Q1.21)
 		cb.blockSound(v)
 		return
 	}

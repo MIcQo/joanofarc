@@ -369,3 +369,17 @@ func TestFootstepSuffixOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestRangedActionGate(t *testing.T) {
+	r := newRig(row("BOW_SHOT", nil))
+	r.sys.PostActionSound(ActionSound{Unit: 7, Code: "BOW_SHOT", Gated: true, Pass: RangedBodyGate("Longbow")})
+	r.sys.Advance(1)
+	if len(r.dev.Starts) != 0 {
+		t.Fatal("gated ranged column played")
+	}
+	r.sys.PostActionSound(ActionSound{Unit: 7, Code: "BOW_SHOT", Gated: true, Pass: RangedBodyGate("crossbow")})
+	r.sys.Advance(1)
+	if len(r.dev.Starts) != 1 {
+		t.Fatal("CROSSBOW shooter must pass the body-kind gate")
+	}
+}

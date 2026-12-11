@@ -39,7 +39,7 @@ var loadPhaseMS = [...]int64{LoadPicture: 3000, LoadTitle: 1000, LoadName: 1000,
 
 const loadTransitionWaitMS = 5000
 
-// FontLoading is the font of the LOADING caption [H] (0x4DE470 is not named).
+// FontLoading is the font of the LOADING caption [C i22 B2: 0x75987D/0x75A86E/0x75B947].
 const FontLoading = "Goudy_bold_18"
 
 // LoadingModel is the loading screen object (0xA58F90).

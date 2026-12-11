@@ -39,6 +39,13 @@ const (
 	FontScreenNumber = "18pt dark numbers" // [H] result numbers
 	FontBuyGold      = "24pt large numbers gold"
 	FontBuyItem      = "Goudy12(18) inner emboss" // [C] 0x6C3884 / 0x6C43BD
+
+	// i22 addenda B/C [C]: generic_message body (0x6D2330), generic_popup OK /
+	// Cancel labels (0x6D3940, white tint) and the goal-counter (kill) panel
+	// (0x6DF180, English install, white, box (500,y+4)-(592,y+28)).
+	FontGenericMessage = "Goudy12(18) yellow"
+	FontPopupButton    = "Goudy14(22) white"
+	FontKillCounter    = "Celtic 10pt English"
 )
 
 // Button is one clickable rectangle of a screen. Hit tests run against the

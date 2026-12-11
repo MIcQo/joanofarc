@@ -1686,6 +1686,11 @@ func itemDefs(ru regFn) {
 			}
 			k := "inv:" + itoa(u) + ":" + itoa(t)
 			h.Side().Set(k, h.Side().Get(k)+qty)
+			// SMS 4 "You have been given %1s!" (0x65C5F0/0x65C770); the item's
+			// display name is replaced by its code [H].
+			if w := c.Host.World(); w != nil && qty > 0 {
+				w.Notices = append(w.Notices, SMSNotice{Row: 4, Arg: a.Str(0)})
+			}
 			return Int(1), nil
 		})
 	}

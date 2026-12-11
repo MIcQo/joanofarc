@@ -172,3 +172,17 @@ func TestAudioOptionsComeFromConfigAccessors(t *testing.T) {
 		t.Fatalf("options %+v", got)
 	}
 }
+
+func TestTerrainTextureAtAndPlaceAudio(t *testing.T) {
+	g := &resources.GRI{W: 2, H: 2, Textures: [][2]string{{"dirt", ""}, {"Grass_01", ""}}}
+	for i := range g.Planes {
+		g.Planes[i] = make([]byte, 9)
+	}
+	g.Planes[11][g.Index(1, 0)] = 1
+	if got := terrainTextureAt(g, 70, 10); got != "Grass_01" {
+		t.Fatalf("texture %q", got)
+	}
+	if terrainTextureAt(g, 500, 10) != "" || terrainTextureAt(nil, 0, 0) != "" {
+		t.Fatal("out of range must be empty")
+	}
+}

@@ -281,6 +281,21 @@ type ActionSound struct {
 	Code    string
 	DelayMs int
 	Env     FootstepEnv
+	// Gated marks a SOUND/SOUND2 column of a ranged action (0x33/0x38) whose
+	// caller evaluated the i17 Q1.20 gate: Pass false suppresses the column.
+	Gated, Pass bool
+}
+
+// RangedBodyGate is the SOUND-column gate of actions 0x33/0x38 on the shooter's
+// own type (0x525080 reads the Special column into +0x118): CANNON, FAUCONNEAU,
+// CROSSBOW, BOMBARD, TREBUCHET and AUTOBOW pass; otherwise the equipped bow's
+// item class (0x0B) decides (i17 Q1.20).
+func RangedBodyGate(special string) bool {
+	switch strings.ToUpper(strings.TrimSpace(special)) {
+	case "CANNON", "FAUCONNEAU", "CROSSBOW", "BOMBARD", "TREBUCHET", "AUTOBOW":
+		return true
+	}
+	return false
 }
 
 // PostActionSound is 0x50DB80 for one sound column. A resolvable code is
@@ -293,7 +308,7 @@ type ActionSound struct {
 // needs the body-kind table of 0x42D0A0, so ranged sounds always post.
 func (s *System) PostActionSound(a ActionSound) {
 	code := strings.TrimSpace(a.Code)
-	if code == "" {
+	if code == "" || (a.Gated && !a.Pass) {
 		return
 	}
 	if row, ok := s.tab.SoundByCode(code); ok {

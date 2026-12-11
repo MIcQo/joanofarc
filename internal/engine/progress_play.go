@@ -53,6 +53,9 @@ func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
 	sc.OnLevelUp = func(u, gained int) {
 		if int32(u) == ps.recno {
 			ps.audio.playCodeAt("LEVELUP", ps.pos)
+			if hud != nil {
+				hud.banner.Start(unitLevelOf(sc, u)) // 0x703680
+			}
 			if ps.cb != nil {
 				if cu := ps.cb.get(u); cu != nil {
 					cu.hp, cu.ep = cu.maxH, cu.maxE // 0x4FE510(max) / 0x4FE5D0(max)
@@ -84,4 +87,12 @@ func (h *hudRuntime) levelUpNotice(sc *missionScript, rec int) {
 	}
 	text := ui.Format(h.assets.String("CHARMOVE", 2), name, entities.UnitLevel(u))
 	h.post(ui.LogAttention, "", text)
+}
+
+// unitLevelOf is the current level of unit rec (0 when unknown).
+func unitLevelOf(sc *missionScript, rec int) int {
+	if u, ok := sc.ents.Units.Get(int32(rec)); ok {
+		return int(entities.UnitLevel(u))
+	}
+	return 0
 }

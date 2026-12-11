@@ -115,6 +115,13 @@ type AttentionMsg struct {
 	Until int64
 }
 
+// SMSNotice is a line for the unlogged SMS ticker raised by a built-in
+// (i10 Q1c: "SMS" text row Row formatted with Arg), drained by the HUD.
+type SMSNotice struct {
+	Row int
+	Arg string
+}
+
 // CutScene is the cut-scene object behind the predicates (0x6CA170 layout:
 // +4 active, +5/+6 wipe flags, +0xB alpha, +0xF state, +0x13 camera move,
 // +0x34 wipe offset, +0x36 state timestamp, +0x3F closing).
@@ -292,6 +299,7 @@ type WorldState struct {
 	Dialogs    []Dialog
 	NextDialog int
 	Attention  []AttentionMsg
+	Notices    []SMSNotice // pending SMS ticker lines (give_item_to_unit: SMS 4)
 	NextMsg    int
 	Camera     []CameraCmd
 	Events     []UIEvent
@@ -384,7 +392,7 @@ func (w *WorldState) dialogFinished(d *Dialog, now int64) bool {
 // NewWorldState returns an empty world state (in-game, no ending, no dialogs).
 func NewWorldState() *WorldState {
 	return &WorldState{
-		Ending: -1, InGame: true,
+		Ending: -1, InGame: true, MusicSideEnv: true, // 0x4D6C50 inits the flag to 1
 		Icons: map[string]int{}, WayPoints: map[int]WayPoint{}, Vision: map[int]VisionArea{},
 		Units: map[int]UnitFlags{}, Gates: map[int]GateState{}, Walls: map[int]int{},
 		Facilities: map[int]Facility{}, Names: map[string]int{}, Recruit: map[string]int{},

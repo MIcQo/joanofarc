@@ -640,6 +640,7 @@ func (h *hudRuntime) menuResult(r ui.MenuResult) {
 	case ui.MenuRestart:
 		h.hook("restart mission", h.sc.hooks.Restart)
 	case ui.MenuQuitMenu:
+		h.clearMissionLog() // 0x6F3C90 state 3: 0x4B31F0(DAT_00A58FA7) before the fade
 		h.hook("quit to main menu", h.sc.hooks.QuitMenu)
 	case ui.MenuQuitWindows:
 		if h.e.fe != nil {
@@ -656,6 +657,18 @@ func (h *hudRuntime) menuResult(r ui.MenuResult) {
 	}
 	if r.Close {
 		h.pages.Close()
+	}
+}
+
+// clearMissionLog deletes the current mission's message-log group (0x4B31F0),
+// done when the player confirms leaving the mission to the main menu.
+func (h *hudRuntime) clearMissionLog() {
+	mission := h.scenario
+	if mission == 0 {
+		mission = h.e.missionNumber()
+	}
+	if mission != 0 {
+		h.msgLog.ClearMission(mission)
 	}
 }
 

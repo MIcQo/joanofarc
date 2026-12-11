@@ -265,25 +265,82 @@ func TestEnvLoopFadesFiveSecondsOnClockChange(t *testing.T) {
 
 func TestEnvOneShotsWaitTheirCooldownAndStopWhenInactive(t *testing.T) {
 	r := newMusicRig()
-	sit := EnvSituation{Active: true, Minutes: 100, Scenario: 2} // night
+	sit := EnvSituation{Active: true, Minutes: 100, Scenario: 2, SideEnv: true} // night, outside a city
 	r.e.Update(1000, sit)
-	if row, _ := r.e.Channel(EnvSideCh); row >= 0 {
-		t.Fatal("one-shot started before its 30 s cooldown")
+	if row, _ := r.e.Channel(EnvBattleCh); row >= 0 {
+		t.Fatal("one-shot started before its 30 s interval")
 	}
 	for i := 0; i < 61; i++ {
 		r.e.Update(1000, sit)
 	}
-	row, _ := r.e.Channel(EnvSideCh)
+	row, _ := r.e.Channel(EnvBattleCh)
 	if row < 0 || r.row[row].Code != "ENV_NIGHT_SIDE1" {
-		t.Fatalf("no night side sound after the maximum 60 s cooldown (row %d)", row)
+		t.Fatalf("channel 2 plays no base-E-type side sound after 61 s (row %d)", row)
 	}
-	if r.dev.StartsOf(platform.EnvSource0 + EnvSideCh)[0].Params.Loop {
+	if r.dev.StartsOf(platform.EnvSource0 + EnvBattleCh)[0].Params.Loop {
 		t.Fatal("side sounds are one-shots")
+	}
+	if row, _ := r.e.Channel(EnvSideCh); row >= 0 {
+		t.Fatal("channel 1 has no candidate outside a city at peace")
 	}
 	r.e.Update(10, EnvSituation{})
 	for c := 0; c < platform.EnvChannels; c++ {
 		if row, _ := r.e.Channel(c); row >= 0 {
 			t.Fatalf("channel %d still active outside a mission", c)
 		}
+	}
+}
+
+func TestEnvChannelRulesQ122(t *testing.T) {
+	run := func(sit EnvSituation, ms int) *musicRig {
+		r := newMusicRig()
+		r.row = append(r.row, resources.MusicRow{Code: "CHURCH", Filename: "c.wma", Type: "S", EType: "C"},
+			resources.MusicRow{Code: "BELL", Filename: "b.wma", Type: "S", EType: "B"})
+		r.e.rows = r.row
+		for t := 0; t < ms; t += 1000 {
+			r.e.Update(1000, sit)
+		}
+		return r
+	}
+	code := func(r *musicRig, c int) string {
+		row, _ := r.e.Channel(c)
+		if row < 0 {
+			return ""
+		}
+		return r.row[row].Code
+	}
+	// city at peace: channel 1 C, channel 2 bells B
+	r := run(EnvSituation{Active: true, Minutes: 100, Scenario: 2, City: true}, 130000)
+	if code(r, EnvSideCh) != "CHURCH" && r.e.last[EnvSideCh] == 0 {
+		t.Fatal("city peace: channel 1 never chose C")
+	}
+	if r.e.last[EnvBattleCh] == 0 {
+		t.Fatal("city: channel 2 never chose bells")
+	}
+	// outside, SideEnv off: channel 2 never starts; channel 1 on battle W
+	r = run(EnvSituation{Active: true, Minutes: 100, Scenario: 2, Battle: true}, 130000)
+	if r.e.last[EnvBattleCh] != 0 {
+		t.Fatal("channel 2 outside a city needs the script flag")
+	}
+	if r.e.last[EnvSideCh] == 0 {
+		t.Fatal("battle outside a city: channel 1 never chose W")
+	}
+}
+
+func TestEnvIntervalFrameLengthIndependent(t *testing.T) {
+	start := func(dt int) int {
+		r := newMusicRig()
+		sit := EnvSituation{Active: true, Minutes: 100, Scenario: 2, SideEnv: true}
+		for i := 0; i < 130000/dt; i++ {
+			r.e.Update(dt, sit)
+			if r.e.last[EnvBattleCh] != 0 {
+				return r.e.last[EnvBattleCh]
+			}
+		}
+		return -1
+	}
+	a, b := start(2), start(33)
+	if a < 0 || b < 0 || b-a > 33 || a-b > 33 {
+		t.Fatalf("one-shot start %d ms (2 ms frames) vs %d ms (33 ms frames)", a, b)
 	}
 }

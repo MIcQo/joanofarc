@@ -8,17 +8,18 @@ import (
 	"joanofarc/internal/resources"
 )
 
-// Environment channels (i7 section 5): 0 plays the E loop of the clock minute /
-// rain, 1 plays one-shot S sounds after a cooldown, 2 plays battle ambience.
-// The structure and the 5000 ms fade length are [C]; the exact choices below
-// are [H] (the 0x586xxx players were read only at the structure level).
+// Environment channels (i19 Q1.22, 0x4E6FE0): 0 plays the E loop of the clock
+// minute (type R in rain); channels 1 and 2 are type-5 (S) one-shots chosen by
+// city / battle state, gated by per-channel last-start timestamps and one shared
+// interval. The 5000 ms fade length is [C].
 const (
 	EnvLoopCh   = 0
 	EnvSideCh   = 1
 	EnvBattleCh = 2
 
-	envCooldownBase = 30000 // ms: "random 0..30000 + 30000"
+	envCooldownBase = 30000 // ms: "30000 + rng(30000)"
 	envCooldownRand = 30000
+	envOutsideBase  = 60000 // channel 2 outside a city: 60000 + 2*rng(30000)
 )
 
 // EnvSituation is the world state the ambience reads.
@@ -27,7 +28,8 @@ type EnvSituation struct {
 	Minutes  float32
 	Raining  bool
 	Battle   bool
-	City     bool // [H] the hero is inside a city place
+	City     bool // place type 3 or 4 with +0x47 != 0 and +0x38 != -1 (i19 Q1.18)
+	SideEnv  bool // set_music_side_environment_enable flag (0xA501DA, default 1)
 	Scenario int
 }
 
@@ -46,7 +48,9 @@ type EnvDirector struct {
 	log  *slog.Logger
 
 	ch       [platform.EnvChannels]envChannel
-	cooldown [2]int // channel 1 and 2 one-shot timers (ms)
+	clock    int    // ms of ambience time (the original reads the real clock 0xA500B2)
+	last     [3]int // per-channel last-start timestamps (0xA5CD98 + 4*channel)
+	interval int    // shared interval (0xA5CD90)
 }
 
 // NewEnvDirector builds the ambience director.
@@ -55,13 +59,12 @@ func NewEnvDirector(mix *platform.Mixer, rows []resources.MusicRow, load TrackLo
 		log = slog.Default()
 	}
 	e := &EnvDirector{mix: mix, rows: rows, load: load, rnd: rnd, log: log}
-	e.cooldown[0] = e.nextCooldown()
-	e.cooldown[1] = e.nextCooldown()
+	e.interval = e.nextCooldown() // initial value of 0xA5CD90 [H]
 	return e
 }
 
 func (e *EnvDirector) nextCooldown() int {
-	return envCooldownBase + int(e.rnd.Range(envCooldownRand+1))
+	return envCooldownBase + int(e.rnd.Range(envCooldownRand))
 }
 
 // Channel reports a channel's row (-1 idle) and whether it is fading out.
@@ -80,38 +83,59 @@ func (e *EnvDirector) Update(dtMs int, sit EnvSituation) {
 		}
 		return
 	}
+	e.clock += dtMs
 	// Channel 0: E loop for the clock minute or rain, switched through a fade.
 	want, ok := ChooseEnvLoop(e.rows, sit.Minutes, sit.Raining)
 	e.drive(EnvLoopCh, dtMs, want, ok, true)
-
-	// Channels 1 and 2: one-shots after their cooldown timers.
-	e.oneShot(EnvSideCh, 0, dtMs, true, e.sideEType(sit), sit.Scenario)
-	war := "W"
-	if sit.City {
-		war = "I"
+	// Finished one-shots free their channels.
+	e.drive(EnvSideCh, dtMs, e.ch[EnvSideCh].row, e.ch[EnvSideCh].state != musicIdle, false)
+	e.drive(EnvBattleCh, dtMs, e.ch[EnvBattleCh].row, e.ch[EnvBattleCh].state != musicIdle, false)
+	if !ok {
+		return // a missing base loop gives channels 1 and 2 no candidate
 	}
-	e.oneShot(EnvBattleCh, 1, dtMs, sit.Battle, war, sit.Scenario)
+	base := e.rows[want].EType
+	due := func(c int) bool { return e.clock-e.last[c] > e.interval } // strict expiry
+
+	// Channel 1: city battle I, city peace C, battle outside a city W.
+	if due(EnvSideCh) {
+		et := ""
+		switch {
+		case sit.City && sit.Battle:
+			et = "I"
+		case sit.City:
+			et = "C"
+		case sit.Battle:
+			et = "W"
+		}
+		if et != "" {
+			e.interval = envCooldownBase + int(e.rnd.Range(envCooldownRand))
+			e.last[EnvSideCh] = e.clock
+			e.startOneShot(EnvSideCh, et, sit.Scenario)
+		}
+	}
+	// Channel 2: bells (B) in a city; otherwise, with the script flag, a type-5
+	// row of the base loop's E type on the 60 s + 2*rng interval.
+	if due(EnvBattleCh) {
+		switch {
+		case sit.City:
+			e.interval = envCooldownBase + int(e.rnd.Range(envCooldownRand))
+			e.last[EnvBattleCh] = e.clock
+			e.startOneShot(EnvBattleCh, "B", sit.Scenario)
+		case sit.SideEnv:
+			e.interval = envOutsideBase + 2*int(e.rnd.Range(envCooldownRand))
+			e.last[EnvBattleCh] = e.clock
+			e.startOneShot(EnvBattleCh, base, sit.Scenario)
+		}
+	}
 }
 
-func (e *EnvDirector) sideEType(sit EnvSituation) string {
-	if sit.Raining {
-		return "R"
-	}
-	return timeOfDayEType(sit.Minutes)
-}
-
-// oneShot plays a random S row of eType when the timer ran out and the channel
-// is idle, then re-arms the timer. A channel whose gate is closed does not tick.
-func (e *EnvDirector) oneShot(c, t, dtMs int, gate bool, eType string, scenario int) {
-	e.drive(c, dtMs, e.ch[c].row, e.ch[c].state != musicIdle, false)
-	if !gate || e.ch[c].state != musicIdle {
-		return
-	}
-	if e.cooldown[t] -= dtMs; e.cooldown[t] > 0 {
+// startOneShot picks a type-5 row of eType for channel c; an active one-shot is
+// left to finish and a missing row plays nothing (the interval was spent).
+func (e *EnvDirector) startOneShot(c int, eType string, scenario int) {
+	if e.ch[c].state != musicIdle {
 		return
 	}
 	if row, ok := ChooseTrack(e.rows, TrackEnvSide, eType, scenario, e.rnd); ok {
-		e.cooldown[t] = e.nextCooldown()
 		e.begin(c, row, false)
 	}
 }
