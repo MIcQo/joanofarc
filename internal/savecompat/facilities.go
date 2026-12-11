@@ -22,8 +22,10 @@ const (
 // DefaultFacilityWriters maps known retail facility classes to their exact
 // writer kind without peeking heuristics (S12 §3.5).
 var DefaultFacilityWriters = map[uint16]FacilityWriterKind{
-	1: FacilityWriterExtraC7,
-	2: FacilityWriterExtra15,
+	1:  FacilityWriterExtraC7,
+	2:  FacilityWriterExtra15,
+	3:  FacilityWriterExtra20,   // 0x480880 (i39 1.2)
+	16: FacilityWriterExtra2E9B, // 0x480350
 }
 
 // FacilitySnapshot mirrors one live facility in .SAV section 9 (S12 §3.5).
@@ -76,7 +78,7 @@ func writeRecList(w *Writer, items [][]byte) {
 
 // ParseFacilitySection decodes .SAV section 9 using an explicit class -> writer
 // table (defaults to DefaultFacilityWriters when writers == nil). Unknown
-// classes return an error instead of peeking (S12 §3.5).
+// classes fall back to the base record only, as the original default arm does.
 func ParseFacilitySection(raw []byte, writers map[uint16]FacilityWriterKind) (*FacilityArraySnapshot, error) {
 	if writers == nil {
 		writers = DefaultFacilityWriters
@@ -104,7 +106,7 @@ func ParseFacilitySection(raw []byte, writers map[uint16]FacilityWriterKind) (*F
 		}
 		kind, known := writers[cls]
 		if !known {
-			return nil, fmt.Errorf("facility slot %d: unknown class %d (add to FacilityWriters table)", i+1, cls)
+			kind = FacilityWriterBaseOnly // the original default arm 0x480110 (i39 1.2)
 		}
 		base, err := r.ReadRec(FacilityBaseSize)
 		if err != nil {
@@ -252,4 +254,40 @@ func MarshalFacilitySection(snap *FacilityArraySnapshot) ([]byte, error) {
 	}
 	w.WriteFreeList(snap.FreeList)
 	return w.Bytes(), nil
+}
+
+// ClearStale applies the load-time resets of the original: base raw 0x6D and
+// 0x71 (0x4801D0) zeroed, the tail pointer at 0x69 and the class 2 / 3 list
+// pointers replaced by 1/0, and for class 16 the six bytes at tail
+// +0x2E95..+0x2E9A (0x4803C0) zeroed (i39 1.2).
+func (f *FacilitySnapshot) ClearStale() {
+	for _, off := range []int{0x6D, 0x71} {
+		for i := 0; i < 4; i++ {
+			f.Raw[off+i] = 0
+		}
+	}
+	setFlag := func(b []byte, off int) {
+		v := byte(0)
+		if le32(b, off) != 0 {
+			v = 1
+		}
+		b[off], b[off+1], b[off+2], b[off+3] = v, 0, 0, 0
+	}
+	setFlag(f.Raw[:], FacilityOffTail69Ptr)
+	switch f.WriterKind {
+	case FacilityWriterExtra15:
+		if len(f.Extra) >= 4 {
+			setFlag(f.Extra, 0)
+		}
+	case FacilityWriterExtra20:
+		if len(f.Extra) >= 0x14 {
+			for _, off := range [3]int{0, 4, 0x10} {
+				setFlag(f.Extra, off)
+			}
+		}
+	case FacilityWriterExtra2E9B:
+		for i := 0x2E95; i <= 0x2E9A && i < len(f.Extra); i++ {
+			f.Extra[i] = 0
+		}
+	}
 }

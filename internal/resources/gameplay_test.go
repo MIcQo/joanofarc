@@ -26,6 +26,8 @@ func buildSyntheticGameplayRES(t *testing.T) []byte {
 		"[AMREXDEF]0.5\r\n" +
 		"[SIE_UDAM]1.5\r\n" +
 		"[IDLE_CC]0.01\r\n" +
+		"[IDLE2_CH]0.2\r\n" +
+		"[IDLE3_CH]0.4\r\n" +
 		"[INDANGER]0.2\r\n" +
 		"[MEM_EXP]0.4\r\n" +
 		"[LD_EXP]0.4\r\n" +
@@ -102,7 +104,7 @@ func TestGameplayEffectiveValuesS09(t *testing.T) {
 			gp.HPPer, gp.EPPer, gp.StrPer, gp.DefPer, gp.DexPer, gp.LdsPer)
 	}
 	if gp.AIMove != float32(1.2) || gp.CritExp != float32(3.0) || gp.MorChT != float32(0.3) ||
-		gp.AmrExDef != float32(0.5) || gp.SieUDam != float32(1.5) || gp.IdleCC != float32(0.01) ||
+		gp.AmrExDef != float32(0.5) || gp.SieUDam != float32(1.5) || gp.IdleCC != float32(0.01) || gp.Idle2Ch != float32(0.2) || gp.Idle3Ch != float32(0.4) ||
 		gp.InDanger != float32(0.2) || gp.MemExp != float32(0.4) || gp.LdExp != float32(0.4) ||
 		gp.DistP != float32(0.5) || gp.DefFall != float32(0.2) || gp.DefHPR != float32(0.1) {
 		t.Errorf("atof float32 fields mismatch: %+v", gp)

@@ -48,3 +48,23 @@ func TestRealItemEffects(t *testing.T) {
 		t.Errorf("types %+v", g.Requirements)
 	}
 }
+
+func TestItemProFlagsAndWeaponClass(t *testing.T) {
+	def, err := ParseItemDef("X", []byte("ItemUsage : MAIN\r\nNeedCollision : 1\r\nSkipIntersectWithItem : 1\r\nCanTransparent : 1\r\nModifyCamera : 0\r\nEnlargeSceneSector : 1\r\nHasPath : 2\r\nHasEmitter : 1\r\nBlurVertexCtr : 2\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.ItemUsage != ItemUsageMain || !def.NeedCollision || !def.SkipIntersectWithItem || !def.CanTransparent ||
+		def.ModifyCamera || !def.EnlargeSceneSector || def.HasPath != 2 || !def.HasEmitter || def.BlurVertexCtr != 2 {
+		t.Errorf("flags = %+v", def)
+	}
+	if d2, _ := ParseItemDef("Y", []byte("ItemUsage : AI\r\n")); d2.ItemUsage != ItemUsageAI {
+		t.Error("AI usage")
+	}
+	if d3, _ := ParseItemDef("Z", []byte("Price : 1\r\n")); d3.ItemUsage != ItemUsageBoth {
+		t.Error("default BOTH")
+	}
+	if WeaponClassID("2hammer") != 3 || WeaponClassID("SHIELD") != 9 || WeaponClassID("DEFAULT") != 0 || WeaponClassID("AXE") != -1 {
+		t.Error("weapon classes")
+	}
+}

@@ -86,19 +86,6 @@ func (s *ActionSet) Libraries() []*Library {
 	return out
 }
 
-// LoopsByDefault reports whether an action's MOVEMENT is a cyclic one
-// (idles, guards, locomotion) that a preview should loop [H]: the original
-// decides per task, which is M9's business.
-func LoopsByDefault(movement string) bool {
-	m := strings.ToUpper(strings.TrimSpace(movement))
-	for _, p := range []string{"IDLE", "H_IDLE", "C_IDLE", "SHTIDLE", "GUARD", "WALK", "RUN", "MOVE_", "H_WALK", "H_RUN", "H_BACK"} {
-		if strings.HasPrefix(m, p) {
-			return true
-		}
-	}
-	return false
-}
-
 // EventKind classifies a timed action event.
 type EventKind uint8
 

@@ -15,9 +15,12 @@ type MDAObject struct {
 	Base     []MDAMorphVertex
 }
 
-// MDAFrameVertex is one morph-frame vertex (52 bytes). V3/V4 are the two extra
-// vec3 arrays that are loaded and transformed but never used by the runtime
-// (ghidra h6 Q3.20, loader 0x5C6820; probably authoring-tool tangent deltas).
+// MDAFrameVertex is one morph-frame vertex (52 bytes). Pos / Normal are the
+// absolute target arrays used by the single-frame morph 0x5C8360. V3 / V4 are
+// the per-frame position and normal DELTAS, used only by the weighted morph
+// paths (0x5C9120, 0x5C9350, per-draw stepper 0x5C8960): cur = base + sum(w[i]
+// * frame[i].delta) (i39 2.4 [C]; the earlier "unused tangent deltas" reading
+// is withdrawn). No weighted-morph evaluator exists in Go yet.
 //
 // Original bug (0x5C8360): the normal delta is built from the frame's POSITION
 // array (obj+0x64[i] = targetPos[i] - currentNormal[i]) instead of the target

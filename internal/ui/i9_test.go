@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 )
@@ -187,5 +188,22 @@ func TestMinimapExtentIntegerDivision(t *testing.T) {
 		if !strings.Contains(l.String(), want) {
 			t.Fatalf("missing %q:\n%s", want, l)
 		}
+	}
+}
+
+func TestDialogRedTint(t *testing.T) {
+	a := newFake()
+	tintOf := func(red bool) color.NRGBA {
+		l := BuildDialog(a, Default, &DialogModel{BarState: 2, BarAlpha: 255, Text: "aaa", Shown: -1, Red: red})
+		for _, c := range l.Cmds {
+			if c.Kind == CmdText {
+				return c.Color
+			}
+		}
+		t.Fatal("no text command")
+		return color.NRGBA{}
+	}
+	if tintOf(false) != White || tintOf(true) != (color.NRGBA{255, 0, 0, 255}) {
+		t.Errorf("tints %v %v", tintOf(false), tintOf(true))
 	}
 }

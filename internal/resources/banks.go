@@ -12,28 +12,40 @@ import (
 // ItemDef is one item definition parsed from item\item.res or a loose .pro
 // property file (doc 03 §13, doc 04 §4.3, S06 §3.1).
 type ItemDef struct {
-	Code                      string
-	ItemClass                 string
-	ItemType                  string
-	Width                     int
-	Height                    int
-	Weight                    float32
-	Quantity                  int
-	MaxQuantity               int
-	Price                     int
-	Damage                    int
-	IncDamage                 int
-	MinLevel                  int
-	MaxLevel                  int
-	Defense                   int
-	Duration                  int
-	Pickable                  bool
-	CanSell                   bool
-	CanDrop                   bool
-	UniqueItem                bool
-	UseImmediately            bool
-	ShowArmoryInterface       bool
-	OpenWithInteract          bool
+	Code                string
+	ItemClass           string
+	ItemType            string
+	Width               int
+	Height              int
+	Weight              float32
+	Quantity            int
+	MaxQuantity         int
+	Price               int
+	Damage              int
+	IncDamage           int
+	MinLevel            int
+	MaxLevel            int
+	Defense             int
+	Duration            int
+	Pickable            bool
+	CanSell             bool
+	CanDrop             bool
+	UniqueItem          bool
+	UseImmediately      bool
+	ShowArmoryInterface bool
+	OpenWithInteract    bool
+
+	// Remaining 0x4A0160 flags (i33 6). HasAntiPortal / AntiPortalPercentage
+	// are dead (no reader found) and kept only in Raw.
+	ItemUsage                 int  // ItemUsage: ItemUsageBoth / AI / Main (blocker filter)
+	NeedCollision             bool // projectiles hit the object
+	SkipIntersectWithItem     bool // projectiles pass through
+	CanTransparent            bool // may turn translucent instead of blocking the camera
+	ModifyCamera              bool // takes part in the pivot-to-eye ray test
+	EnlargeSceneSector        bool // grows the bounds of the sectors that hold it
+	HasPath                   int  // 0, 1 (ground click), 2 (camera track)
+	HasEmitter                bool // item effect emitter slots
+	BlurVertexCtr             int  // weapon slash-trail control point count
 	UsableUnit                string
 	RequiredLevel             int
 	AttachBoneName            string
@@ -99,6 +111,39 @@ func ParseItems(b []byte) (*ItemCatalogue, error) {
 	return cat, nil
 }
 
+// ItemUsage values (.pro, +0x1E7): which side's path-finding the item blocks.
+const (
+	ItemUsageBoth = 0 // BOTH
+	ItemUsageAI   = 1 // AI: blocks only AI path-finding
+	ItemUsageMain = 2 // MAIN: blocks only the main character
+)
+
+func itemUsageID(v string) int {
+	switch strings.ToUpper(strings.TrimSpace(v)) {
+	case "AI":
+		return ItemUsageAI
+	case "MAIN":
+		return ItemUsageMain
+	}
+	return ItemUsageBoth
+}
+
+// WeaponClassNames is the weapon-class name table of 0x416910 (i36 3.11):
+// the ITEM_USING / UsableWeapon names in id order. Any other name is -1.
+var WeaponClassNames = []string{"DEFAULT", "1SWORD", "2SWORD", "2HAMMER", "2SPEAR", "2STAFF", "2FLAIL", "BOW", "CROSSBOW", "SHIELD"}
+
+// WeaponClassID maps a weapon-class name (case-sensitive in the original, any
+// case here) to its id 0..9, or -1 for an unknown name.
+func WeaponClassID(name string) int {
+	n := strings.ToUpper(strings.TrimSpace(name))
+	for i, w := range WeaponClassNames {
+		if w == n {
+			return i
+		}
+	}
+	return -1
+}
+
 // ParseItemDef decodes a single Key : value item property payload.
 func ParseItemDef(fallbackCode string, b []byte) (ItemDef, error) {
 	doc, err := text.ParseKeyValue(b)
@@ -136,6 +181,15 @@ func ParseItemDef(fallbackCode string, b []byte) (ItemDef, error) {
 		UseImmediately:            kvBool(doc, "UseImmediately"),
 		ShowArmoryInterface:       kvBool(doc, "ShowArmoryInterface"),
 		OpenWithInteract:          kvBool(doc, "OpenWithInteract"),
+		ItemUsage:                 itemUsageID(kvStr(doc, "ItemUsage")),
+		NeedCollision:             kvBool(doc, "NeedCollision"),
+		SkipIntersectWithItem:     kvBool(doc, "SkipIntersectWithItem"),
+		CanTransparent:            kvBool(doc, "CanTransparent"),
+		ModifyCamera:              kvBool(doc, "ModifyCamera"),
+		EnlargeSceneSector:        kvBool(doc, "EnlargeSceneSector"),
+		HasPath:                   kvInt(doc, "HasPath"),
+		HasEmitter:                kvBool(doc, "HasEmitter"),
+		BlurVertexCtr:             kvInt(doc, "BlurVertexCtr"),
 		UsableUnit:                kvStr(doc, "UsableUnit"),
 		RequiredLevel:             kvInt(doc, "RequiredLevel"),
 		AttachBoneName:            kvStr(doc, "AttachBoneName"),

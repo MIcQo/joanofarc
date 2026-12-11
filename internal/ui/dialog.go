@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image/color"
 	"strings"
 )
 
@@ -44,7 +45,15 @@ type DialogModel struct {
 	Shown int
 	// Portrait is the MESSAGE sprite of the speaker ("" = none, "!NONE" skipped).
 	Portrait string
+	// Red draws the text tinted (255,0,0,255): the original branch taken when
+	// entry+0x335 == 0 (i28 Q4; the flag marks choice lines per i10). The
+	// engine never sets it for ordinary lines, so the default stays white.
+	// What +0x335 means is [U]; it is also the unit region reference elsewhere.
+	Red bool
 }
+
+// DialogRed is the speech tint of the red branch (0x42A260(255,0,0,255)).
+var dialogRed = color.NRGBA{255, 0, 0, 255}
 
 // Typewriter reveals dialog text at DialogCharsPerSec on the real clock
 // (DAT_A500B6, unscaled ms): shown = ftol(progress), progress += dt*40/1000.
@@ -136,8 +145,12 @@ func BuildDialog(a Assets, l Layout, m *DialogModel) *DrawList {
 	if len(shown) > 0 {
 		// WRAP 0x626320 with spacing 4: the lines are already broken at the
 		// full-text width, so a partly revealed line never re-flows.
+		tint := White
+		if m.Red {
+			tint = dialogRed
+		}
 		out.TextBoxEx(DialogLayer, FontDialog, strings.Join(shown, "\n"), panel.X+DialogTextX, panel.Y+DialogTextY,
-			panel.W-DialogTextX-dialogTextRight, AlignLeft, White, DialogLineGap, 0)
+			panel.W-DialogTextX-dialogTextRight, AlignLeft, tint, DialogLineGap, 0)
 	}
 	return out
 }

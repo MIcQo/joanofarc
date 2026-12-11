@@ -71,6 +71,8 @@ type GameplayConfig struct {
 	AmrExDef float32 // AMREXDEF (0.5)
 	SieUDam  float32 // SIE_UDAM (1.5)
 	IdleCC   float32 // IDLE_CC (0.01)
+	Idle2Ch  float32 // IDLE2_CH (0.2): idle variant IDLE2 threshold (0x429EC0)
+	Idle3Ch  float32 // IDLE3_CH (0.4): absolute threshold for IDLE3
 	InDanger float32 // INDANGER (0.2)
 	MemExp   float32 // MEM_EXP (0.4)
 	LdExp    float32 // LD_EXP (0.4)
@@ -233,6 +235,8 @@ func (g *GameplayConfig) applyTypedValues() {
 	g.AmrExDef = g.atof32("AMREXDEF")
 	g.SieUDam = g.atof32("SIE_UDAM")
 	g.IdleCC = g.atof32("IDLE_CC")
+	g.Idle2Ch = g.atof32("IDLE2_CH")
+	g.Idle3Ch = g.atof32("IDLE3_CH")
 	g.InDanger = g.atof32("INDANGER")
 	g.MemExp = g.atof32("MEM_EXP")
 	g.LdExp = g.atof32("LD_EXP")

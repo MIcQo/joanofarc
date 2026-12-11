@@ -324,8 +324,8 @@ func TestActionFindAndEvents(t *testing.T) {
 	if got := a.EventsIn(an.Advance(33)); len(got) != 0 {
 		t.Fatalf("second tick events = %+v", got)
 	}
-	if !LoopsByDefault("IDLE_BAT") || !LoopsByDefault("move_l") || LoopsByDefault("ATTACK") {
-		t.Error("LoopsByDefault")
+	if !LoopsForMovement("IDLE_BAT") || !LoopsForMovement("tiptoe") || LoopsForMovement("move_l") || LoopsForMovement("ATTACK") {
+		t.Error("LoopsForMovement")
 	}
 }
 

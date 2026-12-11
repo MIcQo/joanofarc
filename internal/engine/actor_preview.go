@@ -99,7 +99,7 @@ func (e *Engine) loadActorPreview(ss *rendering.StaticStage, opts BootOptions, p
 		}
 		ap.chain = append(ap.chain, a)
 	}
-	ap.loop = len(ap.chain) == 1 && animation.LoopsByDefault(ap.chain[0].Row.Movement)
+	ap.loop = len(ap.chain) == 1 && animation.LoopsForMovement(ap.chain[0].Row.Movement)
 	ap.start(0)
 
 	// Primary weapon (item.res ModelName .SMO or .AM1) attached by bone name.

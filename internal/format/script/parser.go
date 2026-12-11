@@ -206,6 +206,14 @@ func (ps *parser) stmt() ([]Stmt, error) {
 		}
 		return []Stmt{&CallStmt{Line: t.Line, Call: c}}, nil
 	}
+	// The original keyword table 0xA21528 (i33 3) also holds ID, RESET, SPEAKER,
+	// UNIT, OBJECT, CHOICE, GOTO and EVENTSYSTEM. No shipped script uses them
+	// (0 of 353 files), so they fall through to the assignment path below and
+	// raise "Variable not found", on purpose. If they are ever added: ID n {}
+	// = block with id; RESET {} = run-once block; SPEAKER/UNIT/OBJECT : "s" and
+	// CHOICE { "s", ... } = no-ops returning 1; GOTO : n = jump to the root
+	// level ID n block (code 2, unknown id -2). The original exit returns -1,
+	// not 2 (0x6409D0).
 	// assignment
 	ps.p++
 	v, ok := ps.vars[strings.ToLower(t.S)]

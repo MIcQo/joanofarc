@@ -20,7 +20,11 @@ const (
 	ConfigOffDifficulty   = 0x0A // u8 0..3
 	ConfigOffProfileName  = 0x17 // char[21], Windows-1252 NUL-terminated
 	ConfigOffProfileIdx   = 0x2E
-	ConfigOffTooltip      = 0x37
+	ConfigOffTooltip      = 0x37 // u8 tooltip mode, default 2 (i39 1.6)
+	ConfigOffSFXMaster    = 0x40 // u8 sound-effects master switch, default 1
+	ConfigOffAdapter      = 0x7E // i32 preferred D3D adapter ordinal, default 0
+	ConfigOffTextureLevel = 0x92 // u8 texture detail = texture folder search order, default 1
+	ConfigOffMipFilter    = 0x96 // u8 mip filter, default 1
 	ConfigOffViewDist     = 0x98 // i32, 1025..16385
 	ConfigOffQuality      = 0x9C
 	ConfigOffGrassOn      = 0x9F
@@ -377,3 +381,63 @@ func SliderToGamma(s int) float32 {
 
 // SliderToDrawDistance maps the 0..20 slider to the stored view distance.
 func SliderToDrawDistance(s int) int32 { return int32(s)*0x3C00/20 + 0x401 }
+
+// Tooltip modes of +0x37 (readers 0x488C00, 0x489400).
+const (
+	TooltipOff    = 0 // no tooltips
+	TooltipLevel1 = 1 // level 1 after 200 ms hover
+	TooltipFull   = 2 // level 1 after 200 ms, level 2 after 800 ms
+)
+
+// TooltipMode is CONFIG +0x37 (0 off, 1 level 1, 2 levels 1 and 2).
+func (c *ConfigDat) TooltipMode() uint8 { return c.Raw[ConfigOffTooltip] }
+
+// TooltipLevelAt is the tooltip level shown after hoverMs of hovering under
+// the current mode: 0 none, 1 after 200 ms, 2 after 800 ms (mode 2 only).
+func (c *ConfigDat) TooltipLevelAt(hoverMs int) int {
+	switch c.TooltipMode() {
+	case 0:
+		return 0
+	case 1:
+		if hoverMs >= 200 {
+			return 1
+		}
+		return 0
+	}
+	switch {
+	case hoverMs >= 800:
+		return 2
+	case hoverMs >= 200:
+		return 1
+	}
+	return 0
+}
+
+// SFXEnabled is the sound-effects master switch +0x40: 0 stops the SFX queue
+// and makes every play call return 0 (0x490EB0, 0x59EBD0, 0x59E400, 0x59E460).
+func (c *ConfigDat) SFXEnabled() bool { return c.Raw[ConfigOffSFXMaster] != 0 }
+
+// AdapterOrdinal is +0x7E: the D3D adapter preferred by the mode search
+// (0x5F6C00, with the refresh rate at +0x8E).
+func (c *ConfigDat) AdapterOrdinal() int32 { return int32(c.u32(ConfigOffAdapter)) }
+
+// TextureDetail is +0x92 (0 low, 1 medium, 2 high), the search order of the
+// texture folders (0x608E10): 0 TEXTUREL, TEXTURE, TEXTUREH; 1 TEXTURE,
+// TEXTUREL, TEXTUREH; 2 TEXTUREH, TEXTURE, TEXTUREL. The values equal
+// resources.TextureQuality, so SearchDirs gives the order. Values above 2
+// read as medium [H: the original's default arm].
+func (c *ConfigDat) TextureDetail() uint8 {
+	if v := c.Raw[ConfigOffTextureLevel]; v <= 2 {
+		return v
+	}
+	return 1
+}
+
+// D3DMipFilter is the D3DTSS_MIPFILTER value of +0x96 (0x5FEC90):
+// (value != 0) + 1, so 1 = point and 2 = linear (trilinear).
+func (c *ConfigDat) D3DMipFilter() int {
+	if c.Raw[ConfigOffMipFilter] != 0 {
+		return 2
+	}
+	return 1
+}
