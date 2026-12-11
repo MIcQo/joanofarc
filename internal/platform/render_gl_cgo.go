@@ -330,6 +330,11 @@ func (d *glDevice) DeleteMesh(id MeshID) {
 }
 
 func (d *glDevice) CreateTexture2D(up TextureUpload) TextureID {
+	// Restore the caller's binding afterwards: rendering.StateCache remembers
+	// what it bound, so a stray unbind here desyncs it (the movie bug).
+	var prev int32
+	gl.GetIntegerv(gl.TEXTURE_BINDING_2D, &prev)
+	defer gl.BindTexture(gl.TEXTURE_2D, uint32(prev))
 	var tex uint32
 	gl.GenTextures(1, &tex)
 	gl.BindTexture(gl.TEXTURE_2D, tex)
@@ -384,7 +389,6 @@ func (d *glDevice) CreateTexture2D(up TextureUpload) TextureID {
 		}
 	}
 
-	gl.BindTexture(gl.TEXTURE_2D, 0)
 	return TextureID(tex)
 }
 
@@ -392,10 +396,15 @@ func (d *glDevice) UpdateTexture2D(id TextureID, width, height int, rgba []byte)
 	if id == 0 || width <= 0 || height <= 0 || len(rgba) < width*height*4 {
 		return
 	}
+	// Restore the previous binding (not 0): StateCache caches the bound id, and
+	// unbinding here made the next movie-frame draw sample the zero texture
+	// (black video, Apple "texture unloadable" warning).
+	var prev int32
+	gl.GetIntegerv(gl.TEXTURE_BINDING_2D, &prev)
 	gl.BindTexture(gl.TEXTURE_2D, uint32(id))
 	gl.PixelStorei(gl.UNPACK_ALIGNMENT, 4)
 	gl.TexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, int32(width), int32(height), gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(rgba))
-	gl.BindTexture(gl.TEXTURE_2D, 0)
+	gl.BindTexture(gl.TEXTURE_2D, uint32(prev))
 }
 
 func (d *glDevice) BindTexture(unit int, id TextureID) {

@@ -82,7 +82,7 @@ func (r *feRig) key(k platform.Key) {
 func (r *feRig) newGame(diff int) {
 	r.t.Helper()
 	m := r.eng.fe.menu
-	r.until("menu rows", 120, func() bool { return m.m != nil && m.m.Active() })
+	r.until("menu rows", 300, func() bool { return m.m != nil && m.m.Active() })
 	r.click(256, 260) // New Campaign
 	r.until("difficulty rows", 60, func() bool { return m.m.Sub && m.m.Active() })
 	r.click(256, float32(224+52*diff+24))
@@ -175,7 +175,7 @@ func TestFrontEndQuitToWindowsFades(t *testing.T) {
 	r := newFERig(t)
 	r.until("main menu", 20, r.mode(ModeMainMenu))
 	m := r.eng.fe.menu
-	r.until("rows", 120, func() bool { return m.m.Active() })
+	r.until("rows", 300, func() bool { return m.m.Active() })
 	r.click(256, 528+36) // Quit: no confirm popup
 	r.frames(3)
 	if r.eng.QuitRequested {
@@ -191,7 +191,7 @@ func TestFrontEndOptionsAndLoadPagesOpenAndClose(t *testing.T) {
 	r := newFERig(t)
 	r.until("main menu", 20, r.mode(ModeMainMenu))
 	m := r.eng.fe.menu
-	r.until("rows", 120, func() bool { return m.m.Active() })
+	r.until("rows", 300, func() bool { return m.m.Active() })
 	r.click(256, 376+36) // Options
 	if m.page != ui.PageOptions || m.opt.Shift != 0 {
 		t.Fatalf("options page: %v", m.page)
@@ -215,7 +215,7 @@ func TestFrontEndCreditsEscReturnsToMenu(t *testing.T) {
 	r := newFERig(t)
 	r.until("main menu", 20, r.mode(ModeMainMenu))
 	m := r.eng.fe.menu
-	r.until("rows", 120, func() bool { return m.m.Active() })
+	r.until("rows", 300, func() bool { return m.m.Active() })
 	r.click(256, 452+36) // Credits
 	r.until("credits", 60, r.mode(ModeCredits))
 	r.frames(20)

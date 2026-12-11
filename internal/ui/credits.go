@@ -7,7 +7,7 @@ import "image/color"
 // images t1..t5 (510 px wide, heights 632 536 616 632 616) stacked from y = 768
 // and scrolled up at 60 px/s; each stops at y = 136 - height [C]. The four
 // background pictures bg1..bg4 cross-fade on a 13 s cadence with a 3 s fade [S];
-// their masks are not used [H]. Esc skips to the fade-out; the end of the scroll
+// each bgN_mask (the picture's opaque top and bottom fringe, window in the middle) is drawn over the scrolling text [C 0x6B5E60]. Esc skips to the fade-out; the end of the scroll
 // ends the mode; the exit goes to mode 3.
 
 const (
@@ -100,8 +100,15 @@ func BuildCredits(a Assets, l Layout, c *CreditsModel) *DrawList {
 			out.Sprite(2, "CREDITS", "t"+string(rune('1'+i)), creditsX, c.StripY(i))
 		}
 	}
+	// bgN_mask hides the text outside the window, then border, logo and the
+	// title bar [C 0x6B5E60 order: bg, t1..t5, mask, border, logo, bar, title].
+	out.Sprite(3, "CREDITS", names[bg]+"_mask", 0, 0)
+	if na > 0 {
+		out.SpriteTint(3, "CREDITS", names[bg+1]+"_mask", 0, 0, color.NRGBA{255, 255, 255, na})
+	}
 	out.Sprite(3, "CREDITS", "border", 0, 0)
 	out.Sprite(3, "CREDITS", "logo", 372, 24)
+	out.Sprite(3, "CREDITS", "bar", 316, 112)
 	out.BoxText(3, FontScreenTitle, a.String("CREDITS", 1), 316, 112, 707, 135, White)
 	// fade in (rate 4/s) and out
 	var al int

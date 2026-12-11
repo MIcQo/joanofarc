@@ -1,0 +1,12 @@
+sprite L10 MENU1024/main @0,0
+sprite L10 MENU1024/sphere @32,0
+sprite L10 MENU1024/joan @-45,150 rgba=255,255,255,83
+sprite L10 MENU1024/lea_l @0,0
+sprite L10 MENU1024/lea_r @760,0
+sprite L10 MENU1024/gold_l @45,0
+sprite L10 MENU1024/gold_r @755,0
+sprite L10 MENU1024/logo_bar @0,16
+sprite L10 MENU1024/logo @288,26
+sprite L10 MENU1024/alab_s @0,0
+sprite L10 MENU1024/alab_l @0,0
+sprite L10 MENU1024/alab_r @836,0

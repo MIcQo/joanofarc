@@ -1,0 +1,28 @@
+sprite L10 MENU1024/main @0,0
+sprite L10 MENU1024/sphere @32,0
+sprite L10 MENU1024/joan @-45,150
+sprite L10 MENU1024/lea_l @0,0
+sprite L10 MENU1024/lea_r @760,0
+sprite L10 MENU1024/gold_l @45,0
+sprite L10 MENU1024/gold_r @755,0
+sprite L10 MENU1024/logo_bar @0,16
+sprite L10 MENU1024/logo @288,26
+sprite L10 MENU_B/L_OT @0,224
+text L10 "New Campaign" font=Goudy_bold_24 @153,235 rgba=0,0,0,255
+sprite L10 MENU_B/L_OV @0,300
+sprite L10 MENU_B/L_MARK @100,312
+sprite L10 MENU_B/L_MARK @372,312
+text L10 "Load a Campaign" font=Goudy_bold_24 @140,311
+sprite L10 MENU_B/L_DW @0,376
+sprite L10 MENU_B/L_MARK @164,388
+sprite L10 MENU_B/L_MARK @308,388
+text L10 "Options" font=Goudy_bold_24 @205,388
+sprite L10 MENU_B/L_OT @0,452
+text L10 "Credits" font=Goudy_bold_24 @210,463 rgba=0,0,0,255
+sprite L10 MENU_B/L_OT @0,528
+text L10 "Quit" font=Goudy_bold_24 @225,539 rgba=0,0,0,255
+sprite L10 MENU1024/alab_s @0,0
+sprite L10 MENU1024/alab_l @0,0
+sprite L10 MENU1024/alab_r @836,0
+sprite L10 MENU1024/stripe @240,744
+text L10 "Version 1.3   Copyright 2026 Enlight Software Ltd." font=Goudy12 Bold Black @0,743 box=1025 align=1 vbox=21 rgba=0,0,0,255

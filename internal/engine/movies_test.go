@@ -295,3 +295,50 @@ func TestMoviesMusicVolumeRestored(t *testing.T) {
 		t.Fatal("stream still owns the music source")
 	}
 }
+
+// TestMoviesVideoFrameIsDrawnWithItsTexture: every frame draw of a playing
+// movie must sample the video texture holding non-black pixels, even when the
+// device unbinds unit 0 on a texture upload (the real GL device did, which left
+// the cached binding stale: audio but a black picture).
+func TestMoviesVideoFrameIsDrawnWithItsTexture(t *testing.T) {
+	r := newMovieRig(t, true)
+	nd := r.win.NullDevice()
+	nd.UnbindOnUpload = true
+	r.step(10)
+	r.step(10)
+	m := r.mm()
+	if m.state != 1 || m.player == nil {
+		t.Fatalf("state=%d: ENLIGHT should be playing", m.state)
+	}
+	for i := 0; i < 20; i++ {
+		r.step(33)
+	}
+	if m.video == nil {
+		t.Fatal("no video texture created")
+	}
+	vid := m.video.ID()
+	nd.DrawTex = nil
+	for i := 0; i < 5; i++ {
+		r.step(33)
+	}
+	n := 0
+	for _, id := range nd.DrawTex {
+		if id == vid {
+			n++
+		}
+	}
+	if n < 5 {
+		t.Fatalf("video texture drawn %d times in 5 frames (draw textures %v)", n, nd.DrawTex)
+	}
+	data := nd.Textures[vid].Mips[0].Data
+	nz := false
+	for i := 0; i+3 < len(data); i += 4 {
+		if data[i]|data[i+1]|data[i+2] != 0 {
+			nz = true
+			break
+		}
+	}
+	if !nz {
+		t.Fatal("uploaded video frame is all black")
+	}
+}

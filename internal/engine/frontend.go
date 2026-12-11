@@ -492,6 +492,10 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 	default:
 		id := hit(ui.MainMenuButtons(a, mm.m))
 		mm.m.Hover = id
+		mm.m.Pressed = ""
+		if down && id != "" {
+			mm.m.Pressed = id // held button: the DW bar sprite
+		}
 		if esc {
 			mm.m.Esc()
 		}

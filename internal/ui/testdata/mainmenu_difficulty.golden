@@ -1,18 +1,26 @@
-sprite L1 MENU1024/main @0,0
-sprite L1 MENU1024/alab_l @0,0
-sprite L1 MENU1024/alab_r @836,0
-sprite L1 MENU1024/alab_s @0,0
-sprite L1 MENU1024/gold_l @45,0
-sprite L1 MENU1024/gold_r @755,0
-sprite L1 MENU1024/lea_l @0,0
-sprite L1 MENU1024/lea_r @760,0
-sprite L1 MENU1024/sphere @32,0
-sprite L1 MENU1024/stripe @240,744
-sprite L1 MENU1024/logo_bar @0,16
-sprite L1 MENU1024/logo @288,26
-text L1 "Version 1.3   Copyright 2026 Enlight Software Ltd." font=Goudy_bold_18 @0,736 box=1024 align=1 vbox=21
-text L2 "EASY" font=Goudy_bold_20 @0,224 box=512 align=1 vbox=48
-text L2 "NORMAL" font=Goudy_bold_20 @0,276 box=512 align=1 vbox=48
-text L2 "HARD" font=Goudy_bold_20 @0,328 box=512 align=1 vbox=48
-text L2 "VERY HARD" font=Goudy_bold_20 @0,380 box=512 align=1 vbox=48
-text L2 "CANCEL" font=Goudy_bold_20 @0,432 box=512 align=1 vbox=48
+sprite L10 MENU1024/main @0,0
+sprite L10 MENU1024/sphere @32,0
+sprite L10 MENU1024/joan @-45,150
+sprite L10 MENU1024/lea_l @0,0
+sprite L10 MENU1024/lea_r @760,0
+sprite L10 MENU1024/gold_l @45,0
+sprite L10 MENU1024/gold_r @755,0
+sprite L10 MENU1024/logo_bar @0,16
+sprite L10 MENU1024/logo @288,26
+sprite L10 MENU_B/M_OT @0,224
+text L10 "EASY" font=Goudy_bold_20 @222,229 rgba=0,0,0,255
+sprite L10 MENU_B/M_OV @0,276
+sprite L10 MENU_B/M_LA @121,290
+sprite L10 MENU_B/M_RA @318,290
+text L10 "NORMAL" font=Goudy_bold_20 @194,281
+sprite L10 MENU_B/M_OT @0,328
+text L10 "HARD" font=Goudy_bold_20 @214,333 rgba=0,0,0,255
+sprite L10 MENU_B/M_OT @0,380
+text L10 "VERY HARD" font=Goudy_bold_20 @172,385 rgba=0,0,0,255
+sprite L10 MENU_B/M_OT @0,432
+text L10 "CANCEL" font=Goudy_bold_20 @200,437 rgba=0,0,0,255
+sprite L10 MENU1024/alab_s @0,0
+sprite L10 MENU1024/alab_l @0,0
+sprite L10 MENU1024/alab_r @836,0
+sprite L10 MENU1024/stripe @240,744
+text L10 "Version 1.3   Copyright 2026 Enlight Software Ltd." font=Goudy12 Bold Black @0,743 box=1025 align=1 vbox=21 rgba=0,0,0,255

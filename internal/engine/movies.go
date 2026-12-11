@@ -377,6 +377,11 @@ func (m *moviesMode) uploadFrame() {
 	}
 	if m.video != nil {
 		m.video.Update(packedPix(f))
+		// A texture upload may rebind unit 0 behind the cache's back (the
+		// black-video bug on the GL device): forget the cached bindings.
+		if m.stateC != nil {
+			m.stateC.Reset()
+		}
 		m.gotFrame = true
 	}
 }

@@ -33,7 +33,7 @@ func TestMainMenuTimelineAndChoices(t *testing.T) {
 	if m.Active() || len(MainMenuButtons(a, m)) != 0 {
 		t.Fatal("rows are not clickable while sliding")
 	}
-	runMenu(m, 600) // 512 px at 3500 px/s plus the 4 * 44 ms stagger
+	runMenu(m, 4200) // intro cascade: decor fades / slides one after the other, then the rows
 	bs := MainMenuButtons(a, m)
 	if len(bs) != 5 || bs[0].ID != MMIDNew || bs[0].Rect != (Rect{0, 224, 512, 72}) || bs[4].Rect.Y != 528 {
 		t.Fatalf("main buttons: %+v", bs)
@@ -88,7 +88,7 @@ func TestMainMenuQuitAndCreditsSlideOut(t *testing.T) {
 		act MainMenuAction
 	}{{MMIDQuit, MMQuit}, {MMIDCredits, MMCredits}} {
 		m := NewMainMenu()
-		runMenu(m, 2000)
+		runMenu(m, 6000)
 		m.Click(tc.id)
 		if res := runMenu(m, 1000); res.Action != tc.act {
 			t.Fatalf("%s: %+v", tc.id, res)
@@ -245,15 +245,21 @@ func TestRealFrontEndScreens(t *testing.T) {
 	m := NewMainMenu()
 	runMenu(m, 500)
 	chk("mainmenu_hold", BuildMainMenu(a, Default, m))
-	runMenu(m, 1600)
+	runMenu(m, 2200)
+	chk("mainmenu_intro", BuildMainMenu(a, Default, m)) // mid cascade: Joan fading in
+	runMenu(m, 3000)
 	m.Hover = MMIDLoad
 	l := BuildMainMenu(a, Default, m)
 	chk("mainmenu_rest", l)
 	if s := l.String(); !contains(s, "New Campaign") || !contains(s, "Load a Campaign") || !contains(s, "Credits") || contains(s, "Continue") {
 		t.Fatalf("rows:\n%s", s)
 	}
+	m.Pressed = MMIDOptions
+	chk("mainmenu_pressed", BuildMainMenu(a, Default, m))
+	m.Pressed = ""
 	m.Click(MMIDNew)
 	runMenu(m, 600)
+	m.Hover = "d1"
 	chk("mainmenu_difficulty", BuildMainMenu(a, Default, m))
 
 	for _, tc := range []struct {
@@ -291,4 +297,56 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// The intro cascade of 0x70ACB0: each decor piece starts when the previous one
+// has arrived, Joan fades in over a second, the rows come last.
+func TestMainMenuIntroCascadeOrder(t *testing.T) {
+	m := NewMainMenu()
+	first := map[string]int64{}
+	note := func(name string, ok bool) {
+		if _, seen := first[name]; ok && !seen {
+			first[name] = m.TimeMS
+		}
+	}
+	for i := 0; i < 4000; i++ {
+		m.Advance(2)
+		note("main", m.aMain.cur > 0)
+		note("alab", m.alabL > -188)
+		note("lea", m.leaL > -264)
+		note("gold", m.aGold.cur > 0)
+		note("bar", m.barX < 1024)
+		note("logo", m.aLogo.cur > 0)
+		note("sphere", m.aSphere.cur > 0)
+		note("joan", m.aJoan.cur > 0)
+		note("stripe", m.aStripe.cur > 0)
+		note("row0", m.mainX[0] > mmOff)
+		note("row4", m.mainX[4] > mmOff)
+	}
+	order := []string{"main", "alab", "lea", "gold", "bar", "logo", "sphere", "stripe", "row0", "row4"}
+	for i := 1; i < len(order); i++ {
+		if first[order[i]] <= first[order[i-1]] {
+			t.Fatalf("%s (%d ms) must start after %s (%d ms)", order[i], first[order[i]], order[i-1], first[order[i-1]])
+		}
+	}
+	if first["main"] < MainMenuHoldMS || first["joan"] < first["logo"] || first["joan"] > first["stripe"] {
+		t.Fatalf("hold / joan order: %v", first)
+	}
+}
+
+// The menu reaches the same resting state whatever the frame length.
+func TestMainMenuFrameLengthIndependent(t *testing.T) {
+	a, b := NewMainMenu(), NewMainMenu()
+	for i := 0; i < 3000; i++ {
+		a.Advance(2)
+	}
+	for i := 0; i < 182; i++ {
+		b.Advance(33)
+	}
+	if !a.Active() || !b.Active() {
+		t.Fatalf("active: 2ms=%v 33ms=%v", a.Active(), b.Active())
+	}
+	if a.aJoan.cur != b.aJoan.cur || a.aStripe.cur != b.aStripe.cur || a.mainX != b.mainX || a.alabL != b.alabL || a.leaR != b.leaR || a.barX != b.barX {
+		t.Fatal("rest states differ between 2 ms and 33 ms frames")
+	}
 }

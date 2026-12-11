@@ -14,6 +14,11 @@ type NullRenderDevice struct {
 	StateChanges int
 	// TextureUpdates counts UpdateTexture2D calls.
 	TextureUpdates int
+	// DrawTex records the texture bound on unit 0 at every DrawMeshRange.
+	DrawTex []TextureID
+	// UnbindOnUpload emulates the pre-fix GL device, whose Create/UpdateTexture2D
+	// left unit 0 unbound behind a state cache that still believed otherwise.
+	UnbindOnUpload bool
 	LastStencil    StencilState
 	// PolygonOffset records the last SetPolygonOffset call.
 	PolygonOffsetOn     bool
@@ -125,6 +130,7 @@ func (n *NullRenderDevice) DrawMesh(id MeshID) {
 func (n *NullRenderDevice) DrawMeshRange(_ MeshID, _, indexCount int) {
 	if indexCount > 0 {
 		n.DrawCalls++
+		n.DrawTex = append(n.DrawTex, n.BoundTex[0])
 	}
 }
 
@@ -149,6 +155,9 @@ func (n *NullRenderDevice) UpdateTexture2D(id TextureID, width, height int, rgba
 	up.Mips = []TextureMip{{Width: width, Height: height, Data: append([]byte(nil), rgba[:width*height*4]...)}}
 	n.Textures[id] = up
 	n.TextureUpdates++
+	if n.UnbindOnUpload {
+		n.BoundTex[0] = 0
+	}
 }
 
 func (n *NullRenderDevice) BindTexture(unit int, id TextureID) {
