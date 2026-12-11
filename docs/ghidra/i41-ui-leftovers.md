@@ -444,13 +444,13 @@ no ground item of its unique type exists, run the i14 unique drop before deletin
 
 ### G2. Minimap toggle key (`0x70EB20`, from the HUD input `0x6FD670`)
 
-**ANSWER [C].** Action id 0x2D toggles the minimap on / off flag (`minimap+0xF`), plays `MAP_BUTTON` and
+**ANSWER [C].** (corrected during Go tranche, 2026-12-12): action id 0x2D is minimap ZOOM (`minimap+0xF`; DEFAULTK row "Zoom Minimap", Tab; seen in `0x714040`), not an on/off toggle; earlier text said: toggles the minimap on / off flag (`minimap+0xF`), plays `MAP_BUTTON` and
 recomputes the view window (`0x714040`). Ignored while Alt is held (`DAT_00A51800 & 0x30`). Scheme 1
 (joypad): level read `0x4CB6D0(1, 0x2D)` with a manual rising edge (`+0x29` = previous state). Other
 schemes: pressed edge `0x4CB820(scheme, 0x2D)`. Scheme 4 (RTS): no toggle; the call goes to the minimap
 click `0x717240`.
 
-**Go spec.** No toggle exists in Go (no `MAP_BUTTON` reference). Add action 0x2D -> `Enabled = !Enabled`,
+**Go spec.** No toggle exists in Go (no `MAP_BUTTON` reference). Add action 0x2D -> minimap zoom step (not `Enabled = !Enabled`; (corrected during Go tranche, 2026-12-12)),
 cue `MAP_BUTTON`, gate on Alt.
 
 ### G3. THROW / THROWN (action 0x3A posts event 0x10; victim `0x75D540`, damage `0x509D90`)

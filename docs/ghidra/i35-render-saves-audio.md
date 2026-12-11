@@ -365,7 +365,7 @@ Syntax: `%%` -> `%`. `%` followed by a non-digit -> `%`, and that following char
 | `%Nj{a\|b\|c}` | int | the v-th alternative, 1-based; out of range -> nothing | `%2j{January\|...}` |
 | `%Np{one\|many}` | int | v is 0 or 1 -> first, else second | `%2p{minute\|minutes}` |
 | `%Nq{zero\|one\|many}` | int | 0 -> first, 1 -> second, else third | `%3q{\| and \| and }` |
-| `%N?{a\|b}` | int | 0 -> first, else second | `%5?{her\|...}` |
+| `%N?{a\|b}` | int | 0 -> second, else first [S] pending decompile re-read (corrected during Go tranche, 2026-12-12); earlier text: 0 -> first, else second | `%5?{her\|...}` |
 
 `N` outside 1..9 for a selector code skips the `{...}` group and prints nothing.
 

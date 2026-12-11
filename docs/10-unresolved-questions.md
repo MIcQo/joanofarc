@@ -27,6 +27,9 @@ A living register of open questions, grouped by the phase that raised them. IDs 
 | AI dispatcher has 18 native types; type-1 tasks 3/4/5/7 do something | only types 1..15 are native; those tasks are no-ops; AI runs on a per-unit think interval with the order queue suppressing it | Q2.2, Q4.10 |
 | Follow camera 260 / 22 deg / pivot +60 / 25 % lag; zoom 120..900 | 187.5 / 11 deg (15 mounted) / pivot +50 / no lag; zoom snapped to 80..350 | Q2.6 |
 | `0x223A26` in the save header is a build stamp | current game-day number (1429-04-29) | Q3.9 |
+| Action 0x2D is a minimap on/off toggle (i41 G2, REMAINING 26) | minimap ZOOM (`+0xF`, DEFAULTK "Zoom Minimap", Tab; `0x714040`) (corrected during Go tranche, 2026-12-12) | Q4.47 |
+| Mount gate `0x4FC220` passes the rider's class (i42) | passes the mount's kind [S] pending decompile re-read (corrected during Go tranche, 2026-12-12) | Q4.47 |
+| .txr `?` code: 0 picks the first alternative (i35 5) | 0 picks the second [S] pending decompile re-read (corrected during Go tranche, 2026-12-12) | Q4.47 |
 | Mode 13 / 2 / 11 unknown | next-mission hop (immediate switch) / dead sample scene / dead stub | Q1.1 |
 | Script identifiers and built-in names are case-sensitive (S08 §1, §2.3) | the Go VM must treat identifiers case-insensitively (`S7L1` uses `priest_Recno` and `priest_recno` for one variable) | Q2.1 (M8a) |
 | The 407-entry built-in table is ordered by id | not sorted by id; look up by an id index (`ByID`), never by position | Q4.3 (M8a) |

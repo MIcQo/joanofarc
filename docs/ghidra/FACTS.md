@@ -169,7 +169,7 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - i36: distance class 0x508880 (unit+0x22, written by 0x51E280): 1 hero or d^2 <= 4e6, 2 <= 1.6e7, 3 <= 6.4e7, else 4 (0x9D751C/18/14); no hero -> 4; in RTS scheme the reference point is the camera (0x6140A0), not the hero | 0x508880 | C | i36#2 (Go `physics/movement.go` DistanceClass matches the thresholds)
 - i40: mounted links: rider+0x1E2 mount recno, horse+0x1E6 rider recno, rider+0x1EA mounted; 0x4FF870 rotates the mount body before the rider's (refusal blocks the rider); horse tick 0x5174E0: horse body heading = rider+0x1A, horse+0x1E = same in degrees; if the horse cannot rotate the rider's +0x1A/+0x1E are reset to the horse's | 0x5174E0,0x4FF870 | C | i40#3.2
 - i42: idle variant 0x429EC0 (from 0x508B90, also for mount unit+0x1E2): r=rand01 0x590660; r<=IDLE2_CH (DAT_00A3CC94, GAMEPLAY.RES 0.2) -> action 2; r<=IDLE3_CH (DAT_00A3CC30, 0.4) -> action 3; else action 1; 0x501190(a,0,1) | 0x429EC0,0x51C680 | C | i42#2.2
-- i42: mount gate 0x42A4D0(riderClass) in 0x4FC220: hidden -> 0; class (type+0x118) 2 needs mount+0x173!=0, class 3 needs +0x17B!=0, other classes 0 | 0x42A4D0 | C (S field meaning) | i42#2
+- i42: mount gate 0x42A4D0 in 0x4FC220 receives the mount's kind, not the rider's [S] pending decompile re-read (corrected during Go tranche, 2026-12-12); earlier: 0x42A4D0(riderClass): hidden -> 0; class (type+0x118) 2 needs mount+0x173!=0, class 3 needs +0x17B!=0, other classes 0 | 0x42A4D0 | C (S field meaning) | i42#2
 
 ## Camera
 
@@ -750,7 +750,7 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - i31: territory intrusion ping 0x4E4BB0 (world update): one territory per call (cursor +0x1D), owner +0x38 != -1 and +0x45 == 0; intruder = unit +0x22 < 4, nation != owner, shape not 2/7, class not 0/8/9, alive, inside a shape; +0x46 = intruded, +0xDC = clock on the 0->1 edge ...[truncated; see report] | 0x4E4BB0,0x4E5FC0,0x65F850 | C (conditions S) | i31#2, i32#4.2
 - i32: 0x717A90(x,y) = minimap off or stage invalid -> 1; hero invalid -> 0; else |x-heroX| < ex0/2 and |y-heroY| < ey0/2 (zoom-0 extents) (corrects i29 'alive / reachable') | 0x717A90 | C | i32#3.1
 - i32: minimap gold marker = 2x2 px quad (centre +-1.0) layer 10 colour (255,255,0,0xCC) DAT_00A6A5A4; sibling colours A6A5A0 white, A6A5A8 red, alpha 0xCC | 0x71ABA0,0x70E0F0 | C | i32#4.1
-- i41: minimap toggle 0x70EB20 (HUD input 0x6FD670): action 0x2D flips minimap+0xF, sound MAP_BUTTON, view refresh 0x714040; ignored with Alt (DAT_00A51800 & 0x30); scheme 1 uses level 0x4CB6D0(1,0x2D) with manual edge +0x29, others 0x4CB820(scheme,0x2D); scheme 4 -> 0x717240 | 0x70EB20 | C | i41#G2
+- i41: minimap ZOOM (corrected during Go tranche, 2026-12-12) (not toggle; DEFAULTK "Zoom Minimap", Tab) 0x70EB20 (HUD input 0x6FD670): action 0x2D changes minimap+0xF, sound MAP_BUTTON, view refresh 0x714040; ignored with Alt (DAT_00A51800 & 0x30); scheme 1 uses level 0x4CB6D0(1,0x2D) with manual edge +0x29, others 0x4CB820(scheme,0x2D); scheme 4 -> 0x717240 | 0x70EB20 | C | i41#G2
 
 ## Audio (i7; M10 implemented in internal/audio, platform/mixer*.go, resources banks)
 
@@ -899,3 +899,4 @@ Query the Ghidra text dump (decompiles, xrefs, bytes) with `.claude/skills/ghidr
 - i41: i36 skim-only list closed: 56 read; 4 gaps (G1-G4), 4 dead (0x427BE0, 0x428910, 0x4978F0, 0x49C970), rest plumbing or covered | | C | i41#4
 - i42: shop facility tick 0x469710 (vtable 0x9D08F8 slot 4): accumulates dt, every 3,600,000 ms restock 0x4699F0(+0x89) | 0x469710 | C (H live in shipped missions) | i42#2
 - i42: dead (unreferenced) tiny functions: 0x416D10 letter->id map, 0x45AD00, 0x4CF8C0, 0x4C6620, 0x4DA3C0, 0x48ED60, 0x48EDF0, 0x4B4F70, 0x46EF50, 0x4CFFA0, 0x4D9DC0, 0x707230, 0x4715A0, 0x428A20; flock helpers 0x421BA0, 0x422BD0, 0x422C30 (dead via 0x420890) | | C | i42#4
+- i35: .txr `%N?{a|b}`: zero value picks the SECOND alternative [S] pending decompile re-read (corrected during Go tranche, 2026-12-12); earlier text said first | 0x5A31E0 | S | i35#5.1
