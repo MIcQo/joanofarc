@@ -50,14 +50,17 @@ func TestFollowCameraFrameRateIndependent(t *testing.T) {
 	}
 }
 
-// TestSamplerMouseLookFrameRateIndependent documents the deviation: the
-// original truncates each rendered frame's look to whole degrees and drops the
-// remainder; the sampler carries it, so slow mouse motion survives at 500 fps
-// and the total turn depends only on the total mouse travel, not the rate.
+// TestSamplerMouseLookFrameRate: with the exact (unrounded) look the total turn
+// depends only on the mouse travel, 2 ms vs 33 ms frames alike. The
+// original-faithful default (RoundLook, 0x431790) truncates every poll and
+// keeps no remainder, so 2 ms frames (0.36 deg) turn nothing while 33 ms
+// frames (5.94 deg) turn 5 deg each: deliberately rate dependent, as the
+// original.
 func TestSamplerMouseLookFrameRateIndependent(t *testing.T) {
-	total := func(dt int) float64 {
+	total := func(dt int, round bool) float64 {
 		b, _ := FromDefaultK(sampleDefaultK)
 		sp := NewSampler(b, SchemeFPS)
+		sp.RoundLook = round
 		var sum float64
 		for e := 0; e < dtTestMs; e += dt {
 			in := snap(nil, nil)
@@ -68,18 +71,11 @@ func TestSamplerMouseLookFrameRateIndependent(t *testing.T) {
 		}
 		return sum
 	}
-	a, b := total(33), total(2)
-	if want := -1980 * 0.18; math.Abs(a-want) > 1 || math.Abs(b-want) > 1 {
-		t.Fatalf("look 30 Hz %v, 500 Hz %v, want ~%v", a, b, want)
+	a, b := total(33, false), total(2, false)
+	if want := -1980 * 0.18; math.Abs(a-want) > 1e-3*math.Abs(want) || math.Abs(b-want) > 1e-3*math.Abs(want) {
+		t.Fatalf("exact look 30 Hz %v, 500 Hz %v, want %v", a, b, want)
 	}
-	// Without the carry, 2 ms frames (0.36 deg each) would lose everything.
-	b2, _ := FromDefaultK(sampleDefaultK)
-	sp := NewSampler(b2, SchemeFPS)
-	sp.RoundLook = false
-	in := snap(nil, nil)
-	in.MouseDX = 2
-	sp.Feed(in)
-	if f := sp.Tick(); math.Abs(float64(f.LookDeg)+0.36) > 1e-5 {
-		t.Fatalf("unrounded look %v", f.LookDeg)
+	if r33, r2 := total(33, true), total(2, true); r33 != -300 || r2 != 0 {
+		t.Fatalf("per-poll truncation: 33 ms %v (want -300), 2 ms %v (want 0)", r33, r2)
 	}
 }

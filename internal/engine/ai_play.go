@@ -811,6 +811,16 @@ func (rt *aiRuntime) turn(en *aiEnt, o *ai.Order) {
 // lastDt is the dt of the tick being executed, in ms.
 func (rt *aiRuntime) step() float32 { return physics.TickScale(rt.dt) }
 
+// speed is the unit's per-33 ms-tick speed for gait g including the
+// distance-class catch-up factor of 0x4F0B50 (1.4/1.8 for units far from the
+// controlled hero; the hero itself is class 1) [C].
+func (rt *aiRuntime) speed(en *aiEnt, g physics.Gait) float32 {
+	a := en.act
+	dx, dy := a.pos[0]-rt.ps.pos[0], a.pos[1]-rt.ps.pos[1]
+	class := physics.DistanceClass(dx*dx+dy*dy, en.rec == rt.hero, true)
+	return physics.SpeedClass(a.unit, g, class)
+}
+
 // shift is SHIFT 0x4BF780: P[0] 1..4 starts MOVE_L 0x0E / MOVE_R 0x0F / MOVE_B
 // 0x10 / JUMP_B 0x15 (rules.ShiftAction); the order ends when the clip is done
 // or the deadline passed (the original then returns to idle). The clips carry
@@ -848,7 +858,7 @@ func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 	default:
 		gait, off = physics.ShiftBack, 180
 	}
-	spd := physics.Speed(a.unit, gait) * rt.step()
+	spd := rt.speed(en, gait) * rt.step()
 	if en.action == rules.ActionJumpB {
 		spd *= 2
 	}

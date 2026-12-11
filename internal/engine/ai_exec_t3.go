@@ -224,7 +224,7 @@ func (rt *aiRuntime) moveForward(en *aiEnt, o *ai.Order) {
 		}
 		en.action = want
 	}
-	if !rt.slide(en, a.heading, physics.Speed(a.unit, gait)*rt.step()) {
+	if !rt.slide(en, a.heading, rt.speed(en, gait)*rt.step()) {
 		rt.endOrder(en)
 	}
 }

@@ -6,6 +6,7 @@ import (
 
 	"joanofarc/internal/audio"
 	"joanofarc/internal/rendering"
+	"joanofarc/internal/resources"
 )
 
 // First-frame warm-up. The original does all of its asset work inside the
@@ -24,16 +25,99 @@ type loadStep struct {
 	run  func() error
 }
 
+// missionPhaseCount is the number of attachMission phases (loading steps).
+const missionPhaseCount = 5
+
+// Split sizes of the audio prewarm (rows per loading step) [H: sized so a
+// step stays well under 100 ms with the WAV bank on disk].
+const (
+	sfxWarmSteps   = 24 // the sound bank is decoded in this many steps
+	envWarmPerStep = 1  // ambience one-shot oggs per step
+	envWarmSteps   = 12
+	voiceWarmSteps = 2
+)
+
 // loadSteps lists the mode 12 phase 5 work for the pending request.
 func (fe *frontEnd) loadSteps() []loadStep {
 	e := fe.e
-	return []loadStep{
-		{"mission", 55, fe.stepMission},
-		{"save", 65, fe.stepApplySave},
-		{"gpu", 80, e.warmGPU},
-		{"savedata", 90, e.warmSaveData},
-		{"audio", 100, e.warmAudio},
+	var phases []missionPhase
+	steps := make([]loadStep, 0, 24)
+	pcts := [missionPhaseCount]int{12, 25, 36, 46, 52}
+	for i := 0; i < missionPhaseCount; i++ {
+		i := i
+		steps = append(steps, loadStep{"mission", pcts[i], func() error {
+			if i == 0 {
+				var err error
+				if phases, err = fe.buildMissionPhases(); err != nil {
+					return err
+				}
+			}
+			if i < len(phases) {
+				return phases[i].run()
+			}
+			return nil
+		}})
 	}
+	steps = append(steps, loadStep{"save", 55, fe.stepApplySave})
+	for i := 0; i < sfxWarmSteps; i++ {
+		i := i
+		steps = append(steps, loadStep{"sfx", 57 + i/2, func() error { return e.warmSFX(i, sfxWarmSteps) }})
+	}
+	for i := 0; i < envWarmSteps; i++ {
+		i := i
+		steps = append(steps, loadStep{"env", 69 + i/3, func() error { return e.warmEnvOneShots(i) }})
+	}
+	for i := 0; i < voiceWarmSteps; i++ {
+		i := i
+		steps = append(steps, loadStep{"voice", 73 + 2*i, func() error { return e.warmVoices(i, voiceWarmSteps) }})
+	}
+	steps = append(steps,
+		loadStep{"gpu", 82, e.warmGPU},
+		loadStep{"savedata", 91, e.warmSaveData},
+		loadStep{"audio", 100, e.warmAudio},
+	)
+	return steps
+}
+
+// warmSFX decodes and uploads slice part of the SOUND table (every row: the
+// first footstep, hit, guard cry or voice-over must not read the bank).
+func (e *Engine) warmSFX(part, parts int) error {
+	if e.Audio == nil || e.Audio.Std == nil {
+		return nil
+	}
+	rows := e.Audio.Std.Sound
+	lo, hi := len(rows)*part/parts, len(rows)*(part+1)/parts
+	e.Audio.Sys.Prewarm(rows[lo:hi])
+	return nil
+}
+
+// warmEnvOneShots loads the ambience one-shot rows the scenario can pick.
+func (e *Engine) warmEnvOneShots(part int) error {
+	pv := e.preview
+	if e.Audio == nil || pv == nil || pv.play == nil {
+		return nil
+	}
+	e.Audio.Env.PrefetchOneShots(pv.play.scenario, part*envWarmPerStep, envWarmPerStep)
+	return nil
+}
+
+// warmVoices decodes slice part of the scenario voice bank.
+func (e *Engine) warmVoices(part, parts int) error {
+	if e.Audio == nil || e.Audio.Voice == nil {
+		return nil
+	}
+	vb := e.Audio.Voice
+	n := vb.Len()
+	for i := n * part / parts; i < n*(part+1)/parts; i++ {
+		id := resources.VoiceIDBase + i
+		if e.Audio.Sys.VoiceCached(id) {
+			continue
+		}
+		if pcm, err := vb.Decode(id); err == nil {
+			e.Audio.Sys.CacheVoice(id, pcm)
+		}
+	}
+	return nil
 }
 
 // loadNow runs every step back to back (tests and the blocking callers).
@@ -65,6 +149,7 @@ func (e *Engine) warmGPU() error {
 	if pv.play != nil {
 		pv.play.fbW, pv.play.fbH = fbW, fbH
 	}
+	_ = e.prewarmWeaponModels() // weapon/shield models (weaponwarm.go)
 	pv.refreshActors()
 	if pv.hud != nil && pv.play != nil && pv.mission != nil {
 		pv.hud.draw(pv.play, pv.mission.script, 0) // dt 0: queues the HUD batch only
@@ -103,18 +188,36 @@ func (e *Engine) warmAudio() error {
 	return nil
 }
 
-func (fe *frontEnd) stepMission() error {
+// buildMissionPhases drops the previous mission and returns the phases of the
+// pending one; a failing phase leaves a half-built mission that is closed.
+func (fe *frontEnd) buildMissionPhases() ([]missionPhase, error) {
 	e := fe.e
 	if e.FS == nil {
-		return errors.New("front end: no game data directory")
+		return nil, errors.New("front end: no game data directory")
 	}
 	e.closePreview() // a previous mission (restart) is gone before the new one is built
-	if err := e.attachMission(fe.missionOptions(), false); err != nil {
-		e.closePreview()
-		return err
+	phases, err := e.attachMissionPhases(fe.missionOptions(), false)
+	if err != nil {
+		return nil, err
 	}
-	fe.cur = fe.loadMission
-	return nil
+	if len(phases) == 0 {
+		fe.cur = fe.loadMission
+	}
+	for i := range phases {
+		run := phases[i].run
+		last := i == len(phases)-1
+		phases[i].run = func() error {
+			if err := run(); err != nil {
+				e.closePreview()
+				return err
+			}
+			if last {
+				fe.cur = fe.loadMission
+			}
+			return nil
+		}
+	}
+	return phases, nil
 }
 
 func (fe *frontEnd) stepApplySave() error {

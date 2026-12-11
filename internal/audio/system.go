@@ -171,6 +171,34 @@ func (s *System) clipFor(row resources.SoundRow) (platform.ClipID, bool) {
 	return 0, false
 }
 
+// Prewarm decodes and uploads the clips of rows (loading screen: the first
+// footstep or hit then does not read the sound bank). Missing files are
+// remembered as failed like on first play.
+func (s *System) Prewarm(rows []resources.SoundRow) {
+	for _, r := range rows {
+		if r.WaveFile != "" {
+			s.clipFor(r)
+		}
+	}
+}
+
+// ClipCount is the number of cached clips (SFX rows and voices).
+func (s *System) ClipCount() int { return len(s.clips) }
+
+// VoiceCached reports whether voice id already has an uploaded clip.
+func (s *System) VoiceCached(id int) bool { _, ok := s.clips[voiceKey(id)]; return ok }
+
+// CacheVoice uploads voice id's PCM ahead of its first play.
+func (s *System) CacheVoice(id int, pcm *resources.PCM) {
+	key := voiceKey(id)
+	if _, ok := s.clips[key]; ok || pcm == nil {
+		return
+	}
+	if clip, err := s.mix.Upload(platform.PCMClip{Samples: pcm.Samples, Channels: pcm.Channels, Rate: pcm.SampleRate}); err == nil {
+		s.clips[key] = clip
+	}
+}
+
 func rowParams(row resources.SoundRow, id int) platform.SFXParams {
 	return platform.SFXParams{
 		SoundID: id, Gain: row.Gain, RefDist: row.MinDist, MaxDist: row.MaxDist,
@@ -390,11 +418,11 @@ type Voice struct {
 // PlayVoice plays a voice record 2D at the listener (0x4CF0F0, stereo, 10000 /
 // 15000 / rolloff 1, gain 1). It fails (ok false) when all slots are busy.
 func (s *System) PlayVoice(id int, pcm *resources.PCM, row resources.SoundRow) (Voice, bool) {
-	if s.blocked || pcm == nil {
-		return Voice{}, false
-	}
 	key := voiceKey(id)
 	clip, ok := s.clips[key]
+	if s.blocked || (pcm == nil && !ok) { // a prewarmed voice needs no PCM
+		return Voice{}, false
+	}
 	if !ok {
 		var err error
 		clip, err = s.mix.Upload(platform.PCMClip{Samples: pcm.Samples, Channels: pcm.Channels, Rate: pcm.SampleRate})

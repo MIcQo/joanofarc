@@ -31,7 +31,8 @@ type playSession struct {
 	bindings *input.Bindings
 	sampler  *input.Sampler
 	cam      *input.Camera
-	cutCam   *cutCamera // script cut-scene camera blend, nil when cut or idle
+	cutCam   *cutCamera             // script cut-scene camera blend, nil when cut or idle
+	cutTpl   *resources.CameraTrack // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
 	rts      *input.RTS
 	// rtsUnits, rtsPick and rtsCur are the last RTS frame's projected units, pick
 	// and cursor (window pixels) for the order-cursor overlay.
@@ -155,6 +156,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
 		anims: map[string]*animation.Action{}, Orders: map[int]int{}, rtsAllow: true,
 	}
+	ps.cutTpl = loadCutTemplate(e.FS)
 	ps.cam.ForcePitch = scheme != input.SchemeFPS
 	ps.cam.ShiftCentre = scheme != input.SchemeFPS
 	ps.cam.ResetPose(scheme == input.SchemeFPS)

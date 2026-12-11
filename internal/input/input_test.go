@@ -156,24 +156,23 @@ func TestSamplerFramesAndIntent(t *testing.T) {
 	f = fps.Tick()
 	in = MoveIntent(&f, SchemeFPS)
 	// W+D is a strafe task (forward-right): no heading change, no walk, no drift;
-	// the mouse still turns: 20 counts * 0.18 = 3.6 -> -3 whole degrees (carry 0.6).
-	if in.Forward != 1 || in.Strafe != 1 || in.Walk || in.TurnDeg != -3 || in.FaceCamera || in.Drift {
+	// the mouse still turns: each poll truncates (10*0.18 = 1.8 -> -1), two polls -> -2.
+	if in.Forward != 1 || in.Strafe != 1 || in.Walk || in.TurnDeg != -2 || in.FaceCamera || in.Drift {
 		t.Fatalf("FPS intent = %+v", in)
 	}
 	if !f.IsPressed(ActLightAttack) || !f.Click {
 		t.Fatal("mouse 1 = light attack and a click")
 	}
-	// Whole degrees per tick, remainder carried: 0.6 + 10*0.18 = 2.4 -> -2,
-	// then 0.4 truncates to 0.
+	// Whole degrees per poll, remainder discarded (0x431790): 1.8 -> -1, then 0.
 	s3 := snap(nil, nil)
 	s3.MouseDX = 10
 	fps.Feed(s3)
-	if f = fps.Tick(); f.LookDeg != -2 {
+	if f = fps.Tick(); f.LookDeg != -1 {
 		t.Fatalf("truncated look = %v", f.LookDeg)
 	}
 	fps.Feed(snap(nil, nil))
 	if f = fps.Tick(); f.LookDeg != 0 {
-		t.Fatalf("0.4 deg remainder truncates to 0, got %v", f.LookDeg)
+		t.Fatalf("no poll, no look, got %v", f.LookDeg)
 	}
 }
 
@@ -443,7 +442,8 @@ func TestMouseLookFormula(t *testing.T) {
 }
 
 // Regression: A/D (strafe) must not turn the camera, and slow mouse motion
-// must still turn the hero (sub-degree deltas carry across ticks).
+// must still turn the hero when the fractional look is on (RoundLook=false);
+// the original-faithful default drops sub-degree polls.
 func TestStrafeDoesNotSpinCameraAndSlowMouseTurns(t *testing.T) {
 	c := NewCamera()
 	f := &Frame{}
@@ -456,6 +456,7 @@ func TestStrafeDoesNotSpinCameraAndSlowMouseTurns(t *testing.T) {
 	}
 	b, _ := FromDefaultK(sampleDefaultK)
 	sp := NewSampler(b, SchemeFPS)
+	sp.RoundLook = false
 	var total float32
 	for i := 0; i < 30; i++ {
 		in := snap(nil, nil)

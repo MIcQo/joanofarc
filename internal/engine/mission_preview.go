@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"path"
 	"strconv"
 	"strings"
 
@@ -42,37 +41,32 @@ type missionActor struct {
 	weapons []unitWeapon
 }
 
-// unitWeapon is one attached rigid item mesh.
+// unitWeapon is one attached item model (rigid .SMO or skinned .AM1).
 type unitWeapon struct {
-	mesh *rendering.RigidMesh
+	mesh *weaponModel
 	bone string
 }
 
 // loadUnitWeapons uploads the default equipment of def: primary weapon and
-// secondary (shield). Bows are skinned .AM1 models and are not drawn yet [H].
-func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.ItemCatalogue, def resources.UnitDef, cache map[string]*rendering.RigidMesh) []unitWeapon {
+// secondary (shield). Skinned .AM1 items (bows, swords) are drawn in the rest
+// pose at the attach bone [H].
+func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.ItemCatalogue, def resources.UnitDef) []unitWeapon {
 	if items == nil {
 		return nil
 	}
+	cache := e.weaponsFor(ss)
 	var out []unitWeapon
-	for _, key := range []string{"pweaponid", "sweaponid"} {
+	for _, key := range unitWeaponKeys {
 		it, ok := items.ByCode(def.Raw[key])
-		if !ok || it.AttachBoneName == "" || strings.EqualFold(strings.TrimSpace(it.AttachBoneName), "none") {
-			continue
-		}
-		name := strings.TrimSpace(it.Raw["modelname"])
-		if name == "" || strings.EqualFold(name, "none") || !strings.EqualFold(path.Ext(name), ".smo") {
-			continue
-		}
-		rm, ok := cache[strings.ToLower(name)]
 		if !ok {
-			if smo, _, err := resources.LoadSMO(e.FS, name); err == nil {
-				rm = rendering.UploadRigidModel(ss.Scene.State.Device(), ss.Scene, smo, ss.ResolveTexture)
-			}
-			cache[strings.ToLower(name)] = rm
+			continue
 		}
-		if rm != nil {
-			out = append(out, unitWeapon{mesh: rm, bone: it.AttachBoneName})
+		bone, name, ok := attachedModel(it)
+		if !ok {
+			continue
+		}
+		if wm := cache.load(name); wm != nil {
+			out = append(out, unitWeapon{mesh: wm, bone: bone})
 		}
 	}
 	return out
@@ -200,7 +194,6 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 
 	cache := map[string]*unitAssets{}
 	items, _ := resources.LoadItems(e.FS)
-	weaponMeshes := map[string]*rendering.RigidMesh{}
 	skipped := map[string]int{}
 	idleKey := animation.ActionKey{Position: "STAND", Movement: "IDLE"}
 	mp.newActor = func(recno int32, code string) *missionActor {
@@ -218,7 +211,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 					ua.err = fmt.Errorf("no action table")
 				} else {
 					ua.mesh = rendering.UploadSkinnedModel(ss.Scene.State.Device(), ss.Scene, ua.char.Model, ss.ResolveTexture)
-					ua.weapons = loadUnitWeapons(e, ss, items, def, weaponMeshes)
+					ua.weapons = loadUnitWeapons(e, ss, items, def)
 				}
 			}
 		}
@@ -404,7 +397,7 @@ func (a *missionActor) appendWeapons(out []rendering.RenderPlane) []rendering.Re
 	pose := a.anim.Pose()
 	for _, w := range a.weapons {
 		if m, ok := animation.Attachment(a.char.Rig, pose, w.bone); ok {
-			out = append(out, w.mesh.Planes("weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))...)
+			out = append(out, w.mesh.planes("weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))...)
 		}
 	}
 	return out

@@ -89,6 +89,11 @@ func (e *Engine) initAudio(std *resources.STDSet) {
 		e.Logger.Warn("audio output unavailable, sounds are silent", "err", err)
 		dev = &platform.NullDevice{}
 	}
+	e.initAudioOn(std, bank, dev)
+}
+
+// initAudioOn builds the audio runtime on dev (tests pass a counting device).
+func (e *Engine) initAudioOn(std *resources.STDSet, bank *resources.SoundBank, dev platform.Device) {
 	opt := e.loadAudioOptions()
 	mix := platform.NewMixer(dev, opt.Sound3D)
 	// Music and ambience picks use their own stream so they never shift the

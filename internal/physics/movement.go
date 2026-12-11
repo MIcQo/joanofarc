@@ -43,8 +43,7 @@ func DexSpeedFactor(dex, minDex, maxDex int) float32 {
 // SpeedMS is a character's speed in metres per second [C: 0x52DAA0]:
 // base(action) × dexFactor (not for shift gaits) × AI_MOVE (AI-driven moves)
 // × 1.3. dexFactor and aiMove are 1 when they do not apply.
-// TODO(ghidra g3 Q2.11c): the player-side ×1.4/×1.8 tweaks (unit+0x22 ≥ 2)
-// are partly lost in the decompile and not applied [S].
+// The distance-class factor of 0x4F0B50 is ClassSpeedFactor.
 func SpeedMS(def resources.UnitDef, g Gait, dexFactor, aiMove float32) float32 {
 	v := BaseSpeed(def, g)
 	if g != ShiftLeft && g != ShiftRight && g != ShiftBack {
@@ -281,4 +280,51 @@ func (m *Mover) StepDT(ground GroundFunc, dtMs int) bool {
 		}
 	}
 	return m.Arrived()
+}
+
+// Distance-class thresholds (squared world units) of FUN_00508880, the value
+// the per-frame loop 0x51E280 stores in unit+0x22 [C].
+const (
+	classDist2Mid  = 4000000  // 0x9D751C: > this is class 2 (beyond 2000 units)
+	classDist2Far  = 16000000 // 0x9D7518: > this is class 3 (beyond 4000 units)
+	classDist2Away = 64000000 // 0x9D7514: > this is class 4 (beyond 8000 units)
+)
+
+// DistanceClass is unit+0x22 [C: 0x508880]: 1 for the controlled hero itself
+// and for units within 2000 units of it, 2 up to 4000, 3 up to 8000, else 4.
+// No controlled hero gives 4 (heroPresent false).
+func DistanceClass(d2 float32, isHero, heroPresent bool) int {
+	switch {
+	case !heroPresent:
+		return 4
+	case isHero || d2 <= classDist2Mid:
+		return 1
+	case d2 <= classDist2Far:
+		return 2
+	case d2 <= classDist2Away:
+		return 3
+	}
+	return 4
+}
+
+// ClassSpeedFactor is the catch-up factor applied by 0x4F0B50 after the 1.3
+// multiplier to a unit that carries no rider (+0x1E6 absent) [C: asm 0x4F0FEE
+// to 0x4F104B]: class >= 3 multiplies by 1.8 (0x9D7498); class 2 multiplies by
+// 1.4 (0x9D7494) only while the speed (m/s, after x1.3) is below 20.0
+// (0x9D5334). This is not a "player-side" test: the hero is class 1 and never
+// gets it; far-away units hurry to the hero.
+func ClassSpeedFactor(class int, speedMS float32) float32 {
+	switch {
+	case class >= 3:
+		return 1.8
+	case class == 2 && speedMS < 20:
+		return 1.4
+	}
+	return 1
+}
+
+// SpeedClass is Speed with the distance-class factor of the unit.
+func SpeedClass(def resources.UnitDef, g Gait, class int) float32 {
+	ms := SpeedMS(def, g, 1, 1)
+	return UnitsPerTick(ms*ClassSpeedFactor(class, ms), DefaultTickMs)
 }

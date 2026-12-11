@@ -35,5 +35,5 @@ text L7 " 500 (rewarded)" font=18pt dark numbers @0,510 box=877 align=2
 sprite L7 OBJMENU/reward_b @484,548
 sprite L7 OBJMENU/expicon @492,552
 text L7 " 250 (rewarded)" font=18pt dark numbers @0,566 box=877 align=2
-sprite L7 COMMELE/mbut_ot @874,616
-text L7 "BACK" font=Goudy_bold_18 @874,616 box=100 align=1 vbox=30
+sprite L7 COMMELE/mbut_ot @462,616
+text L7 "BACK" font=Goudy_bold_18 @462,616 box=100 align=1 vbox=30

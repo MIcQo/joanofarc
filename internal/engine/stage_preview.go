@@ -76,316 +76,367 @@ func (e *Engine) attachStagePreview(opts BootOptions) error {
 // requested at once (the boot shortcut) or left to the loading screen (mode 12,
 // phase 8). The previous mission must have been torn down (closePreview).
 func (e *Engine) attachMission(opts BootOptions, request bool) error {
+	phases, err := e.attachMissionPhases(opts, request)
+	if err != nil {
+		return err
+	}
+	for _, ph := range phases {
+		if err := ph.run(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// missionPhase is one slice of the mission build with the loading-screen
+// progress value (0..100) reached once it is done.
+type missionPhase struct {
+	name string
+	pct  int
+	run  func() error
+}
+
+// attachMissionPhases is attachMission cut into sequential phases (world and
+// script, terrain/stage, unit spawn, play session and script init, final
+// wiring) that the loading screen runs one per frame. The phases share their
+// state through closure variables and run in this fixed order, so the result is
+// the same as one blocking call (deterministic, no RNG order change).
+func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionPhase, error) {
 	if opts.Stage == "" && opts.Mission == 0 {
-		return nil
+		return nil, nil
 	}
 	if opts.Play && opts.Actor == "" {
 		opts.Actor = "JOAN_OF_ARC"
 	}
 	if e.FS == nil {
-		return fmt.Errorf("engine: -stage %q requires a mounted game data directory (-data or JOA_DATA_DIR)", opts.Stage)
+		return nil, fmt.Errorf("engine: -stage %q requires a mounted game data directory (-data or JOA_DATA_DIR)", opts.Stage)
 	}
 
 	var mw *world.World
 	var mst *world.Stage
 	var scenario *missionScript
 	var scriptedHero *entities.Unit
-	if opts.Mission > 0 {
-		requestedStage := opts.Stage
-		var err error
-		if mw, mst, err = e.loadMissionWorld(&opts); err != nil {
-			return err
-		}
-		if opts.MissionScript != "" {
-			host, err := newUnitsHost(e.FS, entities.NewWorldEntities())
-			if err != nil {
+	var ss *rendering.StaticStage
+	var pose rendering.Pose
+	var pv *stagePreview
+	var phases []missionPhase
+	add := func(name string, pct int, run func() error) {
+		phases = append(phases, missionPhase{name, pct, run})
+	}
+	add("world", 12, func() error {
+		if opts.Mission > 0 {
+			requestedStage := opts.Stage
+			var err error
+			if mw, mst, err = e.loadMissionWorld(&opts); err != nil {
 				return err
 			}
-			host.Levels = e.LevelTable
-			// The spawn drop roll uses its own stream so it does not shift the sim
-			// RNG order [H: the original shares the one global generator].
-			dropRNG := rng.New(e.RNG.Sim.Seed() ^ 0xD20D20D2)
-			host.DropRand = func(n int) int { return int(dropRNG.Range(uint32(n))) }
-			scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused)
-			if err != nil {
-				return err
-			}
-			scenario.State().CutMoveMs = cutMoveMs(e.FS)
-			// With the UI attached the player closes the brief, buy and letter
-			// interfaces (dialog waits keep their deterministic reveal, i8).
-			scenario.State().ManualModal = opts.HUD
-			scriptedHero, err = scenario.selectHero(opts.Actor)
-			if err != nil {
-				return err
-			}
-			if requestedStage == "" {
-				if st := mw.StageAt(scriptedHero.X, scriptedHero.Y); st != nil {
-					mst = st
-					opts.Stage = st.Node.Name
+			if opts.MissionScript != "" {
+				host, err := newUnitsHost(e.FS, entities.NewWorldEntities())
+				if err != nil {
+					return err
+				}
+				host.Levels = e.LevelTable
+				// The spawn drop roll uses its own stream so it does not shift the sim
+				// RNG order [H: the original shares the one global generator].
+				dropRNG := rng.New(e.RNG.Sim.Seed() ^ 0xD20D20D2)
+				host.DropRand = func(n int) int { return int(dropRNG.Range(uint32(n))) }
+				scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused)
+				if err != nil {
+					return err
+				}
+				scenario.State().CutMoveMs = cutMoveMs(e.FS)
+				// With the UI attached the player closes the brief, buy and letter
+				// interfaces (dialog waits keep their deterministic reveal, i8).
+				scenario.State().ManualModal = opts.HUD
+				scriptedHero, err = scenario.selectHero(opts.Actor)
+				if err != nil {
+					return err
+				}
+				if requestedStage == "" {
+					if st := mw.StageAt(scriptedHero.X, scriptedHero.Y); st != nil {
+						mst = st
+						opts.Stage = st.Node.Name
+					}
 				}
 			}
+		} else if opts.WalkTo != "" {
+			return fmt.Errorf("engine: -walk-to needs -mission")
 		}
-	} else if opts.WalkTo != "" {
-		return fmt.Errorf("engine: -walk-to needs -mission")
-	}
-
-	ss, err := rendering.LoadStaticStage(e.Window.RenderDevice(), e.FS, rendering.StaticStageOptions{
-		Stage:       opts.Stage,
-		LightStage:  opts.LightStage,
-		WaterLevel:  opts.WaterLevel,
-		WaterEMBM:   opts.WaterEMBM,
-		ShadowLevel: opts.ShadowLevel,
-		EnableGrass: true,
-	})
-	if err != nil {
-		return err
-	}
-
-	pose := ss.DefaultPose()
-	if opts.Pose != "" {
-		pose, err = rendering.ParsePoseString(opts.Pose)
-		if err != nil {
-			ss.Close()
-			return err
-		}
-	}
-
-	// Play without -pose: start where the mission script puts the hero.
-	if scriptedHero != nil && opts.Pose == "" {
-		if !mst.Contains(scriptedHero.X, scriptedHero.Y) {
-			ss.Close()
-			return fmt.Errorf("engine: scripted hero is outside stage %q", mst.Node.Name)
-		}
-		pose.PivotX, pose.PivotY = mst.ToLocal(scriptedHero.X, scriptedHero.Y)
-		pose.PivotZ = scriptedHero.Z
-		opts.ActorHeading = scriptedHero.Heading
-	} else if opts.Play && opts.Pose == "" && mw != nil {
-		if p, h, ok := scriptStart(e.FS, mw, opts.Actor); ok && mst.Contains(p[0], p[1]) {
-			lx, ly := mst.ToLocal(p[0], p[1])
-			pose.PivotX, pose.PivotY, pose.PivotZ = lx, ly, p[2]
-			opts.ActorHeading = h
-			e.Logger.Info("play spawn from mission script", "script", mw.Step.ScriptFileName, "unit", opts.Actor,
-				"world", fmt.Sprintf("%.0f,%.0f,%.1f", p[0], p[1], p[2]), "heading", h)
-		}
-	}
-
-	minute := opts.Minute
-	if minute <= 0 {
-		minute = 720 // noon
-	}
-	pv := &stagePreview{
-		stage:   ss,
-		pose:    pose,
-		minute:  minute,
-		weather: rendering.WeatherNone,
-	}
-	e.preview = pv
-
-	if opts.Actor != "" {
-		ap, err := e.loadActorPreview(ss, opts, pose)
-		if err != nil {
-			return err
-		}
-		pv.actor = ap
-		// The camera orbits the actor: pivot at its chest height.
-		pv.pose.PivotZ = ap.groundZ + actorPivotHeight
-	}
-
-	if mw != nil {
-		mp, err := e.loadMissionPreview(ss, mw, mst, opts, scenario)
-		if err != nil {
-			return err
-		}
-		pv.mission = mp
-		if opts.Pose == "" && opts.Actor == "" && len(mp.actors) > 0 {
-			// Look at the first placed unit.
-			c := mp.actors[0].model.Col(3)
-			pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = c[0], c[1], c[2]+actorPivotHeight
-		}
-		if opts.WalkTo != "" {
-			if pv.actor == nil {
-				return fmt.Errorf("engine: -walk-to needs -actor")
-			}
-			goal, err := parseWalkTo(opts.WalkTo)
-			if err != nil {
-				return err
-			}
-			if err := mp.startWalk(pv.actor, pv.actor.unit, goal, e); err != nil {
-				return err
-			}
-		}
-		// Warm-up to -anim-ms for idles and the walker (the -actor alone
-		// was already warmed up by loadActorPreview).
-		for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
-			dt := int(TickDeltaMS(tick))
-			if mp.walker != nil {
-				mp.walker.ap.anim.Advance(dt)
-			}
-			mp.advance(dt)
-			elapsed += dt
-		}
-		if wk := mp.walker; wk != nil {
-			p := wk.mover.Pos
-			pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = p[0], p[1], p[2]+actorPivotHeight
-		}
-	}
-	if opts.Play {
-		if !opts.Headless && opts.CaptureOut == "" && e.Audio == nil {
-			if std, err := resources.LoadSTDSet(e.FS); err == nil {
-				e.initAudio(std)
-			}
-		}
-		ps, err := e.startPlay(pv, opts)
-		if err != nil {
-			return err
-		}
-		pv.play = ps
-		e.applyFrontEndDifficulty(ps)
-		ps.fbW, ps.fbH = e.Window.FramebufferSize()
-		if opts.HUD {
-			if pv.hud, err = newHUD(e, ss.Scene, pv.mission); err != nil {
-				return fmt.Errorf("engine: initialize HUD: %w", err)
-			}
-		}
-		if pv.hud != nil {
-			pv.hud.scenario = ps.scenario
-			e.wireFrontEndHooks(pv.hud)
-		}
-		if pv.mission != nil && pv.mission.script != nil {
-			ps.wireProgress(pv.mission.script, pv.hud)
-			ps.wireGameHooks(pv.mission.script, pv.hud)
-		}
-		// Warm-up (-anim-ms) with no input, e.g. to capture a cut-scene frame.
-		for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
-			dt := int(TickDeltaMS(tick))
-			pv.mission.advanceUnits(dt)
-			ps.tick(dt)
-			if scenario != nil && scenario.failure != nil {
-				return scenario.failure
-			}
-			elapsed += dt
-		}
-	} else if opts.Scheme != "" || opts.Track != "" {
-		return fmt.Errorf("engine: -scheme and -track need -play")
-	}
-	pv.refreshActors()
-
-	e.Logger.Info("loaded M2 static stage preview",
-		"stage", ss.Prefix,
-		"terrain_batches", len(ss.Scene.Terrain.Batches),
-		"props", ss.PropsLoaded,
-		"props_missing", ss.PropsMissing,
-		"anti_portals", len(ss.Scene.AntiPortals),
-		"pose", pose.Format(),
-	)
-
-	// One-shot frame capture mode (-capture out.png|out.bmp).
-	if opts.CaptureOut != "" {
-		w, h := e.Window.FramebufferSize()
-		cam := rendering.NewCamera(pv.pose, w, h)
-		rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.minute, pv.weather, e.Rules)
-		if err != nil {
-			return fmt.Errorf("engine: capture %s: %w", opts.CaptureOut, err)
-		}
-		if err := rendering.WriteCaptureFile(opts.CaptureOut, w, h, rgba); err != nil {
-			return fmt.Errorf("engine: write capture %s: %w", opts.CaptureOut, err)
-		}
-		e.Logger.Info("captured stage frame",
-			"out", opts.CaptureOut,
-			"size", fmt.Sprintf("%dx%d", w, h),
-			"light", stats.ActiveLightStage,
-			"opaque_draws", stats.OpaqueDraws,
-			"actor_draws", stats.ActorDraws,
-			"grass_draws", stats.GrassDraws,
-		)
-		e.QuitRequested = true
-		e.Window.SetShouldClose(true)
 		return nil
-	}
-	if scenario != nil {
-		if pv.hud == nil { // the UI's own dialog box replaces the plain caption
-			caption, err := ui.NewCaption()
-			if err != nil {
-				return fmt.Errorf("engine: initialize dialog captions: %w", err)
-			}
-			pv.caption = caption
-		}
-		if e.Audio != nil {
-			pv.voice = newDialogVoice(e.Audio, e.FS.ReadFile, e.Logger)
-			if vb, err := resources.OpenVoiceBank(e.FS, resources.ScriptBaseName(opts.MissionScript)); err == nil {
-				e.Audio.Voice = vb
-			}
-		}
-	}
-
-	// The mission (or the interactive 3D stage preview) is mode 9. The play
-	// flow (game over, ending, quit fade, front-end hooks) hangs off pv.flow.
-	pv.flow = e.newMissionFlow(pv, scenario)
-	e.Modes.Register(ModeMission, ModeFuncs{
-		OnEnter: func(_ Mode) {
-			e.SetSpeed(1) // 0x75F180 phase 8: SetSpeed(1.0)
-			e.Logger.Info("interactive M2 stage preview active (WASD/Arrows move, Q/E rotate, R/F pitch, Z/X or wheel zoom, RMB drag orbit, 1-4 time-of-day, F12 save 512x256 BMP, Esc quit)")
-		},
-		OnExit: func(_ Mode) { e.closePreview() },
-		OnInput: func(in platform.InputSnapshot) {
-			if pv.flow != nil && pv.flow.input(in) {
-				return // game over owns the frame
-			}
-			if pv.play != nil {
-				if pv.hud != nil && pv.hud.input(in, scenario, pv.play) {
-					return // a page or modal owns the input; the world is paused
-				}
-				pv.play.feed(in)
-			}
-		},
-		OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
-			if pv.flow != nil {
-				pv.flow.update(dtMS)
-			}
-			if pv.play != nil {
-				if pv.hud != nil {
-					pv.hud.update(dtMS, scenario) // UI stays alive while paused
-				}
-				if e.Paused() {
-					return // SetPaused: the world does not update
-				}
-				pv.mission.advanceUnits(int(dtMS))
-				pv.play.tick(int(dtMS))
-				if scenario != nil && scenario.failure != nil {
-					e.QuitRequested = true
-				} else if pv.voice != nil {
-					pv.voice.sync(scenario.State(), scenario.Clock())
-				}
-				return
-			}
-			pv.updateCamera(float32(dtMS)/1000.0, in, e)
-			pv.advanceActors(int(dtMS))
-		},
-		OnRender: func(w platform.Window) {
-			pv.refreshActors()
-			fbW, fbH := w.FramebufferSize()
-			if pv.play != nil {
-				pv.play.fbW, pv.play.fbH = fbW, fbH
-			}
-			if pv.hud != nil && pv.play != nil {
-				pv.hud.draw(pv.play, scenario, int(e.RenderDT()*1000))
-			}
-			if pv.caption != nil && pv.hud == nil {
-				pv.caption.Draw(pv.stage.Scene, scenario.captionText())
-			}
-			if pv.flow != nil {
-				pv.flow.overlay() // game over panel, quit fade: over the HUD
-			}
-			cam := rendering.NewCamera(pv.pose, fbW, fbH)
-			if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.minute, pv.weather, e.Rules); err != nil {
-				e.Logger.Error("stage render error", "err", err)
-			}
-		},
 	})
-	if request {
-		e.Modes.Request(ModeMission)
-	}
-	return nil
+
+	add("stage", 25, func() error {
+		var err error
+		ss, err = rendering.LoadStaticStage(e.Window.RenderDevice(), e.FS, rendering.StaticStageOptions{
+			Stage:       opts.Stage,
+			LightStage:  opts.LightStage,
+			WaterLevel:  opts.WaterLevel,
+			WaterEMBM:   opts.WaterEMBM,
+			ShadowLevel: opts.ShadowLevel,
+			EnableGrass: true,
+		})
+		if err != nil {
+			return err
+		}
+
+		pose = ss.DefaultPose()
+		if opts.Pose != "" {
+			pose, err = rendering.ParsePoseString(opts.Pose)
+			if err != nil {
+				ss.Close()
+				return err
+			}
+		}
+
+		// Play without -pose: start where the mission script puts the hero.
+		if scriptedHero != nil && opts.Pose == "" {
+			if !mst.Contains(scriptedHero.X, scriptedHero.Y) {
+				ss.Close()
+				return fmt.Errorf("engine: scripted hero is outside stage %q", mst.Node.Name)
+			}
+			pose.PivotX, pose.PivotY = mst.ToLocal(scriptedHero.X, scriptedHero.Y)
+			pose.PivotZ = scriptedHero.Z
+			opts.ActorHeading = scriptedHero.Heading
+		} else if opts.Play && opts.Pose == "" && mw != nil {
+			if p, h, ok := scriptStart(e.FS, mw, opts.Actor); ok && mst.Contains(p[0], p[1]) {
+				lx, ly := mst.ToLocal(p[0], p[1])
+				pose.PivotX, pose.PivotY, pose.PivotZ = lx, ly, p[2]
+				opts.ActorHeading = h
+				e.Logger.Info("play spawn from mission script", "script", mw.Step.ScriptFileName, "unit", opts.Actor,
+					"world", fmt.Sprintf("%.0f,%.0f,%.1f", p[0], p[1], p[2]), "heading", h)
+			}
+		}
+
+		minute := opts.Minute
+		if minute <= 0 {
+			minute = 720 // noon
+		}
+		pv = &stagePreview{
+			stage:   ss,
+			pose:    pose,
+			minute:  minute,
+			weather: rendering.WeatherNone,
+		}
+		e.preview = pv
+		return nil
+	})
+
+	add("units", 36, func() error {
+		if opts.Actor != "" {
+			ap, err := e.loadActorPreview(ss, opts, pose)
+			if err != nil {
+				return err
+			}
+			pv.actor = ap
+			// The camera orbits the actor: pivot at its chest height.
+			pv.pose.PivotZ = ap.groundZ + actorPivotHeight
+		}
+
+		if mw != nil {
+			mp, err := e.loadMissionPreview(ss, mw, mst, opts, scenario)
+			if err != nil {
+				return err
+			}
+			pv.mission = mp
+			if opts.Pose == "" && opts.Actor == "" && len(mp.actors) > 0 {
+				// Look at the first placed unit.
+				c := mp.actors[0].model.Col(3)
+				pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = c[0], c[1], c[2]+actorPivotHeight
+			}
+			if opts.WalkTo != "" {
+				if pv.actor == nil {
+					return fmt.Errorf("engine: -walk-to needs -actor")
+				}
+				goal, err := parseWalkTo(opts.WalkTo)
+				if err != nil {
+					return err
+				}
+				if err := mp.startWalk(pv.actor, pv.actor.unit, goal, e); err != nil {
+					return err
+				}
+			}
+			// Warm-up to -anim-ms for idles and the walker (the -actor alone
+			// was already warmed up by loadActorPreview).
+			for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
+				dt := int(TickDeltaMS(tick))
+				if mp.walker != nil {
+					mp.walker.ap.anim.Advance(dt)
+				}
+				mp.advance(dt)
+				elapsed += dt
+			}
+			if wk := mp.walker; wk != nil {
+				p := wk.mover.Pos
+				pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ = p[0], p[1], p[2]+actorPivotHeight
+			}
+		}
+		return nil
+	})
+
+	add("play", 48, func() error {
+		if opts.Play {
+			if !opts.Headless && opts.CaptureOut == "" && e.Audio == nil {
+				if std, err := resources.LoadSTDSet(e.FS); err == nil {
+					e.initAudio(std)
+				}
+			}
+			ps, err := e.startPlay(pv, opts)
+			if err != nil {
+				return err
+			}
+			pv.play = ps
+			e.applyFrontEndDifficulty(ps)
+			ps.fbW, ps.fbH = e.Window.FramebufferSize()
+			if opts.HUD {
+				if pv.hud, err = newHUD(e, ss.Scene, pv.mission); err != nil {
+					return fmt.Errorf("engine: initialize HUD: %w", err)
+				}
+			}
+			if pv.hud != nil {
+				pv.hud.scenario = ps.scenario
+				e.wireFrontEndHooks(pv.hud)
+			}
+			if pv.mission != nil && pv.mission.script != nil {
+				ps.wireProgress(pv.mission.script, pv.hud)
+				ps.wireGameHooks(pv.mission.script, pv.hud)
+			}
+			// Warm-up (-anim-ms) with no input, e.g. to capture a cut-scene frame.
+			for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {
+				dt := int(TickDeltaMS(tick))
+				pv.mission.advanceUnits(dt)
+				ps.tick(dt)
+				if scenario != nil && scenario.failure != nil {
+					return scenario.failure
+				}
+				elapsed += dt
+			}
+		} else if opts.Scheme != "" || opts.Track != "" {
+			return fmt.Errorf("engine: -scheme and -track need -play")
+		}
+		return nil
+	})
+
+	add("finish", 52, func() error {
+		pv.refreshActors()
+
+		e.Logger.Info("loaded M2 static stage preview",
+			"stage", ss.Prefix,
+			"terrain_batches", len(ss.Scene.Terrain.Batches),
+			"props", ss.PropsLoaded,
+			"props_missing", ss.PropsMissing,
+			"anti_portals", len(ss.Scene.AntiPortals),
+			"pose", pose.Format(),
+		)
+
+		// One-shot frame capture mode (-capture out.png|out.bmp).
+		if opts.CaptureOut != "" {
+			w, h := e.Window.FramebufferSize()
+			cam := rendering.NewCamera(pv.pose, w, h)
+			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.minute, pv.weather, e.Rules)
+			if err != nil {
+				return fmt.Errorf("engine: capture %s: %w", opts.CaptureOut, err)
+			}
+			if err := rendering.WriteCaptureFile(opts.CaptureOut, w, h, rgba); err != nil {
+				return fmt.Errorf("engine: write capture %s: %w", opts.CaptureOut, err)
+			}
+			e.Logger.Info("captured stage frame",
+				"out", opts.CaptureOut,
+				"size", fmt.Sprintf("%dx%d", w, h),
+				"light", stats.ActiveLightStage,
+				"opaque_draws", stats.OpaqueDraws,
+				"actor_draws", stats.ActorDraws,
+				"grass_draws", stats.GrassDraws,
+			)
+			e.QuitRequested = true
+			e.Window.SetShouldClose(true)
+			return nil
+		}
+		if scenario != nil {
+			if pv.hud == nil { // the UI's own dialog box replaces the plain caption
+				caption, err := ui.NewCaption()
+				if err != nil {
+					return fmt.Errorf("engine: initialize dialog captions: %w", err)
+				}
+				pv.caption = caption
+			}
+			if e.Audio != nil {
+				pv.voice = newDialogVoice(e.Audio, e.FS.ReadFile, e.Logger)
+				if vb, err := resources.OpenVoiceBank(e.FS, resources.ScriptBaseName(opts.MissionScript)); err == nil {
+					e.Audio.Voice = vb
+				}
+			}
+		}
+
+		// The mission (or the interactive 3D stage preview) is mode 9. The play
+		// flow (game over, ending, quit fade, front-end hooks) hangs off pv.flow.
+		pv.flow = e.newMissionFlow(pv, scenario)
+		e.Modes.Register(ModeMission, ModeFuncs{
+			OnEnter: func(_ Mode) {
+				e.SetSpeed(1) // 0x75F180 phase 8: SetSpeed(1.0)
+				e.Logger.Info("interactive M2 stage preview active (WASD/Arrows move, Q/E rotate, R/F pitch, Z/X or wheel zoom, RMB drag orbit, 1-4 time-of-day, F12 save 512x256 BMP, Esc quit)")
+			},
+			OnExit: func(_ Mode) { e.closePreview() },
+			OnInput: func(in platform.InputSnapshot) {
+				if pv.flow != nil && pv.flow.input(in) {
+					return // game over owns the frame
+				}
+				if pv.play != nil {
+					if pv.hud != nil && pv.hud.input(in, scenario, pv.play) {
+						return // a page or modal owns the input; the world is paused
+					}
+					pv.play.feed(in)
+				}
+			},
+			OnUpdate: func(dtMS int64, in platform.InputSnapshot) {
+				if pv.flow != nil {
+					pv.flow.update(dtMS)
+				}
+				if pv.play != nil {
+					if pv.hud != nil {
+						pv.hud.update(dtMS, scenario) // UI stays alive while paused
+					}
+					if e.Paused() {
+						return // SetPaused: the world does not update
+					}
+					pv.mission.advanceUnits(int(dtMS))
+					pv.play.tick(int(dtMS))
+					if scenario != nil && scenario.failure != nil {
+						e.QuitRequested = true
+					} else if pv.voice != nil {
+						pv.voice.sync(scenario.State(), scenario.Clock())
+					}
+					return
+				}
+				pv.updateCamera(float32(dtMS)/1000.0, in, e)
+				pv.advanceActors(int(dtMS))
+			},
+			OnRender: func(w platform.Window) {
+				pv.refreshActors()
+				fbW, fbH := w.FramebufferSize()
+				if pv.play != nil {
+					pv.play.fbW, pv.play.fbH = fbW, fbH
+				}
+				if pv.hud != nil && pv.play != nil {
+					pv.hud.draw(pv.play, scenario, int(e.RenderDT()*1000))
+				}
+				if pv.caption != nil && pv.hud == nil {
+					pv.caption.Draw(pv.stage.Scene, scenario.captionText())
+				}
+				if pv.flow != nil {
+					pv.flow.overlay() // game over panel, quit fade: over the HUD
+				}
+				cam := rendering.NewCamera(pv.pose, fbW, fbH)
+				if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.minute, pv.weather, e.Rules); err != nil {
+					e.Logger.Error("stage render error", "err", err)
+				}
+			},
+		})
+		if request {
+			e.Modes.Request(ModeMission)
+		}
+		return nil
+	})
+	return phases, nil
 }
 
 func (pv *stagePreview) updateCamera(dt float32, in platform.InputSnapshot, e *Engine) {

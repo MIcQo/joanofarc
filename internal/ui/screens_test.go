@@ -48,14 +48,22 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 	a := realAssets(t)
 	m := testBrief()
 	bs := BriefButtons(a, m)
-	if id, ok := HitButton(bs, 880, 664-48+5); !ok || id != BriefBack {
+	if id, ok := HitButton(bs, 470, 664-48+5); !ok || id != BriefBack {
 		t.Fatalf("BACK hit: %q %v", id, ok)
 	}
-	if id, ok := HitButton(bs, 200, 664-48+5); !ok || id != "tab0" {
+	if id, ok := HitButton(bs, 200, 132-48+5); !ok || id != "tab0" {
 		t.Fatalf("tab hit: %q", id)
 	}
 	if id, ok := HitButton(bs, 100, 220-48+40+5); !ok || id != "row1" {
 		t.Fatalf("row hit: %q", id)
+	}
+	for _, b := range bs { // BACK must not overlap any other button [i26]
+		if b.ID != BriefBack && b.Rect.X < 462+100 && 462 < b.Rect.X+b.Rect.W && b.Rect.Y < 664-48+30 && 664-48 < b.Rect.Y+b.Rect.H {
+			t.Fatalf("%s overlaps BACK", b.ID)
+		}
+	}
+	if id, ok := HitButton(bs, 500, 664-48+5); !ok || id != BriefBack {
+		t.Fatalf("BACK hit at 462..561: %q %v", id, ok)
 	}
 	if ClickBrief(m, "tab2") || m.Tab != TabBattleground {
 		t.Fatalf("tab click: %+v", m.Tab)

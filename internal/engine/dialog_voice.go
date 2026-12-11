@@ -88,6 +88,11 @@ func (v *dialogVoice) start(d gscript.Dialog) audio.Voice {
 		v.log.Debug("dialog voice line not in voice bank", "dialog", d.ID, "arg", d.Voice)
 		return audio.Voice{}
 	}
+	if a.Sys.VoiceCached(id) { // prewarmed on the loading screen
+		row, _ := a.Voice.Row(id)
+		voice, _ := a.Sys.PlayVoice(id, nil, row)
+		return voice
+	}
 	pcm, err := a.Voice.Decode(id)
 	if err != nil {
 		v.log.Warn("dialog voice undecodable", "id", id, "err", err)

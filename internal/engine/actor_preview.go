@@ -23,7 +23,7 @@ type actorPreview struct {
 	current int
 	loop    bool // loop the single cyclic action instead of chaining
 
-	weapon     *rendering.RigidMesh
+	weapon     *weaponModel
 	weaponBone string
 
 	model   mgl32.Mat4
@@ -102,13 +102,12 @@ func (e *Engine) loadActorPreview(ss *rendering.StaticStage, opts BootOptions, p
 	ap.loop = len(ap.chain) == 1 && animation.LoopsByDefault(ap.chain[0].Row.Movement)
 	ap.start(0)
 
-	// Primary weapon (item.res ModelName .SMO) attached by bone name.
+	// Primary weapon (item.res ModelName .SMO or .AM1) attached by bone name.
 	if items, err := resources.LoadItems(e.FS); err == nil {
-		if it, ok := items.ByCode(unit.Raw["pweaponid"]); ok && it.AttachBoneName != "" {
-			if name := it.Raw["modelname"]; name != "" && !strings.EqualFold(name, "none") {
-				if smo, _, err := resources.LoadSMO(e.FS, name); err == nil {
-					ap.weapon = rendering.UploadRigidModel(ss.Scene.State.Device(), ss.Scene, smo, ss.ResolveTexture)
-					ap.weaponBone = it.AttachBoneName
+		if it, ok := items.ByCode(unit.Raw["pweaponid"]); ok {
+			if bone, name, ok := attachedModel(it); ok {
+				if ap.weapon = e.weaponsFor(ss).load(name); ap.weapon != nil {
+					ap.weaponBone = bone
 				}
 			}
 		}
@@ -177,7 +176,7 @@ func (ap *actorPreview) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	out = append(out, ap.mesh.Planes("actor", ap.model, ap.palette)...)
 	if ap.weapon != nil {
 		if m, ok := animation.Attachment(ap.char.Rig, pose, ap.weaponBone); ok {
-			out = append(out, ap.weapon.Planes("weapon", ap.model.Mul4(mgl32.Mat4(m.Mat4())))...)
+			out = append(out, ap.weapon.planes("weapon", ap.model.Mul4(mgl32.Mat4(m.Mat4())))...)
 		}
 	}
 	return out

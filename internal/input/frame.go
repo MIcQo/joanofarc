@@ -66,13 +66,12 @@ type Sampler struct {
 	StateClamp bool
 	// InvertPitch flips the vertical look (DAT_00a5802b).
 	InvertPitch bool
-	// RoundLook truncates each tick's look to whole degrees (yaw = ftol(dx*k)).
-	// DEVIATION: the original truncates per rendered frame and discards the
-	// remainder. At 30 Hz that would swallow slow mouse motion and at the
-	// original loop's ~500 fps (a few pixels, well under a degree, per frame)
-	// it would swallow nearly all of it, so the sub-degree remainder is carried
-	// to the next frame at any rate: the total turn depends on the total mouse
-	// travel, not on the frame rate. On by default.
+	// RoundLook is the original's behaviour [C: 0x431790]: each poll's look is
+	// truncated to whole degrees, yaw = ftol(dx*k), and the remainder is
+	// DISCARDED (no carry). A slow mouse move therefore gives 0 degrees per
+	// frame, and the total turn depends on the polling rate exactly as in the
+	// original (at 500 fps a few pixels per frame turn nothing). Set false for
+	// the exact fractional look (tests). On by default.
 	RoundLook bool
 
 	cur               Frame
@@ -140,14 +139,17 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 		}
 	}
 	if sp.Scheme == SchemeFPS {
-		// Mouse look accumulates fractional degrees across polls; Tick truncates
-		// the sum to whole degrees and carries the remainder (see RoundLook).
+		// Per-poll look (see RoundLook): truncated per poll, no carry.
 		k := sp.LookScale()
-		sp.lookAcc += -in.MouseDX * k
+		y := -in.MouseDX * k
 		p := in.MouseDY * k
 		if sp.InvertPitch {
 			p = -p
 		}
+		if sp.RoundLook {
+			y, p = math.Trunc(y), math.Trunc(p)
+		}
+		sp.lookAcc += y
 		sp.pitchAcc += p
 	}
 	sp.cur.MouseDX += float32(in.MouseDX)
@@ -193,14 +195,15 @@ func (sp *Sampler) Tick() Frame {
 	f.Alt = sp.keys[platform.KeyLeftAlt] || sp.keys[platform.KeyRightAlt]
 	f.RightDown = sp.buttons[platform.MouseRight]
 	look, pitch := sp.lookAcc, sp.pitchAcc
-	if sp.RoundLook { // whole degrees, remainder carried (documented deviation)
-		look, pitch = math.Trunc(look), math.Trunc(pitch)
-	}
 	if sp.StateClamp {
 		look = math.Max(-MaxLookYawDeg, math.Min(MaxLookYawDeg, look))
 	}
-	sp.lookAcc -= look
-	sp.pitchAcc -= pitch
+	if sp.RoundLook { // the original keeps no remainder, clamped excess included
+		sp.lookAcc, sp.pitchAcc = 0, 0
+	} else {
+		sp.lookAcc -= look
+		sp.pitchAcc -= pitch
+	}
 	f.LookDeg, f.LookPitchDeg = float32(look), float32(pitch)
 	sp.cur = Frame{CursorX: f.CursorX, CursorY: f.CursorY}
 	return f

@@ -1,21 +1,92 @@
 package engine
 
 import (
-	"math"
+	"strings"
 
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
 )
 
 // cutCamera drives the cut-scene camera of the mission script
 // (change_camera_in_cut_scene / start_cut_scene*: 0x6CCF00, 0x6CB9E0). A move
-// of 0 cuts to the pose at once; otherwise the pose blends over the
-// cut_scene_move track length (5.2 s, i9 Q6). [H] the blend is an eased
-// linear interpolation of pivot, distance and angles; the original plays the
-// 15-key cut_scene_play track built from the template's offsets.
+// of 0 cuts to the pose at once. A move builds the 15-key cut_scene_play track
+// from the Resource/cutscene.cm cut_scene_move template and the current and
+// target poses, exactly as 0x6CCF00 fills it (i26): keys 0-4 hold the current
+// position and take max(template, current) pitch and distance, keys 5-9 slide
+// x, y to the target, keys 10-14 turn the heading to the target; key 0 keeps
+// the current pitch and distance, the last key takes the target's. [H] the
+// track is read with the linear interpolation of input.TrackPlayer (the
+// original's per-segment mode is not decoded).
 type cutCamera struct {
-	from, to input.Pose
-	t, dur   float64
+	tp *input.TrackPlayer
+}
+
+// loadCutTemplate reads the cut_scene_move template track; nil when the file
+// or track is missing (the move then cuts at once).
+func loadCutTemplate(fsys *vfs.FS) *resources.CameraTrack {
+	tracks, err := resources.LoadCM(fsys, "Resource/cutscene.cm")
+	if err != nil {
+		return nil
+	}
+	for i := range tracks {
+		if strings.EqualFold(tracks[i].TrackName, "cut_scene_move") && len(tracks[i].Keyframes) >= 2 {
+			return &tracks[i]
+		}
+	}
+	return nil
+}
+
+// buildCutTrack fills the playing track from the template, the current pose
+// and the target pose (0x6CCF00 loops; angles in degrees).
+func buildCutTrack(tpl *resources.CameraTrack, cur, to input.Pose) resources.CameraTrack {
+	n := len(tpl.Keyframes)
+	out := resources.CameraTrack{MapName: tpl.MapName, TrackName: "cut_scene_play", Keyframes: make([]resources.CameraKeyframe, n)}
+	lerp := func(a, b, f float32) float32 { return (b-a)*f + a } // 0x6CDF70
+	maxf := func(tpl, c float32) float32 {
+		if tpl <= c {
+			return c
+		}
+		return tpl
+	}
+	for k, tk := range tpl.Keyframes {
+		kf := resources.CameraKeyframe{FrameTimeMS: tk.FrameTimeMS, RotA: cur.Roll}
+		switch {
+		case k < 5:
+			kf.X, kf.Y, kf.Z, kf.HDir = cur.X, cur.Y, cur.Z+tk.Z, cur.HDir
+			kf.VDir, kf.CamDist = maxf(tk.VDir, cur.VDir), maxf(tk.CamDist, cur.Dist)
+		case k < 10:
+			f := float32(k-5) / 4
+			kf.X, kf.Y, kf.Z, kf.HDir = lerp(cur.X, to.X, f), lerp(cur.Y, to.Y, f), cur.Z+tk.Z, cur.HDir
+			kf.VDir, kf.CamDist = tk.VDir, tk.CamDist
+		default:
+			kf.X, kf.Y, kf.Z = to.X, to.Y, to.Z+tk.Z
+			kf.HDir = lerp(cur.HDir, to.HDir, float32(k-10)/4)
+			kf.VDir, kf.CamDist = tk.VDir, maxf(tk.CamDist, to.Dist)
+		}
+		out.Keyframes[k] = kf
+	}
+	out.Keyframes[0].VDir, out.Keyframes[0].CamDist = cur.VDir, cur.Dist
+	last := &out.Keyframes[n-1]
+	last.VDir, last.CamDist = to.VDir, to.Dist
+	return out
+}
+
+// abortCutScene is the UI abort 0x6CDFA0, run by the page manager (0x6F2340)
+// when a pause interface finishes opening: an active cut scene ends at once
+// (state 0, not busy, ctl+0x744 cleared, no wipe or bars). The scenario brief
+// opened right after end_cut_scene_2 + WAIT{black_screen} therefore appears on
+// the scene, not under the state-7 black quad [C i26]. [H] applied when the
+// brief opens (the original waits for the open transition to finish); other
+// modal interfaces (buy, letter) are not decoded.
+func abortCutScene(ws *gscript.WorldState) {
+	c := &ws.Cut
+	if !c.Busy && !c.Active && c.State == 0 {
+		return
+	}
+	c.Busy, c.Active, c.State = false, false, 0
+	c.Wipe, c.CamMove, c.Alpha, c.WipeOffset = false, false, 0, 0
 }
 
 // cutActive reports whether the script's cut scene owns the screen (the
@@ -52,13 +123,8 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			ps.cam.Mode = input.CameraScript
 			ps.cutCam = nil
 		}
-		if cmd.Move && ps.cutCam == nil {
-			ps.cutCam = &cutCamera{from: ps.cam.Pose, to: to, dur: float64(gscript.DefaultCutMoveMs)}
-			if ws.CutMoveMs > 0 {
-				ps.cutCam.dur = float64(ws.CutMoveMs)
-			}
-		} else if cmd.Move {
-			ps.cutCam = &cutCamera{from: ps.cam.Pose, to: to, dur: ps.cutCam.dur}
+		if cmd.Move && ps.cutTpl != nil {
+			ps.cutCam = &cutCamera{tp: input.NewTrackPlayer(buildCutTrack(ps.cutTpl, ps.cam.Pose, to))}
 		} else {
 			ps.cutCam = nil
 			ps.cam.Pose = to
@@ -73,26 +139,10 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 		return
 	}
 	if cc := ps.cutCam; cc != nil {
-		cc.t += float64(dtMs)
-		ps.cam.Pose = lerpPose(cc.from, cc.to, float32(smooth(cc.t/cc.dur)))
-		if cc.t >= cc.dur {
+		cc.tp.Advance(dtMs)
+		ps.cam.Pose = cc.tp.Pose()
+		if cc.tp.Done() {
 			ps.cutCam = nil
 		}
 	}
-}
-
-func lerpPose(a, b input.Pose, f float32) input.Pose {
-	l := func(x, y float32) float32 { return x + (y-x)*f }
-	ang := func(x, y float32) float32 { // shortest way round
-		d := float32(math.Mod(float64(y-x)+540, 360) - 180)
-		return x + d*f
-	}
-	return input.Pose{X: l(a.X, b.X), Y: l(a.Y, b.Y), Z: l(a.Z, b.Z), HDir: ang(a.HDir, b.HDir),
-		VDir: ang(a.VDir, b.VDir), Roll: l(a.Roll, b.Roll), Dist: l(a.Dist, b.Dist)}
-}
-
-// smooth is the smoothstep ease of the blend, f clamped to 0..1.
-func smooth(f float64) float64 {
-	f = math.Min(math.Max(f, 0), 1)
-	return f * f * (3 - 2*f)
 }

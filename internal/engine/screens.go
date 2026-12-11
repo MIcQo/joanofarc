@@ -737,6 +737,7 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 		}
 		return true
 	case ws.Brief.Open:
+		abortCutScene(ws) // 0x6CDFA0: an open pause interface ends a running cut scene
 		if s.brief == nil || s.page != ui.PageNone {
 			s.brief = h.briefModel(ws, false)
 			s.page = ui.PageNone

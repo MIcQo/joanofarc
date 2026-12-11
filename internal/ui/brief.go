@@ -81,10 +81,14 @@ const (
 	briefDetailTop                     = 202          // objective detail starts here
 	briefDetailH                       = 280
 	briefTabW, briefTabH               = 200, 30
-	// briefBackX is [H]: the original BACK hit (462,664) lies inside the middle
-	// tab (412..612); the two belong to different sub-pages there, so on the
-	// tab pages BACK sits right of the last tab.
-	briefBackX = 874
+	// BACK is widget +0x70 of the objective_menu: ctor rect (462,664)-(562,694)
+	// = 100x30, polled with Esc on page 0 and on every sub-page [C, i26]. The
+	// bottom 162/412/662 buttons (+0x74/+0x78/+0x7C) exist only on the
+	// debrief page 0 (Restart/Load/Next), so the original never overlaps them
+	// with BACK. The Go tab selector has no original counterpart; it sits in
+	// the top bar row (y 132) [H].
+	briefBackX = 462
+	briefTabY  = briefBarTopY // [H]
 )
 
 var briefTabX = [3]int{162, 412, 662}
@@ -99,12 +103,13 @@ const (
 // BriefButtons are the hit rectangles of the page in draw order.
 func BriefButtons(a Assets, m *BriefModel) []Button {
 	by := briefBarBottomY + m.Shift
+	ty := briefTabY + m.Shift
 	bs := []Button{
 		{ID: BriefBack, Rect: Rect{briefBackX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)},
 	}
 	names := [3]int{4, 5, 8}
 	for i, x := range briefTabX {
-		bs = append(bs, Button{ID: briefTab + itoa3(i), Rect: Rect{x, by, briefTabW, briefTabH}, Label: a.String("OBJMENU", names[i])})
+		bs = append(bs, Button{ID: briefTab + itoa3(i), Rect: Rect{x, ty, briefTabW, briefTabH}, Label: a.String("OBJMENU", names[i])})
 	}
 	if m.Tab == TabObjectives {
 		for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {

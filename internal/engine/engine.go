@@ -59,8 +59,10 @@ type Engine struct {
 	OpenMovieAudio func() (platform.Device, error)
 
 	Clock *Clock
-	Modes *ModeFSM
-	RNG   *rng.Streams
+	// weapons caches the uploaded item models of the current stage.
+	weapons *weaponCache
+	Modes   *ModeFSM
+	RNG     *rng.Streams
 	// FrameSeq counts input polls; per-tick handlers use it to consume one
 	// frame's input once although catch-up ticks share the snapshot.
 	FrameSeq uint64

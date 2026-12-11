@@ -194,3 +194,28 @@ func (e *EnvDirector) Prefetch(minutes float32, raining bool) {
 		_, _ = e.load(e.rows[row])
 	}
 }
+
+// PrefetchOneShots loads up to n of the type-5 one-shot rows the scenario can
+// pick (any E_TYPE), skipping the first skip (loading-screen use, in slices).
+func (e *EnvDirector) PrefetchOneShots(scenario, skip, n int) {
+	if e == nil || e.load == nil {
+		return
+	}
+	for i, row := range e.rows {
+		if RowType(row) != TrackEnvSide {
+			continue
+		}
+		if !(row.StartSce == 0 && row.EndSce == 0) && (scenario < row.StartSce || scenario > row.EndSce) {
+			continue
+		}
+		if skip > 0 {
+			skip--
+			continue
+		}
+		if n <= 0 {
+			return
+		}
+		n--
+		_, _ = e.load(e.rows[i])
+	}
+}
