@@ -438,6 +438,17 @@ func joinTeam(h UnitHost, u int, r rec, leader int) {
 	}
 }
 
+// JoinTeam is 0x438F80 for an explicit leader: u leaves any team of its own,
+// joins leader's (when it has room and the nations agree) and is raised to the
+// leader's level. Recruiting uses it so a new soldier joins the recruiting
+// leader, not the first leader that carries the same team id.
+func JoinTeam(h UnitHost, u, leader int) {
+	if r := unitRec(h, u); r != nil {
+		joinTeam(h, u, r, leader)
+		h.Touch(TabUnit, u)
+	}
+}
+
 // setRanking is 0x5089E0.
 func setRanking(h UnitHost, u int, r rec, rank int) {
 	if rank == r.i32(uTier) {

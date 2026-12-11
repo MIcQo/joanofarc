@@ -208,9 +208,31 @@ func UntouchableAction(a int) bool {
 
 // KnockScale is the knock-back force multiplier by the victim's action after
 // the reaction: x2 for H_DROP (0x4E), x0.7 for DNATKED (0x29) [i4 section 2].
-func KnockScale(action int) float32 {
+func KnockScale(action int) float32 { return KnockScaleFor(action, ForceMelee) }
+
+// ForceKind is the hit-event family that launches the victim (0x75D540).
+type ForceKind int
+
+// Force families: melee (event 1), arrow/bolt (events 2, 0x40), explosive
+// (event 0x2000).
+const (
+	ForceMelee ForceKind = iota
+	ForceArrow
+	ForceExplosive
+)
+
+// KnockScaleFor is the launch scale of the victim's action by force family
+// [C i23 section 5]: H_DROP (0x4E) 2.0 melee / 2.5 arrow / 3.0 explosive,
+// DNATKED (0x29) 0.7 for every family.
+func KnockScaleFor(action int, k ForceKind) float32 {
 	switch action {
 	case 0x4E:
+		switch k {
+		case ForceArrow:
+			return 2.5
+		case ForceExplosive:
+			return 3
+		}
 		return 2
 	case 0x29:
 		return 0.7

@@ -55,6 +55,9 @@ type missionPreview struct {
 	walker   *walker
 	script   *missionScript
 	newActor func(recno int32, code string) *missionActor
+	// corpseAlpha is the combat sim's fade of a dead unit (0..255, 255 =
+	// opaque); nil draws every actor opaque.
+	corpseAlpha func(rec int) int
 }
 
 // walker moves the -actor along a route.
@@ -325,7 +328,23 @@ func (mp *missionPreview) advance(dtMs int) {
 func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.RenderPlane {
 	for _, a := range mp.actors {
 		a.palette = animation.Palette(a.anim.Pose(), a.palette)
+		first := len(out)
 		out = append(out, a.mesh.Planes("unit", a.model, a.palette)...)
+		if mp.corpseAlpha != nil {
+			if al := mp.corpseAlpha(int(a.recno)); al < 255 {
+				// Fading corpse: vertex alpha scales the diffuse; the alpha test
+				// uses the soft reference so the fade is not cut at 0x80 [H].
+				for i := first; i < len(out); i++ {
+					d := out[i].Diffuse
+					if d == ([4]float32{}) {
+						d = [4]float32{1, 1, 1, 1}
+					}
+					d[3] *= float32(al) / 255
+					out[i].Diffuse, out[i].Transparent = d, true
+					out[i].AlphaRef = rendering.AlphaRef(rendering.FlagSoftAlpha)
+				}
+			}
+		}
 	}
 	return out
 }

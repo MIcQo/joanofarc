@@ -67,7 +67,11 @@ type combatSim struct {
 	// [H: spawn internals 0x456CD0 / 0x464030 and the unique-random list are
 	// unresolved, i14 Q1.7; nil = no drop].
 	dropTreasure func(v *cunit, item, variant int, pos [3]float32)
-	Reaped       int
+	// heal is the AI auto-heal 0x4FD980 (called when a hit leaves the victim
+	// alive); inDanger is INDANGER.
+	heal     func(v *cunit) bool
+	inDanger float32
+	Reaped   int
 
 	Hits, Blocks, Kills, Knockdowns, ArrowHits, Shots int
 }
@@ -184,6 +188,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	}
 	cb.arw = gp.Projectiles["ARW"]
 	cb.kc = killConstsOf(gp)
+	cb.inDanger = gp.InDanger
 	cb.diff, cb.blockPer = gp.Difficulty, gp.BlockPer
 	cb.recovHP, cb.recovT, cb.recovMP, cb.defHPR = gp.RecovHP, gp.RecovT, gp.RecovMP, gp.DefHPR
 	cb.SetDifficulty(e.loadDifficulty())
@@ -248,6 +253,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	}
 	cb.addUnit(int(ps.recno), nil, ps.hero.unit, true, ps.heroNation())
 	sortInts(cb.order)
+	ps.mp.corpseAlpha = func(rec int) int { return cb.corpseAlpha(cb.units[rec]) }
 	return cb, nil
 }
 
@@ -649,12 +655,24 @@ func (cb *combatSim) melee(a, v *cunit) {
 		v.stability = rules.StabilityAfterMelee(cb.cc, v.stability, f, vf)
 		if v.stability <= 0 {
 			cb.knockDown(v, cb.pos(a), float32(f))
-		} else if sw.action == 0x1C || sw.action == 0x49 {
+		} else if (sw.action == 0x1C || sw.action == 0x49) && !cb.idleMode(v) {
 			cb.react(v, rules.HitReactionAction(rel))
 			cb.faceAttacker(v, a)
 		}
 	}
 	cb.knockBack(v, cb.pos(a), float32(f), float32(vf), rules.KnockScale(v.action))
+}
+
+// unitOffIdleMode is the byte +0x2E1 "idle mode" flag of set_idle_mode: while
+// set, 0x75D540 skips the reaction animation and facing (damage, stability and
+// the impulse still apply) [C i23 A1]. The script host writes it as
+// uPrisoner; the record is the source of truth.
+const unitOffIdleMode = 0x2E1
+
+// idleMode is 0x432B90.
+func (cb *combatSim) idleMode(v *cunit) bool {
+	r := cb.record(v)
+	return r != nil && r.Raw[unitOffIdleMode] != 0
 }
 
 // blockSound plays the victim's GUARDR (action 0x2D) row sounds (DEFEND_R).
@@ -704,6 +722,9 @@ func (cb *combatSim) faceAttacker(v, a *cunit) {
 // afterDamage handles death; returns true when the victim died.
 func (cb *combatSim) afterDamage(v, a *cunit) bool {
 	if cb.alive(v) {
+		if cb.heal != nil {
+			cb.heal(v)
+		}
 		return false
 	}
 	cb.Kills++
@@ -850,17 +871,14 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	v.stability = rules.StabilityAfterArrow(cb.cc, v.stability)
 	if v.stability <= 0 {
 		cb.knockDown(v, sh.origin, 0)
-	} else if dmg != 0 {
+	} else if dmg != 0 && !cb.idleMode(v) {
 		cb.react(v, rules.HitReactionAction(rel)) // ordinary arrows flinch, never knock down
 		cb.faceAttacker(v, a)
 	}
 	if dmg != 0 {
-		// Fixed F=3000, V=500 (0x9CFB64 / 0x43FA0000), x0.7 on DNATKED.
-		scale := float32(1)
-		if v.action == 0x29 {
-			scale = 0.7
-		}
-		cb.knockBack(v, sh.origin, 3000, 500, scale)
+		// Fixed F=3000, V=500 (0x9CFB64 / 0x43FA0000), x0.7 on DNATKED, x2.5 on
+		// H_DROP [C i23 section 5].
+		cb.knockBack(v, sh.origin, 3000, 500, rules.KnockScaleFor(v.action, rules.ForceArrow))
 	}
 }
 

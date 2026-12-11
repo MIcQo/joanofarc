@@ -135,6 +135,11 @@ type GameplayConfig struct {
 	EBonusL  int // E_BONUSL (100)
 	MBonusL  int // M_BONUSL (3)
 
+	// Drop-item chances in percent by unit class 1..6 (index 0 unused), rolled
+	// at spawn by 0x4F8550: DropInf for ranking < 3 (LINF HINF POLE MACE ARC
+	// CRO _DI), DropCap for captains (LCAP HCAP PCAP MCAP ACAP CCAP _DI).
+	DropInf, DropCap [7]int
+
 	Difficulty  DifficultyMultipliers
 	Projectiles map[string]ProjectileParams // keyed by ARW, PROJ, EXPL, STM, STC, CAN
 
@@ -290,6 +295,12 @@ func (g *GameplayConfig) applyTypedValues() {
 	g.CBonusL = g.atoi("C_BONUSL")
 	g.EBonusL = g.atoi("E_BONUSL")
 	g.MBonusL = g.atoi("M_BONUSL")
+	for i, k := range [6]string{"LINF", "HINF", "POLE", "MACE", "ARC", "CRO"} {
+		g.DropInf[i+1] = g.atoi(k + "_DI")
+	}
+	for i, k := range [6]string{"LCAP", "HCAP", "PCAP", "MCAP", "ACAP", "CCAP"} {
+		g.DropCap[i+1] = g.atoi(k + "_DI")
+	}
 
 	// Difficulty multipliers (S09 §1):
 	// EASY/NORM/DIFF/VDIFF x _D, _A, _B (retail re-reads _A for _B!).

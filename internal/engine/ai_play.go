@@ -12,6 +12,7 @@ import (
 	"joanofarc/internal/format/res"
 	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 )
 
@@ -44,6 +45,17 @@ type aiRuntime struct {
 	// Thinks counts dispatcher runs; Executed counts finished orders by id.
 	Thinks   int
 	Executed map[int]int
+
+	// T3 hooks: moveFn starts a path-found walk (default mp.orderMove), tracks
+	// resolves a track id to world node positions, gates reads a gate's state
+	// byte, RecruitHook buys and spawns one soldier for a leader (0 = none).
+	items       *resources.ItemCatalogue // potion amounts of the auto-heal
+	moveFn      func(a *missionActor, goal [3]float32) bool
+	tracks      func(id int) [][3]float32
+	gates       func(id int) int
+	RecruitHook func(leader int) int
+	// GateEvents lists the 0x20 toggle events GATE_OPEN posted.
+	GateEvents []GateEvent
 }
 
 type aiEnt struct {
@@ -60,6 +72,7 @@ type aiEnt struct {
 	think  ai.ThinkState
 	queue  ai.OrderQueue
 	task   int
+	taskP  [4]int // own task params when the unit has no record (tests)
 	mode   ai.Mode
 	target int
 	seed   int
@@ -83,6 +96,14 @@ type aiEnt struct {
 	// turnGoal is the heading a TURN order rotates to; blockEnd the clock a
 	// BLOCK may be held no longer than.
 	turnGoal float32
+
+	// T3 executor state: walking says a route was requested for the current
+	// order, placeGoal is the world point APPROACH_PLACE picked, teamSig/
+	// teamInit the leader's last dealt membership.
+	walking   bool
+	placeGoal [3]float32
+	teamSig   uint64
+	teamInit  bool
 
 	// Effects holds the AM2 effects scheduled by the last clip started
 	// (animation.EffectsForClip); no particle system renders them yet.
@@ -119,8 +140,11 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		names:    e.loadAINames(),
 	}
 	rt.los = rt.navLOS
+	rt.RecruitHook = rt.recruitOne
+	rt.items, _ = resources.LoadItems(e.FS)
 	if ps.cb != nil {
 		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
+		ps.cb.heal = rt.autoHeal
 	}
 	for _, a := range ps.mp.actors {
 		rt.addActor(a)
@@ -230,7 +254,10 @@ func (rt *aiRuntime) stagePos(en *aiEnt) [3]float32 {
 
 func (rt *aiRuntime) Pos(u int) (x, y, z float32) {
 	p := rt.stagePos(rt.get(u))
-	o := rt.ps.mp.stage.Origin
+	var o [2]float32
+	if rt.ps.mp.stage != nil {
+		o = rt.ps.mp.stage.Origin
+	}
 	return o[0] + p[0], o[1] + p[1], p[2]
 }
 
@@ -239,14 +266,8 @@ func (rt *aiRuntime) Dist(a, b int) float32 {
 	return float32(math.Hypot(float64(pa[0]-pb[0]), float64(pa[1]-pb[1])))
 }
 
-func (rt *aiRuntime) Task(u int) int          { return rt.get(u).task }
-func (rt *aiRuntime) RawTask(u int) int       { return rt.get(u).task }
-func (rt *aiRuntime) TaskPara(u, n int) int   { return 0 }
-func (rt *aiRuntime) EndTask(u int)           { rt.get(u).task = ai.TaskSpecial }
-func (rt *aiRuntime) Leader(u int) int        { return 0 }
-func (rt *aiRuntime) TeamMembers(l int) []int { return nil }
-func (rt *aiRuntime) Target(u int) int        { return rt.get(u).target }
-func (rt *aiRuntime) SetTarget(u, t int)      { rt.get(u).target = t }
+func (rt *aiRuntime) Target(u int) int   { return rt.get(u).target }
+func (rt *aiRuntime) SetTarget(u, t int) { rt.get(u).target = t }
 
 func (rt *aiRuntime) hostile(a, b *aiEnt) bool {
 	na, nb := rt.nation(a), rt.nation(b)
@@ -595,6 +616,7 @@ func (rt *aiRuntime) tick(dtMs int) {
 	for rec, en := range rt.ents {
 		en.dead = rt.cb.dead(rec)
 	}
+	rt.updateFormations()
 	for _, rec := range rt.order {
 		en := rt.ents[rec]
 		if en.dead {
@@ -625,7 +647,7 @@ func (rt *aiRuntime) pop(en *aiEnt) {
 	rt.cb.endAttack(en.rec)
 	rt.cb.setGuard(en.rec, false)
 	en.queue.Remove(en.cur.ID)
-	en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
+	en.cur, en.started, en.attacking, en.action, en.walking = nil, false, false, aiActionIdle, false
 	if a := en.act; a != nil && a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
 		a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
 	}
@@ -677,13 +699,15 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 	h, ok := en.queue.Head()
 	if !ok {
 		if en.cur != nil { // expired
+			id := en.cur.ID
 			en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
+			rt.expired(en, id)
 		}
 		return
 	}
 	if en.cur == nil || en.cur.ID != h.ID {
 		o := h
-		en.cur, en.started, en.attacking, en.action = &o, false, false, aiActionIdle
+		en.cur, en.started, en.attacking, en.action, en.walking = &o, false, false, aiActionIdle, false
 	}
 	o := en.cur
 	switch o.ID {
@@ -766,10 +790,9 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 	case ai.OrderTurn:
 		rt.turn(en, o)
 	default:
-		// No executor yet (popped as a no-op): JUMP 3, MOVE 5, MOVE_ON_TRACK 9,
-		// APPROACH_PLACE 14, FOLLOW_FORMATION 15, FOLLOW_UNIT 16, GATE_OPEN 17,
-		// RECRUIT 18, SPECIAL_MOVEMENT 22.
-		rt.pop(en)
+		if !rt.execT3(en, o) {
+			rt.pop(en) // no executor for this id: popped as a no-op
+		}
 	}
 }
 
@@ -986,7 +1009,7 @@ func (rt *aiRuntime) walk(en *aiEnt, o *ai.Order) {
 	if !en.started || (a.mover == nil) || (moved && rt.clock >= en.replanAt) {
 		en.started = true
 		en.goal, en.replanAt = goal, rt.clock+replanDelayMs
-		if !rt.ps.mp.orderMove(a, goal) {
+		if !rt.moveTo(a, goal) {
 			rt.pop(en) // unreachable or already there
 		}
 	}

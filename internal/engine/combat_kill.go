@@ -293,14 +293,25 @@ func (cb *combatSim) corpseProtected(cu *cunit) bool {
 	return false
 }
 
-// corpseAlpha is the fade of a corpse, 255 down to 0 over corpseLifeMs [H: the
-// alpha scale of obj+0x34 is not verified; the removal time is exact].
-func (cb *combatSim) corpseAlpha(cu *cunit) float32 {
-	if !cu.died || cb.corpseProtected(cu) {
+// corpseFadeAlpha is the per-frame fade of 0x5AB6E0 for a dead unit (rate
+// -0.1, start alpha 255): a = 255 + ftol(t/1000 * 255 * -0.1), below 1 -> 0,
+// clamped to a byte [C i23 section 8]. 255 at death, 128 at 5 s, 0 at 10 s.
+func corpseFadeAlpha(tMs uint32) int {
+	d := int(float32(tMs) / 1000 * 255 * float32(-0.1)) // ftol truncates toward zero
+	a := 255 + d
+	if a < 1 {
+		return 0
+	}
+	return min(a, 255)
+}
+
+// corpseAlpha is the draw alpha (0..255) of a unit: 255 for the living and
+// for protected corpses (the main character gets no fade).
+func (cb *combatSim) corpseAlpha(cu *cunit) int {
+	if cu == nil || !cu.died || cb.corpseProtected(cu) {
 		return 255
 	}
-	t := float32(cb.clock-cu.diedAt) / corpseLifeMs
-	return 255 * max(0, 1-t)
+	return corpseFadeAlpha(cb.clock - cu.diedAt)
 }
 
 // reapCorpses is the removal test of 0x51E280: dead (HP <= 0, no extra life)

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"math"
 	"strings"
 
@@ -26,6 +27,13 @@ type unitsHost struct {
 	utypes *entities.UnitTypeTable
 	items  *resources.ItemCatalogue
 	sells  *resources.SellLists // item\sellitem.res shop lists (nil without data)
+
+	// Spawn drop roll (0x4F8550, i23 section 7.1): drops are item\dropitem.res,
+	// the chances GAMEPLAY.RES *_DI; DropRand (0..n-1) enables the roll, nil
+	// leaves every unit without a rolled treasure.
+	drops            *resources.DropLists
+	dropInf, dropCap [7]int
+	DropRand         func(n int) int
 
 	// main is the controlled hero as the play session selected it; the script's
 	// set_main_character (DAT_00A47C36, WorldState.Main[1]) takes precedence.
@@ -80,6 +88,10 @@ func newUnitsHost(fsys *vfs.FS, ents *entities.WorldEntities) (*unitsHost, error
 	h := &unitsHost{ents: ents, fsys: fsys, utypes: entities.BuildUnitTypeTable(units, nil)}
 	h.items, _ = resources.LoadItems(fsys)
 	h.sells, _ = resources.LoadSellLists(fsys)
+	h.drops, _ = resources.LoadDropLists(fsys, h.items)
+	if gp, err := resources.LoadGameplay(fsys, false); err == nil {
+		h.dropInf, h.dropCap = gp.DropInf, gp.DropCap
+	}
 	h.seedNations()
 	return h, nil
 }
@@ -148,10 +160,62 @@ func (h *unitsHost) SeedMission(w *world.World) {
 				h.Placed = map[int]PlacedTask{}
 			}
 			h.Placed[int(sp.Recno)] = PlacedTask{Task: t, Name: sp.Placement.Task, Range: sp.Placement.Range}
-			h.GiveTask(int(sp.Recno), t, [5]int{sp.Placement.Range}, false)
+			// 0x558A60 (i16 Q3.5): TOWER_ATTACK (8) takes only the Range; every
+			// other task takes the spawn point (ftol X, Y) and the Range.
+			p := [5]int{int(u.X), int(u.Y), sp.Placement.Range}
+			if t == 8 {
+				p = [5]int{sp.Placement.Range}
+			}
+			h.GiveTask(int(sp.Recno), t, p, false)
 		}
 	}
 	h.seedPlaces(w)
+}
+
+// GiveTask stores a task in the unit record (0x527FB0): id +0x2A5, priority 1
+// (+0x2A9), params p1..p4 (+0x2AA..+0x2B6). A team task is stored on the
+// unit's leader, which the members inherit [H: the original validator
+// 0x527F10 may reject it; the script path always overwrites here].
+func (h *unitsHost) GiveTask(u, task int, p [5]int, team bool) {
+	if team {
+		if l, ok := h.ents.Units.Get(int32(u)); ok && l.Sub33 == nil {
+			if lead := int(int16(binary.LittleEndian.Uint16(l.Raw[entities.UnitOffLeader:]))); lead != 0 {
+				u = lead
+			}
+		}
+	}
+	up, ok := h.ents.Units.Get(int32(u))
+	if !ok {
+		return
+	}
+	b := up.Raw[:]
+	putU32(b, entities.UnitOffTask, uint32(int32(task)))
+	b[unitOffTaskPrio] = 1
+	for i, off := range []int{entities.UnitOffTaskP1, entities.UnitOffTaskP2, entities.UnitOffTaskP3, unitOffTaskP4} {
+		putU32(b, off, uint32(int32(p[i])))
+	}
+}
+
+// CurrTaskPara is get_curr_task_para 0x652190: parameter n of the unit's task,
+// else of its leader's.
+func (h *unitsHost) CurrTaskPara(u, n int) int {
+	offs := []int{entities.UnitOffTaskP1, entities.UnitOffTaskP2, entities.UnitOffTaskP3, unitOffTaskP4}
+	if n < 1 || n > 4 {
+		return 0
+	}
+	up, ok := h.ents.Units.Get(int32(u))
+	if !ok {
+		return 0
+	}
+	if rdI32(up.Raw[:], entities.UnitOffTask) == 0 {
+		lead := int(int16(binary.LittleEndian.Uint16(up.Raw[entities.UnitOffLeader:])))
+		lr, ok := h.ents.Units.Get(int32(lead))
+		if lead == 0 || !ok {
+			return 0
+		}
+		up = lr
+	}
+	return rdI32(up.Raw[:], offs[n-1])
 }
 
 func levelOr1(l int) int {
@@ -233,6 +297,38 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 		putU16(u.Raw[:], 0x38C, 1)
 	}
 	u.SyncFromRaw()
+	h.rollDrop(u, r)
+}
+
+// rollDrop is the treasure roll of 0x4F8550: a type with a drop list (the
+// DropItemList key resolves) rolls rand(100) <= chance by ranking and class
+// (ranking >= 4 always; 3 captains; below 3 infantry; a class outside 1..6
+// never rolls and draws no random number) and on success draws one entry of
+// the list into +0x1C5 / +0x1C7. A .UNI Treasure key overrides it afterwards.
+func (h *unitsHost) rollDrop(u *entities.Unit, r map[string]string) {
+	if h.DropRand == nil || h.drops == nil {
+		return
+	}
+	list := h.drops.Index(r["dropitemlist"])
+	if list == 0 {
+		return
+	}
+	rank, class := rankingID(r["ranking"]), unitClassID(r["unitclass"])
+	ok := rank >= 4
+	if !ok && class >= 1 && class <= 6 {
+		chance := h.dropInf[class]
+		if rank == 3 {
+			chance = h.dropCap[class]
+		}
+		ok = h.DropRand(100) <= chance
+	}
+	if !ok {
+		return
+	}
+	if id, lvl := h.drops.Draw(list, h.DropRand); id != 0 {
+		putU16(u.Raw[:], unitOffTreasure, uint16(id))
+		putU16(u.Raw[:], unitOffTreasureV, uint16(lvl))
+	}
 }
 
 func copyName(b []byte, o int, s string) {

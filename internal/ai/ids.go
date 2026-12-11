@@ -42,6 +42,10 @@ const (
 	OrderApproachPlace   = 14
 	OrderFollowFormation = 15
 	OrderFollowUnit      = 16
+	OrderJump            = 3
+	OrderMove            = 5
+	OrderGateOpen        = 17
+	OrderRecruit         = 18
 	OrderDownAttack      = 19
 	OrderEnergyAttack    = 20
 	OrderRushAttack      = 21

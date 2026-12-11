@@ -193,8 +193,8 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		ps.ai = e.newAIRuntime(ps)
 		if sc := ps.mp.script; sc != nil {
 			sc.OrderOf = func(u int) int {
-				if actor := ps.ai.ents[u]; actor != nil {
-					return actor.task
+				if actor := ps.ai.ents[u]; actor != nil && actor.cur != nil {
+					return actor.cur.ID // the running order (curr_order)
 				}
 				return 0
 			}

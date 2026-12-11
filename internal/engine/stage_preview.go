@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
@@ -101,6 +102,10 @@ func (e *Engine) attachMission(opts BootOptions, request bool) error {
 				return err
 			}
 			host.Levels = e.LevelTable
+			// The spawn drop roll uses its own stream so it does not shift the sim
+			// RNG order [H: the original shares the one global generator].
+			dropRNG := rng.New(e.RNG.Sim.Seed() ^ 0xD20D20D2)
+			host.DropRand = func(n int) int { return int(dropRNG.Range(uint32(n))) }
 			scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused)
 			if err != nil {
 				return err

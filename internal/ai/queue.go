@@ -54,6 +54,19 @@ func (q *OrderQueue) Add(o Order) {
 	q.items[i] = o
 }
 
+// SetParam rewrites param i (0..3) of the queued order with the given id: the
+// executors that freeze or flip a param (FOLLOW_FORMATION target, MOVE_ON_TRACK
+// end, SPECIAL_MOVEMENT repeat count) write into the queue entry, which is the
+// authoritative copy.
+func (q *OrderQueue) SetParam(id, i, v int) {
+	for k := range q.items {
+		if q.items[k].ID == id && i >= 0 && i < 4 {
+			q.items[k].P[i] = v
+			return
+		}
+	}
+}
+
 // Remove drops the order with the given id (an executor finished it).
 func (q *OrderQueue) Remove(id int) {
 	out := q.items[:0]

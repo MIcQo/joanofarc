@@ -1,0 +1,568 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+
+	"joanofarc/internal/ai"
+	"joanofarc/internal/animation"
+	"joanofarc/internal/entities"
+	"joanofarc/internal/physics"
+)
+
+// M9 tranche T3 executors: JUMP 3, MOVE 5, MOVE_ON_TRACK 9, APPROACH_PLACE 14,
+// FOLLOW_FORMATION 15, FOLLOW_UNIT 16, GATE_OPEN 17, RECRUIT 18 and
+// SPECIAL_MOVEMENT 22 [C docs/ghidra/i16-teams-hero-items.md Q3.7]. The queue
+// entry is the authoritative copy of the order: executors that rewrite a param
+// go through OrderQueue.SetParam.
+
+// reachDT is REACH_DT (DAT_A3CC28 = 15, gameplay.res): the arrival radius of
+// the path executors; doubled for class 8 (siege) units. Mounted units (also
+// doubled in the original) do not exist yet [H].
+const reachDT = 15
+
+func (rt *aiRuntime) reach(en *aiEnt) float32 {
+	if en.class == 8 {
+		return reachDT * 2
+	}
+	return reachDT
+}
+
+// hitSetH is the set H of the executors {0x40-0x42, 0x3C, 0x29, 0x4E}: every
+// executor ends when the unit is knocked, stunned or dropped.
+func hitSetH(a int) bool {
+	return (a >= 0x40 && a <= 0x42) || a == 0x3C || a == 0x29 || a == 0x4E
+}
+
+func (rt *aiRuntime) inH(en *aiEnt) bool {
+	return rt.cb != nil && hitSetH(rt.cb.actionOf(en.rec))
+}
+
+// clipFinished is the animator's Finished, true for an actor without one.
+func clipFinished(a *missionActor) bool { return a.anim == nil || a.anim.Finished() }
+
+// moveTo starts a path-found walk of actor a to the stage-local goal; tests
+// replace it.
+func (rt *aiRuntime) moveTo(a *missionActor, goal [3]float32) bool {
+	if rt.moveFn != nil {
+		return rt.moveFn(a, goal)
+	}
+	return rt.ps.mp.orderMove(a, goal)
+}
+
+// local converts a world position to the stage-local frame.
+func (rt *aiRuntime) local(p [3]float32) [3]float32 {
+	if rt.ps == nil || rt.ps.mp == nil || rt.ps.mp.stage == nil {
+		return p
+	}
+	o := rt.ps.mp.stage.Origin
+	return [3]float32{p[0] - o[0], p[1] - o[1], p[2]}
+}
+
+// walkResult of walkTo.
+type walkResult int
+
+const (
+	walkMoving walkResult = iota
+	walkArrived
+	walkFailed
+)
+
+// walkTo drives the path-follow primitive 0x505DD0: arrive when within reach
+// of the stage-local goal, else (re)plan a route when none runs or when the
+// goal moved by more than 150 units and the budget (ms of game time) allows.
+func (rt *aiRuntime) walkTo(en *aiEnt, goal [3]float32, reach float32, budgetMs uint32) walkResult {
+	a := en.act
+	if float32(math.Hypot(float64(goal[0]-a.pos[0]), float64(goal[1]-a.pos[1]))) <= reach {
+		rt.stopWalk(en)
+		return walkArrived
+	}
+	moved := math.Hypot(float64(goal[0]-en.goal[0]), float64(goal[1]-en.goal[1])) > 150
+	if !en.walking || a.mover == nil || (moved && rt.clock >= en.replanAt) {
+		en.walking = true
+		en.goal, en.replanAt = goal, rt.clock+budgetMs
+		if !rt.moveTo(a, goal) {
+			return walkFailed
+		}
+	}
+	return walkMoving
+}
+
+// slide moves the actor along heading deg by spd units, staying on the
+// navigation mesh; false when the mesh edge blocks the step.
+func (rt *aiRuntime) slide(en *aiEnt, deg, spd float32) bool {
+	a := en.act
+	rad := float64(deg) * math.Pi / 180
+	np := a.pos
+	np[0] += float32(math.Cos(rad)) * spd
+	np[1] += float32(math.Sin(rad)) * spd
+	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
+		if nav := rt.ps.mp.stage.Nav; nav != nil {
+			if nav.FindPolygon(np[0], np[1], np[2], 0) == nil && nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0) != nil {
+				return false
+			}
+			np[2] = nav.GroundHeight(np[0], np[1], np[2])
+		}
+	}
+	a.pos = np
+	a.place()
+	return true
+}
+
+// endOrder is the "stop" of 0x4C1480 / 0x4C14E0 / 0x43DA10: the walk stops,
+// the unit goes idle and the order ends.
+func (rt *aiRuntime) endOrder(en *aiEnt) {
+	rt.stopWalk(en)
+	en.walking = false
+	rt.pop(en)
+}
+
+// expired is the stop of an order whose deadline ran out (the queue dropped
+// it): the T3 executors all stop the unit and return it to idle.
+func (rt *aiRuntime) expired(en *aiEnt, id int) {
+	switch id {
+	case ai.OrderJump, ai.OrderMove, ai.OrderMoveOnTrack, ai.OrderApproachPlace,
+		ai.OrderFollowFormation, ai.OrderFollowUnit, ai.OrderSpecialMovement:
+		if en.act == nil {
+			return
+		}
+		rt.stopWalk(en)
+		en.walking = false
+		if a := en.act; a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
+			a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+		}
+		en.action = aiActionIdle
+	}
+}
+
+// execT3 runs the head order when it is one of the T3 executors.
+func (rt *aiRuntime) execT3(en *aiEnt, o *ai.Order) bool {
+	switch o.ID {
+	case ai.OrderJump:
+		rt.jump(en)
+	case ai.OrderMove:
+		rt.moveForward(en, o)
+	case ai.OrderMoveOnTrack:
+		rt.moveOnTrack(en, o)
+	case ai.OrderApproachPlace:
+		rt.approachPlace(en, o)
+	case ai.OrderFollowFormation:
+		rt.followFormation(en, o)
+	case ai.OrderFollowUnit:
+		rt.followUnit(en, o)
+	case ai.OrderGateOpen:
+		rt.gateOpen(en, o)
+	case ai.OrderRecruit:
+		rt.recruit(en)
+	case ai.OrderSpecialMovement:
+		rt.specialMovement(en, o)
+	default:
+		return false
+	}
+	return true
+}
+
+// ---- JUMP 3 (0x4BF510) ----------------------------------------------------------
+
+// jump: H ends it; while the jump clip runs (airborne) it waits; a grounded
+// unit starts the jump again every tick until the deadline (no landing check).
+func (rt *aiRuntime) jump(en *aiEnt) {
+	if rt.inH(en) {
+		rt.endOrder(en)
+		return
+	}
+	a := en.act
+	if en.started && en.action == 0x1A && !clipFinished(a) {
+		return
+	}
+	act := clipFor(a, animation.ActionKey{Movement: "UP"})
+	if act == nil {
+		rt.endOrder(en)
+		return
+	}
+	en.started = true
+	a.mover = nil
+	rt.playClip(en, act, false)
+	en.action = 0x1A
+}
+
+// ---- MOVE 5 (0x4BF5F0) ----------------------------------------------------------
+
+// moveForward: p1 0/1 walks (action 0x0A), 2 runs (0x0B), anything else does
+// nothing; the unit moves along its heading until the deadline. The original
+// has no target: it only restarts the walk/run clip when it finished.
+func (rt *aiRuntime) moveForward(en *aiEnt, o *ai.Order) {
+	if rt.inH(en) {
+		rt.endOrder(en)
+		return
+	}
+	a := en.act
+	var want int
+	var clip string
+	var gait physics.Gait
+	switch {
+	case o.P[0] == 0 || o.P[0] == 1:
+		want, clip, gait = 0x0A, "WALK", physics.Walk
+	case o.P[0] == 2:
+		want, clip, gait = 0x0B, "RUN", physics.Run
+	default:
+		rt.endOrder(en)
+		return
+	}
+	if !en.started || en.action != want || clipFinished(a) {
+		act := clipFor(a, animation.ActionKey{Movement: clip})
+		if act == nil && want == 0x0B {
+			act = a.run
+		}
+		if act == nil {
+			act = a.idle
+		}
+		en.started = true
+		a.mover = nil
+		if act != nil {
+			rt.playClip(en, act, true)
+		}
+		en.action = want
+	}
+	if !rt.slide(en, a.heading, physics.Speed(a.unit, gait)*rt.step()) {
+		rt.endOrder(en)
+	}
+}
+
+// ---- MOVE_ON_TRACK 9 (0x4BFD70) -----------------------------------------------------
+
+// trackNodes returns the node positions (world coordinates) of a track id; the
+// shipped .trk files hold no tracks (size 0) so the default finds none [H].
+func (rt *aiRuntime) trackNodes(id int) [][3]float32 {
+	if rt.tracks != nil {
+		return rt.tracks(id)
+	}
+	return nil
+}
+
+// moveOnTrack walks to the first (p2 = 0) or last (p2 = 1) node of track p1;
+// with p3 != 0 arrival flips p2, a ping-pong; without it the order only ends by
+// its deadline. Ends without a track or with fewer than two nodes.
+func (rt *aiRuntime) moveOnTrack(en *aiEnt, o *ai.Order) {
+	nodes := rt.trackNodes(o.P[0])
+	if len(nodes) < 2 {
+		rt.endOrder(en)
+		return
+	}
+	end := 0
+	if o.P[1] != 0 {
+		end = len(nodes) - 1
+	}
+	goal := rt.local(nodes[end])
+	a := en.act
+	d2 := sqDist2(goal[0], goal[1], a.pos[0], a.pos[1])
+	reach := rt.reach(en)
+	if o.P[2] != 0 && d2 <= reach*reach {
+		v := 1 - min(o.P[1], 1)
+		rt.setOrderParam(en, 1, v) // 0 <-> 1
+		return
+	}
+	budget := uint32(500)
+	if en.ranking > 2 && d2 >= 2250000 {
+		budget = 1000
+	}
+	if rt.walkTo(en, goal, reach, budget) == walkFailed {
+		en.walking = false // no route this time: try again after the budget
+	}
+	en.started = true
+}
+
+// setOrderParam rewrites param i of the running order (queue entry and copy).
+func (rt *aiRuntime) setOrderParam(en *aiEnt, i, v int) {
+	if en.cur != nil {
+		en.cur.P[i] = v
+		en.queue.SetParam(en.cur.ID, i, v)
+	}
+}
+
+// ---- APPROACH_PLACE 14 (0x4BDF90) --------------------------------------------------
+
+// placeBox is the inclusive AABB of a place at +0x3A (world coordinates).
+func (rt *aiRuntime) placeBox(id int) (lo, hi [3]float32, ok bool) {
+	if rt.ps == nil || rt.ps.mp == nil || rt.ps.mp.ents == nil || id <= 0 {
+		return
+	}
+	p, found := rt.ps.mp.ents.Places.Get(int32(id))
+	if !found {
+		return
+	}
+	for i := 0; i < 3; i++ {
+		lo[i] = rdF32(p.Raw[:], 0x3A+4*i)
+		hi[i] = rdF32(p.Raw[:], 0x3A+12+4*i)
+	}
+	return lo, hi, true
+}
+
+// approachPlace: p1 = place id. Already inside the bounds -> stop. Otherwise
+// walk to a random point of the bounds, re-rolled when a path ended without
+// arriving (the original rolls when no path is running). Slot reservation
+// (0x45E620) needs place slot data the port does not have, so every unit takes
+// the "no slot" branch [H]; the optional region p2 (table 0xA5D100) is
+// unresolved and ignored [H].
+func (rt *aiRuntime) approachPlace(en *aiEnt, o *ai.Order) {
+	lo, hi, ok := rt.placeBox(o.P[0])
+	if !ok || rt.inH(en) {
+		rt.endOrder(en)
+		return
+	}
+	a := en.act
+	pos := rt.worldPos(en.rec)
+	if pos[0] >= lo[0] && pos[0] <= hi[0] && pos[1] >= lo[1] && pos[1] <= hi[1] && pos[2] >= lo[2] && pos[2] <= hi[2] {
+		rt.endOrder(en)
+		return
+	}
+	if !en.started || a.mover == nil {
+		w, h := int(hi[0]-lo[0]), int(hi[1]-lo[1])
+		gx, gy := lo[0]+float32(rt.Rand(max(w, 1))), lo[1]+float32(rt.Rand(max(h, 1)))
+		en.placeGoal = [3]float32{gx, gy, pos[2]}
+		en.started = true
+		en.walking = false
+	}
+	d2 := sqDist2(en.placeGoal[0], en.placeGoal[1], pos[0], pos[1])
+	budget := uint32(500)
+	switch {
+	case d2 > 12250000:
+		budget = 2000
+	case d2 > 6250000:
+		budget = 1500
+	case d2 > 2250000:
+		budget = 1000
+	case d2 > 250000:
+		budget = 800
+	}
+	switch rt.walkTo(en, rt.local(en.placeGoal), rt.reach(en), budget) {
+	case walkArrived:
+		rt.endOrder(en)
+	case walkFailed:
+		rt.endOrder(en)
+	}
+}
+
+// ---- FOLLOW_FORMATION 15 (0x4BE770) ----------------------------------------------
+
+// followFormation walks to leaderAnchor + the member's slot offset. The first
+// run freezes the target in the order params (p1, p2, p3 = 1) and copies the
+// leader's anchor into its "previous" fields. Arrival, a nearer enemy, or the
+// deadline ends it; the AI re-issues it.
+func (rt *aiRuntime) followFormation(en *aiEnt, o *ai.Order) {
+	if rt.inH(en) {
+		rt.endOrder(en)
+		return
+	}
+	a := en.act
+	l := rt.Leader(en.rec)
+	var target [3]float32
+	if o.P[2] == 1 {
+		target = rt.local([3]float32{float32(o.P[0]), float32(o.P[1]), 0})
+		target[2] = a.pos[2]
+	} else {
+		w := rt.slotWorldPos(en.rec)
+		rt.setOrderParam(en, 0, int(w[0]))
+		rt.setOrderParam(en, 1, int(w[1]))
+		rt.setOrderParam(en, 2, 1)
+		if l != 0 && l != en.rec {
+			rt.freezePrevAnchor(l)
+		}
+		target = rt.local(w)
+		target[2] = a.pos[2]
+	}
+	d2 := sqDist2(target[0], target[1], a.pos[0], a.pos[1])
+	reach := rt.reach(en)
+	if d2 <= reach*reach {
+		rt.stopWalk(en)
+		if lr := rt.rec(l); l != 0 && l != en.rec && lr != nil && lr.Sub33 != nil {
+			// AI units face the formation heading (degrees).
+			a.heading = float32(float64(rdF32(lr.Sub33[:], teamOffAngle)) * 180 / math.Pi)
+			a.place()
+		}
+		rt.endOrder(en)
+		return
+	}
+	if t := rt.ents[en.target]; t != nil && !t.dead {
+		tp := rt.stagePos(t)
+		if sqDist2(tp[0], tp[1], a.pos[0], a.pos[1]) < d2 {
+			rt.endOrder(en) // an enemy is nearer than the formation point
+			return
+		}
+	}
+	budget := uint32(500)
+	if d2 >= 2250000 {
+		budget = 1000
+	}
+	if rt.walkTo(en, target, reach, budget) == walkFailed {
+		rt.endOrder(en)
+	}
+	en.started = true
+}
+
+// ---- FOLLOW_UNIT 16 (0x4BED40) -------------------------------------------------------
+
+// followUnit keeps p3 units away from unit p1 at bearing p2 degrees from its
+// heading: goal = target + p3 * (cos, sin)(heading + p2).
+func (rt *aiRuntime) followUnit(en *aiEnt, o *ai.Order) {
+	t := rt.ents[o.P[0]]
+	if rt.inH(en) || t == nil || t.dead || (rt.cb != nil && attackAction(rt.cb.actionOf(en.rec))) {
+		rt.endOrder(en)
+		return
+	}
+	a := en.act
+	tp := rt.stagePos(t)
+	ang := float64(rt.heading(t)+float32(o.P[1])) * math.Pi / 180
+	goal := [3]float32{tp[0] + float32(o.P[2])*float32(math.Cos(ang)), tp[1] + float32(o.P[2])*float32(math.Sin(ang)), tp[2]}
+	d2 := sqDist2(goal[0], goal[1], a.pos[0], a.pos[1])
+	reach := rt.reach(en)
+	dt := float32(math.Hypot(float64(tp[0]-a.pos[0]), float64(tp[1]-a.pos[1])))
+	switch {
+	case d2 <= reach*reach:
+		rt.stopWalk(en)
+		if rt.Leader(en.rec) != 0 {
+			a.heading = rt.heading(t)
+			a.place()
+		}
+		rt.endOrder(en)
+		return
+	case dt < float32(o.P[2]):
+		rt.endOrder(en) // already closer than the follow distance
+		return
+	}
+	if et := rt.ents[en.target]; et != nil && !et.dead {
+		ep := rt.stagePos(et)
+		if sqDist2(ep[0], ep[1], a.pos[0], a.pos[1]) < d2 {
+			rt.endOrder(en) // my target is nearer than the goal
+			return
+		}
+	}
+	budget := uint32(500)
+	if dt >= 1500 {
+		budget = 1000
+	}
+	if rt.walkTo(en, goal, reach, budget) == walkFailed {
+		rt.endOrder(en)
+	}
+	en.started = true
+}
+
+// ---- GATE_OPEN 17 (0x4A71F0) ---------------------------------------------------------
+
+// GateEvent is the item event 0x20 an order posted at a gate.
+type GateEvent struct {
+	Gate int
+	At   uint32
+}
+
+// gateState is the state byte (+0xD1) of a gate (side state of the script
+// host); 1 and 0 are the two toggle positions.
+func (rt *aiRuntime) gateState(id int) int {
+	if rt.gates != nil {
+		return rt.gates(id)
+	}
+	if sc := rt.ps.scriptHost(); sc != nil {
+		return sc.Side().Get(fmt.Sprintf("gate:%d:state", id))
+	}
+	return 0
+}
+
+// gateOpen: p1 = gate item, p2 = 0 open / 1 close. Always ends at once; posts
+// the toggle event 0x20 when the gate is not yet in the wanted state. The gate
+// animation consuming the event is not modelled; the events are recorded.
+func (rt *aiRuntime) gateOpen(en *aiEnt, o *ai.Order) {
+	st := rt.gateState(o.P[0])
+	if (o.P[1] == 0 && st == 1) || (o.P[1] != 0 && st == 0) {
+		rt.GateEvents = append(rt.GateEvents, GateEvent{Gate: o.P[0], At: rt.clock})
+	}
+	rt.pop(en)
+}
+
+// ---- RECRUIT 18 (0x4C09A0) -------------------------------------------------------------
+
+// Nation fields the recruit executor pays from [C offsets, H meaning]: money
+// +0x1371 (f32), supply +0x14A5 (f32), population +0x1385 (i32), plus the
+// spent counters +0x138D / +0x1475 (f32).
+const (
+	natOffMoney   = 0x1371
+	natOffSpentA  = 0x138D
+	natOffSpentB  = 0x1475
+	natOffSupply  = 0x14A5
+	natOffPopCnt  = 0x1385
+	recruitCost   = 2.0
+	recruitSupply = 1.0
+)
+
+// recruitPays is 0x4B5BF0 / 0x4B5010: one soldier costs 2.0 money, 1.0 supply
+// and 1 population.
+func recruitPays(n *entities.Nation) bool {
+	if rdF32(n.Raw[:], natOffMoney) < recruitCost || rdF32(n.Raw[:], natOffSupply) < recruitSupply || rdI32(n.Raw[:], natOffPopCnt) < 1 {
+		return false
+	}
+	wrF32(n.Raw[:], natOffMoney, rdF32(n.Raw[:], natOffMoney)-recruitCost)
+	wrF32(n.Raw[:], natOffSpentA, rdF32(n.Raw[:], natOffSpentA)-recruitCost)
+	wrF32(n.Raw[:], natOffSpentB, rdF32(n.Raw[:], natOffSpentB)+recruitCost)
+	wrF32(n.Raw[:], natOffSupply, rdF32(n.Raw[:], natOffSupply)-recruitSupply)
+	wrI32(n.Raw[:], natOffPopCnt, rdI32(n.Raw[:], natOffPopCnt)-1)
+	return true
+}
+
+// recruit runs once: a leader buys infantry (ranking 0) of its own race, as
+// many as it can pay for up to the team cap of 20, and each joins its team at
+// the leader's position plus its slot offset. Spawning goes through
+// RecruitHook (the play session creates the unit, the actor and the team
+// join); without it nothing is bought.
+func (rt *aiRuntime) recruit(en *aiEnt) {
+	defer rt.pop(en)
+	r := rt.rec(en.rec)
+	if r == nil || r.Sub33 == nil || rt.RecruitHook == nil || rt.ps == nil {
+		return
+	}
+	nat, ok := rt.ps.mp.ents.Nations.Get(int32(r.NationID))
+	if !ok {
+		return
+	}
+	for int(int8(r.Sub33[teamOffCount])) < ai.FormationMax && recruitPays(nat) {
+		if rt.RecruitHook(en.rec) == 0 {
+			break
+		}
+	}
+	rt.updateFormation(en.rec, true)
+}
+
+// ---- SPECIAL_MOVEMENT 22 (0x4C2680) ---------------------------------------------------
+
+// specialClip finds the EXTRA clip of special movement index idx: action
+// 0x6B + idx is the EXTRA(idx+1) row of the action table [H on the +1].
+func specialClip(a *missionActor, idx int) *animation.Action {
+	return clipFor(a, animation.ActionKey{Position: "STAND", Movement: fmt.Sprintf("EXTRA%d", idx+1)})
+}
+
+// specialMovement plays clip p1 (EXTRA row) p3 times: it starts the clip while
+// the count p3 is above zero (each start decrements it); when the clip has
+// finished it ends if none are left, else it restarts. The deadline ends it
+// (the queue expiry).
+func (rt *aiRuntime) specialMovement(en *aiEnt, o *ai.Order) {
+	a := en.act
+	want := 0x6B + o.P[0]
+	if en.started && en.action == want {
+		if !clipFinished(a) {
+			return
+		}
+		if o.P[2] < 1 {
+			rt.endOrder(en)
+			return
+		}
+	} else if o.P[2] <= 0 {
+		return // nothing to play: only the deadline ends it
+	}
+	act := specialClip(a, o.P[0])
+	if act == nil {
+		rt.endOrder(en)
+		return
+	}
+	a.mover = nil
+	rt.playClip(en, act, false)
+	en.started, en.action = true, want
+	rt.setOrderParam(en, 2, o.P[2]-1)
+}
