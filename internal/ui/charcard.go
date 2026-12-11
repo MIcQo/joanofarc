@@ -4,10 +4,11 @@ import (
 	"strconv"
 )
 
-// F1 character details (unit_attribute, draw 0x6F6280, ctor 0x6F5FE0)
-// [C numbers, S labels: docs/ghidra/i2-map-rts-ui.md sec 3.1/3.2]. The left
-// card is always shown; the right panel is the inventory (0x6D6740) or the
-// attack-combo page (0x6EF9E0, [U] not extracted), chosen by the CB/WP toggle.
+// F1 character details (unit_attribute, draw 0x6F6280, ctor 0x6F5FE0, input
+// 0x6F7780) [C numbers, S labels: docs/ghidra/i2-map-rts-ui.md sec 3.1/3.2,
+// i29]. The left card is always shown; the right panel is the inventory
+// (0x6D6740) or the attack-combo page (0x6EF9E0), switched by the single
+// toggle button at (246,19).
 
 // Tables of the card.
 const (
@@ -29,10 +30,62 @@ const (
 
 // Attribute rows of the card: y of the hit/highlight sprite and the y of the
 // value text (numY+8), x = 8 / 262 [C]. Order HP, Energy, Strength, Defense,
-// Dexterity, Leadership; rows 2..5 (index 2..5) are upgradable.
+// Dexterity, Leadership; all six rows are upgradable (0x6F7780, i29 2.3).
 var cardRowY = [6]int{233, 257, 292, 318, 342, 366}
 var cardValueY = [6]int{241, 265, 306, 332, 356, 380}
 var cardKillY = [4]int{418, 446, 474, 501}
+
+// cardAddY is the y of a row's ADD button: the row record's +0xA short of
+// DAT_00A277D8 plus 8 (x = numX 254 + 12 = 266) [C: .data dump].
+var cardAddY = [6]int{246, 271, 306, 332, 356, 380}
+
+const cardAddX = 266
+
+// CardUpgradeID maps a card row to the 0x50D640 attribute id: HP 6, Energy 7,
+// Strength 1, Defense 3, Dexterity 2, Leadership 5 [C 0x6F7780].
+var CardUpgradeID = [6]int{6, 7, 1, 3, 2, 5}
+
+// Card tooltip rects (0x6F6280, after 250 ms still, nothing hovered) and
+// their UNITATT title rows (body = row + 1); a hovered row r shows UNITATT
+// 2r+1 / 2r+2.
+var cardTips = []struct {
+	r   irect
+	row int
+}{
+	{irect{73, 126, 168, 137}, 13},
+	{irect{73, 150, 168, 161}, 15},
+	{irect{24, 546, 221, 556}, 17},
+	{irect{24, 566, 221, 576}, 19},
+}
+
+// The page toggle (one button, re-created on each switch) [C 0x6F7780].
+const (
+	CardToggleX, CardToggleY = 246, 19
+	cardToggleW, cardToggleH = 44, 44
+	cardBlinkMs              = 500
+)
+
+// CardToggleRect is the toggle button's hit rectangle.
+var CardToggleRect = Rect{CardToggleX, CardToggleY, cardToggleW, cardToggleH}
+
+// CardAddRect is the ADD button of attribute row r.
+func CardAddRect(r int) Rect { return Rect{cardAddX, cardAddY[r], 19, 19} }
+
+// CardRowAt is the attribute row whose highligh sprite contains the cursor
+// (hit = sprite rect at (x+8,y+8), tested with the cursor minus 8), -1 none.
+func CardRowAt(a Assets, mx, my int) int {
+	hl, ok := a.Sprite(TableCard, "highligh")
+	if !ok {
+		return -1
+	}
+	x, y := mx-8, my-8
+	for i, ry := range cardRowY {
+		if x >= 8 && x <= 8+hl.Width && y >= ry && y <= ry+hl.Height {
+			return i
+		}
+	}
+	return -1
+}
 
 // MaxLevel is the level cap (0x1E).
 const MaxLevel = 30
@@ -59,6 +112,26 @@ type CardModel struct {
 	HoverRow              int // 0..5 highlighted attribute row, -1 none
 	Right                 CardRight
 	Inventory             *InventoryModel
+	Combo                 *ComboModel
+
+	// Cursor in canvas pixels, the left button, the real clock and the time
+	// the cursor last moved (tooltip delay, card +0x10).
+	MouseX, MouseY int
+	MouseDown      bool
+	NowMs, MovedMs int64
+	// ToggleGlow selects the CB_*G art of the toggle (the 500 ms blink of
+	// unspent combo points on the inventory page).
+	ToggleGlow bool
+}
+
+// ToggleGlowAt is the blink phase of the toggle at real time now: the art
+// swaps every 500 ms while the inventory page shows and combo points remain
+// (card +0x370 and DAT_00A4D4D6 are taken as set / clear [H]).
+func ToggleGlowAt(right CardRight, comboPoints int, openMs, nowMs int64) bool {
+	if right != RightInventory || comboPoints == 0 || nowMs < openMs {
+		return false
+	}
+	return ((nowMs-openMs)/cardBlinkMs)%2 == 1
 }
 
 // CoinsSprite is the gold pile by amount: coins1 < 2000 <= coins2 < 4000 <=
@@ -124,22 +197,65 @@ func BuildCard(a Assets, l Layout, m *CardModel) *DrawList {
 	out.Num(1, FontCardPoints, strconv.Itoa(m.XPPoints), 0x108, 540, White)
 	out.Num(1, FontCardPoints, strconv.Itoa(m.ComboPoints), 0x108, 560, White)
 
-	// Page toggles at (246,19) [C]; the second button sits right of the first [H].
-	cb, wp := "cb_ot", "wp_dw"
-	if m.Right == RightCombo {
-		cb, wp = "cb_dw", "wp_ot"
+	// The hovered row's ADD button while attribute points remain.
+	if m.HoverRow >= 0 && m.HoverRow < len(cardAddY) && m.XPPoints != 0 {
+		out.Sprite(1, TableCommonEle, buttonArt("add", CardAddRect(m.HoverRow), m, "ot", "ov", "dw"), cardAddX, cardAddY[m.HoverRow])
 	}
-	out.Sprite(1, TableCard, cb, 246, 19)
-	out.Sprite(1, TableCard, wp, 298, 19)
+
+	// One page toggle at (246,19): CB_* (go to combos) while the inventory is
+	// shown, WP_* on the combo page; the CB art glows (CB_*G) on the blink.
+	prefix, glow := "cb", ""
+	if m.Right == RightCombo {
+		prefix = "wp"
+	} else if m.ToggleGlow {
+		glow = "g"
+	}
+	out.Sprite(1, TableCard, buttonArt(prefix, CardToggleRect, m, "ot"+glow, "ov"+glow, "dw"+glow), CardToggleX, CardToggleY)
 
 	if m.Right == RightInventory {
-		out.Append(buildInventory(a, m.Inventory))
+		out.Append(buildInventory(a, l, m.Inventory))
+	} else {
+		out.Append(BuildCombo(a, m.Combo))
 	}
+	cardTooltip(out, a, l, m)
 	return out
 }
 
-// Inventory zones: hit-grid origin, icon origin and grid size in 40 px cells
-// [C: i2 sec 3.2].
+// TableCommonEle holds the shared ADD / scroll buttons.
+const TableCommonEle = "COMMELE"
+
+// buttonArt picks the out / over / down sprite of a button (0x6211D0).
+func buttonArt(prefix string, r Rect, m *CardModel, ot, ov, dw string) string {
+	if !r.Contains(float32(m.MouseX), float32(m.MouseY)) {
+		return prefix + "_" + ot
+	}
+	if m.MouseDown {
+		return prefix + "_" + dw
+	}
+	return prefix + "_" + ov
+}
+
+// cardTooltip is the attribute help of 0x6F6280: after 250 ms still, the
+// hovered row's UNITATT pair, or one of the four caption rects.
+func cardTooltip(out *DrawList, a Assets, l Layout, m *CardModel) {
+	if m.NowMs-m.MovedMs <= invHeadingWait {
+		return
+	}
+	str := func(i int) string { return a.String("UNITATT", i) }
+	if m.HoverRow >= 0 {
+		Tooltip(out, a, l, m.MouseX, m.MouseY, str(2*m.HoverRow+1), str(2*m.HoverRow+2))
+		return
+	}
+	for _, t := range cardTips {
+		if t.r.in(m.MouseX, m.MouseY) {
+			Tooltip(out, a, l, m.MouseX, m.MouseY, str(t.row), str(t.row+1))
+			return
+		}
+	}
+}
+
+// Inventory zones of the legacy InvItem sprites (icon origin and grid size
+// in 40 px cells) [C: i2 sec 3.2].
 type invZone struct {
 	IconX, IconY int
 	Cols, Rows   int
@@ -167,24 +283,25 @@ var invZones = [...]invZone{
 // cellSize is the inventory cell pitch (40 px).
 const cellSize = 40
 
-// InvItem is one item sprite in a zone, positioned in cell units.
+// InvItem is an extra INTERFAC sprite placed in a zone (kept for callers that
+// draw fixed art; the live items come from InventoryModel.Data).
 type InvItem struct {
-	Table, Sprite string // [U] item icon source (named by itemType+0x10, not in INTERFAC.SET tables we resolve)
+	Table, Sprite string
 	Zone          int
 	Col, Row      int
 	Stack         int // >1 draws the count at the cell origin
 }
 
-// InventoryModel is the right panel of the card.
+// InventoryModel is the right panel of the card: the unit's equipment
+// (Data) and the inventory object's state (State: held item, hover, cursor).
 type InventoryModel struct {
+	Data  *InvData
+	State *InvState
+	NowMs int64 // real clock, for the heading tooltip delay
 	Items []InvItem
-	// Heading is drawn with INVENT strings; Held is the item following the cursor.
-	HeldSprite, HeldTable string
-	CursorX, CursorY      int
-	HeldW, HeldH          int // sprite size for centring (cursor - w*20, cursor - h*20 [C])
 }
 
-func buildInventory(a Assets, m *InventoryModel) *DrawList {
+func buildInventory(a Assets, l Layout, m *InventoryModel) *DrawList {
 	out := &DrawList{}
 	out.Sprite(1, TableCard, "panel", 324, 8)
 	out.Sprite(1, TableInventory, "inventbg", 340, 32)
@@ -205,15 +322,9 @@ func buildInventory(a Assets, m *InventoryModel) *DrawList {
 		}
 		out.Sprite(2, table, it.Sprite, x, y)
 		if it.Stack > 1 {
-			out.Text(2, FontCardStack, strconv.Itoa(it.Stack), x, y, White)
+			out.Text(2, FontCardStack, strconv.Itoa(it.Stack), x+8, y+8, White)
 		}
 	}
-	if m.HeldSprite != "" {
-		table := m.HeldTable
-		if table == "" {
-			table = TableInventory
-		}
-		out.Sprite(3, table, m.HeldSprite, m.CursorX-m.HeldW*20, m.CursorY-m.HeldH*20)
-	}
+	drawInventory(out, a, l, m)
 	return out
 }

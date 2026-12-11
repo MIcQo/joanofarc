@@ -19,8 +19,8 @@ text L1 "0" font=18pt dark numbers @216,474 box=68 align=1
 text L1 "1" font=18pt dark numbers @216,501 box=68 align=1
 text L1 "5" font=18pt light numbers @0,540 box=265 align=2
 text L1 "1" font=18pt light numbers @0,560 box=265 align=2
+sprite L1 COMMELE/add_ot @266,306
 sprite L1 IUNITATT/cb_ot @246,19
-sprite L1 IUNITATT/wp_dw @298,19
 sprite L1 IUNITATT/panel @324,8
 sprite L1 INVENT/inventbg @340,32
 sprite L2 INVENT/despanel @530,414

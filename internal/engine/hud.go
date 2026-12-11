@@ -62,6 +62,8 @@ type hudRuntime struct {
 
 	sc screens // full-screen pages, buy, letter and victory models
 
+	card cardState // F1 card: inventory object, page toggle, combo page (card_inventory.go)
+
 	tw       ui.Typewriter // dialog reveal on the real frame clock
 	twDialog int           // dialog id the typewriter is revealing (0 = none)
 
@@ -266,6 +268,7 @@ func (h *hudRuntime) cardModel(ps *playSession) *ui.CardModel {
 	c.Defense, c.Leader = int(u.Defense), int(u.Leadership)
 	c.Kills = [4]int{i16At(u.Raw[:], offKills), i16At(u.Raw[:], offGenerals), int(u.CritCount), int(u.CritKills)}
 	c.XPPoints, c.ComboPoints = entities.UnitXPPoints(u), entities.UnitComboPoints(u)
+	h.cardFill(ps, u, c)
 	return c
 }
 
@@ -412,12 +415,17 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 		if pressed(platform.KeyEscape) && h.pages.Current == ui.PageNone {
 			h.pages.Press(ui.PageMenu)
 		}
-		h.pageKeys(in)
-		if pressed(platform.KeyF1) {
-			h.pages.Press(ui.PageKey(ui.KeyF1))
-		}
-		if pressed(platform.KeyM) {
-			h.pages.Press(ui.PageKey(ui.KeyM))
+		// 0x6F7780: with an item on the cursor (0x6DE1D0) the card ignores
+		// Esc and every page key.
+		locked := h.cardLocked()
+		if !locked {
+			h.pageKeys(in)
+			if pressed(platform.KeyF1) {
+				h.pages.Press(ui.PageKey(ui.KeyF1))
+			}
+			if pressed(platform.KeyM) {
+				h.pages.Press(ui.PageKey(ui.KeyM))
+			}
 		}
 		switch h.pages.Current {
 		case ui.PageLog:
@@ -427,8 +435,10 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 				h.logInput(in, click)
 			}
 		case ui.PageCard:
-			if pressed(platform.KeyEscape) {
+			if pressed(platform.KeyEscape) && !locked {
 				h.closePage()
+			} else {
+				h.cardInput(in, ps)
 			}
 		case ui.PageNone:
 		default:
@@ -437,6 +447,9 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 	}
 	if h.pages.Current == ui.PageNone {
 		h.sc.page = ui.PageNone // the next opening rebuilds the page model (and counts as fresh)
+	}
+	if h.pages.Current != ui.PageCard {
+		h.cardClosed(ps)
 	}
 	want := modal || h.userPause || h.pages.Current != ui.PageNone
 	if want && h.ps != nil && h.ps.cursor != nil {
