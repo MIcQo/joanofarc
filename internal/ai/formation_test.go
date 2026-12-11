@@ -109,3 +109,33 @@ func TestMatchSlotsStickiness(t *testing.T) {
 		t.Errorf("hysteresis too wide: %v", got)
 	}
 }
+
+func TestPathStatusKeepShare(t *testing.T) {
+	for s, want := range map[PathStatus]bool{PathPending: true, PathReady: false, PathNoRoute: false, PathFollowing: true} {
+		if s.KeepShare() != want {
+			t.Errorf("status %d keep %v", s, !want)
+		}
+	}
+	if PlanStatus(3) != PathReady || PlanStatus(0) != PathNoRoute {
+		t.Error("PlanStatus")
+	}
+}
+
+// Crew slots are picked by the squared integer xy distance (not xz), with the
+// slot and unit positions truncated first [C i23 section 6].
+func TestPickSlotUsesTruncatedXY(t *testing.T) {
+	slots := []Slot{
+		{Kind: 1, X: 10, Y: 100, Z: 0},
+		{Kind: 1, X: 40, Y: 0, Z: 900}, // far in z, near in xy
+		{Kind: 3, X: 0, Y: 30, Z: 0},   // B: either role
+	}
+	if got := PickSlot(slots, 1, 0.9, 0.9); got != 2 {
+		t.Errorf("nearest by xy among M|B: %d", got)
+	}
+	if got := PickSlot(slots, 2, 0, 0); got != 2 {
+		t.Errorf("an F request matches a B slot: %d", got)
+	}
+	if got := PickSlot(slots[:2], 1, 38.9, 0.9); got != 1 {
+		t.Errorf("z must not matter: %d", got)
+	}
+}

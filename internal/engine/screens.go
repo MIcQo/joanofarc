@@ -278,7 +278,8 @@ type heroBag struct {
 const (
 	bagCols, bagRows = 6, 8
 	itRecType        = 0
-	itRecStack       = 4
+	itRecStack       = 2 // count (real saves: id@0, count@2, level@4 [C sample Mission2-AutoSave])
+	itRecLevel       = 4
 	itRecCol         = 0x15
 	itRecRow         = 0x16
 )
@@ -356,6 +357,7 @@ func (b *heroBag) Add(it ui.BagItem) bool {
 				var rec [entities.ContainerItemRecSize]byte
 				rec[itRecType], rec[itRecType+1] = byte(id), byte(id>>8)
 				rec[itRecStack] = byte(max(1, it.Stack))
+				rec[itRecLevel] = byte(b.items.Items[id-1].MinLevel) // a fresh item starts at its MinLevel [H]
 				rec[itRecCol], rec[itRecRow] = byte(c), byte(r)
 				b.c.Items.Add(rec)
 				return true

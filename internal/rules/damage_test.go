@@ -38,8 +38,8 @@ func TestRangedFallOffAndBlock(t *testing.T) {
 	}
 	a := Fighter{Dexterity: 4, RangedValue: 100, Morale: 70}
 	d := Fighter{Morale: 70, Armour: 0}
-	// power (4+100)*100/100 = 104; A = 124.8; D 0; core = 124.8 -> *0.75 = 93
-	if got := c.RangedDamage(a, d, 1600, KindArrow, 1, 0); got != 93 {
+	// power (4+100)*100/100 = 104; A = 124.8 * 10/11 (0x510E40) = 113.45; D 0; *0.75 = 85
+	if got := c.RangedDamage(a, d, 1600, KindArrow, 1, 0); got != 85 {
 		t.Fatalf("ranged %d", got)
 	}
 	if !c.Blocked(0x2B, 70) || c.Blocked(0x2B, 71) || c.Blocked(0x1C, 0) {

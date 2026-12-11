@@ -33,7 +33,28 @@ type Fighter struct {
 	// K1 is the 0x510750 skill factor of the attacker action (MeleeK1); 0 is
 	// read as 1 (no factor).
 	K1 float32
+	// Enhancer terms of a unit with equipment (0 = no factor, read as 1):
+	// WeaponMult = (q(7)+100)*0.01 on the slot weapon sum (0x5104F0/0x510BF0),
+	// PowerMult = (q(8)+100)*0.01 on the whole power, ReduceMelee (0x510E80) and
+	// ReduceRanged (0x510F10) are the victim's damage-sustained factors
+	// [C i23 section 4].
+	WeaponMult, PowerMult   float32
+	ReduceMelee, ReduceRank float32
+	// RangedAmmo: an ammo item is equipped, the ranged power divides by 200
+	// instead of 100 (0x510BF0, RangedValue then is bow + ammo).
+	RangedAmmo bool
 }
+
+func orOne(f float32) float32 {
+	if f == 0 {
+		return 1
+	}
+	return f
+}
+
+// RangedK1 is 0x510E40: skill kind 0xE with no learned skills, (0+10)/11. The
+// player skill table is global, so every shooter gets it [C].
+const RangedK1 = float32(10.0 / 11.0)
 
 // MeleeK1 is 0x510750 for a unit without learned skills (the player skill
 // table is global, so enemies get it too): actions whose kind looks up a skill
@@ -76,13 +97,17 @@ func (c DamageConsts) MoraleFactor(m int) float32 {
 // MeleePower is 0x5104F0 steps 2-3: (str*STR_DAM + weapon - WP_DAMG + 100) *
 // actionDamage / 100.
 func (c DamageConsts) MeleePower(a Fighter) float32 {
-	base := float32(a.WeaponValue - c.WpDamg + 100)
-	return (float32(a.Strength)*c.StrDam + base) * float32(a.ActionDamage) / 100
+	base := float32(a.WeaponValue)*orOne(a.WeaponMult) - float32(c.WpDamg) + 100
+	return (float32(a.Strength)*c.StrDam + base) * float32(a.ActionDamage) / 100 * orOne(a.PowerMult)
 }
 
 // RangedPower is 0x510BF0: (dex*DEX_DAM + 100) * item / 100.
 func (c DamageConsts) RangedPower(a Fighter) float32 {
-	return (float32(a.Dexterity)*c.DexDam + 100) * float32(a.RangedValue) / 100
+	div := float32(100)
+	if a.RangedAmmo {
+		div = 200
+	}
+	return (float32(a.Dexterity)*c.DexDam + 100) * (float32(a.RangedValue) * orOne(a.WeaponMult)) / div * orOne(a.PowerMult)
 }
 
 // Defence is the D term: moraleD * (def*(100-pierce)*DEF_RAT/100 + armour*AMR_DEF).
@@ -128,7 +153,7 @@ func (c DamageConsts) MeleeDamage(a, d Fighter, diffD float32, pierce int) int {
 	if k1 == 0 {
 		k1 = 1
 	}
-	dmg := c.core(k1*c.MoraleFactor(a.Morale)*p, c.Defence(d, pierce))
+	dmg := c.core(k1*c.MoraleFactor(a.Morale)*p, c.Defence(d, pierce)) * orOne(d.ReduceMelee)
 	if a.IsMain {
 		if a.Crit {
 			dmg *= 2
@@ -138,6 +163,13 @@ func (c DamageConsts) MeleeDamage(a, d Fighter, diffD float32, pierce int) int {
 		}
 	}
 	return int(c.sides(dmg, a, d))
+}
+
+// InstantKill is the FATAL_KILL branch of 0x509950: the damage is the victim's
+// current HP (skipping power, defence, crit and combo), then the side and
+// leader modifiers still apply [C 0x509950 LAB_00509af4].
+func (c DamageConsts) InstantKill(a, d Fighter, hp int) int {
+	return int(c.sides(float32(hp), a, d))
 }
 
 // Damage kinds of the ranged routine.
@@ -164,7 +196,7 @@ func (c DamageConsts) RangedDamage(a, d Fighter, dist float32, kind int, diffD f
 	if a.HostileToPlayer {
 		p *= diffD
 	}
-	dmg := c.core(p*c.MoraleFactor(a.Morale), c.Defence(d, pierce))
+	dmg := c.core(p*c.MoraleFactor(a.Morale)*RangedK1, c.Defence(d, pierce)) * orOne(d.ReduceRank)
 	if !d.ClassSiege {
 		dmg *= c.FallOff(dist)
 	}

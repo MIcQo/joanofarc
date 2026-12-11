@@ -206,3 +206,14 @@ func (a *AudioRuntime) Close() {
 		a.Bank = nil
 	}
 }
+
+// gameOverMusic switches the director to the game over track (type 6) at once;
+// the world is paused behind the game over screen, so the per-frame update no
+// longer runs.
+func (a *AudioRuntime) gameOverMusic(scenario int) {
+	if a == nil {
+		return
+	}
+	a.Music.Update(0, audio.Situation{Enabled: a.InMission, Outcome: 2, Scenario: scenario})
+	a.Sys.Advance(0)
+}

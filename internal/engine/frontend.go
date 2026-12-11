@@ -721,6 +721,9 @@ func (f *missionFlow) update(dtMS int64) {
 		// call_gameover_msg (0x65EBD0 -> 0x6B8AF0): the world pauses behind it.
 		f.over = ui.NewGameOver(ws.GameOverMsg)
 		ws.GameOverMsg = ""
+		if f.pv.play != nil {
+			f.pv.play.gameOver()
+		}
 		f.e.SetPaused(true)
 	}
 	if ws.Ending >= 0 && !f.ending {

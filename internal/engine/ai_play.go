@@ -145,6 +145,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	if ps.cb != nil {
 		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
 		ps.cb.heal = rt.autoHeal
+		ps.cb.cancelOrders = rt.cancelOrders
 	}
 	for _, a := range ps.mp.actors {
 		rt.addActor(a)
@@ -527,7 +528,7 @@ func (rt *aiRuntime) CanEnergyAttack(u int) bool {
 	if cu == nil || rt.cb.clip(cu, "ENGATK") == nil {
 		return false
 	}
-	ep, hp := rules.EnergyAttackCost(rt.cb.cc, cu.maxE, cu.maxH, 100)
+	ep, hp := rules.EnergyAttackCost(rt.cb.cc, rt.cb.effMaxE(cu), rt.cb.effMaxH(cu), rt.cb.epConsume(cu))
 	return rules.ScriptCanEnergyAttack(rt.HostileToHero(u), cu.ep, cu.hp, ep, hp)
 }
 
@@ -586,19 +587,6 @@ func (rt *aiRuntime) ComboID(s string) int {
 	}
 	return 0
 }
-
-// PushHost: no siege engines are crewed in the preview.
-func (rt *aiRuntime) EngineValid(int) bool          { return false }
-func (rt *aiRuntime) EngineOf(int) int              { return 0 }
-func (rt *aiRuntime) EngineGone(int) bool           { return true }
-func (rt *aiRuntime) EngineSlots(int) []ai.Slot     { return nil }
-func (rt *aiRuntime) CachedSlot(int) int            { return -1 }
-func (rt *aiRuntime) SetCachedSlot(int, int)        {}
-func (rt *aiRuntime) Reserve(int, int, int)         {}
-func (rt *aiRuntime) Occupy(int, int, int)          {}
-func (rt *aiRuntime) ReleaseSlot(int)               {}
-func (rt *aiRuntime) UpdateEngineFromCrew(int, int) {}
-func (rt *aiRuntime) PushReach() float32            { return 50 }
 
 var _ ai.World = (*aiRuntime)(nil)
 
@@ -760,13 +748,26 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 			if o.ID == ai.OrderEnergyAttack && action == 0x1E && !rt.HostileToHero(en.rec) {
 				// hostile-to-hero units pay nothing (0x4BCA60)
 				if cu := rt.cb.get(en.rec); cu != nil {
-					ep, hp := rules.EnergyAttackCost(rt.cb.cc, cu.maxE, cu.maxH, 100)
+					ep, hp := rules.EnergyAttackCost(rt.cb.cc, rt.cb.effMaxE(cu), rt.cb.effMaxH(cu), rt.cb.epConsume(cu))
 					if !rules.CanEnergyAttack(cu.ep, cu.hp, ep, hp) {
 						rt.pop(en)
 						return
 					}
 					cu.ep -= ep
 					cu.hp -= hp
+					rt.cb.syncRecord(cu)
+				}
+			}
+			if o.ID == ai.OrderRushAttack && action == 0x53 {
+				// 0x4BCDB0: cost = ENERGY_PT * epConsume / 100 for a unit with
+				// equipment; fewer EP ends the order, else it is charged.
+				if cu := rt.cb.get(en.rec); cu != nil {
+					cost := rules.RushCost(act.Row.EnergyPt, rt.cb.epConsume(cu), rt.cb.equipment(cu) != nil)
+					if cu.ep < cost {
+						rt.pop(en)
+						return
+					}
+					cu.ep -= cost
 					rt.cb.syncRecord(cu)
 				}
 			}
@@ -1038,4 +1039,13 @@ func (rt *aiRuntime) syncRecords() {
 // Describe summarises the AI state for logs.
 func (rt *aiRuntime) Describe() string {
 	return fmt.Sprintf("ai units=%d thinks=%d executed=%v", len(rt.order), rt.Thinks, rt.Executed)
+}
+
+// cancelOrders is 0x528300: the unit's order queue and running order are
+// dropped.
+func (rt *aiRuntime) cancelOrders(rec int) {
+	if en, ok := rt.ents[rec]; ok {
+		en.queue.Clear()
+		en.cur, en.started = nil, false
+	}
 }

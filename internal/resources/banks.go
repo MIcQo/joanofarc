@@ -48,6 +48,10 @@ type ItemDef struct {
 	AdditionalEffectIncValue  int
 	EffectiveRequirementType  string
 	EffectiveRequirementValue int
+	// Effects and Requirements are every repeated effect / requirement group
+	// in file order (the fields above only hold the first of each).
+	Effects      []ItemEffect
+	Requirements []ItemRequirement
 
 	// Raw preserves all Key : value fields (lowercased key -> value) for
 	// item-class-specific properties not promoted to top-level fields yet.
@@ -106,7 +110,10 @@ func ParseItemDef(fallbackCode string, b []byte) (ItemDef, error) {
 	if code == "" {
 		code = fallbackCode
 	}
+	fx, rq := itemEffectsFrom(doc.Pairs, kvInt(doc, "Damage"), kvInt(doc, "IncDamage"), kvStr(doc, "DamageType"))
 	return ItemDef{
+		Effects:                   fx,
+		Requirements:              rq,
 		Code:                      code,
 		ItemClass:                 kvStr(doc, "ItemClass"),
 		ItemType:                  kvStr(doc, "ItemType"),

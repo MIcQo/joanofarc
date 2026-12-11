@@ -6,6 +6,7 @@ import (
 
 	"joanofarc/internal/entities"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
 )
 
 // M9 tranche T2: the kill handler 0x7C6240 (Unit::OnDeath(victim, killer)),
@@ -180,9 +181,10 @@ func (cb *combatSim) awardXP(rec, xp int, propagate bool) {
 }
 
 // onDeath is Unit::OnDeath(this = victim, killer) 0x7C6240: rewards, counters,
-// morale ripple, treasure and the corpse stamp. It does not play DIE (see die)
-// and does not delete the unit. Runs once per victim. The summoner / crew
-// cascade, JOAN swap, death sound and nation strength are not ported yet.
+// morale ripple, the crew and summon cascades, treasure, the death voice, the
+// JOAN swap request and the corpse stamp. It does not play DIE (see die) and
+// does not delete the unit. Runs once per victim. Nation strength is not
+// ported.
 func (cb *combatSim) onDeath(v, k *cunit) {
 	if v == nil || v.died {
 		return
@@ -198,11 +200,152 @@ func (cb *combatSim) onDeath(v, k *cunit) {
 		cb.rewardKiller(v, k, vr, kr)
 		cb.moraleRipple(v, k, vr, kr)
 	}
+	if vr != nil {
+		cb.releaseCrewSlot(v, vr)
+		cb.crewCascade(v, vr, k)
+		cb.summonCascade(v, vr, k)
+	}
 	if vr != nil && cb.gameType != 2 {
 		if id := rdI16(vr.Raw[:], unitOffTreasure); id != 0 && cb.dropTreasure != nil {
 			cb.dropTreasure(v, id, rdI16(vr.Raw[:], unitOffTreasureV), cb.pos(v))
 		}
 	}
+	if vr != nil {
+		cb.deathSound(v, vr)
+	}
+	// 0x7C6240: the dead main character that is not JOAN_OF_ARC hands the
+	// control to another hero (0x432300(0)).
+	if v.hero && !strings.EqualFold(v.code, "JOAN_OF_ARC") {
+		cb.SwapRequests++
+		if cb.switchHero != nil {
+			cb.switchHero(v)
+		}
+	}
+	if cb.cancelOrders != nil {
+		cb.cancelOrders(v.rec) // 0x528300(V): the current order is cancelled
+	}
+}
+
+// Attach-state fields of a crew unit and the cart / summon link
+// (+0x1F5 = host, host +0x1F9 = linked unit) [C i14 Q1.6].
+const (
+	unitOffLinkHost   = 0x1F5
+	unitOffLinkTarget = 0x1F9
+	unitOffAnimSpec   = 0x21D
+)
+
+// siegeKindRam is the Special kind (type +0x118) 0xB of the battering ram
+// [H: i14 reads "0xB siege/engine class"].
+const siegeKindRam = 11
+
+// releaseCrewSlot frees the slot V held on its engine (the original reads the
+// host from V +0x1C2/+0x1C4; the port keeps the crew link at +0x384/+0x388,
+// where the attach built-ins write it [H]).
+func (cb *combatSim) releaseCrewSlot(v *cunit, vr *entities.Unit) {
+	w, i := rdI32(vr.Raw[:], unitOffAttEngine), rdI32(vr.Raw[:], unitOffAttIndex)
+	if w == 0 || cb.ps.mp.script == nil {
+		return
+	}
+	if arr := cb.ps.mp.script.Side().Attach[w]; arr != nil && i >= 0 && i < len(arr.Occ) && arr.Occ[i] == v.rec {
+		arr.Occ[i], arr.Res[i] = 0, 0
+	}
+}
+
+// crewCascade: the units crewing a dying engine are released (cached slot,
+// attach link and pose cleared, orders cancelled, back to idle); on a
+// battering ram the operators (slot role flag & 2) that are alive die with it.
+func (cb *combatSim) crewCascade(v *cunit, vr *entities.Unit, killer *cunit) {
+	sc := cb.ps.mp.script
+	if sc == nil {
+		return
+	}
+	arr := sc.Side().Attach[v.rec]
+	if arr == nil {
+		return
+	}
+	kind, roles := 0, []string(nil)
+	if t, ok := sc.utypes.ByID(rdI16(vr.Raw[:], entities.UnitOffType)); ok {
+		kind = specialKind(t.Def.Raw["special"])
+		for _, ap := range t.Def.AttachPoints {
+			roles = append(roles, ap.Usage)
+		}
+	}
+	for i := range arr.Occ {
+		c := arr.Occ[i]
+		arr.Occ[i], arr.Res[i] = 0, 0
+		cr, ok := cb.ps.mp.ents.Units.Get(int32(c))
+		if c < 1 || !ok {
+			continue
+		}
+		wrI32(cr.Raw[:], unitOffAttCache, -1)
+		wrI32(cr.Raw[:], unitOffAttEngine, 0)
+		wrI32(cr.Raw[:], unitOffAttIndex, 0)
+		wrI32(cr.Raw[:], unitOffAnimSpec, 0)
+		if cb.cancelOrders != nil {
+			cb.cancelOrders(c)
+		}
+		cu := cb.units[c]
+		if cu == nil {
+			continue
+		}
+		if cb.alive(cu) {
+			cb.toIdle(cu)
+		}
+		if kind == siegeKindRam && i < len(roles) && slotKind(roles[i])&2 != 0 && cb.alive(cu) {
+			cu.flag, cu.hp = 0, 0 // 0x4FE510(0) and +0x120 = 0: the crew dies with it
+			cb.syncRecord(cu)
+			cb.onDeath(cu, killer)
+			cb.die(cu)
+		}
+	}
+}
+
+// summonCascade: the unit linked at V +0x1F9 whose +0x1F5 names V dies with it
+// (recursively); the link is cleared.
+func (cb *combatSim) summonCascade(v *cunit, vr *entities.Unit, killer *cunit) {
+	l := rdI32(vr.Raw[:], unitOffLinkTarget)
+	if l < 1 {
+		return
+	}
+	lr, ok := cb.ps.mp.ents.Units.Get(int32(l))
+	if ok && rdI32(lr.Raw[:], unitOffLinkHost) == v.rec {
+		wrI32(lr.Raw[:], unitOffLinkHost, 0)
+		if lu := cb.units[l]; lu != nil && !lu.died {
+			lu.flag, lu.hp = 0, 0
+			cb.syncRecord(lu)
+			cb.onDeath(lu, killer)
+			cb.die(lu)
+		}
+	}
+	wrI32(vr.Raw[:], unitOffLinkTarget, 0)
+}
+
+// voiceNames is 0x453DA0 for the tier >= 4 units: the hero type code to the
+// voice name.
+var voiceNames = map[string]string{
+	"JOAN_OF_ARC": "_JOAN_", "JEAN_DE_METZ": "_METZ_", "LAHIRE": "_LAHIRE_", "CHARLIE7": "_CHARLES_",
+	"ALENCON": "_ALENCON_", "ORLEAN": "_ORLEANS_", "ARTHUR_DE_RICHEMONT": "_RICHEMONT_",
+}
+
+// deathSound is item 1 of Q1.8: a tier >= 4 unit (not 1/-2 undying) plays
+// "RTS_OTHER" + voice name + a rand(3) variant ("010", "110", "210") at its
+// position. The variant roll uses the cosmetic stream, not the sim stream [H].
+func (cb *combatSim) deathSound(v *cunit, vr *entities.Unit) {
+	if v.tier < 4 {
+		return
+	}
+	if u := int32(binary.LittleEndian.Uint32(vr.Raw[unitOffNoDelete:])); u == 1 || u == -2 {
+		return
+	}
+	name, ok := voiceNames[strings.ToUpper(v.code)]
+	if !ok {
+		return
+	}
+	n := 0
+	if cb.cosmetic != nil {
+		n = int(cb.cosmetic.Range(3))
+	}
+	cb.ps.audio.playCodeAt("RTS_OTHER"+name+[...]string{"010", "110", "210"}[n], cb.pos(v))
 }
 
 func (cb *combatSim) rewardKiller(v, k *cunit, vr, kr *entities.Unit) {
@@ -220,7 +363,7 @@ func (cb *combatSim) rewardKiller(v, k *cunit, vr, kr *entities.Unit) {
 	case tier >= 4:
 		ep = cb.kc.EPGen
 	}
-	k.ep = max(0, min(k.ep+ep, k.maxE)) // 0x4FE5D0
+	k.ep = max(0, min(k.ep+ep, cb.effMaxE(k))) // 0x4FE5D0
 	score := 1
 	if tier >= 3 {
 		score = 10
@@ -276,7 +419,7 @@ func (cb *combatSim) moraleRipple(v, k *cunit, vr, kr *entities.Unit) {
 		default:
 			continue
 		}
-		u.morale = entities.SetMorale(u.morale, next, false, 0, 0)
+		cb.setMorale(u, ur, next)
 		cb.syncRecord(u)
 	}
 }
@@ -330,4 +473,22 @@ func (cb *combatSim) reapCorpses() {
 		cb.ps.removeMissionActor(cu.act)
 		cb.Reaped++
 	}
+}
+
+// setMorale is 0x4FE8C0: a drop of a unit in a group whose leader carries
+// equipment goes through the leader's MORALE_DROP / MORALE_BASE enhancers
+// (0x497E10 0x13 / 0x12). A leader the combat sim does not draw counts as
+// having no equipment [H].
+func (cb *combatSim) setMorale(u *cunit, ur *entities.Unit, next int) {
+	has, drop, base := false, 0, 0
+	if next < u.morale && rdI16(ur.Raw[:], entities.UnitOffTeam) != 0 {
+		lr := u.rec
+		if !teamLeader(ur) {
+			lr = rdI16(ur.Raw[:], entities.UnitOffLeader)
+		}
+		if l := cb.units[lr]; l != nil && cb.equipment(l) != nil {
+			has, drop, base = true, cb.guarded(l, rules.EnhMoraleDrop), cb.guarded(l, rules.EnhMoraleBase)
+		}
+	}
+	u.morale = entities.SetMorale(u.morale, next, has, drop, base)
 }

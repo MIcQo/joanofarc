@@ -78,6 +78,18 @@ type playSession struct {
 	// (recorded only: pscript emitters are not rendered).
 	ClipEffects []animation.ScheduledEffect
 
+	// Hero action state (hero_actions.go): the bow range mode, the forward
+	// double-tap clock that arms the rush chord, and the airborne time.
+	bow       heroBow
+	fwdEdgeAt uint32
+	rushUntil uint32
+	airMs     int
+	// jumpPhase is U+0x213 == 1: only a hero jump sets it, and the port has no
+	// hero jump yet, so a knock hop does not count as airborne.
+	jumpPhase   bool
+	bodyStepped bool // locomote stepped the vertical body this tick
+	over        bool // game over interface shown (+0x9EC)
+
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
 	drift     bool
 	moveAngle float32
@@ -368,14 +380,16 @@ func (ps *playSession) tick(dtMs int) {
 	} else if ps.cam.Mode != input.CameraTrack {
 		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
 		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
+			consumed := ps.heroControls(&f)
 			switch {
+			case consumed:
 			case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
 				ps.heroPress('A')
 			case f.IsPressed(input.ActHeavyAttack) && ps.anims["HEAVY"] != nil:
 				ps.heroPress('B')
 			}
 			ps.heroQueued()
-			guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot
+			guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot && ps.bow.phase == bowOff
 			if guard && ps.cb.actionOf(int(ps.recno)) == 0 {
 				ps.setAnim(ps.anims["GUARD"], true)
 			}
@@ -391,6 +405,7 @@ func (ps *playSession) tick(dtMs int) {
 	ps.cam.StrafeDrift, ps.cam.MoveAngle = ps.drift, ps.moveAngle
 	ps.cam.Update(&f, ps.pos, ps.heading, dtMs)
 	ps.drift = false
+	ps.stepBodyAlone(dtMs)
 	ps.cb.tick(dtMs)
 	ps.syncPose()
 	ps.updateCapture()
@@ -441,11 +456,15 @@ func (ps *playSession) startCombo(letter byte) bool {
 	}
 	if letter == 'B' && a.Row.EnergyPt > 0 {
 		if cu := ps.cb.get(int(ps.recno)); cu != nil {
-			if cu.ep < a.Row.EnergyPt {
+			// Heavy B: ENERGY_PT * epConsume / 100 for a unit with equipment
+			// [C i23 section 3], at most the current EP.
+			cost := rules.RushCost(a.Row.EnergyPt, ps.cb.epConsume(cu), ps.cb.equipment(cu) != nil)
+			if cu.ep < cost {
 				ps.combo = ""
 				return false
 			}
-			cu.ep -= a.Row.EnergyPt
+			cu.ep -= cost
+			ps.cb.syncRecord(cu)
 		}
 	}
 	ps.combo += string(letter)
@@ -500,6 +519,9 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	}
 	if rules.IsGuarding(ps.cb.actionOf(int(ps.recno))) {
 		return // guarding: stand and block
+	}
+	if ps.bow.phase != bowOff {
+		return // range mode: the hero stands and aims [H]
 	}
 	if ps.oneShot {
 		if !ps.hero.anim.Finished() {
@@ -560,6 +582,12 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	ps.pos, ps.heading = r.Pos, r.Heading
 	ps.body.Step(r.Pos[2]/physics.UnitsPerMetre, 1, float32(dtMs)/1000)
 	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
+	ps.bodyStepped = true
+	if ps.jumpPhase {
+		ps.airMs += dtMs
+	} else {
+		ps.airMs = 0
+	}
 	ps.placeHero()
 	switch {
 	case !r.Moving && in.Forward == 0 && in.Strafe == 0:

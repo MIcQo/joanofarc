@@ -27,6 +27,8 @@ type combatSim struct {
 	dc    rules.DamageConsts
 	cc    rules.CombatConsts
 	arw   resources.ProjectileParams
+	items *resources.ItemCatalogue
+	aim   rules.AimConsts
 	diffD float32
 	// DefChance is BLOCKPER * the _B (== _A) difficulty factor, in percent.
 	DefChance  int
@@ -69,9 +71,16 @@ type combatSim struct {
 	dropTreasure func(v *cunit, item, variant int, pos [3]float32)
 	// heal is the AI auto-heal 0x4FD980 (called when a hit leaves the victim
 	// alive); inDanger is INDANGER.
-	heal     func(v *cunit) bool
-	inDanger float32
-	Reaped   int
+	heal func(v *cunit) bool
+	// cancelOrders is 0x528300(unit) (the AI runtime clears the order queue);
+	// switchHero is 0x432300(0) for the dead non-JOAN main character (the port
+	// controls one hero per session, so it is only counted by SwapRequests).
+	cancelOrders func(rec int)
+	switchHero   func(dead *cunit)
+	cosmetic     *rng.LCG
+	SwapRequests int
+	inDanger     float32
+	Reaped       int
 
 	Hits, Blocks, Kills, Knockdowns, ArrowHits, Shots int
 }
@@ -90,6 +99,9 @@ type swing struct {
 	// The hero's LIGHT clip is 'A'; AI combo letters are undecoded, so AI
 	// swings count as 'B' (they may hit downed units).
 	light bool
+	// letter is the current chain letter: the last letter of the row's combo
+	// string (the enhancer index of 0x510750 reads it), 0 for rows without one.
+	letter byte
 	// rowStart/rowEnd: START_TIME/END_TIME of the action row (hero combo window).
 	rowStart, rowEnd int
 }
@@ -102,6 +114,7 @@ type cunit struct {
 	class    int
 	ranking  int
 	code     string  // unit type code (AUTOBOW takes no knock-back)
+	special  string  // unit.res Special column, upper case (HORSE, ANIMAL, ...)
 	wrange   float32 // weapon range added to the hit range (item +0x32)
 	downHit  bool    // already hit by a DOWN attack (+0x1E1)
 	radius   float32
@@ -129,10 +142,18 @@ type cunit struct {
 
 	knock    physics.KnockSlot
 	knockDir [2]float32
+	// hop is the actor's vertical knock arc (metres above the ground);
+	// hopZ the stage units currently added to the position.
+	hop     physics.Body
+	hopZ    float32
+	hopping bool
 
 	// hpStamp/epStamp are the regen timestamps (+0x118 / +0x151), advanced by
 	// whole intervals so regen is independent of the frame length.
 	hpStamp, epStamp uint32
+
+	// enhBusy marks the enhancer types being folded (recursion guard).
+	enhBusy uint32
 
 	// exp is unit.res Experience (type +0x15D); died/diedAt the OnDeath stamp.
 	exp    int
@@ -187,6 +208,9 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 		DefFall: gp.DefFall,
 	}
 	cb.arw = gp.Projectiles["ARW"]
+	cb.items = items
+	cb.cosmetic = rng.New(e.RNG.Cosmetic.Seed() ^ 0x44454154) // death voice variants [H]
+	cb.aim = rules.AimConsts{R: gp.AimR, MaxDist: gp.AimMxD, HalfAngle: gp.AimHA}
 	cb.kc = killConstsOf(gp)
 	cb.inDanger = gp.InDanger
 	cb.diff, cb.blockPer = gp.Difficulty, gp.BlockPer
@@ -223,7 +247,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 			hp: atoi(r["hp"]), ep: atoi(r["ep"]), str: atoi(r["strength"]), dex: atoi(r["dexterity"]),
 			def: atoi(r["defense"]), morale: atoi(r["morale"]), lead: atoi(r["leadership"]),
 			armour: atoi(r["earmorid"]), weapon: weaponOf(r["pweaponid"]) + weaponOf(r["sweaponid"]), ranged: weaponOf(r["prangeweaponid"]),
-			stability: 100, code: def.Code, exp: atoi(r["experience"]),
+			stability: 100, code: def.Code, special: strings.ToUpper(strings.TrimSpace(r["special"])), exp: atoi(r["experience"]),
 			wrange: max(weaponRange(r["pweaponid"]), weaponRange(r["sweaponid"])),
 		}
 		if cu.height <= 0 {
@@ -455,6 +479,9 @@ func (cb *combatSim) beginSwing(rec, action int, act *animation.Action) {
 		sw.hit, sw.dmg = act.Hit, act.Row.Damage
 		sw.rowStart, sw.rowEnd = act.Row.StartTime, act.Row.EndTime
 		sw.light = cu.hero && strings.EqualFold(act.Row.Combo, "A")
+		if c := strings.ToUpper(strings.TrimSpace(act.Row.Combo)); c != "" {
+			sw.letter = c[len(c)-1]
+		}
 	}
 	cu.sw, cu.action = sw, action
 }
@@ -481,6 +508,16 @@ func (cb *combatSim) setGuard(rec int, on bool) {
 	}
 }
 
+// unitOffMount is the mount link +0x1E2 (0x430190 = nonzero): the unit rides a
+// horse. A fall never clears it; only the interact key dismounts [C i23 s5].
+const unitOffMount = 0x1E2
+
+// mounted is 0x430190 [H: read as an i16 recno].
+func (cb *combatSim) mounted(v *cunit) bool {
+	r := cb.record(v)
+	return r != nil && rdI16(r.Raw[:], unitOffMount) != 0
+}
+
 // heroLocked: the hero cannot act (reaction, down, stand-up or dead).
 func (cb *combatSim) heroLocked() bool { return cb.busy(cb.hero) }
 
@@ -495,14 +532,35 @@ func (cb *combatSim) heroSwing() *swing {
 // ---- hits -------------------------------------------------------------------
 
 func (cb *combatSim) fighter(cu *cunit, actionDmg int) rules.Fighter {
-	return rules.Fighter{
-		Strength: cu.str, Dexterity: cu.dex, Defense: cu.def, Morale: cu.morale, Armour: cu.armour,
+	f := rules.Fighter{
+		Strength: cb.effStr(cu), Dexterity: cb.effDex(cu), Defense: cb.effDef(cu), Morale: cu.morale, Armour: cu.armour,
 		WeaponValue: cu.weapon, RangedValue: cu.ranged, ActionDamage: actionDmg,
 		OnPlayerNation:  cb.nation(cu) == cb.nation(cb.units[cb.hero]),
 		HostileToPlayer: cb.hostile(cu, cb.units[cb.hero]),
 		IsMain:          cu.hero, Combo: 1, LeaderLeadership: -1,
 		ClassSiege: cu.class == rules.ClassSiege,
 	}
+	cb.weaponTerms(cu, &f)
+	cb.reduceTerms(cu, &f)
+	return f
+}
+
+// hitK1 is 0x510750: the skill factor of the attacker action times, for a unit
+// with equipment, the per-action enhancer (A/B attack, jump, rush, down).
+func (cb *combatSim) hitK1(a *cunit, action int, letterA bool) float32 {
+	k := rules.MeleeK1(action)
+	if cb.equipment(a) == nil {
+		return k
+	}
+	return k * rules.ActionDamageFactor(action, letterA, func(t int) int { return cb.guarded(a, t) })
+}
+
+// instantKill is the FATAL_KILL draw of 0x509950: rolled for every attacker
+// with an equipment object (every unit in the original), true when
+// rand(100) < q(0x14).
+func (cb *combatSim) instantKill(a *cunit) bool {
+	r := int(cb.rng.Range(100))
+	return cb.equipment(a) != nil && r < cb.guarded(a, rules.EnhFatalKill)
 }
 
 func (cb *combatSim) applyDamage(v *cunit, dmg int) {
@@ -532,6 +590,10 @@ func (cb *combatSim) knockDown(v *cunit, from [3]float32, force float32) {
 	if v.class == rules.ClassSiege || v.class == 9 { // 0x509000 skips siege and carts
 		return
 	}
+	if cb.mounted(v) {
+		cb.hDrop(v)
+		return
+	}
 	cb.Knockdowns++
 	v.sw = nil
 	// 0x509000: n = 1 + (row 0x41 exists) + (row 0x42 exists), random(n) picks
@@ -552,6 +614,24 @@ func (cb *combatSim) knockDown(v *cunit, from [3]float32, force float32) {
 	v.stability = 0
 	v.downHit = false
 	if cb.play(v, names[variant], false) == nil {
+		cb.play(v, "DNATKED", false)
+	}
+}
+
+// hDrop is the mounted fall: stability 0 on a rider requests H_DROP (0x4E)
+// directly (0x501190(0x4E,0,1)) instead of the knock-down variants. The mount
+// link +0x1E2 is left alone, so the rider stays mounted: the stand-up (0x3C)
+// does not touch it either [C i23 section 5]. No variant roll and no attack
+// chance doubling (those belong to 0x509000) [H].
+func (cb *combatSim) hDrop(v *cunit) {
+	cb.Knockdowns++
+	v.sw = nil
+	v.action = rules.ActionHDrop
+	v.lock = int32(rules.FellLock(cb.cc, func(n int) int { return int(cb.rng.Range(uint32(n))) }))
+	v.invinc = rules.InvincibilityOnKnockdown(cb.cc, v.tier, v.invinc)
+	v.stability = 0
+	v.downHit = false
+	if cb.play(v, "H_DROP", false) == nil {
 		cb.play(v, "DNATKED", false)
 	}
 }
@@ -583,6 +663,44 @@ func (cb *combatSim) knockBack(v *cunit, from [3]float32, f, vf float32, scale f
 	v.knockDir = [2]float32{dx / d, dy / d}
 	vel := physics.ForceVelocity([3]float32{f * scale, 0, vf * scale}, rules.KnockMass, rules.KnockMs)
 	v.knock = physics.NewKnockSlot([2]float32{vel[0], 0}, rules.KnockMs)
+	cb.launchVertical(v, vel[2])
+}
+
+// launchVertical gives the victim the vertical component of the force slot
+// (V = 500 on mass 60 for 100 ms: 0.83 m/s up). The hero rides its physics
+// body; an actor gets a hop above the nav ground that gravity returns to zero
+// [H: actors have no vertical body in the port, the hop is cosmetic].
+func (cb *combatSim) launchVertical(v *cunit, vz float32) {
+	if vz <= 0 {
+		return
+	}
+	if v.hero {
+		cb.ps.body.VZ += vz
+		cb.ps.body.OnGround = false
+		return
+	}
+	v.hop = physics.Body{VZ: vz}
+	v.hopping = true
+}
+
+// stepHops integrates the actors' knock hops (exact for constant gravity, so
+// the arc does not depend on the frame length).
+func (cb *combatSim) stepHops(dt int) {
+	for _, rec := range cb.order {
+		u := cb.units[rec]
+		if !u.hopping {
+			continue
+		}
+		u.hop.Step(0, 1, float32(dt)/1000)
+		p := cb.pos(u)
+		base := p[2] - u.hopZ
+		u.hopZ = u.hop.Z * physics.UnitsPerMetre
+		if u.hop.OnGround {
+			u.hopZ, u.hopping = 0, false
+		}
+		p[2] = base + u.hopZ
+		cb.setPos(u, p)
+	}
 }
 
 // melee resolves one swing hit of attacker a on victim v (0x5048B0 gates,
@@ -614,11 +732,14 @@ func (cb *combatSim) melee(a, v *cunit) {
 		rolled = 50 + int(cb.rng.Range(51)) // random(50..100) pierce of a DOWN attack
 	}
 	pierce := rules.PierceFor(rel, sw.action, rolled)
-	// Instant-kill roll (hero enhancer FATAL_KILL bonus, 0 without rings).
-	_ = cb.rng.Range(100)
+	instant := cb.instantKill(a)
 	af := cb.fighter(a, sw.dmg)
-	af.K1 = rules.MeleeK1(sw.action)
-	dmg := cb.dc.MeleeDamage(af, cb.fighter(v, 0), cb.diffD, pierce)
+	af.K1 = cb.hitK1(a, sw.action, sw.letter == 'A')
+	vfi := cb.fighter(v, 0)
+	dmg := cb.dc.MeleeDamage(af, vfi, cb.diffD, pierce)
+	if instant {
+		dmg = cb.dc.InstantKill(af, vfi, v.hp)
+	}
 	cb.Hits++
 	cb.noteHeroHit(a)
 	if down {
@@ -763,20 +884,29 @@ func (cb *combatSim) shoot(shooter, target int) bool {
 	if s == nil || t == nil || s.ranged == 0 {
 		return false
 	}
-	from := physics.LaunchPoint(cb.arw, cb.pos(s))
 	to := cb.pos(t)
 	to[2] += 40
-	l := physics.ArrowLaunch(cb.arw, from, to)
-	cb.shots = append(cb.shots, &shot{pr: physics.NewProjectile("ARW", cb.arw, from, l), shooter: shooter, origin: cb.pos(s)})
+	cb.launchArrow(s, to)
+	return true
+}
+
+// launchArrow fires an arrow from s toward the point to. The hero's shots use
+// the equipped ammo and the bow's RANGE_DISTANCE enhancer, which scales the
+// arrow's lifetime [H: 0x507FC0 scales a projectile field by q(0x10)/100; the
+// field is read as the flight time].
+func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
+	prm := cb.arw
+	if cb.equipment(s) != nil {
+		prm.TL = prm.TL * (100 + cb.guarded(s, rules.EnhRange)) / 100
+	}
+	from := physics.LaunchPoint(prm, cb.pos(s))
+	l := physics.ArrowLaunch(prm, from, to)
+	cb.shots = append(cb.shots, &shot{pr: physics.NewProjectile("ARW", prm, from, l), shooter: s.rec, origin: cb.pos(s)})
 	cb.Shots++
-	if shooter == cb.hero && cb.ps.mp != nil && cb.ps.mp.script != nil {
-		// 0x497490(1): only the controlled hero's shots use up the ranged ammo
-		// shown in HUD box A (side key shared with get_unit_arrow_quantity).
-		side := cb.ps.mp.script.Side()
-		side.Set(ammoKey(cb.ps.recno), max(side.Get(ammoKey(cb.ps.recno))-1, 0))
+	if s.hero {
+		cb.useAmmo(s) // 0x497490(1): only the controlled hero's shots use up the ammo
 	}
 	cb.ps.audio.playCodeAt("ARROW", from) // family 0 plays the sound "ARROW" at launch (0x5133E0)
-	return true
 }
 
 func (cb *combatSim) stepShots(dt int) {
@@ -845,6 +975,12 @@ func (cb *combatSim) stepShots(dt int) {
 
 func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	a := cb.units[sh.shooter]
+	// 0x75D540: a victim with equipment deflects the arrow when
+	// rand(100) < q(ARROW_DEFLECT_OFF). Units without an equipment object
+	// (Go AI units) draw nothing [H].
+	if cb.equipment(v) != nil && int(cb.rng.Range(100)) < cb.guarded(v, rules.EnhArrowDeflect) {
+		return
+	}
 	// 0x5051E0 gates: 0x5094D0(victim, shooter) must hold (no friendly fire,
 	// nation-0 shooters cannot hurt anyone); the arrow is consumed regardless.
 	if a == nil || !cb.hostile(v, a) || rules.UntouchableAction(v.action) || rules.Invulnerable(v.invinc, 0) {
@@ -902,6 +1038,7 @@ func (cb *combatSim) tick(dt int) {
 	}
 	cb.stepShots(dt)
 	cb.stepKnock(dt)
+	cb.stepHops(dt)
 	if cb.hitCombo > 0 && cb.clock-cb.hitComboAt >= hitComboResetMs {
 		cb.hitCombo = 0
 	}
@@ -922,9 +1059,9 @@ func (cb *combatSim) regen(u *cunit) {
 	if cb.recovHP > 0 {
 		for cb.clock-u.hpStamp >= uint32(cb.recovHP) {
 			u.hpStamp += uint32(cb.recovHP)
-			if u.hp < u.maxH {
+			if mh := cb.effMaxH(u); u.hp < mh {
 				gain := max(1, int(float32(u.def)*cb.defHPR))
-				u.hp = min(u.hp+gain, u.maxH)
+				u.hp = min(u.hp+gain, mh)
 				changed = true
 			}
 		}
@@ -932,8 +1069,8 @@ func (cb *combatSim) regen(u *cunit) {
 	if cb.recovT > 0 {
 		for cb.clock-u.epStamp >= uint32(cb.recovT) {
 			u.epStamp += uint32(cb.recovT)
-			if u.ep < u.maxE {
-				u.ep = min(u.ep+cb.recovMP, u.maxE)
+			if me := cb.effMaxE(u); u.ep < me {
+				u.ep = min(u.ep+cb.recovMP, me)
 				changed = true
 			}
 		}
@@ -985,8 +1122,6 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 		return // interrupted swings deal nothing
 	}
 	ms := a.anim.ElapsedMs()
-	prev := sw.prevMs
-	sw.prevMs = ms
 	clipMs := 0
 	if _, c, ok := a.anim.Clip(); ok {
 		clipMs = int(c.DurationMs())
@@ -998,29 +1133,20 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 		hs.StartHorizontalAngle, hs.EndHorizontalAngle = -60, 60
 		hs.StartVerticalAngle, hs.EndVerticalAngle = -90, 90
 	}
-	windowed := sw.action >= 0x1E && sw.action <= 0x21
-	if windowed {
-		s, e := hs.Window(clipMs)
-		if ms < s || prev > e {
-			return
-		}
-	} else {
-		if sw.fired || ms < hs.StartTime {
-			return
-		}
-		sw.fired = true
+	// Every hit action, the energy attacks 0x1E-0x21 included, posts the same
+	// one-shot event at StartTime (EndTime unused) [C i16 Q4.1].
+	if sw.fired || ms < hs.StartTime {
+		return
 	}
+	sw.fired = true
 	attackerNation := cb.nation(a)
 	for _, rec := range cb.order { // victims ascending
 		v := cb.units[rec]
-		if v == a || (windowed && sw.done[rec]) || !cb.alive(v) || !cb.ps.nationsHostile(attackerNation, cb.nation(v)) {
+		if v == a || !cb.alive(v) || !cb.ps.nationsHostile(attackerNation, cb.nation(v)) {
 			continue
 		}
 		if !hs.InSwingVolume(cb.pos(a), cb.heading(a), cb.pos(v), a.wrange) {
 			continue
-		}
-		if windowed {
-			sw.done[rec] = true
 		}
 		cb.melee(a, v)
 		if a.sw == nil || inHitSet(a.action) {
@@ -1043,5 +1169,6 @@ func (cb *combatSim) stepKnock(dt int) {
 		dist := vel[0] * eff / 1000 * physics.UnitsPerMetre
 		src := [3]float32{p[0] - u.knockDir[0], p[1] - u.knockDir[1], p[2]}
 		cb.setPos(u, physics.KnockBack(cb.local, p, src, dist))
+		u.hopZ = 0 // KnockBack re-grounds z
 	}
 }

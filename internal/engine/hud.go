@@ -217,6 +217,11 @@ func ammoKey(recno int32) string { return "arrows:" + strconv.Itoa(int(recno)) }
 
 // heroAmmo is HUD box A: the remaining ammo of the controlled hero's ranged weapon.
 func (h *hudRuntime) heroAmmo(ps *playSession) int {
+	if ps.cb != nil {
+		if cu := ps.heroCU(); cu != nil {
+			return ps.cb.ammoLeft(cu) // the equipped ammo stack, else the script counter
+		}
+	}
 	if sc := ps.mp.script; sc != nil {
 		return max(sc.Side().Get(ammoKey(ps.recno)), 0)
 	}

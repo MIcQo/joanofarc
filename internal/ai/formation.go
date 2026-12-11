@@ -199,3 +199,36 @@ func MatchSlots(members []SlotMember, slots []FormationSlot, anchor, oldAnchor, 
 	}
 	return out
 }
+
+// PathStatus is the return code of the path request 0x505DD0 (this = unit,
+// target, speed, shareFlag, guide) [C i23 section 1]: a path-planning status,
+// not bow logic.
+type PathStatus uint8
+
+const (
+	// PathPending (0): nothing issued (ground probe failed, an old path is
+	// kept, or share mode already on the target).
+	PathPending PathStatus = 0
+	// PathReady (1): a path now exists (or the unit is busy and only turned
+	// toward the target).
+	PathReady PathStatus = 1
+	// PathNoRoute (2): the nav planner produced no path or there is no nav
+	// object.
+	PathNoRoute PathStatus = 2
+	// PathFollowing (3): share mode on the guide's route (guide standing, or
+	// the route was reached with no nodes left).
+	PathFollowing PathStatus = 3
+)
+
+// PlanStatus maps the planner outcome to the status: Ready for >= 1 node,
+// NoRoute for none (`2 - (n != 0)`).
+func PlanStatus(nodes int) PathStatus {
+	if nodes > 0 {
+		return PathReady
+	}
+	return PathNoRoute
+}
+
+// KeepShare is the FOLLOW_FORMATION (0x4BE770) rule: the path-share flag +0x32
+// survives only a status of 3 or 0; anything else clears it.
+func (s PathStatus) KeepShare() bool { return s == PathFollowing || s == PathPending }
