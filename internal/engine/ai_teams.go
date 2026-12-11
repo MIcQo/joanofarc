@@ -138,6 +138,52 @@ func (rt *aiRuntime) setTask(u, id int, prio int, p [4]int) {
 	en.task, en.taskP = id, p
 }
 
+// SetTaskPara writes parameter n (1..4) of the unit's own task (the crew
+// kind rewrite of 0x535020 writes +0x2AE).
+func (rt *aiRuntime) SetTaskPara(u, n, v int) {
+	if n < 1 || n > 4 {
+		return
+	}
+	id, p := rt.taskOf(u)
+	p[n-1] = v
+	prio := 1
+	if r := rt.rec(u); r != nil {
+		prio = int(int8(r.Raw[unitOffTaskPrio]))
+	}
+	rt.setTask(u, id, prio, p)
+}
+
+// FollowRadius is 0x6592C0(f): 0 for no or a gone unit, 200 without a team
+// object, else 200 + 100*k where k is 1, 2, 3, 4, 5 for team sizes < 2, < 5,
+// < 10, < 17, < 26 when the team mode byte +0x37 is 1 (0 otherwise or for
+// larger teams).
+func (rt *aiRuntime) FollowRadius(f int) int {
+	if f == 0 || rt.get(f).dead {
+		return 0
+	}
+	r := rt.rec(f)
+	if r == nil || r.Sub33 == nil {
+		return 200
+	}
+	sub := r.Sub33[:]
+	k := 0
+	if sub[teamOffMode] == 1 {
+		switch n := int(int8(sub[teamOffCount])); {
+		case n < 2:
+			k = 1
+		case n < 5:
+			k = 2
+		case n < 10:
+			k = 3
+		case n < 17:
+			k = 4
+		case n < 26:
+			k = 5
+		}
+	}
+	return 200 + 100*k
+}
+
 // RawTask is the unit's own task (+0x2A5).
 func (rt *aiRuntime) RawTask(u int) int { id, _ := rt.taskOf(u); return id }
 

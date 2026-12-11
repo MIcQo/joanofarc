@@ -136,10 +136,16 @@ func meleeFamily(w World, aiID, u int) int {
 	return engage(w, aiID, u, task)
 }
 
-// type12Task is the g5 task switch for types 1 and 2.
+// type12Task is the g5 task switch for types 1 and 2; type 2 has its own
+// switch 0x5322C0 (type2.go).
 func type12Task(w World, aiID, u, task int) int {
+	if aiID == AIHumanLightGeneral {
+		return type2Task(w, u, task)
+	}
 	switch task {
-	case TaskRecruitTroop, TaskHelpTroop, TaskFlee, TaskIdle:
+	case TaskRecruitTroop, TaskHelpTroop:
+		return 1 // g5 B: no-op for type 1
+	case TaskFlee, TaskIdle:
 		return 1 // FLEE: no native code
 	case TaskRetreat:
 		return retreat(w, u)
@@ -150,18 +156,10 @@ func type12Task(w World, aiID, u, task int) int {
 	case TaskRTSAttackUnit, TaskRTSAttackItem:
 		return rtsAttack(w, aiID, u, task)
 	case TaskLargeWeaponPush:
-		if aiID == AIHumanLightInfantry {
-			return largeWeaponPush(w, u)
-		}
-		return 1
+		return largeWeaponPush(w, u)
 	case TaskFollowUnit:
 		// TODO(ghidra g5 0x5377B0): follow-unit distance preamble not implemented.
 		return engage(w, aiID, u, task)
-	case TaskSpecial, TaskAttackPlace, TaskScout, TaskDefendUnit, TaskDefendPlace, TaskInternal:
-		return engage(w, aiID, u, task)
-	}
-	if aiID == AIHumanLightGeneral {
-		return 1
 	}
 	return engage(w, aiID, u, task)
 }

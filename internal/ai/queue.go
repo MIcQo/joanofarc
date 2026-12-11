@@ -1,12 +1,16 @@
 package ai
 
 // Order is one entry of a unit's order queue (g5 section E). P holds the
-// four order params (+0x22/+0x26/+0x2A/+0x2E).
+// four order params (+0x22/+0x26/+0x2A/+0x2E). Team and Issuer are the
+// propagation flag (+0x15) and the issuing unit's recno (+0x19) of a copy a
+// team order put on a teammate [C i38 2.3].
 type Order struct {
 	ID       int
 	Prio     int // signed char
 	P        [4]int
 	Deadline uint32 // clock + timeoutMs
+	Team     bool
+	Issuer   int
 }
 
 // OrderQueue is the per-unit queue (unit +0x2A1). Higher priority sorts first,
@@ -36,12 +40,13 @@ func (q *OrderQueue) Head() (Order, bool) {
 	return q.items[0], true
 }
 
-// Add de-duplicates an identical order id (refreshing params, priority and
-// deadline) otherwise inserts sorted by priority (0x4BAC60).
+// Add de-duplicates an identical order id (refreshing params and deadline;
+// priority and flag stay [C i38 2.3]) otherwise inserts sorted by priority
+// (0x4BAC60).
 func (q *OrderQueue) Add(o Order) {
 	for i := range q.items {
 		if q.items[i].ID == o.ID {
-			q.items[i].P, q.items[i].Prio, q.items[i].Deadline = o.P, o.Prio, o.Deadline
+			q.items[i].P, q.items[i].Deadline = o.P, o.Deadline
 			return
 		}
 	}
@@ -103,7 +108,9 @@ func (q *OrderQueue) ExpireKeep(now uint32, keep int) {
 
 // Issue is ORDER (0x661340): queue the order on u with deadline clock+timeout,
 // and when team is set (or the order is APPROACH_ENEMY) also on every living
-// member of the leader's team with priority-1, same deadline and P[3] = u.
+// member of u's leader's team, then on the leader itself, each with
+// priority-1, the same params and deadline, Team set and Issuer = u
+// [C i38 2.3].
 func Issue(w World, u, id, prio int, team bool, p1, p2, p3, p4, timeoutMs int) {
 	o := Order{ID: id, Prio: prio, P: [4]int{p1, p2, p3, p4}, Deadline: w.Clock() + uint32(timeoutMs)}
 	w.Queue(u).Add(o)
@@ -116,34 +123,48 @@ func Issue(w World, u, id, prio int, team bool, p1, p2, p3, p4, timeoutMs int) {
 	}
 	members := w.TeamMembers(leader)
 	if id == OrderFollowFormation {
-		// 0x4BB8D0: skip when any teammate already has FOLLOW_FORMATION queued.
-		// TODO(ghidra g5): unclear whether the issuer's own order is also skipped.
+		// 0x4BB8D0: no propagation when a living teammate already runs or
+		// queues FOLLOW_FORMATION. The issuer's own order is queued either way.
 		for _, m := range members {
-			if m != u && w.Queue(m).Has(OrderFollowFormation) {
+			if m != u && !w.Dead(m) && (w.CurrentOrder(m) == OrderFollowFormation || w.Queue(m).Has(OrderFollowFormation)) {
 				return
 			}
 		}
 	}
 	tl := w.RawTask(leader)
+	mo := o
+	mo.Prio, mo.Team, mo.Issuer = prio-1, true, u
+	// approachBusy is the order-12 skip: the unit has a target (+0x2D7) or is
+	// running APPROACH_ENEMY (the current order, not the whole queue).
+	approachBusy := func(m int) bool {
+		return id == OrderApproachEnemy && (w.Target(m) != 0 || w.CurrentOrder(m) == OrderApproachEnemy)
+	}
 	for _, m := range members {
-		if m == u || w.Dead(m) {
+		// The original does not skip m == u; the de-duplication makes the
+		// re-queue harmless, so the issuer is skipped here.
+		if m == u || m == leader || w.Dead(m) {
 			continue
 		}
 		tm := w.RawTask(m)
 		if !(tm == tl || tm == 0 || tl == 0) {
 			continue
 		}
-		if id == OrderApproachEnemy && (w.Queue(m).Has(OrderApproachEnemy) || w.Target(m) != 0) {
+		if approachBusy(m) {
 			continue
 		}
 		if id == OrderFollowFormation && w.Class(m) == 8 {
 			continue
 		}
-		mo := o
-		mo.Prio = prio - 1
-		mo.P[3] = u
 		w.Queue(m).Add(mo)
 	}
+	// Leader block after the member loop.
+	if leader == u || id == OrderFollowFormation || w.Dead(leader) {
+		return
+	}
+	if ti := w.RawTask(u); !(tl == 0 || ti == 0 || tl == ti) || approachBusy(leader) {
+		return
+	}
+	w.Queue(leader).Add(mo)
 }
 
 // order is shorthand for a non-team order with up to 4 params.

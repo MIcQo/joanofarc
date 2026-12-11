@@ -73,7 +73,7 @@ func profileFor(aiID int) profile {
 	case AIHumanHeavyInfantry, AIHumanHeavyGeneral:
 		return profile{100, 150, true, true}
 	}
-	return profile{150, 200, true, true} // types 1, 2
+	return profile{150, 200, true, true} // type 1 (type 2 has its own bodies, type2.go)
 }
 
 // engage is the shared engage handler of the melee families (types 1..5).
@@ -211,9 +211,10 @@ func idleSG(w World, u, t, task int) int {
 // Attack is the per-type "attack finished" dispatcher 0x546970.
 func Attack(w World, aiID, u, target int) int {
 	switch aiID {
-	case AIHumanLightInfantry, AIHumanLightGeneral:
-		// TODO(ghidra g5 0x538340): type 2 attack routine differs from 0x535C20; type 1 used for both.
+	case AIHumanLightInfantry:
 		return attackLight(w, u)
+	case AIHumanLightGeneral:
+		return attackLG(w, u) // 0x538340 [C i40 1.1]
 	case AISpecialGeneral:
 		return attackSG(w, u)
 	case AIHumanHeavyInfantry:

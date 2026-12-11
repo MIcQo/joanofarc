@@ -123,7 +123,7 @@ func (rt *aiRuntime) EngineSlots(w int) []ai.Slot {
 	out := make([]ai.Slot, len(d.AttachPoints))
 	for i, ap := range d.AttachPoints {
 		x, y, z := rt.slotWorld(w, ap)
-		out[i] = ai.Slot{Kind: slotKind(ap.Usage), Occupant: arr.Occ[i], Reservation: arr.Res[i], X: x, Y: y, Z: z}
+		out[i] = ai.Slot{Kind: slotKind(ap.Usage), Occupant: arr.Occ[i], Reservation: arr.Res[i], X: x, Y: y, Z: z, Dir: ap.Dir}
 	}
 	return out
 }
@@ -192,9 +192,59 @@ func (rt *aiRuntime) ReleaseSlot(u int) {
 	wrI32(r.Raw[:], unitOffAttIndex, 0)
 }
 
-// UpdateEngineFromCrew is 0x657CC0 [U: not decoded; the engine state follows
-// the crew in the script built-ins].
-func (rt *aiRuntime) UpdateEngineFromCrew(u, w int) {}
+// SeatIndex is the crew unit's +0x388.
+func (rt *aiRuntime) SeatIndex(u int) int {
+	if r := rt.rec(u); r != nil {
+		return rdI32(r.Raw[:], unitOffAttIndex)
+	}
+	return 0
+}
+
+// SlotDist is 0x65DDB0: the planar distance from u to the world position of
+// the slot it occupies, -1 when the engine is gone or the index is out of
+// range [C i34 1.4].
+func (rt *aiRuntime) SlotDist(u int) float32 {
+	w, i := rt.EngineOf(u), rt.SeatIndex(u)
+	d, ok := rt.engineDef(w)
+	if !ok || rt.EngineGone(w) || i < 0 || i >= len(d.AttachPoints) {
+		return -1
+	}
+	sx, sy, _ := rt.slotWorld(w, d.AttachPoints[i])
+	ux, uy, _ := rt.Pos(u)
+	return float32(math.Hypot(float64(ux-sx), float64(uy-sy)))
+}
+
+// DismissCrew is 0x657CC0(engine, slot) [C i34 1.4]: the slot's occupant
+// keeps its heading, loses its crew link (+0x384 = 0, +0x388 = 0, +0x380 =
+// -1) and stops; the engine's occupant and reservation are cleared. The
+// unit state +0x21D and the weapon re-equip (0x65B9B0) are not modelled [H].
+func (rt *aiRuntime) DismissCrew(w, slot int) {
+	d, ok := rt.engineDef(w)
+	if !ok || slot < 0 || slot >= len(d.AttachPoints) || rt.ps.mp.script == nil {
+		return
+	}
+	arr := rt.attachArrays(w, len(d.AttachPoints))
+	if o := arr.Occ[slot]; o > 0 {
+		if r := rt.rec(o); r != nil {
+			wrI32(r.Raw[:], unitOffAttCache, -1)
+			wrI32(r.Raw[:], unitOffAttEngine, 0)
+			wrI32(r.Raw[:], unitOffAttIndex, 0)
+		}
+		rt.StopUnit(o)
+	}
+	arr.Occ[slot], arr.Res[slot] = 0, 0
+}
+
+// Heading is the unit heading in degrees.
+func (rt *aiRuntime) Heading(u int) float32 { return rt.heading(rt.get(u)) }
+
+// SetHeading turns an actor at once (the attach heading snap, 0x50ABD0).
+func (rt *aiRuntime) SetHeading(u int, deg float32) {
+	if en := rt.get(u); en.act != nil {
+		en.act.heading = float32(math.Mod(float64(deg)+720, 360))
+		en.act.place()
+	}
+}
 
 // PushReach is REACH_DT (DAT_A3CC28 = 15).
 func (rt *aiRuntime) PushReach() float32 { return reachDT }

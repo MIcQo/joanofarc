@@ -28,6 +28,17 @@ type World interface {
 
 	// Natives.
 	Search(u int, filter string, rng int) int // 0x6517C0
+	// SearchEx is 0x6517C0 with all seven arguments (i40 1.1).
+	SearchEx(u int, filter string, rng, fromLeader, place, ang1, ang2 int) int
+	// CurrentOrder is the id of the running order (unit queue +0x1D), 0 none.
+	CurrentOrder(u int) int
+	// FollowRadius is 0x6592C0(f): 0 for no or a gone unit, 200 without a
+	// team object, else 200 + 100*k by the team size.
+	FollowRadius(f int) int
+	// StopUnit is 0x657610: a living unit stops (0x508B90(0,1)).
+	StopUnit(u int)
+	// SetTaskPara writes parameter n (1..4) of the unit's own task.
+	SetTaskPara(u, n, v int)
 	SetMode(u int, m Mode)
 	Mode(u int) Mode
 	SetBehaviour(u int, b string)
@@ -53,7 +64,7 @@ type World interface {
 	CanEnergyAttack(u int) bool              // 0x652C10
 	CanRush(u int) bool                      // 0x652B00
 	RefillEnergy(u int)                      // 0x523700
-	ScenarioIndex() int                      // DAT_A58FA7 (unresolved global)
+	ScenarioIndex() int                      // DAT_A58FA7: the campaign mission number 1..8
 	NearestHostileProjectile(u, rng int) int // 0x467C30
 	AimError(u, e int) float32               // 0x652F80 (degrees)
 
@@ -77,6 +88,7 @@ type Slot struct {
 	Occupant    int   // recno, <1 free
 	Reservation int   // recno, <1 free
 	X, Y, Z     float32
+	Dir         float32 // slot facing, degrees from the engine heading (type +0x1B5)
 }
 
 // PushHost carries the LARGE_WEAPON_PUSH data.
@@ -89,8 +101,20 @@ type PushHost interface {
 	SetCachedSlot(u, i int)
 	Reserve(w, slot, u int)
 	Occupy(u, w, slot int) // 0x657670 success path
+	// ReleaseSlot clears the crew link of u (+0x384/+0x388 = 0, +0x380 = -1)
+	// and its slot (0x535020 dead engine; the caller clears the queue; the
+	// weapon unequip / re-equip 0x50A480 / 0x65B9B0 are not modelled [H]).
 	ReleaseSlot(u int)
-	UpdateEngineFromCrew(u, w int) // 0x657CC0
-	// PushReach is DAT_A3CC28 from the gameplay config (TODO(ghidra h3 8.10): value unresolved).
+	// SeatIndex is u+0x388, the slot u occupies.
+	SeatIndex(u int) int
+	// SlotDist is 0x65DDB0: planar distance from u to its slot's world
+	// position, -1 when the engine is gone or the index is out of range.
+	SlotDist(u int) float32
+	// DismissCrew is 0x657CC0(engine, slot): the slot's occupant leaves it.
+	DismissCrew(w, slot int)
+	// Heading / SetHeading are the unit heading in degrees (+0x1E).
+	Heading(u int) float32
+	SetHeading(u int, deg float32)
+	// PushReach is REACH_DT (DAT_A3CC28 = 15 [C i34 1.4]).
 	PushReach() float32
 }

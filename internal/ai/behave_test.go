@@ -426,12 +426,27 @@ func TestCitizen(t *testing.T) {
 	if o := first(u); o.ID != OrderFollowUnit || o.Prio != -1 || o.P != [4]int{5, 180, 200, 0} || o.Deadline != 20000 {
 		t.Errorf("follow %+v", o)
 	}
+	// near (d < 401) with a target: no order [C i38 2.4]
 	w.units[1].q.Clear()
 	w.search["T|*"] = 9
 	u.target = 9
 	Dispatch(w, AICitizen, 1)
+	if u.q.Len() != 0 || u.target != 9 {
+		t.Errorf("near with target must not order: %v", ids(u))
+	}
+	// far (d >= 401): prio 5 and the target is cleared, whatever the search
+	w.dist = 401
+	Dispatch(w, AICitizen, 1)
 	if o := first(u); o.Prio != 5 || u.target != 0 {
-		t.Errorf("follow with target %+v", o)
+		t.Errorf("far follow %+v", o)
+	}
+	// wander has no p3 guard: p3 == 0 goes to (p1, p2)
+	w = newFake()
+	u = w.add(1, &fu{task: TaskWander, para: [4]int{0, 1000, 2000, 0}})
+	w.rands = []int{95}
+	Dispatch(w, AICitizen, 1)
+	if o := first(u); o.ID != OrderMoveToTarget || o.P != [4]int{1000, 2000, 0, 0} {
+		t.Errorf("wander p3=0 %+v", o)
 	}
 }
 
@@ -734,14 +749,45 @@ func TestPickSlotAndPush(t *testing.T) {
 	if w.reserved[0][1] != 0 {
 		t.Error("fallback to M")
 	}
-	// within reach -> occupy
+	// within reach and facing -> occupy; off by more than 2 degrees -> snap first
 	w = newFake()
-	w.add(1, &fu{task: TaskLargeWeaponPush, para: [4]int{0, 9, 0, 0}})
+	u = w.add(1, &fu{task: TaskLargeWeaponPush, para: [4]int{0, 9, 0, 0}, action: 1, heading: 30})
+	w.add(9, &fu{heading: 10})
 	w.valid = true
-	w.engSlots = []Slot{{Kind: 1, X: 30}}
+	w.pushReach = 15
+	w.engSlots = []Slot{{Kind: 1, X: 10, Dir: 20}}
 	Dispatch(w, AIHumanLightInfantry, 1)
 	if w.occupied != 1 {
-		t.Error("occupy when within PushReach")
+		t.Error("occupy when facing and within REACH_DT")
+	}
+	w.occupied = 0
+	u.heading = 50
+	Dispatch(w, AIHumanLightInfantry, 1)
+	if w.occupied != 0 || u.heading != 30 {
+		t.Errorf("snap think: occupied=%d heading=%v", w.occupied, u.heading)
+	}
+	Dispatch(w, AIHumanLightInfantry, 1)
+	if w.occupied != 1 {
+		t.Error("occupy on the think after the snap")
+	}
+	// not idle (action 0x1C) -> no attach; outside reach -> no attach
+	w.occupied = 0
+	u.action = 0x1C
+	Dispatch(w, AIHumanLightInfantry, 1)
+	u.action = 1
+	w.engSlots[0].X = 30
+	Dispatch(w, AIHumanLightInfantry, 1)
+	if w.occupied != 0 {
+		t.Error("attach needs an idle action and REACH_DT")
+	}
+	// fallback to the other kind rewrites task_para(2)
+	w = newFake()
+	u = w.add(1, &fu{task: TaskLargeWeaponPush, para: [4]int{0, 9, 0, 0}})
+	w.valid = true
+	w.engSlots = []Slot{{Kind: 2, X: 300}}
+	Dispatch(w, AIHumanLightInfantry, 1)
+	if u.para[2] != 1 || u.cachedSlot != 0 {
+		t.Errorf("fallback to F: para2=%d cache=%d", u.para[2], u.cachedSlot)
 	}
 	// only type 1 handles task 15
 	w = newFake()
@@ -752,16 +798,25 @@ func TestPickSlotAndPush(t *testing.T) {
 	if len(w.reserved) != 0 {
 		t.Error("type 3 ignores task 15")
 	}
-	// assigned: arrived -> update from crew and clear queue; engine gone -> release
-	for _, gone := range []bool{false, true} {
+	// seated: on the slot -> release only when the engine is gone; off the
+	// slot (d > REACH_DT) -> dismiss; the queue is always cleared
+	for _, c := range []struct {
+		d             float32
+		gone          bool
+		release, dism bool
+	}{{10, false, false, false}, {10, true, true, false}, {-1, true, true, false}, {20, false, false, true}} {
 		w = newFake()
-		u = w.add(1, &fu{task: TaskLargeWeaponPush, para: [4]int{0, 9, 0, 0}, engine: 9})
+		u = w.add(1, &fu{task: TaskLargeWeaponPush, para: [4]int{0, 9, 0, 0}, engine: 9, seat: 2})
 		u.q.Add(Order{ID: 3})
-		w.dist = 10
-		w.engGone = gone
+		w.pushReach = 15
+		w.slotDist = c.d
+		w.engGone = c.gone
 		Dispatch(w, AIHumanLightInfantry, 1)
-		if w.released != gone || w.updated == gone || u.q.Len() != 0 {
-			t.Errorf("gone=%v released=%v updated=%v", gone, w.released, w.updated)
+		if w.released != c.release || (len(w.dismissed) == 1) != c.dism || u.q.Len() != 0 {
+			t.Errorf("%+v: released=%v dismissed=%v", c, w.released, w.dismissed)
+		}
+		if c.dism && w.dismissed[0] != [2]int{9, 2} {
+			t.Errorf("dismiss %v", w.dismissed)
 		}
 	}
 }

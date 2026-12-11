@@ -56,6 +56,8 @@ type aiRuntime struct {
 	RecruitHook func(leader int) int
 	// GateEvents lists the 0x20 toggle events GATE_OPEN posted.
 	GateEvents []GateEvent
+	// mission returns the campaign mission number DAT_00A58FA7 (1..8).
+	mission func() int
 }
 
 type aiEnt struct {
@@ -143,6 +145,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	// and walls, 0x530F20), not the nav mesh; the old nav-mesh stand-in hid
 	// most hostiles from search E [H: no obstacle quads modelled yet].
 	rt.RecruitHook = rt.recruitOne
+	rt.mission = e.missionNumber
 	rt.items, _ = resources.LoadItems(e.FS)
 	if ps.cb != nil {
 		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
@@ -287,7 +290,7 @@ func (rt *aiRuntime) nation(unit *aiEnt) int16 {
 // "E" (hostile non-siege living units in range with line of sight). The
 // first letter decides: the second letter is ignored ("EK" == "EGC" == "E")
 // except "xP" (inside a place), which finds nothing (no places yet). Letters
-// L, S, F, O and the catch-all are not implemented and find nothing.
+// S, F, O and the catch-all are not implemented and find nothing.
 //
 // "E": range 0 means 1600; candidates are capped by range (<200:2, <1000:5,
 // <2000:10, <3000:20, else 100: the nearest ones are kept [H]); the current
@@ -316,6 +319,10 @@ func (rt *aiRuntime) Search(u int, filter string, r int) int {
 		}
 	case 'E':
 		return rt.searchEnemy(me, searchRange(r))
+	case 'L':
+		// -1 when the unit has no leader or is the leader, else the leader when
+		// alive and within range (search_unit.go, i4 section 7).
+		return rt.SearchForUnitEx(u, "L", searchRange(r), 0, 0, 0, 0)
 	}
 	return 0
 }
@@ -442,23 +449,114 @@ func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.Cla
 
 // onHit is the combat hook of 0x75D540 step 1: a living victim that is not
 // the hero takes the attacker as target (unless mid-attack), an empty or
-// dead attacker target becomes the victim, and an AI victim's attack chance
-// +0x2DF grows by bump (+10 melee, +5 arrow).
+// dead attacker target becomes the victim, and the victim's attack chance
+// +0x2DF grows by bump (+10 melee, +5 arrow) when it is AI-run (+0x102 != 0,
+// [C i34 1.7]). A running APPROACH_ENEMY or FOLLOW_FORMATION is cancelled
+// (0x75D540: both are always pre-emptible by 0x4BB3E0 [C i42 2.1]).
 func (rt *aiRuntime) onHit(v, a *cunit, retarget bool, bump int) {
 	ev, ea := rt.ents[v.rec], rt.ents[a.rec]
 	if ev != nil && !v.hero {
 		if retarget {
 			ev.target = a.rec
 		}
-		if ev.hasRow && ev.aiID != 0 {
-			ev.seed += bump
-		}
+	}
+	rt.bumpAtk(v, bump, true)
+	if ev != nil && ev.cur != nil && (ev.cur.ID == ai.OrderApproachEnemy || ev.cur.ID == ai.OrderFollowFormation) &&
+		ai.CanPreempt(ev.cur.ID, rt.preemptState(ev)) {
+		rt.cancelRunning(ev)
 	}
 	if ea != nil {
 		if t := rt.ents[ea.target]; ea.target == 0 || t == nil || t.dead {
 			ea.target = v.rec
 		}
 	}
+}
+
+// aiRun is the unit's +0x102: 1 for every spawned unit, 0 for the hero
+// unless the player is in RTS mode (FACTS i8, h4 2.3).
+func (rt *aiRuntime) aiRun(rec int) bool {
+	if rec != rt.hero {
+		return true
+	}
+	return rt.ps != nil && rt.ps.rts != nil && rt.ps.rts.Active
+}
+
+// bumpAtk is the +0x2DF increment of 0x5048B0 / 0x5051E0 (gated on +0x102)
+// and of the event-0x4000 path 0x505650 (gate false: no +0x102 test; no Go
+// caller posts that event yet).
+func (rt *aiRuntime) bumpAtk(v *cunit, bump int, gate bool) {
+	ev := rt.ents[v.rec]
+	if ev == nil || (gate && !rt.aiRun(v.rec)) {
+		return
+	}
+	ev.seed += bump
+}
+
+// ScenarioIndex is DAT_00A58FA7, the campaign mission number [C i34 1.5].
+func (rt *aiRuntime) ScenarioIndex() int {
+	if rt.mission == nil {
+		return 0
+	}
+	return rt.mission()
+}
+
+// SearchEx is 0x6517C0 with all seven arguments. The "E" search does not
+// model fromLeader, the place filter or the angle windows yet (REMAINING
+// A.12), so it falls back to Search [H].
+func (rt *aiRuntime) SearchEx(u int, filter string, r, fromLeader, place, ang1, ang2 int) int {
+	return rt.Search(u, filter, r)
+}
+
+// CurrentOrder is the running order id (queue +0x1D), 0 none.
+func (rt *aiRuntime) CurrentOrder(u int) int {
+	if en := rt.get(u); en.cur != nil {
+		return en.cur.ID
+	}
+	return 0
+}
+
+// StopUnit is 0x657610: a living unit stops walking and returns to idle.
+func (rt *aiRuntime) StopUnit(u int) {
+	en := rt.get(u)
+	if en.dead || en.act == nil {
+		return
+	}
+	rt.stopWalk(en)
+	en.walking = false
+	if a := en.act; a.idle != nil && !rt.idlePlaying(a) {
+		a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+	}
+}
+
+// preemptState is what 0x4BB3E0 reads for the running order of en.
+func (rt *aiRuntime) preemptState(en *aiEnt) ai.PreemptState {
+	s := ai.PreemptState{Action: en.action, Now: rt.clock}
+	if rt.cb != nil {
+		if a := rt.cb.actionOf(en.rec); a != 0 {
+			s.Action = a
+		}
+	}
+	if en.cur != nil {
+		s.Deadline = en.cur.Deadline
+	}
+	if a := en.act; a != nil {
+		s.ClipDone = clipFinished(a)
+		// +0x213 == 1: the jump clip of a JUMP order is still in the air [H].
+		s.Airborne = en.action == 0x1A && !s.ClipDone
+	}
+	return s
+}
+
+// cancelRunning is 0x4BB660: the running order is dropped and the unit stops.
+func (rt *aiRuntime) cancelRunning(en *aiEnt) {
+	if en.cur == nil {
+		return
+	}
+	rt.cb.endAttack(en.rec)
+	rt.cb.setGuard(en.rec, false)
+	rt.stopWalk(en)
+	en.queue.Remove(en.cur.ID)
+	en.cur, en.started, en.attacking, en.action, en.walking = nil, false, false, aiActionIdle, false
 }
 
 // onKnockdown is 0x509000's "+0x2DF <<= 1".
@@ -527,7 +625,6 @@ func (rt *aiRuntime) RefillEnergy(u int) {
 		rt.cb.syncRecord(cu)
 	}
 }
-func (rt *aiRuntime) ScenarioIndex() int                    { return 0 }
 func (rt *aiRuntime) NearestHostileProjectile(u, r int) int { return 0 }
 func (rt *aiRuntime) AimError(u, e int) float32             { return 0 }
 func (rt *aiRuntime) PlaceReached(place, u int) bool        { return false }
@@ -560,9 +657,9 @@ func (rt *aiRuntime) heading(en *aiEnt) float32 {
 	return rt.ps.heading
 }
 
-var comboNames = []string{ai.ComboA, ai.ComboAA, ai.ComboAAA, ai.ComboAAAA, ai.ComboAAAB, ai.ComboB}
+var comboNames = []string{ai.ComboA, ai.ComboAA, ai.ComboAAA, ai.ComboAAAA, ai.ComboAAAB, ai.ComboB, ai.ComboAAB}
 
-// ComboID numbers the combo strings 1..6 (0x6511F0 returns the action-table
+// ComboID numbers the combo strings 1..7 (0x6511F0 returns the action-table
 // combo id; the engine only needs a stable round trip).
 func (rt *aiRuntime) ComboID(s string) int {
 	for i, c := range comboNames {
@@ -677,6 +774,16 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 			rt.expired(en, id)
 		}
 		return
+	}
+	if en.cur != nil && en.cur.ID != h.ID && en.queue.Has(en.cur.ID) && h.Prio > en.cur.Prio {
+		// 0x4BAF80: a strictly higher-priority head replaces the running order
+		// only when 0x4BB3E0 allows it, and the replaced order is cancelled
+		// (0x4BB660) [C i42 2.1]; otherwise the running order goes on.
+		if !ai.CanPreempt(en.cur.ID, rt.preemptState(en)) {
+			h = *en.cur
+		} else {
+			rt.cancelRunning(en)
+		}
 	}
 	if en.cur == nil || en.cur.ID != h.ID {
 		o := h

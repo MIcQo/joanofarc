@@ -149,7 +149,7 @@ func TestTeamPropagation(t *testing.T) {
 	}
 	for _, id := range []int{2, 3} {
 		m, ok := w.units[id].q.Head()
-		if !ok || m.Prio != 4 || m.Deadline != 4000 || m.P[3] != 1 || m.P[0] != 7 {
+		if !ok || m.Prio != 4 || m.Deadline != 4000 || m.P[3] != 0 || m.P[0] != 7 || !m.Team || m.Issuer != 1 {
 			t.Errorf("member %d: %+v", id, m)
 		}
 	}

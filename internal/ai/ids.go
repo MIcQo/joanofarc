@@ -105,6 +105,7 @@ const (
 	ComboA    = "A"
 	ComboAA   = "AA"
 	ComboAAA  = "AAA"
+	ComboAAB  = "AAB" // 0x9D7DD8, type 2 (0x538340)
 	ComboAAAA = "AAAA"
 	ComboAAAB = "AAAB"
 	ComboB    = "B"

@@ -64,31 +64,34 @@ func citizenIdle(w World, u int) {
 	}
 }
 
-// followUnit is 0x545900 (citizen) / 0x545430 (cart, timeout 5000).
+// followUnit is 0x545900 (citizen) / 0x545430 (cart, timeout 5000) [C i38
+// 2.4]: the "T" search runs in both cases; far from the followed unit
+// (d >= 401) the order is priority 5 and the target is cleared, near it the
+// order is priority -1 and only when there is no target.
 func followUnit(w World, u, timeout int) {
 	p1, p2 := w.TaskPara(u, 1), w.TaskPara(u, 2)
 	if p2 == 0 {
 		p2 = 180
 	}
-	if w.Dist(u, p1) >= 401 {
+	d := w.Dist(u, p1)
+	t := w.Search(u, FilterTarget, 0)
+	if d < 401 {
+		if t == 0 {
+			order(w, u, OrderFollowUnit, -1, p1, p2, 200, 0, timeout)
+		}
 		return
 	}
-	if w.Search(u, FilterTarget, 0) == 0 {
-		order(w, u, OrderFollowUnit, -1, p1, p2, 200, 0, timeout)
-	} else {
-		order(w, u, OrderFollowUnit, 5, p1, p2, 200, 0, timeout)
-		w.SetTarget(u, 0)
-	}
+	order(w, u, OrderFollowUnit, 5, p1, p2, 200, 0, timeout)
+	w.SetTarget(u, 0)
 }
 
+// citizenWander is 0x545A60 (task 101): no test on p3; with p3 == 0 both
+// offsets are 0 and the unit goes to (p1, p2) [C i38 2.4].
 func citizenWander(w World, u int) {
 	if w.Rand(100) < 90 {
 		return
 	}
 	p1, p2, p3 := w.TaskPara(u, 1), w.TaskPara(u, 2), w.TaskPara(u, 3)
-	if p3 < 1 {
-		return
-	}
 	r1, r2 := w.Rand(2*p3), w.Rand(2*p3)
 	order(w, u, OrderMoveToTarget, -1, p1+(r1-p3), p2+(r2-p3), 0, 0, 30000)
 }
@@ -142,23 +145,32 @@ func pig(w World, u int) int {
 
 // shared task handlers (all families).
 
+// retreat is 0x545D50 (task 11) [C i31 3]: APPROACH_PLACE prio 99 with the
+// team flag set; at the place or with p3 < 1 the unit's effects are reset
+// (0x656410: actor fade and particle cleanup, not modelled), the unit stops
+// (0x657610) and the task ends.
 func retreat(w World, u int) int {
 	p1, p3 := w.TaskPara(u, 1), w.TaskPara(u, 3)
-	order(w, u, OrderApproachPlace, 99, p1, 30000)
+	teamOrder(w, u, OrderApproachPlace, 99, p1, 30000)
 	if w.PlaceReached(p1, u) || p3 < 1 {
+		w.StopUnit(u)
 		w.EndTask(u)
-		// IDLE is executed at once, not queued, no timeout (0x6619D0 -> 0x4E4520 + 0x527FB0 [C i14 Q8]):
-		// the queue empties so the unit thinks again next tick [H].
+		// 0x6619D0(u, 11, 99, ...) is give_task; Go keeps the earlier reading
+		// "IDLE at once": the queue empties so the unit thinks again next tick [H].
 		w.Queue(u).Clear()
 	}
 	return 1
 }
 
+// approachPlace is 0x546050 (task 14) [C i31 3]: timeout 3000 ms, team flag
+// from task parameter 2.
 func approachPlace(w World, u int) int {
-	order(w, u, OrderApproachPlace, 1, w.TaskPara(u, 1), 30000)
+	issueN(w, u, OrderApproachPlace, 1, w.TaskPara(u, 2) != 0, []int{w.TaskPara(u, 1), 3000})
 	return 1
 }
 
+// rtsMoveTo is 0x545EA0 (task 12) [C i31 3, i34 1.8]: done when
+// abs(trunc(p3 - z)) <= 30 and the planar distance is within the radius.
 func rtsMoveTo(w World, u int) int {
 	if w.InHitAction(u) {
 		w.EndTask(u)
@@ -171,9 +183,13 @@ func rtsMoveTo(w World, u int) int {
 		rad *= 5
 	}
 	px, py, pz := w.Pos(u)
-	dx, dy, dz := float64(px)-float64(x), float64(py)-float64(y), float64(pz)-float64(z)
-	// TODO(ghidra g5 0x545EA0): an extra abs(radius)<31 gate is mangled; omitted.
-	if dx*dx+dy*dy+dz*dz <= float64(rad*rad) {
+	dz := int(float32(z) - pz)
+	if dz < 0 {
+		dz = -dz
+	}
+	dx, dy := float32(x)-px, float32(y)-py
+	r := float32(rad)
+	if dz <= 30 && dy*dy+dx*dx <= r*r {
 		w.EndTask(u)
 	}
 	return 1

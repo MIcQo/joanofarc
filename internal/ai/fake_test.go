@@ -24,6 +24,9 @@ type fu struct {
 	blocked             bool
 	r114                int
 	canCut              bool
+	cur                 int     // running order id
+	heading             float32 // degrees
+	seat                int
 }
 
 type fakeWorld struct {
@@ -53,6 +56,11 @@ type fakeWorld struct {
 	pushReach         float32
 	engGone           bool
 	released, updated bool
+	dismissed         [][2]int
+	slotDist          float32
+	stopped           []int
+	followR           int
+	searchEx          [][7]int // u, rng, fromLeader, place, ang1, ang2, result
 }
 
 func newFake() *fakeWorld {
@@ -116,6 +124,15 @@ func (w *fakeWorld) Search(u int, f string, r int) int {
 	}
 	return w.search[f+"|*"]
 }
+func (w *fakeWorld) SearchEx(u int, f string, r, fl, pl, a1, a2 int) int {
+	v := w.Search(u, f, r)
+	w.searchEx = append(w.searchEx, [7]int{u, r, fl, pl, a1, a2, v})
+	return v
+}
+func (w *fakeWorld) CurrentOrder(u int) int                { return w.units[u].cur }
+func (w *fakeWorld) FollowRadius(f int) int                { return w.followR }
+func (w *fakeWorld) StopUnit(u int)                        { w.stopped = append(w.stopped, u) }
+func (w *fakeWorld) SetTaskPara(u, n, v int)               { w.units[u].para[n] = v }
 func (w *fakeWorld) SetMode(u int, m Mode)                 { w.units[u].mode = m }
 func (w *fakeWorld) Mode(u int) Mode                       { return w.units[u].mode }
 func (w *fakeWorld) SetBehaviour(u int, b string)          { w.units[u].behaviour = b }
@@ -149,17 +166,29 @@ func (w *fakeWorld) CanProcessInCutScene(u int) bool       { return w.units[u].c
 func (w *fakeWorld) HasSlot(u int, k string) int           { return w.slots[k] }
 func (w *fakeWorld) EngineItemClass(u int) int             { return w.itemClass }
 
-func (w *fakeWorld) EngineValid(int) bool          { return w.valid }
-func (w *fakeWorld) EngineOf(u int) int            { return w.units[u].engine }
-func (w *fakeWorld) EngineGone(int) bool           { return w.engGone }
-func (w *fakeWorld) EngineSlots(int) []Slot        { return w.engSlots }
-func (w *fakeWorld) CachedSlot(u int) int          { return w.units[u].cachedSlot }
-func (w *fakeWorld) SetCachedSlot(u, i int)        { w.units[u].cachedSlot = i }
-func (w *fakeWorld) Reserve(e, s, u int)           { w.reserved = append(w.reserved, [3]int{e, s, u}) }
-func (w *fakeWorld) Occupy(u, e, s int)            { w.occupied++ }
-func (w *fakeWorld) ReleaseSlot(u int)             { w.released = true }
-func (w *fakeWorld) UpdateEngineFromCrew(u, e int) { w.updated = true }
-func (w *fakeWorld) PushReach() float32            { return w.pushReach }
+func (w *fakeWorld) EngineValid(int) bool   { return w.valid }
+func (w *fakeWorld) EngineOf(u int) int     { return w.units[u].engine }
+func (w *fakeWorld) EngineGone(int) bool    { return w.engGone }
+func (w *fakeWorld) EngineSlots(int) []Slot { return w.engSlots }
+func (w *fakeWorld) CachedSlot(u int) int   { return w.units[u].cachedSlot }
+func (w *fakeWorld) SetCachedSlot(u, i int) { w.units[u].cachedSlot = i }
+func (w *fakeWorld) Reserve(e, s, u int)    { w.reserved = append(w.reserved, [3]int{e, s, u}) }
+func (w *fakeWorld) Occupy(u, e, s int)     { w.occupied++ }
+func (w *fakeWorld) ReleaseSlot(u int)      { w.released = true }
+func (w *fakeWorld) SeatIndex(u int) int    { return w.units[u].seat }
+func (w *fakeWorld) SlotDist(u int) float32 { return w.slotDist }
+func (w *fakeWorld) DismissCrew(e, s int) {
+	w.dismissed = append(w.dismissed, [2]int{e, s})
+	w.updated = true
+}
+func (w *fakeWorld) Heading(u int) float32 {
+	if f, ok := w.units[u]; ok {
+		return f.heading
+	}
+	return 0
+}
+func (w *fakeWorld) SetHeading(u int, d float32) { w.units[u].heading = d }
+func (w *fakeWorld) PushReach() float32          { return w.pushReach }
 
 func itoa(n int) string {
 	if n == 0 {
