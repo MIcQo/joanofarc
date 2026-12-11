@@ -9,6 +9,7 @@ import (
 	"joanofarc/internal/animation"
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
+	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
@@ -88,6 +89,12 @@ type combatSim struct {
 	Reaped       int
 
 	Hits, Blocks, Kills, Knockdowns, ArrowHits, Shots int
+
+	// structs are the destructible structures (destructible.go, nil = none);
+	// StructHits counts damaging structure events, BoxDrops opened box
+	// contents and KegBlasts the unit halves of keg explosions.
+	structs                         *structure.Set
+	StructHits, BoxDrops, KegBlasts int
 }
 
 // swing is one attack clip's hit resolution state.
@@ -1105,6 +1112,10 @@ func (cb *combatSim) stepShots(dt int) {
 				bestT, best = t, v
 			}
 		}
+		if cb.arrowStructure(sh, from, to, bestT) { // a structure nearer than any unit (destructible.go)
+			sh.dead = true
+			continue
+		}
 		if best != nil {
 			cb.arrowHit(sh, best)
 			sh.dead = true
@@ -1188,6 +1199,7 @@ func (cb *combatSim) tick(dt int) {
 		cb.resolveSwing(a)
 	}
 	cb.stepShots(dt)
+	cb.tickStructures()
 	cb.stepKnock(dt)
 	cb.stepHops(dt)
 	if cb.hitCombo > 0 && cb.clock-cb.hitComboAt >= hitComboResetMs {
@@ -1292,6 +1304,7 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 		return
 	}
 	sw.fired = true
+	cb.meleeStructures(a, hs)
 	for _, rec := range cb.order { // victims ascending
 		v := cb.units[rec]
 		if v == a || !cb.alive(v) || !cb.hostile(v, a) {

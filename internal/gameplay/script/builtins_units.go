@@ -612,6 +612,9 @@ func deleteUnit(h UnitHost, u int) int {
 	if rd := r.i32(uRiding); rd > 0 && unitRec(h, rd) != nil {
 		h.DeleteUnit(rd)
 	}
+	if r.i32(uTier) > 3 { // 0x655420: level +0x104 > 3 runs 0x50B390 before the free
+		scriptUniqueDrop(h, u, r)
+	}
 	// Leaving a leader's team keeps the list consistent (the original frees
 	// the unit through 0x51E1F0 which the team code observes).
 	if r.i16(uLeader) != 0 {
@@ -619,6 +622,39 @@ func deleteUnit(h UnitHost, u int) int {
 	}
 	h.DeleteUnit(u)
 	return 1
+}
+
+// UniqueDropper is the optional UnitHost extension of the script delete's
+// unique drop: the i14 death drop 0x50AFE0 of the unit's unique item
+// (+0x1C5), which itself skips game type 2.
+type UniqueDropper interface {
+	DropUnique(u int)
+}
+
+// scriptUniqueDrop is 0x50B390 (docs/ghidra/i41 G1): when no live item lying
+// on the floor (+0xA2 != 0) has the unit's unique type +0x1C5, the death drop
+// runs with +0x114 forced to 0 (restored after). The original also shows the
+// model (0x42CF20(1), item +0x10A) of the matching items and of every floor
+// item of class 0xF [S: visibility only]; that write is not ported.
+func scriptUniqueDrop(h UnitHost, u int, r rec) {
+	want := r.i16(uDropItem)
+	for i := h.Slots(TabItem); i >= 1; i-- {
+		if it := tabRec(h, TabItem, i); it != nil && it.u32(0xA2) != 0 && it.i16(iType) == want {
+			return
+		}
+	}
+	d, ok := h.(UniqueDropper)
+	if !ok {
+		return
+	}
+	saved := r.i32(uRetreat)
+	r.s32(uRetreat, 0)
+	h.Touch(TabUnit, u)
+	d.DropUnique(u)
+	if r = unitRec(h, u); r != nil {
+		r.s32(uRetreat, saved)
+		h.Touch(TabUnit, u)
+	}
 }
 
 // ---- registration ----------------------------------------------------------
@@ -1544,6 +1580,9 @@ func itemDefs(ru regFn) {
 	gateFn := func(name, kind, key string, bad int, set, needGate bool) {
 		ru(name, func(h UnitHost, c *Ctx, a Args) (Value, error) {
 			i := a.Int(0)
+			if s := structOf(c.Host, h)(i); s != nil { // a live structure holds the fields itself
+				return structGate(s, kind, key, bad, set, a.Int(1)), nil
+			}
 			it := tabRec(h, TabItem, i)
 			if it == nil || (needGate && h.ItemTypeInfo(it.i16(iType)).Class != 1) {
 				return Int(bad), nil
@@ -1572,6 +1611,15 @@ func itemDefs(ru regFn) {
 		for i := h.Slots(TabItem); i >= 1; i-- {
 			if it := tabRec(h, TabItem, i); it != nil && eqName(it.cstr(iName, 0x40), a.Str(0)) {
 				return Int(i), nil
+			}
+		}
+		// Stage structures are not in the Go item table: search them after it
+		// [H: one array in the original, so the order between the two is a guess].
+		for _, x := range []any{c.Host, h} {
+			if sh, ok := x.(StructureHost); ok {
+				if s := sh.StructureByName(a.Str(0)); s != nil {
+					return Int(s.ID), nil
+				}
 			}
 		}
 		return Int(0), nil

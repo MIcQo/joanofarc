@@ -1,0 +1,307 @@
+package engine
+
+import (
+	"strings"
+
+	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/input"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
+	"joanofarc/internal/ui"
+	"joanofarc/internal/ui/minimap"
+	"joanofarc/internal/world"
+)
+
+// Minimap play state: the zoom toggle (0x70EB20), the fog of war rebuild
+// (0x70EC50) and its RTS model gate (0x7190B0), the gold markers (0x71ABA0)
+// and the territory pings (0x4E4BB0 writer, 0x71A3B0 draw). Docs: i30d G1/G4,
+// i31 section 2, i32 4.1-4.2, i41 G2.
+
+const (
+	unitOffVision = 0x3C1 // i32 sight radius on the minimap
+	visionR       = 2000  // GAMEPLAY.RES {MINIMAP} VISION_R (shipped value)
+	// actMinimapZoom is DEFAULTK row 0x2C "Zoom Minimap", action id 0x2D.
+	actMinimapZoom = input.ActZoomMinimap
+)
+
+// minimapState lives on the play session.
+type minimapState struct {
+	// zoom is minimap +0xF: 0 or 1. Action 0x2D flips it (i41 G2 calls it the
+	// on / off flag; 0x714040 shows +0xF selects the zoom-0 / zoom-1 window
+	// extents, so it is the zoom level, and the DEFAULTK row of id 0x2D is
+	// "Zoom Minimap").
+	zoom int
+
+	fog      *minimap.Fog
+	fogStamp int64 // +0x474: game clock of the last rebuild
+	fogBuilt bool
+
+	pings territoryPings
+	// clock is the game clock of the play session (sum of the simulation
+	// tick lengths): the ping stamps and the fog rebuild cadence use it.
+	clock int64
+}
+
+// zoomKey is 0x70EB20 for the keyboard / FPS schemes: the pressed edge of
+// action 0x2D flips the zoom, plays MAP_BUTTON and refreshes the window
+// (0x714040, recomputed by the next model); ignored while Alt is held. In
+// RTS mode the call goes to the minimap click 0x717240 instead (no toggle).
+// [H] the joypad scheme's manual level edge (+0x29) is the sampler's
+// pressed edge here.
+func (m *minimapState) zoomKey(f *input.Frame, rts bool, play func(code string)) bool {
+	if f == nil || rts || !f.IsPressed(actMinimapZoom) || f.Alt {
+		return false
+	}
+	m.zoom ^= 1
+	if play != nil {
+		play("MAP_BUTTON")
+	}
+	return true
+}
+
+// fogUnit is the reveal input of one unit.
+type fogUnit struct {
+	X, Y     float32 // minimap frame
+	R        int     // +0x3C1
+	Nation   int
+	Dead     bool // 0x42D0E0
+	Kind     int  // type +0x118: 2 and 7 never reveal
+	Class    int  // type +2: 0 never reveals
+	Hostile  bool // 0x5094D0 toward the hero (RTS model gate)
+	Recno    int
+	TypeCode string
+}
+
+// revealers is the unit filter of 0x70EC50: live, type kind not 2 / 7, class
+// not 0, and the hero's nation or a nation whose relation record toward the
+// hero's nation has status byte +3 == 4 (allied [S]).
+func revealers(units []fogUnit, heroNation int, allied func(nation int) bool) []ui.MinimapRevealer {
+	var out []ui.MinimapRevealer
+	for _, u := range units {
+		if u.Dead || u.Kind == 2 || u.Kind == 7 || u.Class == 0 {
+			continue
+		}
+		if u.Nation != heroNation && (allied == nil || !allied(u.Nation)) {
+			continue
+		}
+		out = append(out, ui.MinimapRevealer{X: u.X, Y: u.Y, R: u.R})
+	}
+	return out
+}
+
+// territoryShapes converts a territory's areas to reveal shapes (the
+// +0x48[i] kinds: 0 rect, 1 circle, 2 quad), offset into the minimap frame.
+// [H] rectangle corners are normalised to (min, max).
+func territoryShapes(d resources.TerritoryDef, dx, dy float32) []minimap.Shape {
+	t := territoryFromDef(d, 0)
+	var out []minimap.Shape
+	for i := 0; i < int(t.ShapeCount) && i < 4; i++ {
+		s := minimap.Shape{Kind: int(t.ShapeType[i])}
+		for k := 0; k < 8; k++ {
+			s.P[k] = int(t.Coord[k][i])
+		}
+		switch s.Kind {
+		case shapeRect:
+			s.P[0], s.P[2] = min(s.P[0], s.P[2]), max(s.P[0], s.P[2])
+			s.P[1], s.P[3] = min(s.P[1], s.P[3]), max(s.P[1], s.P[3])
+			s.P[0], s.P[1], s.P[2], s.P[3] = s.P[0]-int(dx), s.P[1]-int(dy), s.P[2]-int(dx), s.P[3]-int(dy)
+		case shapeCircle:
+			s.P[0], s.P[1], s.P[2] = int(t.Coord[0][i])-int(dx), int(t.Coord[1][i])-int(dy), int(t.Coord[8][i])
+		case shapeQuad:
+			for k := 0; k < 4; k++ {
+				s.P[2*k] -= int(dx)
+				s.P[2*k+1] -= int(dy)
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// slotShapes are the script vision areas (set_minimap_*_vision_area_enable)
+// for ids 1..10 in id order; other ids are ignored [H: the setters index
+// +0x2F7+id without a range check]. Coordinates are truncated to int [H].
+func slotShapes(v map[int]gscript.VisionArea, dx, dy float32) []minimap.Shape {
+	var out []minimap.Shape
+	for id := 1; id <= minimap.RevealSlots; id++ {
+		a, ok := v[id]
+		if !ok {
+			continue
+		}
+		var s minimap.Shape
+		c := func(i int) int {
+			if i < len(a.Coords) {
+				return int(a.Coords[i])
+			}
+			return 0
+		}
+		switch a.Kind {
+		case "rect":
+			s = minimap.Shape{Kind: 0, P: [8]int{c(0) - int(dx), c(1) - int(dy), c(2) - int(dx), c(3) - int(dy)}}
+		case "circle":
+			s = minimap.Shape{Kind: 1, P: [8]int{c(0) - int(dx), c(1) - int(dy), c(2)}}
+		case "quad":
+			s.Kind = 2
+			for k := 0; k < 4; k++ {
+				s.P[2*k], s.P[2*k+1] = c(2*k)-int(dx), c(2*k+1)-int(dy)
+			}
+		default:
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// rtsModelHidden is 0x7190B0: in RTS mode a hostile unit's model (weapons
+// and effects too) is hidden when it is outside the minimap window or on a
+// hidden mask cell; friendly units and every unit outside RTS mode stay
+// visible. cheat is DAT_00A6A5BC.
+func rtsModelHidden(fog *minimap.Fog, rts, hostile, cheat bool, x, y float32) bool {
+	if !rts || !hostile || cheat || fog == nil {
+		return false
+	}
+	return !fog.VisibleWorld(x, y)
+}
+
+// fill completes the minimap model of a frame: zoom, revealers, territory
+// and slot shapes, gold markers, pings, and the fog mask rebuilt when the
+// game clock advanced past the last rebuild (no accumulation).
+func (m *minimapState) fill(ps *playSession, mm *ui.MinimapModel, a ui.Assets) {
+	clock := m.clock
+	mm.Zoom = m.zoom
+	mm.Clock = clock
+	sc := ps.scriptHost()
+	if sc == nil || ps.mp == nil || ps.mp.ents == nil || a == nil {
+		return
+	}
+	var ox, oy float32
+	if ps.mp.stage != nil {
+		ox, oy = ps.mp.stage.Origin[0], ps.mp.stage.Origin[1]
+	}
+	heroNation := int(ps.heroNation())
+	mm.HeroNation = heroNation
+	allied := func(n int) bool { return relationStatus(sc, n, heroNation) == 4 }
+
+	units := ps.fogUnits(sc, ox, oy)
+	mm.FogUnits = revealers(units, heroNation, allied)
+	var shapes []minimap.Shape
+	if ps.mp.world != nil {
+		side := sc.Side()
+		for i, d := range territoryOrderOf(ps.mp.world.Territories) {
+			owner := int(world.NationForKingdom(d.Kingdom))
+			if v, ok := side.N[territoryKey(i+1)]; ok {
+				owner = v
+			}
+			if owner > 0 && (owner == heroNation || allied(owner)) {
+				shapes = append(shapes, territoryShapes(d, ox, oy)...) // .ter is world frame
+			}
+		}
+	}
+	shapes = append(shapes, slotShapes(sc.State().Vision, ox, oy)...)
+	mm.FogShapes = shapes
+	mm.Gold = ps.goldMarkers(sc, ox, oy)
+	mm.Pings = m.pings.active(clock)
+
+	if ps.mp.modelHidden == nil {
+		ps.mp.modelHidden = ps.rtsFogHidden
+	}
+	if !m.fogBuilt || clock > m.fogStamp {
+		m.fog = ui.MinimapFog(a, mm)
+		m.fogStamp, m.fogBuilt = clock, true
+	}
+	mm.Fog = m.fog
+}
+
+// relationStatus is byte +3 of nation a's relation record toward b
+// (0x4B42E0: nationRec + 0x55 + (b-1)*0xF4).
+func relationStatus(sc *missionScript, a, b int) int {
+	if a < 1 || b < 1 || b > entities.NationSubRecordCount {
+		return 0
+	}
+	n, ok := sc.ents.Nations.Get(int32(a))
+	if !ok {
+		return 0
+	}
+	return int(n.Raw[0x55+(b-1)*0xF4+3])
+}
+
+// fogUnits lists the live unit records in recno order, in the minimap frame
+// (entity world position minus the stage origin, the frame of ps.pos).
+func (ps *playSession) fogUnits(sc *missionScript, ox, oy float32) []fogUnit {
+	var out []fogUnit
+	heroNation := ps.heroNation()
+	for rec := int32(1); int(rec) <= sc.ents.Units.Slots(); rec++ {
+		u, ok := sc.ents.Units.Get(rec)
+		if !ok {
+			continue
+		}
+		info := sc.UnitTypeInfo(unitTypeID(u))
+		r := int(int32(uint32(u.Raw[unitOffVision]) | uint32(u.Raw[unitOffVision+1])<<8 |
+			uint32(u.Raw[unitOffVision+2])<<16 | uint32(u.Raw[unitOffVision+3])<<24))
+		out = append(out, fogUnit{
+			X: u.X - ox, Y: u.Y - oy, R: r, Nation: int(u.NationID),
+			Dead: rules.IsDead(u.HP, u.StateFlag), Kind: info.Kind, Class: info.Class,
+			Hostile: ps.nationsHostile(u.NationID, heroNation), Recno: int(rec),
+		})
+	}
+	return out
+}
+
+// goldMarkers are the items of type S7_GOLDBAR or named s7_goldbag (0x71ABA0).
+// [H] the item record's position is +0x56 (iPos of the script tables).
+func (ps *playSession) goldMarkers(sc *missionScript, ox, oy float32) []ui.MinimapPoint {
+	var out []ui.MinimapPoint
+	for rec := 1; rec <= sc.Slots(gscript.TabItem); rec++ {
+		b := sc.Rec(gscript.TabItem, rec)
+		if b == nil {
+			continue
+		}
+		code := sc.ItemTypeInfo(int(int16(uint16(b[0x0A]) | uint16(b[0x0B])<<8))).Code
+		name := cString(b[0x0C : 0x0C+0x40])
+		if !strings.EqualFold(code, "S7_GOLDBAR") && !strings.EqualFold(name, "s7_goldbag") {
+			continue
+		}
+		out = append(out, ui.MinimapPoint{X: rdF32(b, 0x56) - ox, Y: rdF32(b, 0x5A) - oy})
+	}
+	return out
+}
+
+// unitTypeID is the unit-type id at +0x3B.
+func unitTypeID(u *entities.Unit) int {
+	return int(int16(uint16(u.Raw[entities.UnitOffType]) | uint16(u.Raw[entities.UnitOffType+1])<<8))
+}
+
+func cString(b []byte) string {
+	for i, c := range b {
+		if c == 0 {
+			return string(b[:i])
+		}
+	}
+	return string(b)
+}
+
+// rtsFogHidden is the per-unit model gate of 0x7190B0 on the live session.
+// [H] hostility is the nation relation (0x5094D0 is the unit-level test);
+// the two effect objects +0x32D / +0x331 are not hidden (no effect objects
+// per unit in the port).
+func (ps *playSession) rtsFogHidden(rec int) bool {
+	if ps.rts == nil || !ps.rts.Active || ps.mm.fog == nil || int32(rec) == ps.recno {
+		return false
+	}
+	sc := ps.scriptHost()
+	if sc == nil {
+		return false
+	}
+	u, ok := sc.ents.Units.Get(int32(rec))
+	if !ok {
+		return false
+	}
+	var ox, oy float32
+	if ps.mp.stage != nil {
+		ox, oy = ps.mp.stage.Origin[0], ps.mp.stage.Origin[1]
+	}
+	hostile := ps.nationsHostile(u.NationID, ps.heroNation())
+	return rtsModelHidden(ps.mm.fog, true, hostile, false, u.X-ox, u.Y-oy)
+}

@@ -34,6 +34,74 @@ type MinimapModel struct {
 	Rotation       int // set_minimap_rotation, mod 4
 	PulseAlpha     uint8
 	Markers        []MinimapMarker
+
+	// Fog is the vision mask of this frame (ui.MinimapFog over FogUnits and
+	// FogShapes); nil draws no overlay and gates nothing [C i30d G1].
+	Fog       *minimap.Fog
+	FogUnits  []MinimapRevealer
+	FogShapes []minimap.Shape
+	// Gold are the S7_GOLDBAR / s7_goldbag item positions (0x71ABA0).
+	Gold []MinimapPoint
+	// Pings are the territory pings of 0x71A3B0; Clock is the game clock and
+	// HeroNation the controlled hero's nation (F_ / E_ / N_ prefix).
+	Pings      []MinimapPing
+	Clock      int64
+	HeroNation int
+}
+
+// MinimapRevealer is a unit that reveals the fog: rounded position and sight
+// radius +0x3C1 (VISION_R 2000 by default).
+type MinimapRevealer struct {
+	X, Y float32
+	R    int
+}
+
+// MinimapPoint is a world position.
+type MinimapPoint struct{ X, Y float32 }
+
+// MinimapPing is one intruded territory: centre (+0x28/+0x2C), owner +0x38,
+// settlement scale byte +0x25 and the intrusion stamp +0xDC.
+type MinimapPing struct {
+	X, Y       float32
+	Owner      int
+	Settlement int
+	Stamp      int64
+}
+
+// Minimap fog / marker constants [C].
+var (
+	minimapFogTint  = color.NRGBA{0, 0, 0, 0x80}     // texel 0x80000000 where hidden
+	minimapGoldTint = color.NRGBA{255, 255, 0, 0xCC} // DAT_00A6A5A4
+)
+
+const tableMiniMP = "MINI_MP" // ping ring atlas F_/E_/N_ 1..3
+
+// minimapWindow returns the current zoom's integer window extents and view.
+func minimapWindow(a Assets, m *MinimapModel) (view minimap.View, ex, ey int, ok bool) {
+	rows, cols := tileGrid(a, m.Stage+"W", m.Zoom)
+	if rows <= 0 || cols <= 0 || m.WorldW <= 0 || m.WorldH <= 0 {
+		return view, 0, 0, false
+	}
+	ex, ey = int(m.WorldW)/cols, int(m.WorldH)/rows
+	return minimap.NewView(m.HeroX, m.HeroY, float32(ex), float32(ey)), ex, ey, true
+}
+
+// MinimapFog is the rebuild of 0x70EC50 for the model's window: cleared, then
+// every revealer circle, then every shape (owned territories, then the ten
+// reveal slots, in the caller's order). nil when the minimap has no window.
+func MinimapFog(a Assets, m *MinimapModel) *minimap.Fog {
+	view, ex, ey, ok := minimapWindow(a, m)
+	if !ok {
+		return nil
+	}
+	f := minimap.NewFog(view, ex, ey, minimap.FogN, minimap.FogN)
+	for _, u := range m.FogUnits {
+		f.RevealUnit(u.X, u.Y, u.R)
+	}
+	for _, s := range m.FogShapes {
+		f.Reveal(s)
+	}
+	return f
 }
 
 // Frame sprite (MAPICON FRAME, 216x216) at (W-215, 6) and the 199x199 panel at
@@ -63,7 +131,8 @@ func tileGrid(a Assets, table string, zoom int) (rows, cols int) {
 func tileName(zoom, r, c int) string { return fmt.Sprintf("z%dr%02dc%02d", zoom, r, c) }
 
 // BuildMinimap draws the tile mosaic, then the marker icons (pulsing icons
-// first, then static ones, as 0x716010(1) / 0x716010(0)), then the frame.
+// first, then static ones, as 0x716010(1) / 0x716010(0)), the gold markers,
+// the territory pings, the fog overlay (0x70E500) and then the frame.
 func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 	out := &DrawList{}
 	table := m.Stage + "W"
@@ -80,6 +149,9 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 		// of a missing tile (hero tile or neighbour) by mapTiles.
 		out.Append(mapTiles(a, l, m, table, rows, cols, int(ex), int(ey)))
 		out.Append(markers(a, l, m, view))
+		out.Append(minimapGold(l, m, view))
+		out.Append(minimapPings(a, l, m, view, ex))
+		out.Append(minimapFogOverlay(l, m))
 	}
 	out.Sprite(LayerHUD, TableMapIcon, "FRAME", l.W-minimapFrameInX, minimapFrameY)
 	return out
@@ -209,6 +281,96 @@ func markers(a Assets, l Layout, m *MinimapModel, view minimap.View) *DrawList {
 			// not pulse [C i9 Q2]; only flag +0xA0 .map icons pulse.
 			out.SpriteTint(LayerHUD+1, TableMapIcon, mk.Icon, int(sx)-row.Width/2, int(sy)-row.Height/2, tint)
 		}
+	}
+	return out
+}
+
+// minimapGold is 0x71ABA0: a 2x2 quad (px -/+ 1) in (255,255,0,0xCC), layer
+// 10, for a point inside the window whose fog cell is visible; the position
+// uses the marker rotation cases. Without a fog mask nothing is gated.
+func minimapGold(l Layout, m *MinimapModel, view minimap.View) *DrawList {
+	out := &DrawList{}
+	for _, g := range m.Gold {
+		if m.Fog != nil && !m.Fog.VisibleWorld(g.X, g.Y) {
+			continue
+		}
+		sx, sy := view.Place(g.X, g.Y, float32(l.W), m.Rotation)
+		if !minimap.Inside(sx, sy, 0, float32(l.W)) {
+			continue
+		}
+		out.Rect(LayerHUD+1, int(sx-1), int(sy-1), 2, 2, minimapGoldTint)
+	}
+	return out
+}
+
+// minimapPings is 0x71A3B0 for every active ping: the visible rings of the
+// 1125 ms cycle, sprite prefix by owner, scaled by settlement and zoom,
+// centred on the territory and clipped to the panel, layer 8, white.
+// [H] the centre uses the unrotated window mapping (W-211 + x, 10 + y).
+// [H] exZoom1 is taken equal to the current extent when no zoom-1 grid is
+// known to the model (scale factor 1).
+func minimapPings(a Assets, l Layout, m *MinimapModel, view minimap.View, ex float32) *DrawList {
+	out := &DrawList{}
+	panel := Rect{l.W - int(minimap.PanelRightIn), int(minimap.PanelTop), int(minimap.PanelSize), int(minimap.PanelSize)}
+	ex1 := ex
+	if rows, cols := tileGrid(a, m.Stage+"W", 1); rows > 0 && cols > 0 {
+		ex1 = float32(int(m.WorldW) / cols)
+	}
+	for _, p := range m.Pings {
+		rings := minimap.PingRings(m.Clock, p.Stamp)
+		if len(rings) == 0 {
+			continue
+		}
+		sc := minimap.PingScale(p.Settlement, ex1, ex)
+		cx, cy := view.Place(p.X, p.Y, float32(l.W), 0)
+		for _, r := range rings {
+			name := fmt.Sprintf("%s%d", minimap.PingPrefix(p.Owner, m.HeroNation), r)
+			row, ok := a.Sprite(tableMiniMP, name)
+			if !ok {
+				continue
+			}
+			w, h := int(float32(row.Width)*sc), int(float32(row.Height)*sc)
+			if w <= 0 || h <= 0 {
+				continue
+			}
+			out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD - 1, Table: tableMiniMP, Sprite: name,
+				X: int(cx) - w/2, Y: int(cy) - h/2, DstW: w, DstH: h, Clip: panel, Color: White})
+		}
+	}
+	return out
+}
+
+// minimapFogOverlay draws the hidden cells of the mask as black alpha-0x80
+// rectangles over the 199x199 panel, turned with the minimap rotation (the
+// overlay quad of 0x70E500, layer 9). One run of hidden cells in a mask row
+// is one rectangle. [H] the 200-texel mask maps 1:1 to panel pixels (the
+// quad shows texels 0..199 in 199 pixels; the last column is clipped).
+func minimapFogOverlay(l Layout, m *MinimapModel) *DrawList {
+	out := &DrawList{}
+	if m.Fog == nil {
+		return out
+	}
+	left, top := l.W-int(minimap.PanelRightIn), int(minimap.PanelTop)
+	const n = int(minimap.PanelSize) // 199
+	rot := ((m.Rotation % 4) + 4) % 4
+	for _, r := range m.Fog.HiddenRuns() {
+		row, c0, c1 := r[0], r[1], min(r[2], n-1)
+		if row >= n || c0 > c1 {
+			continue
+		}
+		w := c1 - c0 + 1
+		var x, y, rw, rh int
+		switch rot {
+		case 0:
+			x, y, rw, rh = left+c0, top+row, w, 1
+		case 1: // map turned counter-clockwise: x <- row, y <- 199 - col
+			x, y, rw, rh = left+row, top+n-1-c1, 1, w
+		case 2:
+			x, y, rw, rh = left+n-1-c1, top+n-1-row, w, 1
+		case 3:
+			x, y, rw, rh = left+n-1-row, top+c0, 1, w
+		}
+		out.Rect(LayerHUD, x, y, rw, rh, minimapFogTint)
 	}
 	return out
 }

@@ -96,8 +96,9 @@ type playSession struct {
 	SwitchRequests int
 	SwitchTarget   int
 	rebind         func(rec int)
-	bodyStepped    bool // locomote stepped the vertical body this tick
-	over           bool // game over interface shown (+0x9EC)
+	bodyStepped    bool         // locomote stepped the vertical body this tick
+	over           bool         // game over interface shown (+0x9EC)
+	mm             minimapState // minimap zoom, fog and territory pings (minimap_play.go)
 
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
 	drift     bool
@@ -214,6 +215,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		return nil, err
 	}
 	ps.cb = cb
+	cb.attachStructures(e.FS) // destructible.go
 	ps.attachAudio(e, opts)
 	if !opts.NoAI {
 		ps.ai = e.newAIRuntime(ps)
@@ -370,7 +372,10 @@ func (ps *playSession) tick(dtMs int) {
 	if ps.ai != nil {
 		ps.ai.tick(dtMs)
 	}
+	ps.mm.clock += int64(dtMs)
+	ps.stepTerritoryPings(ps.mm.clock) // 0x4E4BB0: one territory per world tick
 	f := ps.sampler.Tick()
+	ps.mm.zoomKey(&f, ps.rts.Active, ps.audio.playCode) // 0x70EB20, action 0x2D
 	if ps.cam.Mode == input.CameraTrack {
 		if tp := ps.cam.Track(); tp != nil && tp.Done() {
 			ps.cam.SetMode(input.CameraFollow)

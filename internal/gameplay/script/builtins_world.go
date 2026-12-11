@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	fscript "joanofarc/internal/format/script"
+	"joanofarc/internal/gameplay/structure"
 )
 
 // Scenario/world built-ins (M8b part B): stage objectives (end conditions),
@@ -1115,7 +1116,7 @@ func registerWorld(r Registry, p Predicates) {
 	})
 
 	// ---- gates, walls, facilities ----
-	gate := func(name string, f func(g *GateState, v int)) {
+	gate := func(name string, f func(g *GateState, v int), sf func(s *structure.Structure, v int)) {
 		r.reg(name, func(c *Ctx, a Args) (Value, error) { // 0x6525F0/0x652520: -1 invalid item
 			id := a.Int(0)
 			if id == 0 {
@@ -1125,16 +1126,24 @@ func registerWorld(r Registry, p Predicates) {
 			g := w.Gates[id]
 			f(&g, int(int8(a.Int(1))))
 			w.Gates[id] = g
+			if s := structOf(c.Host)(id); s != nil && s.Proto.Class == structure.ClassGate {
+				sf(s, int(int8(a.Int(1))))
+			}
 			return Int(int(int8(a.Int(1)))), nil
 		})
 	}
-	gate("set_gate_invincible", func(g *GateState, v int) { g.Invincible = v })
-	gate("set_gate_need_key", func(g *GateState, v int) { g.NeedKey = v })
+	gate("set_gate_invincible", func(g *GateState, v int) { g.Invincible = v },
+		func(s *structure.Structure, v int) { s.Invulnerable = v != 0 }) // gate +0xCF
+	gate("set_gate_need_key", func(g *GateState, v int) { g.NeedKey = v },
+		func(s *structure.Structure, v int) { s.NeedKey = v }) // gate +0xCE
 	r.reg("set_wall_invincible", func(c *Ctx, a Args) (Value, error) { // 0x650F40
 		if a.Int(0) == 0 {
 			return Int(-1), nil
 		}
 		ws(c).Walls[a.Int(0)] = int(int8(a.Int(1)))
+		if s := structOf(c.Host)(a.Int(0)); s != nil && s.Proto.Class == structure.ClassWall {
+			s.Invulnerable = int8(a.Int(1)) != 0 // wall +0xE6
+		}
 		return Int(int(int8(a.Int(1)))), nil
 	})
 	r.reg("add_gate_trigger", func(c *Ctx, a Args) (Value, error) { // 0x65C530: item valid -> timed trigger at clock+arg2

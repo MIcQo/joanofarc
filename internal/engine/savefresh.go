@@ -3,6 +3,7 @@ package engine
 import (
 	"path"
 	"strings"
+	"sync"
 
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/resources"
@@ -60,20 +61,72 @@ func (s *saveSession) freshEntities() *freshEntities {
 }
 
 func (f *freshEntities) buildItems(vf *vfs.FS, w *world.World) {
-	types, err := resources.LoadObjectTypes(vf)
-	if err != nil {
+	objs, skipped, ok := stageObjectItems(vf, w)
+	if !ok {
 		return
+	}
+	f.items = &savecompat.ItemArraySnapshot{}
+	f.Skipped = append(f.Skipped, skipped...)
+	for _, o := range objs {
+		if !o.saved {
+			continue
+		}
+		f.items.Slots = append(f.items.Slots, savecompat.ItemSlotSnapshot{Live: true, Item: o.item})
+		if name := o.spec.Name; name != "" {
+			if _, dup := f.slotByName[strings.ToLower(name)]; !dup {
+				f.slotByName[strings.ToLower(name)] = o.spec.Recno
+			}
+		}
+	}
+}
+
+// stageObjectItem is one CreateObject item of the mission build: its object
+// type, spec (world position, class) and, when saved, its section 10 record.
+// build is the item recno of the original mission build (every gameplay
+// object counts); spec.Recno is the fresh save's numbering, which skips the
+// classes it has no record template for (WALL, KEG, ...).
+type stageObjectItem struct {
+	spec  savecompat.ObjectItemSpec
+	item  savecompat.ItemSnapshot
+	saved bool
+	build int
+	ty    resources.ObjectType
+	obj   resources.StageObject
+}
+
+// objectTypesCache keeps the object table per file system: it is ~800 .pro
+// files and both the save synthesis and the structures read it.
+var objectTypesCache sync.Map // *vfs.FS -> *resources.ObjectTypes
+
+func loadObjectTypes(vf *vfs.FS) (*resources.ObjectTypes, error) {
+	if v, ok := objectTypesCache.Load(vf); ok {
+		return v.(*resources.ObjectTypes), nil
+	}
+	t, err := resources.LoadObjectTypes(vf)
+	if err != nil {
+		return nil, err
+	}
+	objectTypesCache.Store(vf, t)
+	return t, nil
+}
+
+// stageObjectItems enumerates the gameplay objects of every stage in the
+// order of the mission build; the structures and the fresh save share it.
+func stageObjectItems(vf *vfs.FS, w *world.World) (out []stageObjectItem, skipped []string, ok bool) {
+	saved := 0
+	types, err := loadObjectTypes(vf)
+	if err != nil {
+		return nil, nil, false
 	}
 	std, err := resources.LoadSTDSet(vf)
 	if err != nil {
-		return
+		return nil, nil, false
 	}
 	cls := map[string]int{}
 	for i, r := range std.ItemClas {
 		cls[strings.ToUpper(r.Code)] = i + 1
 	}
 	cat, _ := resources.LoadItems(vf)
-	f.items = &savecompat.ItemArraySnapshot{}
 	for _, st := range w.Stages {
 		objs, err := resources.LoadStageObjects(vf, path.Join("map", w.MapDir, st.Node.Name+".stg"))
 		if err != nil {
@@ -89,7 +142,7 @@ func (f *freshEntities) buildItems(vf *vfs.FS, w *world.World) {
 				continue
 			}
 			spec := savecompat.ObjectItemSpec{
-				Recno: len(f.items.Slots) + 1, Type: ty.ID, Class: uint16(class), Name: o.ObjectName,
+				Recno: saved + 1, Type: ty.ID, Class: uint16(class), Name: o.ObjectName,
 				ModelPath: modelPath(ty, o),
 				X:         o.X + float32(int32(st.Origin[0])), Y: o.Y + float32(int32(st.Origin[1])), Z: o.Z, HD: o.HD,
 				Nation: uint16(world.NationForKingdom(o.Kingdom)),
@@ -107,23 +160,20 @@ func (f *freshEntities) buildItems(vf *vfs.FS, w *world.World) {
 					}
 				}
 			}
-			if !savecompat.ObjectItemClassKnown(spec.Class) {
-				f.Skipped = append(f.Skipped, "class "+ty.ItemClass+" "+o.ObjectFile)
-				continue
-			}
-			it, err := savecompat.NewObjectItem(spec)
-			if err != nil {
-				f.Skipped = append(f.Skipped, "class "+ty.ItemClass+" "+o.ObjectFile)
-				continue
-			}
-			f.items.Slots = append(f.items.Slots, savecompat.ItemSlotSnapshot{Live: true, Item: it})
-			if o.ObjectName != "" {
-				if _, dup := f.slotByName[strings.ToLower(o.ObjectName)]; !dup {
-					f.slotByName[strings.ToLower(o.ObjectName)] = spec.Recno
+			e := stageObjectItem{spec: spec, build: len(out) + 1, ty: ty, obj: o}
+			if savecompat.ObjectItemClassKnown(spec.Class) {
+				if it, err := savecompat.NewObjectItem(spec); err == nil {
+					e.item, e.saved = it, true
+					saved++
 				}
 			}
+			if !e.saved {
+				skipped = append(skipped, "class "+ty.ItemClass+" "+o.ObjectFile)
+			}
+			out = append(out, e)
 		}
 	}
+	return out, skipped, true
 }
 
 // modelPath is the model path the item record stores: the .pro Code (canonical

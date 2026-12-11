@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"math"
 	"strings"
+
+	"joanofarc/internal/gameplay/structure"
 )
 
 // M8b part C: the 115 built-ins that were left without a handler after parts A
@@ -684,12 +686,24 @@ func registerM8b(r Registry) {
 		if a.Int(0) == 0 {
 			return Int(-1), nil
 		}
+		if s := structOf(c.Host)(a.Int(0)); s != nil {
+			if s.Proto.Class != structure.ClassGate {
+				return Int(-1), nil
+			}
+			return Int(s.NeedKey), nil
+		}
 		if h, ok := c.Host.(UnitHost); ok && item(h, a.Int(0)) == nil {
 			return Int(-1), nil
 		}
 		return Int(c.Host.World().Gates[a.Int(0)].NeedKey), nil
 	})
 	r.reg("gate_open", func(c *Ctx, a Args) (Value, error) { // 0x652440: the byte at +0xD1 of the gate object of record 1; -1 when it does not exist
+		if s := structOf(c.Host)(1); s != nil {
+			if s.Proto.Class != structure.ClassGate {
+				return Int(-1), nil
+			}
+			return Int(int(s.State)), nil
+		}
 		if h, ok := c.Host.(UnitHost); ok && item(h, 1) == nil {
 			return Int(-1), nil
 		}
@@ -701,6 +715,9 @@ func registerM8b(r Registry) {
 		}
 		w := c.Host.World()
 		w.WallHP[a.Int(0)] = a.Int(1)
+		if s := structOf(c.Host)(a.Int(0)); s != nil && s.Proto.Class == structure.ClassWall {
+			s.HP = int32(a.Int(1)) // no level step, no fire test
+		}
 		// get_wall_hp reads the wall object's field (+0xC6), the same storage.
 		if h, ok := c.Host.(UnitHost); ok {
 			h.Side().Set("wall:"+itoa(a.Int(0))+":hp", a.Int(1))

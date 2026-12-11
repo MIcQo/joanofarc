@@ -1,0 +1,252 @@
+package engine
+
+import (
+	"math"
+	"strings"
+
+	"joanofarc/internal/animation"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/world"
+)
+
+// Destructible structures in play (docs/ghidra/i31 1 and 4): the GATE,
+// OBSTACLE, HOUSE, WALL, BOX and KEG objects of the stage files become a
+// structure.Set whose recnos are the item recnos of the mission build (every
+// gameplay object of the stage files in order, stageObjectItems; the fresh
+// save renumbers around the classes it cannot write, so the two differ on
+// maps with walls or kegs [H]). Melee swings and
+// arrows of the combat sim post their events to it; the gate and wall script
+// built-ins read and write the same structures through the script host.
+//
+// Not wired yet: the model swap, clips and fades are state only (the stage
+// renderer draws the .stg models), gate blockers and the obstacle navigation
+// box do not reach the nav mesh, box contents are counted but not spawned
+// (no item spawn path), the unit half of a keg blast is counted only, the
+// interact key / AI GATE_OPEN orders do not post events, and the structure
+// save tails (section 10) are not written.
+
+// structureClass maps a STD.SET ITEMCLASS index to the classes the structure
+// runtime handles.
+func structureClass(class int) bool {
+	switch class {
+	case structure.ClassGate, structure.ClassObstacle, structure.ClassHouse, structure.ClassWall, structure.ClassBox, structure.ClassKeg:
+		return true
+	}
+	return false
+}
+
+// buildStructures makes the structure set of a mission world.
+func buildStructures(vf *vfs.FS, w *world.World) *structure.Set {
+	set := structure.NewSet()
+	if vf == nil || w == nil {
+		return set
+	}
+	objs, _, ok := stageObjectItems(vf, w)
+	if !ok {
+		return set
+	}
+	for _, o := range objs {
+		cls := int(o.spec.Class)
+		if !structureClass(cls) {
+			continue
+		}
+		p := structure.NewProto(o.ty, cls)
+		s := structure.New(o.build, p, [3]float32{o.spec.X, o.spec.Y, o.spec.Z}, float32(o.spec.HD*math.Pi/180), int(o.spec.Nation))
+		s.Name = o.spec.Name
+		if cls == structure.ClassBox {
+			s.Content, s.ContentLevel = o.spec.Treasure, o.spec.Level
+		}
+		set.Add(s)
+	}
+	return set
+}
+
+var _ gscript.StructureHost = (*missionScript)(nil)
+
+// Structure / StructureByName make the script host a gscript.StructureHost.
+func (h *unitsHost) Structure(item int) *structure.Structure { return h.structs.Get(item) }
+
+// StructureByName finds a structure by its .stg ObjectName.
+func (h *unitsHost) StructureByName(name string) *structure.Structure {
+	if h.structs == nil {
+		return nil
+	}
+	return h.structs.ByName(name)
+}
+
+// attachStructures builds the session's structures and hooks them to the
+// combat sim and the script host.
+func (cb *combatSim) attachStructures(vf *vfs.FS) {
+	if cb.ps == nil || cb.ps.mp == nil {
+		return
+	}
+	var set *structure.Set
+	sc := cb.ps.mp.script
+	if sc != nil && sc.unitsHost.structs != nil {
+		set = sc.unitsHost.structs // built before the script's init{}
+	} else {
+		set = buildStructures(vf, cb.ps.mp.world)
+	}
+	cb.structs = set
+	set.MissionID = cb.ps.scenario
+	set.GatewayBlocked = cb.gatewayBlocked
+	set.Sound = func(code string, pos [3]float32) {
+		if cb.ps.audio != nil {
+			cb.ps.audio.playCodeAt(code, cb.structLocal(pos))
+		}
+	}
+	set.Drop = func(*structure.Structure) { cb.BoxDrops++ }
+	set.UnitBlast = func([3]float32, float32, int) { cb.KegBlasts++ }
+	if sc != nil {
+		sc.unitsHost.structs = set
+	}
+}
+
+// structLocal converts a world position into the combat (stage-local) frame.
+func (cb *combatSim) structLocal(p [3]float32) [3]float32 {
+	if st := cb.ps.mp.stage; st != nil {
+		return [3]float32{p[0] - st.Origin[0], p[1] - st.Origin[1], p[2]}
+	}
+	return p
+}
+
+// gatewayBlocked is the occupied test of 0x48D4B0(1): a class-8 engine, a
+// mounted unit or a BodyShape-2 (HORSE) unit inside the +-300 box around the
+// gate and within planar distance^2 90000. Foot soldiers never block.
+func (cb *combatSim) gatewayBlocked(s *structure.Structure) bool {
+	g := cb.structLocal(s.Pos)
+	for _, rec := range cb.order {
+		u := cb.units[rec]
+		if !cb.alive(u) {
+			continue
+		}
+		if u.class != 8 && !cb.mounted(u) && specialKind(u.special) != 2 {
+			continue
+		}
+		p := cb.pos(u)
+		dx, dy := p[0]-g[0], p[1]-g[1]
+		if dx < -structure.BlockBox || dx > structure.BlockBox || dy < -structure.BlockBox || dy > structure.BlockBox {
+			continue
+		}
+		if float64(dx*dx+dy*dy) <= structure.BlockRangeSq {
+			return true
+		}
+	}
+	return false
+}
+
+// structAttacker builds the attacker view of a unit for a structure event.
+func (cb *combatSim) structAttacker(a *cunit, meleePower float32, hs *animation.HitScript) *structure.Attacker {
+	at := &structure.Attacker{
+		ID: a.rec, Nation: int(cb.nation(a)), Valid: cb.alive(a),
+		Lahire: strings.EqualFold(a.code, "LAHIRE"), BodyShape: specialKind(a.special),
+		MeleePower: meleePower, RangedPower: cb.dc.RangedPower(cb.fighter(a, 0)),
+		Main: a.hero,
+	}
+	if hs != nil {
+		at.Reach = func(s *structure.Structure, mode int) bool {
+			return structure.ReachItem(s, cb.structLocal(s.Pos), structure.Reach{
+				Shown: true, Hostile: cb.itemHostile(s, a),
+				Range: int(hs.Range), Weapon: int(a.wrange), Pos: cb.pos(a), HeadingDeg: cb.heading(a),
+				A1: hs.StartHorizontalAngle, A2: hs.EndHorizontalAngle,
+			}, mode)
+		}
+	}
+	return at
+}
+
+// itemHostile is 0x4B6860(item nation, attacker nation).
+func (cb *combatSim) itemHostile(s *structure.Structure, a *cunit) bool {
+	n := cb.nation(a)
+	if int(n) == s.Nation {
+		return false
+	}
+	if s.Nation == 0 || n == 0 {
+		return true
+	}
+	return cb.ps.nationsHostile(int16(s.Nation), n)
+}
+
+func (cb *combatSim) structHeroNation() int {
+	if h := cb.units[cb.hero]; h != nil {
+		return int(cb.nation(h))
+	}
+	return 0
+}
+
+// meleeStructures posts the swing's melee event (kind 1, sub 1) to every
+// structure, ascending recno; each handler runs its own reach test
+// [H: the order between the unit victims and the items of 0x4EEF00].
+func (cb *combatSim) meleeStructures(a *cunit, hs *animation.HitScript) {
+	set := cb.structs
+	if set == nil || len(set.All()) == 0 || a.sw == nil {
+		return
+	}
+	set.Clock, set.HeroNation = cb.clock, cb.structHeroNation()
+	at := cb.structAttacker(a, cb.dc.MeleePower(cb.fighter(a, a.sw.dmg)), hs)
+	for _, s := range set.All() {
+		if s.Removed {
+			continue
+		}
+		if r := set.Post(s, structure.Event{Kind: structure.EvMelee, Sub: 1, Att: at, Pos: s.Pos}); r.Damage != 0 || r.Stepped {
+			cb.StructHits++
+		}
+	}
+}
+
+// arrowZBand is the height above a structure in which an arrow hits it [H].
+const arrowZBand = 300
+
+// arrowStructure tests an arrow step against the structures that react to
+// arrows (GATE, OBSTACLE, WALL, BOX): the step segment crosses the footprint
+// rectangle 0..arrowZBand above the item [H: the original collides the arrow
+// with the item model; gates absorb arrows only while closed]. The nearest
+// crossing before the segment parameter limit (the nearest unit hit) posts
+// event 0x40 sub 1 and consumes the arrow.
+func (cb *combatSim) arrowStructure(sh *shot, from, to [3]float32, limit float32) bool {
+	set := cb.structs
+	if set == nil {
+		return false
+	}
+	a := cb.units[sh.shooter]
+	if a == nil {
+		return false
+	}
+	var best *structure.Structure
+	bestT := limit
+	for _, s := range set.All() {
+		switch s.Proto.Class {
+		case structure.ClassGate:
+			if s.State != structure.GateClosed {
+				continue
+			}
+		case structure.ClassObstacle, structure.ClassWall, structure.ClassBox:
+		default:
+			continue
+		}
+		if s.Removed || s.CollisionOff {
+			continue
+		}
+		if t, ok := structure.SegmentHits(s, cb.structLocal(s.Pos), from, to, arrowZBand); ok && t < bestT {
+			best, bestT = s, t
+		}
+	}
+	if best == nil {
+		return false
+	}
+	set.Clock, set.HeroNation = cb.clock, cb.structHeroNation()
+	if r := set.Post(best, structure.Event{Kind: structure.EvArrow, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: to}); r.Damage != 0 || r.Stepped {
+		cb.StructHits++
+	}
+	return true
+}
+
+// tickStructures runs the per-frame structure methods on the combat clock.
+func (cb *combatSim) tickStructures() {
+	if cb.structs != nil {
+		cb.structs.HeroNation = cb.structHeroNation()
+		cb.structs.Tick(cb.clock)
+	}
+}

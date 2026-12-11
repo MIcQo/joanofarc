@@ -8,6 +8,7 @@ import (
 	"joanofarc/internal/entities"
 	fscript "joanofarc/internal/format/script"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/world"
@@ -64,6 +65,9 @@ type unitsHost struct {
 	// "EXPUP" / "LEVELUP" messages of 0x5229A0 / 0x522C40); nil = ignored.
 	OnXP      func(u, xp int)
 	OnLevelUp func(u, gained int)
+	// structs are the stage's destructible structures (destructible.go); the
+	// gate and wall built-ins read and write them.
+	structs *structure.Set
 
 	fsys *vfs.FS
 	// Levels supplies the STD.SET LEVEL table; the default loads it on first
@@ -351,6 +355,9 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	u.SyncToRaw()
 	putU32(u.Raw[:], entities.UnitOffTier, uint32(rankingID(r["ranking"])))
 	putU32(u.Raw[:], 0x335, 1) // one world region
+	// 0x4F8550: sight +0x3C1 = DAT_00A3CC44, GAMEPLAY.RES {MINIMAP} VISION_R
+	// (shipped 2000; the port uses the constant, the key is not read).
+	putU32(u.Raw[:], unitOffVision, visionR)
 	// Crew state (S06 +0x380..+0x38C): no cached slot, and a type with attach
 	// points (siege engines) has +0x38C set, which is_all_attached and the other
 	// attach built-ins test first. Nothing else in the port writes it [H].

@@ -93,6 +93,9 @@ type missionPreview struct {
 	// corpseAlpha is the combat sim's fade of a dead unit (0..255, 255 =
 	// opaque); nil draws every actor opaque.
 	corpseAlpha func(rec int) int
+	// modelHidden is the RTS fog gate 0x7190B0 (minimap_play.go); nil hides
+	// nothing.
+	modelHidden func(rec int) bool
 }
 
 // walker moves the -actor along a route.
@@ -366,6 +369,9 @@ func (mp *missionPreview) advance(dtMs int) {
 // planes returns the draw planes of every populated unit.
 func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.RenderPlane {
 	for _, a := range mp.actors {
+		if mp.modelHidden != nil && mp.modelHidden(int(a.recno)) {
+			continue
+		}
 		a.palette = animation.Palette(a.anim.Pose(), a.palette)
 		first := len(out)
 		out = append(out, a.mesh.Planes("unit", a.model, a.palette)...)

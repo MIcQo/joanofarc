@@ -205,6 +205,9 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 			X: float32(mk.X), Y: float32(mk.Y), Pulse: mk.Pulsing(), Enabled: h.enabled.Get(mk.Name)})
 	}
 	mm.Markers = append(mm.Markers, ui.MinimapMarker{Name: "Cursor", Icon: "cursor", Type: 2, X: hx, Y: hy, Enabled: true})
+	if h.assets != nil {
+		ps.mm.fill(ps, mm, h.assets) // zoom, fog of war, gold markers, territory pings (minimap_play.go)
+	}
 	m.Minimap = mm
 	return m
 }

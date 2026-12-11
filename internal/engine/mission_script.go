@@ -79,6 +79,9 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 	} else {
 		host.seedPlaces(w)
 	}
+	if host.structs == nil { // before init{}: its search_item_by_name finds the stage gates (destructible.go)
+		host.structs = buildStructures(host.fsys, w)
+	}
 	if err := m.tick(0); err != nil {
 		return nil, err
 	}

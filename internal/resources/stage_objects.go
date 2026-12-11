@@ -74,6 +74,8 @@ type ObjectType struct {
 	// Damage, Defense and Duration are the .pro values the item record keeps.
 	Damage, Defense, Duration int
 	OpenWithInteract          bool
+	// Proto is the destructible level block and footprint (0x4A0160).
+	Proto ObjectProto
 }
 
 // ObjectTypes indexes the object table by code.
@@ -163,6 +165,7 @@ func LoadObjectTypes(fsys *vfs.FS) (*ObjectTypes, error) {
 		t := ObjectType{ID: itemResRows + 1 + i, Code: objectKey(code), ItemClass: kvStr(doc, "ItemClass"), ModelCode: kvStr(doc, "Code"),
 			Damage: kvInt(doc, "Damage"), Defense: kvInt(doc, "Defense"), Duration: kvInt(doc, "Duration"),
 			OpenWithInteract: kvBool(doc, "OpenWithInteract")}
+		t.Proto = ParseObjectProto(doc, t.ItemClass)
 		ot.byCode[t.Code] = len(ot.Types)
 		ot.Types = append(ot.Types, t)
 	}
