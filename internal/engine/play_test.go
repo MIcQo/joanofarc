@@ -31,7 +31,7 @@ func TestPlayWalkTheStage(t *testing.T) {
 	eng, err := Boot(BootOptions{
 		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
 		DataDir:    root, Headless: true, Width: 1024, Height: 768,
-		Mission: 1, Play: true, Actor: "JOAN_OF_ARC", Scheme: "K",
+		Mission: 1, Play: true, NoMissionScript: true, Actor: "JOAN_OF_ARC", Scheme: "K",
 		Pose: "8200,4950,0,0,25,0,500",
 	})
 	if err != nil {
@@ -180,7 +180,7 @@ func TestPlayInputBetweenTicksAndCapture(t *testing.T) {
 	eng, err := Boot(BootOptions{
 		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
 		DataDir:    root, Headless: true, Width: 1024, Height: 768,
-		Mission: 1, Play: true, Pose: "8200,4950,0,0,25,0,500",
+		Mission: 1, Play: true, NoMissionScript: true, Pose: "8200,4950,0,0,25,0,500",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -335,5 +335,48 @@ func TestPlayRTSGateAndExits(t *testing.T) {
 	ps.ResetRTS()
 	if ps.rts.Active || ps.cam.Mode != input.CameraFollow {
 		t.Fatal("hard reset")
+	}
+}
+
+// TestEscMenuFreesCursor: the in-game menu (Esc) needs the visible, free
+// cursor; closing it re-captures the cursor for FPS mouse look.
+func TestEscMenuFreesCursor(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	eng, err := Boot(BootOptions{
+		ConfigPath: filepath.Join(t.TempDir(), "joa.toml"),
+		DataDir:    root, Headless: true, Width: 1024, Height: 768,
+		Mission: 1, Play: true, HUD: true, Pose: "8200,4950,0,0,25,0,500",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	hw := eng.Window.(*platform.HeadlessWindow)
+	run := func(in platform.InputSnapshot) {
+		hw.EnqueueInput(in)
+		eng.StepFrame(34 * time.Millisecond)
+	}
+	for i := 0; i < 3; i++ {
+		run(keys())
+	}
+	if !hw.CursorCaptured() {
+		t.Fatal("precondition: cursor captured in action mode")
+	}
+	esc := keys()
+	esc.KeysPressed[platform.KeyEscape] = true
+	run(esc)
+	run(keys())
+	if hw.CursorCaptured() {
+		t.Fatal("cursor must be free and visible in the Esc menu")
+	}
+	eng.preview.hud.pages.Close() // the Resume choice
+	for i := 0; i < 3; i++ {
+		run(keys())
+	}
+	if !hw.CursorCaptured() {
+		t.Fatal("cursor must be re-captured after the menu closes")
 	}
 }

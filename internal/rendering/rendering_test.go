@@ -650,3 +650,28 @@ func TestDefaultFOVMatchesPoseParam(t *testing.T) {
 		t.Fatalf("yScale %v", y)
 	}
 }
+
+// TestSkyboxBindsFallbackTexturesWithoutClouds: the sky shader samples
+// uTex1/uTex2 even when no cloud layers exist; the units must hold a texture
+// (macOS GL: "GLD_TEXTURE_INDEX_2D is unloadable" for empty units).
+func TestSkyboxBindsFallbackTexturesWithoutClouds(t *testing.T) {
+	dev := platform.NewNullRenderDevice()
+	scene := NewScene(dev)
+	defer scene.Close()
+	tri := dev.CreateMesh(floatsToBytes([]float32{
+		0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1,
+		50, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1,
+		0, 50, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1,
+	}), StandardVertexLayout, []uint32{0, 1, 2}, false)
+	scene.TrackMesh(tri)
+	scene.SkyMeshes = []RenderPlane{{Mesh: tri, Model: mgl32.Ident4()}}
+	cam := NewCamera(Pose{PivotX: 0, PivotY: 0, PivotZ: 10, VDirDeg: 25, Distance: 300}, 640, 480)
+	if _, err := scene.RenderFrame(cam, 640, 480, 1.0/30.0, 480, WeatherNone, rules.Parity()); err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range []int{1, 2} {
+		if dev.BoundTex[u] == 0 {
+			t.Fatalf("sky leaves texture unit %d empty", u)
+		}
+	}
+}

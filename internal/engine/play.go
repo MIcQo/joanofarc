@@ -31,6 +31,7 @@ type playSession struct {
 	bindings *input.Bindings
 	sampler  *input.Sampler
 	cam      *input.Camera
+	cutCam   *cutCamera // script cut-scene camera blend, nil when cut or idle
 	rts      *input.RTS
 	// rtsUnits, rtsPick and rtsCur are the last RTS frame's projected units, pick
 	// and cursor (window pixels) for the order-cursor overlay.
@@ -41,12 +42,13 @@ type playSession struct {
 	pos     [3]float32 // stage-local feet position
 	heading float32
 
-	anims   map[string]*animation.Action
-	current *animation.Action
-	queued  byte                 // accepted combo press ('A' light, 'B' heavy) waiting for END_TIME; 0 = none
-	combo   string               // combo string of the attack chain in progress (max 6 letters)
-	actions *animation.ActionSet // hero action table the next combo row is looked up in
-	oneShot bool                 // an attack is playing; return to locomotion when it ends
+	anims    map[string]*animation.Action
+	current  *animation.Action
+	queued   byte                 // accepted combo press ('A' light, 'B' heavy) waiting for END_TIME; 0 = none
+	combo    string               // combo string of the attack chain in progress (max 6 letters)
+	actions  *animation.ActionSet // hero action table the next combo row is looked up in
+	rootClip bool                 // the playing attack clip carries root motion applied to the body (0x417F20)
+	oneShot  bool                 // an attack is playing; return to locomotion when it ends
 
 	mouseDown bool
 	cursor    platform.CursorCapturer // nil when the window cannot capture
@@ -108,6 +110,10 @@ var heroAnimKeys = map[string]animation.ActionKey{
 	"BACK":  {Position: "STAND", Movement: "MOVE_B"},
 	"LEFT":  {Position: "STAND", Movement: "MOVE_L"},
 	"RIGHT": {Position: "STAND", Movement: "MOVE_R"},
+	"FL":    {Position: "STAND", Movement: "MOVE_FL"},
+	"FR":    {Position: "STAND", Movement: "MOVE_FR"},
+	"BL":    {Position: "STAND", Movement: "MOVE_BL"},
+	"BR":    {Position: "STAND", Movement: "MOVE_BR"},
 	"GUARD": {Position: "STAND", Movement: "GUARD1"},
 	"LIGHT": {Position: "STAND", Movement: "ATTACK", Combo: "A"},
 	"HEAVY": {Position: "STAND", Movement: "ATTACK", Combo: "B"},
@@ -303,7 +309,7 @@ func (ps *playSession) setAnim(a *animation.Action, loop bool) {
 	}
 	ps.current = a
 	ps.ClipEffects = effectsOf(a)
-	ps.hero.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, BlendMs: a.BlendMs()})
+	ps.hero.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, PinRoot: ps.rootClip, BlendMs: a.BlendMs()})
 	ps.audio.actionSounds(int(ps.recno), ps.pos, a, false) // action change only (0x5124B0)
 }
 
@@ -352,6 +358,7 @@ func (ps *playSession) tick(dtMs int) {
 			sc.log.Error("mission script stopped", "err", err)
 			return
 		}
+		ps.stepCutCamera(sc, dtMs)
 	}
 	ps.Ticks++
 	if ps.ai != nil {
@@ -366,7 +373,7 @@ func (ps *playSession) tick(dtMs int) {
 	if ps.rts.HeroDeathExit(ps.heroDead()) {
 		ps.cam.SetMode(input.CameraFollow)
 	}
-	if f.IsPressed(input.ActRTSToggle) && ps.cam.Mode != input.CameraTrack &&
+	if f.IsPressed(input.ActRTSToggle) && ps.cam.Mode != input.CameraTrack && !ps.cutActive() &&
 		input.CanToggle(ps.scenario, ps.rtsAllow, false) {
 		ps.rts.Toggle()
 		if ps.rts.Active {
@@ -395,7 +402,7 @@ func (ps *playSession) tick(dtMs int) {
 			ps.Orders[o.Task]++
 		}
 		ps.locomote(input.Intent{}, dtMs)
-	} else if ps.cam.Mode != input.CameraTrack {
+	} else if ps.cam.Mode != input.CameraTrack && !ps.cutActive() { // the cut scene takes the controls (ctl+0x744)
 		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
 		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
 			consumed := ps.heroControls(&f, dtMs)
@@ -508,7 +515,9 @@ func (ps *playSession) heroQueued() {
 // resolver the AI uses).
 func (ps *playSession) heroAttack(a *animation.Action) {
 	ps.current = nil // a chained row is a new clip even when the pointer repeats
+	ps.rootClip = true
 	ps.setAnim(a, false)
+	ps.rootClip = false
 	ps.oneShot = true
 	ps.cb.beginSwing(int(ps.recno), 0x1C, a)
 }
@@ -531,6 +540,7 @@ func (ps *playSession) updateCapture() {
 // locomote moves the hero for one tick: an RTS move order (the hero's mover)
 // or direct control, and picks the locomotion clip.
 func (ps *playSession) locomote(in input.Intent, dtMs int) {
+	prevMs := ps.hero.anim.ElapsedMs()
 	ps.hero.anim.Advance(dtMs)
 	if ps.cb.heroLocked() || ps.cb.dead(int(ps.recno)) {
 		return // reacting, down, standing up or dead: no control
@@ -542,6 +552,7 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		return // range mode: the hero stands and aims [H]
 	}
 	if ps.oneShot {
+		ps.attackMotion(in, prevMs, ps.hero.anim.ElapsedMs())
 		if !ps.hero.anim.Finished() {
 			return
 		}
@@ -584,16 +595,10 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		ps.heading = input.MouseTurnHeading(ps.heading, in.TurnDeg)
 	}
 	ps.drift, ps.moveAngle = in.Drift, in.MoveAngle
-	var others []world.Cylinder
-	for _, a := range ps.mp.actors {
-		dx, dy := a.pos[0]-ps.pos[0], a.pos[1]-ps.pos[1]
-		if dx*dx+dy*dy < 200*200 {
-			others = append(others, world.Cylinder{X: a.pos[0], Y: a.pos[1], Z: a.pos[2], Radius: radiusOf(a.unit), Height: 78})
-		}
-	}
+	others := ps.nearbyCylinders()
 	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
 	r := physics.DriveDT(w, ps.hero.unit, ps.pos, ps.heading,
-		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, Walk: in.Walk},
+		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, Walk: in.Walk, DexFactor: ps.heroDexFactor()},
 		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others, dtMs)
 	// Vertical: the hero rides the physics body (gravity + ground snap,
 	// 0x6A45A0); Drive's snapped height is the ground under the new xy.
@@ -609,6 +614,8 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		ps.setAnim(ps.anims["IDLE"], true)
 	case r.Gait == physics.Walk && ps.anims["WALK"] != nil:
 		ps.setAnim(ps.anims["WALK"], true)
+	case r.Gait == physics.Diagonal && ps.diagonalAnim(in) != nil:
+		ps.setAnim(ps.diagonalAnim(in), true)
 	case r.Gait == physics.ShiftBack && ps.anims["BACK"] != nil:
 		ps.setAnim(ps.anims["BACK"], true)
 	case r.Gait == physics.ShiftLeft && ps.anims["LEFT"] != nil:
@@ -618,6 +625,77 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	default:
 		ps.setAnim(ps.anims["RUN"], true)
 	}
+}
+
+// diagonalAnim is the MOVE_FL/FR/BL/BR clip of tasks 0x11-0x14 [C: FACTS
+// strafe table 0x438110]; nil when the unit has none (the run clip plays).
+func (ps *playSession) diagonalAnim(in input.Intent) *animation.Action {
+	key := "F"
+	if in.Forward < 0 {
+		key = "B"
+	}
+	if in.Strafe < 0 {
+		key += "L"
+	} else {
+		key += "R"
+	}
+	return ps.anims[key]
+}
+
+// heroDexFactor is the dexterity speed bonus of the hero (0x4F0B50).
+func (ps *playSession) heroDexFactor() float32 {
+	cu := ps.heroCU()
+	if cu == nil {
+		return 1
+	}
+	return physics.DexSpeedFactor(cu.dex, ps.cb.minDexS, ps.cb.maxDexS)
+}
+
+// nearbyCylinders are the unit cylinders within reach of the hero.
+func (ps *playSession) nearbyCylinders() []world.Cylinder {
+	var others []world.Cylinder
+	for _, a := range ps.mp.actors {
+		dx, dy := a.pos[0]-ps.pos[0], a.pos[1]-ps.pos[1]
+		if dx*dx+dy*dy < 200*200 {
+			others = append(others, world.Cylinder{X: a.pos[0], Y: a.pos[1], Z: a.pos[2], Radius: radiusOf(a.unit), Height: 78})
+		}
+	}
+	return others
+}
+
+// attackMotion runs while an attack clip plays [C: 0x52DAA0 first branch,
+// 0x417F20]: the mouse still turns the hero in the light and heavy attack
+// states (0x1C/0x1D, +-45 deg per frame in 0x1C), and the clip's root travel
+// between the previous and this elapsed time, rotated by the heading, moves the
+// body through the same wall/slide/push-out collision as walking. The clip is
+// rendered in place (Animator PinRoot), so the hero no longer slides through
+// walls while swinging. Applies once per tick, any frame length.
+func (ps *playSession) attackMotion(in input.Intent, prevMs, nowMs int) {
+	act := ps.cb.actionOf(int(ps.recno))
+	if in.TurnDeg != 0 && (act == 0x1C || act == 0x1D) {
+		turn := in.TurnDeg
+		if act == 0x1C { // [C: 0x431790 state 0x1C clamp]
+			turn = max(-45, min(45, turn))
+		}
+		ps.heading = input.MouseTurnHeading(ps.heading, turn)
+	}
+	if !ps.hero.anim.Pinned() {
+		return
+	}
+	dx, dy := ps.hero.anim.RootDelta(prevMs, nowMs)
+	if dx == 0 && dy == 0 {
+		return
+	}
+	rad := float64(ps.heading) * math.Pi / 180
+	c, sn := float32(math.Cos(rad)), float32(math.Sin(rad))
+	step := [2]float32{dx*c - dy*sn, dx*sn + dy*c}
+	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+	r := physics.Displace(w, ps.pos, step, world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, ps.nearbyCylinders())
+	ps.pos = r.Pos
+	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, nowMs-prevMs)
+	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
+	ps.bodyStepped = true
+	ps.placeHero()
 }
 
 func wrap180(a float32) float32 {

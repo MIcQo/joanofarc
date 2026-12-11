@@ -183,3 +183,14 @@ func (e *EnvDirector) stop(c int) {
 	}
 	e.ch[c] = envChannel{}
 }
+
+// Prefetch loads the base ambience loop for the clock minute without starting
+// it (loading-screen use: the first Update then finds the clip cached).
+func (e *EnvDirector) Prefetch(minutes float32, raining bool) {
+	if e == nil || e.load == nil {
+		return
+	}
+	if row, ok := ChooseEnvLoop(e.rows, minutes, raining); ok {
+		_, _ = e.load(e.rows[row])
+	}
+}

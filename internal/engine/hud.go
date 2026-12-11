@@ -428,6 +428,11 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 		}
 	}
 	want := modal || h.userPause || h.pages.Current != ui.PageNone
+	if want && h.ps != nil && h.ps.cursor != nil {
+		// Menus, pages and modals need the free, visible OS cursor; the play tick
+		// (updateCapture) re-captures it on resume.
+		h.ps.cursor.SetCursorCaptured(false)
+	}
 	if want != h.held {
 		h.held = want
 		h.e.SetPaused(want)

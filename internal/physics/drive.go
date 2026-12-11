@@ -14,6 +14,9 @@ type DriveInput struct {
 	Strafe  int     // +1 right, −1 left
 	TurnDeg float32 // heading change, counter-clockwise positive
 	Walk    bool
+	// DexFactor is the dexterity speed bonus (DexSpeedFactor) for the walk, run
+	// and diagonal gaits [C: 0x4F0B50]; 0 means no bonus (1).
+	DexFactor float32
 }
 
 // DriveResult reports what a drive step did.
@@ -21,7 +24,7 @@ type DriveResult struct {
 	Pos     [3]float32
 	Heading float32
 	Moving  bool
-	Gait    Gait // the speed used (Run, Walk, ShiftBack, ShiftLeft, ShiftRight)
+	Gait    Gait // the speed used (Run, Walk, ShiftBack, ShiftLeft, ShiftRight, Diagonal)
 	Blocked bool // the move was cut short by a wall
 }
 
@@ -57,6 +60,10 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 		return r
 	}
 	switch {
+	case in.Forward != 0 && in.Strafe != 0:
+		// Tasks 0x11-0x14 (fwd/back + left/right) all use the ShiftLeft speed
+		// (+0xA4) [C: 0x4F0B50 cases 0x11..0x14], not the run speed.
+		r.Gait = Diagonal
 	case in.Forward > 0 && in.Walk:
 		r.Gait = Walk
 	case in.Forward > 0:
@@ -69,7 +76,27 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 		r.Gait = ShiftLeft
 	}
 	speed := float64(Speed(def, r.Gait)) * float64(TickScale(dtMs))
-	step := [2]float64{dx / n * speed, dy / n * speed}
+	if in.DexFactor > 0 && r.Gait != ShiftLeft && r.Gait != ShiftRight && r.Gait != ShiftBack {
+		speed *= float64(in.DexFactor) // not for actions 0x0E/0x0F/0x10 [C: 0x4F0B50]
+	}
+	d := Displace(w, pos, [2]float32{float32(dx / n * speed), float32(dy / n * speed)}, self, others)
+	r.Pos, r.Moving, r.Blocked = d.Pos, d.Moving, d.Blocked
+	return r
+}
+
+// Displace moves a unit by step (world units) with the same wall, slide and
+// push-out rules as Drive: the move is retried along x and along y alone when
+// it leaves the walkable polygons, else dropped. The unit's cylinder radius is
+// the wall clearance [C: radius test 0x6718C0/0x671FB0, walls within the
+// radius block the body; H: a unit already inside the clearance band tests
+// with radius 0 so it cannot get stuck].
+func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cylinder, others []world.Cylinder) DriveResult {
+	r := DriveResult{Pos: pos}
+	step := [2]float64{float64(step32[0]), float64(step32[1])}
+	if step[0] == 0 && step[1] == 0 {
+		return r
+	}
+	clear := self.Radius
 
 	// A unit that is not on the mesh (placed by hand or knocked off) may move
 	// freely over the terrain until it is back on a polygon, instead of being
@@ -82,6 +109,14 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 		}
 	}
 
+	if w != nil && offMesh == false && clear > 0 {
+		if st := w.StageAt(pos[0], pos[1]); st != nil && st.Nav != nil {
+			lx, ly := st.ToLocal(pos[0], pos[1])
+			if st.Nav.FindPolygon(lx, ly, pos[2], clear) == nil {
+				clear = 0
+			}
+		}
+	}
 	try := func(sx, sy float64) ([3]float32, bool) {
 		c := [3]float32{pos[0] + float32(sx), pos[1] + float32(sy), pos[2]}
 		if w == nil {
@@ -92,7 +127,7 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 			return c, false
 		}
 		lx, ly := st.ToLocal(c[0], c[1])
-		p := st.Nav.FindPolygon(lx, ly, pos[2], 0)
+		p := st.Nav.FindPolygon(lx, ly, pos[2], clear)
 		if p == nil {
 			if offMesh {
 				c[2] = st.Nav.GridHeight(lx, ly)

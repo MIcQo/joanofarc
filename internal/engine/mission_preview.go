@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,46 @@ type missionActor struct {
 	heading   float32
 	mover     *physics.Mover
 	idle, run *animation.Action
+
+	// weapons are the rigid item meshes (item.res ModelName .SMO) attached to
+	// bones of the rig, drawn with the bone pose.
+	weapons []unitWeapon
+}
+
+// unitWeapon is one attached rigid item mesh.
+type unitWeapon struct {
+	mesh *rendering.RigidMesh
+	bone string
+}
+
+// loadUnitWeapons uploads the default equipment of def: primary weapon and
+// secondary (shield). Bows are skinned .AM1 models and are not drawn yet [H].
+func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.ItemCatalogue, def resources.UnitDef, cache map[string]*rendering.RigidMesh) []unitWeapon {
+	if items == nil {
+		return nil
+	}
+	var out []unitWeapon
+	for _, key := range []string{"pweaponid", "sweaponid"} {
+		it, ok := items.ByCode(def.Raw[key])
+		if !ok || it.AttachBoneName == "" || strings.EqualFold(strings.TrimSpace(it.AttachBoneName), "none") {
+			continue
+		}
+		name := strings.TrimSpace(it.Raw["modelname"])
+		if name == "" || strings.EqualFold(name, "none") || !strings.EqualFold(path.Ext(name), ".smo") {
+			continue
+		}
+		rm, ok := cache[strings.ToLower(name)]
+		if !ok {
+			if smo, _, err := resources.LoadSMO(e.FS, name); err == nil {
+				rm = rendering.UploadRigidModel(ss.Scene.State.Device(), ss.Scene, smo, ss.ResolveTexture)
+			}
+			cache[strings.ToLower(name)] = rm
+		}
+		if rm != nil {
+			out = append(out, unitWeapon{mesh: rm, bone: it.AttachBoneName})
+		}
+	}
+	return out
 }
 
 // place rebuilds the model matrix from pos and heading.
@@ -72,10 +113,11 @@ type walker struct {
 }
 
 type unitAssets struct {
-	def  resources.UnitDef
-	char *animation.Character
-	mesh *rendering.SkinnedMesh
-	err  error
+	weapons []unitWeapon
+	def     resources.UnitDef
+	char    *animation.Character
+	mesh    *rendering.SkinnedMesh
+	err     error
 }
 
 // loadMissionWorld resolves -mission: loads the step's world and picks the
@@ -157,6 +199,8 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 	mp.env = world.NewEnvironment(day, e.RNG.Sim)
 
 	cache := map[string]*unitAssets{}
+	items, _ := resources.LoadItems(e.FS)
+	weaponMeshes := map[string]*rendering.RigidMesh{}
 	skipped := map[string]int{}
 	idleKey := animation.ActionKey{Position: "STAND", Movement: "IDLE"}
 	mp.newActor = func(recno int32, code string) *missionActor {
@@ -174,6 +218,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 					ua.err = fmt.Errorf("no action table")
 				} else {
 					ua.mesh = rendering.UploadSkinnedModel(ss.Scene.State.Device(), ss.Scene, ua.char.Model, ss.ResolveTexture)
+					ua.weapons = loadUnitWeapons(e, ss, items, def, weaponMeshes)
 				}
 			}
 		}
@@ -194,6 +239,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 			nation:  u.NationID,
 			char:    ua.char,
 			mesh:    ua.mesh,
+			weapons: ua.weapons,
 			anim:    animation.NewAnimator(ua.char.Rig),
 			pos:     [3]float32{lx, ly, u.Z},
 			heading: u.Heading,
@@ -330,6 +376,7 @@ func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.Render
 		a.palette = animation.Palette(a.anim.Pose(), a.palette)
 		first := len(out)
 		out = append(out, a.mesh.Planes("unit", a.model, a.palette)...)
+		out = a.appendWeapons(out)
 		if mp.corpseAlpha != nil {
 			if al := mp.corpseAlpha(int(a.recno)); al < 255 {
 				// Fading corpse: vertex alpha scales the diffuse; the alpha test
@@ -344,6 +391,20 @@ func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.Render
 					out[i].AlphaRef = rendering.AlphaRef(rendering.FlagSoftAlpha)
 				}
 			}
+		}
+	}
+	return out
+}
+
+// appendWeapons adds the attached weapon planes at the bone pose.
+func (a *missionActor) appendWeapons(out []rendering.RenderPlane) []rendering.RenderPlane {
+	if len(a.weapons) == 0 {
+		return out
+	}
+	pose := a.anim.Pose()
+	for _, w := range a.weapons {
+		if m, ok := animation.Attachment(a.char.Rig, pose, w.bone); ok {
+			out = append(out, w.mesh.Planes("weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))...)
 		}
 	}
 	return out

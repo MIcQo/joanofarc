@@ -269,7 +269,7 @@ func TestRealFrontEndScreens(t *testing.T) {
 		phase         int
 		ms            int64
 	}{{"loading_m1_picture", 1, 0, LoadPicture, 100}, {"loading_m6_name", 6, 0, LoadName, 100},
-		{"loading_m1_fadeout", 1, 0, LoadFadeOut, 1000}, {"loading_bar", 3, 0, LoadRun, 0}} {
+		{"loading_m1_fadeout", 1, 0, LoadFadeOut, 1000}, {"loading_bar", 3, 0, LoadRun, 0}, {"loading_hold", 3, 0, LoadHold, 250}} {
 		lm := NewLoading(tc.mission, tc.kind)
 		lm.Phase, lm.PhaseMS = tc.phase, tc.ms
 		if tc.phase == LoadRun {
@@ -423,4 +423,73 @@ func TestMainMenuCuesAndSubMenuEaseIn(t *testing.T) {
 	if m.aJoan.rate != mmFadeJoan || mmFadeJoan != 1.0 {
 		t.Fatal("the Joan fade is 1.0 per second")
 	}
+}
+
+// The picture, SL_BG1 frame and title stay on screen through the load and the
+// final fade, so there is no black gap before the mission [C 0x756430].
+func TestLoadingNoBlackGap(t *testing.T) {
+	a := realAssets(t)
+	for _, ph := range []int{LoadFrame, LoadRun, LoadFade, LoadHold} {
+		m := NewLoading(1, LoadKindNew)
+		m.Phase, m.PhaseMS = ph, 100
+		s := BuildLoading(a, Default, m).String()
+		for _, want := range []string{"M1/scr", "SL_BG1/bg", "M1/title", "M1/name"} {
+			if !contains(s, want) {
+				t.Fatalf("phase %d lacks %s:\n%s", ph, want, s)
+			}
+		}
+		if ph == LoadHold && !contains(s, "rgba=0,0,0,") {
+			t.Fatalf("hold phase must fade to black:\n%s", s)
+		}
+	}
+}
+
+// Total loading time does not depend on the frame length.
+func TestLoadingFrameLengthIndependent(t *testing.T) {
+	run := func(dt int64) int64 {
+		m := NewLoading(1, LoadKindNew)
+		var total int64
+		for !m.Finished() {
+			m.Advance(dt)
+			total += dt
+			if m.NeedsLoad() {
+				m.Loaded()
+			}
+		}
+		return total
+	}
+	a, b := run(2), run(33)
+	if d := a - b; d < -7*33 || d > 7*33 {
+		t.Fatalf("2 ms %d vs 33 ms %d", a, b)
+	}
+}
+
+func TestOptionsBottomRowShared(t *testing.T) {
+	a := realAssets(t)
+	for _, p := range []int{OptVideo, OptAudio, OptInput, OptGame} {
+		m := &OptionsModel{Page: p, Store: memStore{}}
+		var back Rect
+		for _, b := range OptionButtons(a, m) {
+			if b.ID == OptBack {
+				back = b.Rect
+			}
+		}
+		if back != (Rect{537, 712, 100, 30}) {
+			t.Fatalf("page %d BACK %+v", p, back)
+		}
+	}
+}
+
+// The in-game menu BACK is a text-only widget centred on the LONGBAR: no MBUT
+// sprite (200 wide, it hung right of the bar centre).
+func TestMenuBackTextOnly(t *testing.T) {
+	a := realAssets(t)
+	s := BuildMenu(a, Default, &MenuModel{}).String()
+	if contains(s, "mbut") {
+		t.Fatalf("menu BACK must not draw an MBUT sprite:\n%s", s)
+	}
+	if !contains(s, "\"BACK\"") || !contains(s, "@462,712 box=100") {
+		t.Fatalf("BACK text must be in (462,712) 100 wide:\n%s", s)
+	}
+	golden(t, "menu_back", s)
 }

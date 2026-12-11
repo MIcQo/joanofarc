@@ -228,7 +228,7 @@ func bootPlayTest(t *testing.T, opts BootOptions) *playSession {
 // time.
 func TestPlayHeroDistanceFrameRateIndependent(t *testing.T) {
 	run := func(dt int) (*playSession, float64) {
-		ps := bootPlayTest(t, BootOptions{FixedTick: true})
+		ps := bootPlayTest(t, BootOptions{FixedTick: true, NoMissionScript: true}) // the intro cut scene would lock the hero
 		start := ps.pos
 		for e := 0; e < 1980; e += dt {
 			ps.feed(keys(platform.KeyUp))

@@ -16,6 +16,9 @@ const (
 	ShiftLeft
 	ShiftRight
 	ShiftBack
+	// Diagonal is a forward/back + left/right move (tasks 0x11-0x14); it uses
+	// the ShiftLeft speed [C: 0x4F0B50].
+	Diagonal
 )
 
 // Character movement constants [C: 0x52DAA0, GAMEPLAY.RES].
@@ -55,7 +58,7 @@ func BaseSpeed(def resources.UnitDef, g Gait) float32 {
 	switch g {
 	case Run:
 		return def.RunSpeed
-	case ShiftLeft:
+	case ShiftLeft, Diagonal:
 		return def.ShiftLeftSpeed
 	case ShiftRight:
 		return def.ShiftRightSpeed

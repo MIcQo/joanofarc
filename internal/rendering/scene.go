@@ -467,6 +467,11 @@ func (s *Scene) renderSkybox(cam Camera, light ActiveLightState, clip bool, clip
 		}
 		s.State.BindTexture(1, c1)
 		s.State.BindTexture(2, c2)
+	} else {
+		// Samplers uTex1/uTex2 must never sample an empty unit: macOS GL logs
+		// "GLD_TEXTURE_INDEX_2D is unloadable" for an unbound sampler.
+		s.State.BindTexture(1, s.whiteTex)
+		s.State.BindTexture(2, s.whiteTex)
 	}
 	dev.SetUniformInt(prog, "uHasClouds", hasClouds)
 	dev.SetUniformVec2(prog, "uCloudOffset1", [2]float32{s.CloudScroll, s.CloudScroll * 0.5})
@@ -998,6 +1003,31 @@ func (s *Scene) CaptureRGBA(cam Camera, width, height int, minute float32, weath
 	}
 	rgba := dev.ReadPixelsRGBA(0, 0, width, height)
 	return rgba, stats, nil
+}
+
+// PrewarmFrame renders one full frame (sky, terrain, props, actors, grass, UI
+// batch) into a throw-away offscreen target with dt 0, so every shader
+// permutation, texture upload and mesh the first visible frame needs is created
+// during the loading screen instead of on the first gameplay frame. Nothing is
+// presented and the scene's animated clocks do not advance.
+func (s *Scene) PrewarmFrame(cam Camera, width, height int, minute float32, weather WeatherOverride, r rules.Rules) error {
+	if width <= 0 {
+		width = platform.DefaultWidth
+	}
+	if height <= 0 {
+		height = platform.DefaultHeight
+	}
+	dev := s.State.Device()
+	rt, err := dev.CreateRenderTarget(width, height, true)
+	if err != nil {
+		return fmt.Errorf("rendering: create prewarm RT %dx%d: %w", width, height, err)
+	}
+	defer func() {
+		s.State.BindFramebuffer(0)
+		dev.DeleteRenderTarget(rt)
+	}()
+	_, err = s.renderToTarget(rt.FBO, cam, width, height, 0, minute, weather, r, true)
+	return err
 }
 
 // Close releases all GPU resources owned by the Scene.

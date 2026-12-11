@@ -251,29 +251,6 @@ func (fe *frontEnd) requestLoad(mission, kind int, sf *savecompat.SAVFile) {
 	fe.e.Modes.Request(ModeScenarioLoad)
 }
 
-// loadNow is the blocking loader of mode 12 phase 5 (0x41C810 new mission,
-// 0x41EA60 load a save): it builds the mission as the mode 9 handler.
-func (fe *frontEnd) loadNow() error {
-	e := fe.e
-	if e.FS == nil {
-		return errors.New("front end: no game data directory")
-	}
-	e.closePreview() // a previous mission (restart) is gone before the new one is built
-	if err := e.attachMission(fe.missionOptions(), false); err != nil {
-		e.closePreview()
-		return err
-	}
-	fe.cur = fe.loadMission
-	if sf := fe.loadSave; sf != nil {
-		fe.loadSave = nil
-		if err := fe.applySave(sf); err != nil {
-			// The mission stays freshly started; a refused save is reported.
-			e.Logger.Warn("front end: the save could not be applied, starting the mission fresh", "err", err)
-		}
-	}
-	return nil
-}
-
 // applySave restores a save into the freshly attached mission.
 func (fe *frontEnd) applySave(sf *savecompat.SAVFile) error {
 	pv := fe.e.preview
@@ -622,12 +599,20 @@ func (b *menuSaves) Load(i int) error {
 type loadingMode struct {
 	fe *frontEnd
 	m  *ui.LoadingModel
+	// skip drops the next frame's dt: it carries the blocking load time and
+	// would jump the 2000 ms fade [H].
+	skip bool
+	// steps is the phase 5 work; one runs per frame so the loading screen
+	// keeps drawing (and events keep pumping) between them.
+	steps []loadStep
+	next  int
 }
 
 func (lm *loadingMode) Enter(Mode) {
 	fe := lm.fe
 	fe.quit = nil
 	lm.m = ui.NewLoading(fe.loadMission, fe.loadKind)
+	lm.steps, lm.next = fe.loadSteps(), 0
 	fe.e.UIOwnsEscape = true // Esc must not quit while loading
 	fe.e.SetSpeed(1)
 }
@@ -644,15 +629,24 @@ func (lm *loadingMode) Update(dtMS int64, _ platform.InputSnapshot) {
 	if m == nil {
 		return
 	}
+	if lm.skip {
+		lm.skip, dtMS = false, 0
+	}
 	m.Advance(dtMS)
 	if m.NeedsLoad() {
-		if err := fe.loadNow(); err != nil {
-			fe.e.Logger.Error("mission load failed, back to the main menu", "mission", fe.loadMission, "err", err)
+		st := lm.steps[lm.next]
+		if err := fe.runStep(st); err != nil {
+			fe.e.Logger.Error("mission load failed, back to the main menu", "mission", fe.loadMission, "step", st.name, "err", err)
 			fe.cur = 0
 			fe.e.Modes.Request(ModeMainMenu)
 			return
 		}
-		m.Loaded()
+		lm.next++
+		m.Progress = st.pct
+		lm.skip = true
+		if lm.next >= len(lm.steps) {
+			m.Loaded()
+		}
 	}
 	if m.Finished() {
 		fe.e.Modes.Request(ModeMission)

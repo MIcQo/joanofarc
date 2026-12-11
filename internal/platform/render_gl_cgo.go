@@ -425,6 +425,10 @@ func (d *glDevice) CreateRenderTarget(width, height int, withDepthStencil bool) 
 	gl.GenFramebuffers(1, &fbo)
 	gl.BindFramebuffer(gl.FRAMEBUFFER, fbo)
 
+	// Restore the caller's texture binding afterwards (StateCache desync).
+	var prevTex int32
+	gl.GetIntegerv(gl.TEXTURE_BINDING_2D, &prevTex)
+	defer gl.BindTexture(gl.TEXTURE_2D, uint32(prevTex))
 	gl.GenTextures(1, &colorTex)
 	gl.BindTexture(gl.TEXTURE_2D, colorTex)
 	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, int32(width), int32(height), 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)

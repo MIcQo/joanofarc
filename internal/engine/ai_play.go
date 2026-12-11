@@ -139,7 +139,9 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		Executed: map[int]int{},
 		names:    e.loadAINames(),
 	}
-	rt.los = rt.navLOS
+	// los stays nil: 0x560D80 only tests the ray against obstacle quads (gates
+	// and walls, 0x530F20), not the nav mesh; the old nav-mesh stand-in hid
+	// most hostiles from search E [H: no obstacle quads modelled yet].
 	rt.RecruitHook = rt.recruitOne
 	rt.items, _ = resources.LoadItems(e.FS)
 	if ps.cb != nil {
@@ -436,25 +438,6 @@ func (rt *aiRuntime) searchEnemy(me *aiEnt, r int) int {
 }
 
 func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.ClassCrossbow }
-
-// navLOS is a stand-in for 0x560D80 [H]: the segment is sampled every 50
-// units and is blocked when a sample leaves the navigation mesh.
-func (rt *aiRuntime) navLOS(a, b *aiEnt) bool {
-	st := rt.ps.mp.stage
-	if st == nil || st.Nav == nil {
-		return true
-	}
-	pa, pb := rt.stagePos(a), rt.stagePos(b)
-	n := int(math.Hypot(float64(pb[0]-pa[0]), float64(pb[1]-pa[1])) / 50)
-	for i := 1; i < n; i++ {
-		f := float32(i) / float32(n)
-		x, y := pa[0]+(pb[0]-pa[0])*f, pa[1]+(pb[1]-pa[1])*f
-		if st.Nav.FindPolygon(x, y, pa[2]+(pb[2]-pa[2])*f, 0) == nil {
-			return false
-		}
-	}
-	return true
-}
 
 // onHit is the combat hook of 0x75D540 step 1: a living victim that is not
 // the hero takes the attacker as target (unless mid-attack), an empty or

@@ -208,10 +208,10 @@ func OptionButtons(a Assets, m *OptionsModel) []Button {
 	}
 	by := optBottomY + sh
 	if m.Page == OptInput {
-		return append(bs,
-			Button{ID: OptRemap, Rect: Rect{212, by, 150, 30}, Label: a.String("OPTMENU", 11), Disabled: true}, // remap page not built
-			Button{ID: OptDefault, Rect: Rect{437, by, 150, 30}, Label: a.String("OPTMENU", 33)},
-			Button{ID: OptBack, Rect: Rect{662, by, 150, 30}, Label: a.String("OPTMENU", 39)})
+		// REMAP KEYS (212,712)-(362,742) [C h5-ui 2.4]; DEFAULT and BACK keep the
+		// shared bottom-row slots of every sub page (387 / 537, 100x30) [H: the
+		// earlier 437/662 150-wide row was the remap page's CONFIRM/CANCEL row].
+		bs = append(bs, Button{ID: OptRemap, Rect: Rect{212, by, 150, 30}, Label: a.String("OPTMENU", 11), Disabled: true}) // remap page not built
 	}
 	return append(bs,
 		Button{ID: OptDefault, Rect: Rect{387, by, 100, 30}, Label: a.String("OPTMENU", 33)},

@@ -23,6 +23,7 @@ const (
 	CameraFollow CameraMode = iota // third person behind the controlled hero
 	CameraRTS                      // overview for RTS mode
 	CameraTrack                    // .cm cut-scene track
+	CameraScript                   // cut-scene camera placed by the mission script (the engine sets Pose)
 )
 
 // Follow-camera constants, all [C] from joan.exe (docs/ghidra/g4-camera-input.md
@@ -284,6 +285,7 @@ func (c *Camera) Update(f *Frame, hero [3]float32, heading float32, dtMs int) {
 				c.finishRTSTransition()
 			}
 		}
+	case CameraScript: // the engine places Pose from the script's cut-scene commands
 	case CameraRTS:
 		c.updateRTS(f, dtMs)
 	default:

@@ -28,7 +28,7 @@ text L1 "Mode A" font=Goudy_bold_18 @448,411 box=224 align=1 vbox=32
 text L1 "Mode B" font=Goudy_bold_18 @672,411 box=224 align=1 vbox=32
 sprite L1 COMMELE/mbut_ot @212,664
 text L1 "REMAP KEYS" font=Goudy_bold_18 @212,664 box=150 align=1 vbox=30
-sprite L1 COMMELE/mbut_ot @437,664
-text L1 "DEFAULT" font=Goudy_bold_18 @437,664 box=150 align=1 vbox=30
-sprite L1 COMMELE/mbut_ot @662,664
-text L1 "BACK" font=Goudy_bold_18 @662,664 box=150 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @387,664
+text L1 "DEFAULT" font=Goudy_bold_18 @387,664 box=100 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @537,664
+text L1 "BACK" font=Goudy_bold_18 @537,664 box=100 align=1 vbox=30

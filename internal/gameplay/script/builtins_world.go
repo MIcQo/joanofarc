@@ -98,6 +98,13 @@ type CameraCmd struct {
 	Clock int64
 	Name  string
 	Args  []string
+	// HasPose: Pose is the target pivot (world x, y, z), distance, heading and
+	// pitch in degrees (0x6CCF00 +0x18..+0x2C; the unit forms add 50 to the
+	// unit's z). Move: the camera blends there over the cut_scene_move track
+	// (state 1/3) instead of cutting at once.
+	HasPose bool
+	Pose    [6]float64
+	Move    bool
 }
 
 // UIEvent is a UI/sound request for the future UI subsystem.
@@ -188,9 +195,8 @@ func (c *CutScene) Overlay() BlackOverlay {
 		return BlackOverlay{Visible: true, Alpha: 1}
 	case 6, 8:
 		return BlackOverlay{Visible: true, Alpha: 1, Sweep: true, Offset: c.WipeOffset, TexW: c.TexW, State: c.State, Flip: c.Flip}
-	case 4:
-		return BlackOverlay{Visible: c.Alpha > 0, Alpha: c.Alpha / 255}
 	}
+	// State 4 (plain end) draws no quad: 0x6CA230 only shrinks the bars with Alpha.
 	return BlackOverlay{}
 }
 
@@ -1278,11 +1284,26 @@ func registerWorld(r Registry, p Predicates) {
 	r.reg("change_camera_in_cut_scene", func(c *Ctx, a Args) (Value, error) {                               // 0x65B030 / 0x65B070 -> 0x6CD720 / 0x6CCF00
 		w, t := ws(c), now(c)
 		w.resolve(t)
-		if w.Cut.State != 2 && w.Cut.State != 7 { // refused unless settled
+		if (w.Cut.State != 2 && w.Cut.State != 7) || !w.Cut.Busy { // refused unless settled and running (+4)
 			return Int(0), nil
 		}
-		w.Cut.State, w.Cut.Until = 3, t+w.cutMoveMs()
-		w.Camera = append(w.Camera, CameraCmd{Clock: t, Name: "change_camera", Args: argStrings(a)})
+		// 0x6CCF00 (move, x, y, z, dist, hdir, vdir): move 0 cuts at once (state 2,
+		// state 7 is kept so the wipe hold goes on), move != 0 runs the track (3).
+		move := a.Int(0) != 0
+		if move {
+			w.Cut.CamMove = true
+			w.Cut.State, w.Cut.Until = 3, t+w.cutMoveMs()
+		} else {
+			w.Cut.CamMove = false
+			if w.Cut.State != 7 {
+				w.Cut.State = 2
+			}
+		}
+		cmd := CameraCmd{Clock: t, Name: "change_camera", Args: argStrings(a), Move: move}
+		if len(a) >= 7 {
+			cmd.HasPose, cmd.Pose = true, [6]float64{a.Float(1), a.Float(2), a.Float(3), a.Float(4), a.Float(5), a.Float(6)}
+		}
+		w.Camera = append(w.Camera, cmd)
 		return Int(1), nil
 	})
 	r.reg("is_cut_scene_finished", func(c *Ctx, a Args) (Value, error) { // 0x65F600
@@ -1340,7 +1361,18 @@ func startCut(c *Ctx, a Args) (Value, error) {
 	if !w.startCut(t, a.Int(1) != 0, wipe) {
 		return Int(0), nil
 	}
-	w.Camera = append(w.Camera, CameraCmd{Clock: t, Name: c.Call.Name, Args: argStrings(a)})
+	cmd := CameraCmd{Clock: t, Name: c.Call.Name, Args: argStrings(a), Move: a.Int(1) != 0}
+	switch {
+	case len(a) >= 8: // coordinate form: flag, move, x, y, z, dist, hdir, vdir[, wipe]
+		cmd.HasPose, cmd.Pose = true, [6]float64{a.Float(2), a.Float(3), a.Float(4), a.Float(5), a.Float(6), a.Float(7)}
+	case len(a) >= 6: // unit form: flag, move, unit, dist, hdir, vdir[, wipe]
+		if ui, ok := c.Host.(WorldUnitInfo); ok {
+			if x, y, z, ok := ui.WorldUnitPos(a.Int(2)); ok {
+				cmd.HasPose, cmd.Pose = true, [6]float64{x, y, z + 50, a.Float(3), a.Float(4), a.Float(5)}
+			}
+		}
+	}
+	w.Camera = append(w.Camera, cmd)
 	return Int(1), nil
 }
 

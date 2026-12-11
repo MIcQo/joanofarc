@@ -51,7 +51,9 @@ func (ps *playSession) heroRow(k animation.ActionKey) *animation.Action {
 func (ps *playSession) heroStart(a *animation.Action, action int) {
 	ps.cb.setGuard(int(ps.recno), false)
 	ps.current = nil
+	ps.rootClip = true
 	ps.setAnim(a, false)
+	ps.rootClip = false
 	ps.oneShot = true
 	ps.cb.beginSwing(int(ps.recno), action, a)
 }

@@ -32,6 +32,8 @@ type combatSim struct {
 	diffD float32
 	// jumpMaxD is JUMPMAXD (ms of key hold that ends the jump charge).
 	jumpMaxD int
+	// minDexS/maxDexS are MINDEXS/MAXDEXS (dexterity speed bonus range).
+	minDexS, maxDexS int
 	// DefChance is BLOCKPER * the _B (== _A) difficulty factor, in percent.
 	DefChance  int
 	AIDifficul float32
@@ -211,6 +213,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	}
 	cb.arw = gp.Projectiles["ARW"]
 	cb.jumpMaxD = gp.JumpMaxD
+	cb.minDexS, cb.maxDexS = gp.MinDexS, gp.MaxDexS
 	cb.items = items
 	cb.cosmetic = rng.New(e.RNG.Cosmetic.Seed() ^ 0x44454154) // death voice variants [H]
 	cb.aim = rules.AimConsts{R: gp.AimR, MaxDist: gp.AimMxD, HalfAngle: gp.AimHA}

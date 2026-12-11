@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"joanofarc/internal/format/text"
 	"joanofarc/internal/resources/vfs"
@@ -133,8 +134,24 @@ func LoadObjectTypes(fsys *vfs.FS) (*ObjectTypes, error) {
 		return nil, fmt.Errorf("resources: no item/Object .pro files")
 	}
 	ot := &ObjectTypes{byCode: map[string]int{}}
+	// The ~800 small files are read concurrently (seek-bound on a spinning or
+	// external disk); the table is still built in the sorted order.
+	blobs := make([][]byte, len(list))
+	errs := make([]error, len(list))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 16)
+	for i := range list {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(i int) {
+			defer wg.Done()
+			blobs[i], errs[i] = fsys.ReadFile(list[i].e.RelPath)
+			<-sem
+		}(i)
+	}
+	wg.Wait()
 	for i, l := range list {
-		b, err := fsys.ReadFile(l.e.RelPath)
+		b, err := blobs[i], errs[i]
 		if err != nil {
 			return nil, err
 		}

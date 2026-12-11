@@ -360,6 +360,13 @@ func (m *moviesMode) stopMovie() {
 		m.player = nil
 	}
 	m.gotFrame = false
+	// The next movie may have another size (ENLIGHT vs INTRO): a kept texture
+	// would silently drop its larger/smaller frames (only a flicker of the
+	// stale black/old picture).
+	if m.video != nil {
+		m.video.Close()
+		m.video = nil
+	}
 	if m.sink != nil {
 		m.sink.mix.StopStream()
 	}
@@ -372,6 +379,12 @@ func (m *moviesMode) uploadFrame() {
 		return
 	}
 	w, h := m.player.Size()
+	if vw, vh := 0, 0; m.video != nil {
+		if vw, vh = m.video.Size(); vw != w || vh != h {
+			m.video.Close()
+			m.video = nil
+		}
+	}
 	if m.video == nil {
 		m.video = rendering.NewStreamTexture(dev, w, h)
 	}

@@ -7,6 +7,11 @@ type PlayOptions struct {
 	// Loop wraps the clip time at the clip's end; otherwise the last pose holds
 	// and Finished reports true.
 	Loop bool
+	// PinRoot keeps the root bone's x/y at its first key for the whole clip
+	// (the original rewrites the Bip01 keys in place, 0x417F20, and applies the
+	// removed travel to the unit body as root motion; see RootDelta). The same
+	// offset is removed from every bone, because .AM2 keys are model-space.
+	PinRoot bool
 	// BlendMs is the cross-fade into the new clip (the action table's
 	// BLEND_TIME). 0 switches immediately.
 	BlendMs int
@@ -26,6 +31,7 @@ type Animator struct {
 	lib     *Library
 	clip    Clip
 	loop    bool
+	pinRoot bool
 	playing bool
 	elapsed int // ms since Play (not wrapped)
 
@@ -58,7 +64,7 @@ func (a *Animator) Play(lib *Library, clip Clip, opts PlayOptions) {
 	} else {
 		a.blendMs, a.blendElapsed = 0, 0
 	}
-	a.lib, a.clip, a.loop, a.playing, a.elapsed = lib, clip, opts.Loop, true, 0
+	a.lib, a.clip, a.loop, a.pinRoot, a.playing, a.elapsed = lib, clip, opts.Loop, opts.PinRoot, true, 0
 }
 
 // Clip returns the playing clip and its library.
@@ -139,6 +145,14 @@ func (a *Animator) Pose() []Affine {
 		return a.pose
 	}
 	a.rig.SampleClip(a.lib, a.clip, a.LocalMs(), a.scratch)
+	if a.pinRoot {
+		if dx, dy := a.RootOffset(a.LocalMs()); dx != 0 || dy != 0 {
+			for i := range a.scratch {
+				a.scratch[i][0][3] -= dx
+				a.scratch[i][1][3] -= dy
+			}
+		}
+	}
 	w := a.BlendWeight()
 	if w >= 1 {
 		copy(a.pose, a.scratch)
@@ -149,3 +163,39 @@ func (a *Animator) Pose() []Affine {
 	}
 	return a.pose
 }
+
+// rootTrack returns the library track of the root bone "Bip01".
+func (a *Animator) rootTrack() (*Track, bool) {
+	if a.lib == nil {
+		return nil, false
+	}
+	j, ok := a.lib.Skeleton.BoneIndex("Bip01")
+	if !ok || j >= len(a.lib.Tracks) {
+		return nil, false
+	}
+	return &a.lib.Tracks[j], true
+}
+
+// RootOffset is the root bone's x/y travel (model space) from the clip's first
+// key to clip-local time localMs (clamped to the clip) [C: 0x417F20 builds the
+// cumulative table, 0x418A00 interpolates it linearly].
+func (a *Animator) RootOffset(localMs float32) (dx, dy float32) {
+	tr, ok := a.rootTrack()
+	if !ok {
+		return 0, 0
+	}
+	t0 := tr.Sample(a.clip.StartMs)
+	t1 := tr.Sample(a.clip.StartMs + clampF(localMs, 0, a.clip.DurationMs()))
+	return t1[0][3] - t0[0][3], t1[1][3] - t0[1][3]
+}
+
+// RootDelta is the root travel between two elapsed times since Play (ms, not
+// wrapped; clamped to the clip), in the unit's model frame (x forward).
+func (a *Animator) RootDelta(fromMs, toMs int) (dx, dy float32) {
+	x0, y0 := a.RootOffset(float32(fromMs))
+	x1, y1 := a.RootOffset(float32(toMs))
+	return x1 - x0, y1 - y0
+}
+
+// Pinned reports whether the playing clip was started with PinRoot.
+func (a *Animator) Pinned() bool { return a.playing && a.pinRoot }

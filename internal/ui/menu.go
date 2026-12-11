@@ -171,7 +171,11 @@ func BuildMenu(a Assets, l Layout, m *MenuModel) *DrawList {
 	out.Sprite(1, TableCommon2, "longbar", 0, menuBarY)
 	for _, b := range MenuButtons(a, l, &MenuModel{Keys: m.Keys}) {
 		if b.ID == MenuBack {
-			mbutton(out, 1, b, stateOf(b.ID, m.Hover, m.Pressed == b.ID && b.ID != ""))
+			// BACK is a bare text widget (IGAMEMNU 14, 0x6F2D70 tail) on the LONGBAR
+			// inside its 100x30 hit rect (462,712)-(561,742): the ctor makes no
+			// button sprite for it (only CM_* rows are drawn by 0x6F4C40), so the
+			// MBUT sprite (200 wide) must not be drawn here [C].
+			out.BoxText(1, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
 			continue
 		}
 		st := "cm" + stateOf(b.ID, m.Hover, m.Pressed == b.ID).suffix()

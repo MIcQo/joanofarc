@@ -63,6 +63,10 @@ func NewNullRenderDevice() *NullRenderDevice {
 	}
 }
 
+// Created is the cumulative number of GPU objects (programs, buffers, meshes,
+// textures, targets) ever created; first-frame lazy loads show up as growth.
+func (n *NullRenderDevice) Created() uint32 { return n.nextID }
+
 func (n *NullRenderDevice) allocID() uint32 {
 	n.nextID++
 	return n.nextID

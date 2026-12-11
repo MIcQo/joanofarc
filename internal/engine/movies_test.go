@@ -14,6 +14,7 @@ import (
 
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/platform"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources/vfs"
 )
 
@@ -340,5 +341,38 @@ func TestMoviesVideoFrameIsDrawnWithItsTexture(t *testing.T) {
 	}
 	if !nz {
 		t.Fatal("uploaded video frame is all black")
+	}
+}
+
+// A texture left over from a movie of another size must not swallow the next
+// movie's frames (INTRO.WMV flickered after ENLIGHT.WMV).
+func TestMoviesVideoTextureFollowsMovieSize(t *testing.T) {
+	r := newMovieRig(t, true)
+	nd := r.win.NullDevice()
+	r.step(10)
+	r.step(10)
+	m := r.mm()
+	if m.player == nil {
+		t.Fatal("no movie playing")
+	}
+	w, h := m.player.Size()
+	m.video = rendering.NewStreamTexture(m.e.Window.RenderDevice(), w+16, h+8) // stale, other size
+	m.gotFrame = false
+	for i := 0; i < 10 && !m.gotFrame; i++ {
+		r.step(33)
+	}
+	if !m.gotFrame || m.video == nil {
+		t.Fatal("no frame uploaded")
+	}
+	if tw, th := m.video.Size(); tw != w || th != h {
+		t.Fatalf("texture %dx%d, movie %dx%d", tw, th, w, h)
+	}
+	data := nd.Textures[m.video.ID()].Mips[0].Data
+	nz := false
+	for i := 0; i+3 < len(data); i += 4 {
+		nz = nz || data[i]|data[i+1]|data[i+2] != 0
+	}
+	if !nz {
+		t.Fatal("frame not uploaded")
 	}
 }

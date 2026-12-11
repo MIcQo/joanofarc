@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -181,6 +182,7 @@ func TestAIOrderExecution(t *testing.T) {
 // F2 plays them in both directions; without the tracks the switch is instant.
 func TestPlayRTSTransitionTracks(t *testing.T) {
 	_, ps := bootPlay(t, 1, false)
+	runTicks(ps, 400) // the mission-1 intro cut scene (about 10 s) locks the controls
 	if ps.cam.RTSInit == nil || ps.cam.RTSDeinit == nil {
 		t.Fatal("rts.cm tracks not installed")
 	}
@@ -264,5 +266,74 @@ func TestClipEffectsRecorded(t *testing.T) {
 		if len(ps.ClipEffects) != len(effectsOf(a)) {
 			t.Fatalf("%s: recorded %d effects, want %d", name, len(ps.ClipEffects), len(effectsOf(a)))
 		}
+	}
+}
+
+// TestPlayAIManyEngageHero: several hostile soldiers placed around the hero all
+// notice and engage her, not only the first one (playtest: one reacts).
+func TestPlayAIManyEngageHero(t *testing.T) {
+	for _, m := range []int{1, 2, 3} {
+		_, ps := bootPlay(t, m, false)
+		var group []*missionActor
+		for _, a := range ps.mp.actors {
+			en := ps.ai.ents[int(a.recno)]
+			if a.nation != 1 || en == nil || !en.hasRow || en.aiID < 1 || en.aiID > 5 ||
+				clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: "A"}) == nil {
+				continue
+			}
+			ang := float64(len(group)) * 0.9
+			d := float32(250 + 40*len(group))
+			a.pos = [3]float32{ps.pos[0] + d*float32(math.Cos(ang)), ps.pos[1] + d*float32(math.Sin(ang)), ps.pos[2]}
+			a.mover = nil
+			a.place()
+			group = append(group, a)
+			if len(group) == 5 {
+				break
+			}
+		}
+		if len(group) < 2 {
+			t.Logf("mission %d: only %d hostile AI units", m, len(group))
+			continue
+		}
+		runTicks(ps, 900)
+		engaged := 0
+		for _, a := range group {
+			en := ps.ai.ents[int(a.recno)]
+			if en == nil { // removed from the world: it fought and died
+				engaged++
+				continue
+			}
+			t.Logf("mission %d %s ai %d target %d mode %d queue %d", m, en.typeName, en.aiID, en.target, en.mode, en.queue.Len())
+			if en.target != 0 {
+				engaged++
+			}
+		}
+		if engaged < len(group) {
+			t.Errorf("mission %d: only %d of %d enemies engaged (%v)", m, engaged, len(group), ps.ai.Executed)
+		}
+	}
+}
+
+// TestMissionActorsCarryWeapons: enemies spawn with their default item.res
+// weapon and the weapon planes are drawn at the hand bone.
+func TestMissionActorsCarryWeapons(t *testing.T) {
+	_, ps := bootPlay(t, 1, true)
+	armed := 0
+	for _, a := range ps.mp.actors {
+		if len(a.weapons) > 0 {
+			armed++
+		}
+	}
+	if armed == 0 {
+		t.Fatalf("no actor carries a weapon among %d", len(ps.mp.actors))
+	}
+	n := 0
+	for _, p := range ps.mp.planes(nil) {
+		if p.Name == "weapon" && p.Mesh != 0 {
+			n++
+		}
+	}
+	if n < armed {
+		t.Fatalf("%d weapon planes for %d armed actors", n, armed)
 	}
 }

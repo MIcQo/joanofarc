@@ -110,40 +110,51 @@ func missionTable(n int) string {
 	return fmt.Sprintf("M%d", n)
 }
 
-// BuildLoading is the draw list of the current phase.
+// BuildLoading is the draw list of the current phase. The original keeps the
+// SL_BG1 frame, title, name and (from phase 3) the mission picture on screen
+// through phases 4..7 [C 0x756430: every phase block draws bg/scr/title/name];
+// phases 0..2 cover the picture area with an opaque black rect, phase 3 lifts
+// it (alpha 255 - ftol, a fade-IN of the picture), phase 7 fades the whole
+// screen to black over 500 ms (rect (0,0,1024,768), alpha ramp [H] rising)
+// before mode 9, so there is no black gap between loading and the mission.
 func BuildLoading(a Assets, l Layout, m *LoadingModel) *DrawList {
 	out := &DrawList{}
 	out.Rect(1, 0, 0, l.W, l.H, color.NRGBA{0, 0, 0, 255})
-	fade := func(ms int64) color.NRGBA { // alpha 255 - ftol(ms*255/2000)
-		v := 255 - int(ms*255/2000)
-		return color.NRGBA{255, 255, 255, uint8(max(0, min(255, v)))}
-	}
+	ramp := func(ms, dur int64) int { return int(max(0, min(255, ms*255/dur))) }
 	tbl := missionTable(m.Mission)
+	out.SpriteTint(5, tbl, "scr", 0, 194, White)
+	out.SpriteTint(1, "SL_BG1", "bg", 0, 0, White)
+	if m.Phase >= LoadTitle {
+		out.SpriteTint(5, tbl, "title", 416, 72, White)
+	}
+	if m.Phase >= LoadName {
+		nx := 276
+		if m.Mission == 6 {
+			nx = 152
+		}
+		out.SpriteTint(5, tbl, "name", nx, 352, White)
+		if m.Mission == 5 && m.S5Part > 0 {
+			out.SpriteTint(5, tbl, fmt.Sprintf("s5-part%d", m.S5Part), 320, 428, White)
+		}
+	}
+	// Black cover of the picture area (0,194)-(1023,581): opaque until phase 3.
+	cover := 0
 	switch {
-	case m.Phase <= LoadFadeOut:
+	case m.Phase < LoadFadeOut:
+		cover = 255
+	case m.Phase == LoadFadeOut:
+		cover = 255 - ramp(m.PhaseMS, 2000)
+	}
+	if cover > 0 {
+		out.Rect(5, 0, 194, 1024, 388, color.NRGBA{0, 0, 0, uint8(cover)})
+	}
+	if m.Phase >= LoadFrame && m.Phase <= LoadFade {
 		c := White
-		if m.Phase == LoadFadeOut {
-			c = fade(m.PhaseMS)
+		if m.Phase == LoadFrame { // frame fades in over its 1000 ms [H]
+			c = color.NRGBA{255, 255, 255, uint8(ramp(m.PhaseMS, 1000))}
 		}
-		out.SpriteTint(5, tbl, "scr", 0, 194, c)
-		out.SpriteTint(1, "SL_BG1", "bg", 0, 0, c)
-		if m.Phase >= LoadTitle {
-			out.SpriteTint(5, tbl, "title", 416, 72, c)
-		}
-		if m.Phase >= LoadName {
-			nx := 276
-			if m.Mission == 6 {
-				nx = 152
-			}
-			out.SpriteTint(5, tbl, "name", nx, 352, c)
-			if m.Mission == 5 && m.S5Part > 0 {
-				out.SpriteTint(5, tbl, fmt.Sprintf("s5-part%d", m.S5Part), 320, 428, c)
-			}
-		}
-	case m.Phase <= LoadFade:
-		c := White
 		if m.Phase == LoadFade {
-			c = fade(m.PhaseMS)
+			c = color.NRGBA{255, 255, 255, uint8(255 - ramp(m.PhaseMS, 2000))}
 		}
 		out.SpriteTint(5, "SL_COM", "bg", 408, 710, c)
 		out.SpriteTint(5, "SL_COM", "frame", 410, 712, c)
@@ -151,6 +162,9 @@ func BuildLoading(a Assets, l Layout, m *LoadingModel) *DrawList {
 		if m.Phase >= LoadRun {
 			out.SpriteTint(5, "SL_COM", "bar", m.Progress*2+405, 708, c)
 		}
+	}
+	if m.Phase == LoadHold {
+		out.Rect(6, 0, 0, 1024, 768, color.NRGBA{0, 0, 0, uint8(ramp(m.PhaseMS, 500))})
 	}
 	return out
 }

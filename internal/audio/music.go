@@ -290,3 +290,17 @@ func (d *Director) stop() {
 	}
 	d.state, d.calmCarry = musicIdle, 0
 }
+
+// Prefetch loads the track Update would start for desired/scenario without
+// starting it or moving the generator (the pick uses a copy of the stream), so
+// the first in-game Update finds the clip cached. Loading-screen use only.
+func (d *Director) Prefetch(typ TrackType, scenario int) {
+	if d == nil || d.load == nil {
+		return
+	}
+	row, ok := ChooseTrack(d.rows, typ, "", scenario, rng.New(d.rnd.Seed()))
+	if !ok {
+		return
+	}
+	_, _ = d.load(d.rows[row])
+}

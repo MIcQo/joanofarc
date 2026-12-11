@@ -25,5 +25,4 @@ sprite L1 COMMELE2/cm_ot @256,522
 text L1 "Quit To Main Menu" font=Goudy_bold_18 @256,522 box=512 align=1 vbox=64
 sprite L1 COMMELE2/cm_ot @256,590
 text L1 "Quit To Windows" font=Goudy_bold_18 @256,590 box=512 align=1 vbox=64
-sprite L1 COMMELE/mbut_ot @462,712
 text L1 "BACK" font=Goudy_bold_18 @462,712 box=100 align=1 vbox=30
