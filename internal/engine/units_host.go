@@ -51,7 +51,10 @@ type unitsHost struct {
 	CharMove int
 	// Hooks the play session can fill in; nil = defaults.
 	OnQuitRTS func()
-	OrderOf   func(u int) int
+	// Game are the live-game services of the Q4.27 built-ins (GameHost); a nil
+	// field keeps the original's "no such object" answer.
+	Game    gameHooks
+	OrderOf func(u int) int
 	// OnXP / OnLevelUp report an XP award and the levels it gained (the
 	// "EXPUP" / "LEVELUP" messages of 0x5229A0 / 0x522C40); nil = ignored.
 	OnXP      func(u, xp int)

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"math"
 	"strconv"
 )
 
@@ -12,7 +13,10 @@ import (
 // Campaign, Load a Campaign, Options, Credits, Quit; MAINMENU rows 1, 2, 3,
 // 11, 4) slide in from x = -512 once the decor has faded in; New Campaign
 // swaps them for the difficulty sub-menu (rows 5..9: EASY, NORMAL, HARD, VERY
-// HARD, CANCEL; Esc = CANCEL). There is no Continue entry.
+// HARD, CANCEL; Esc = CANCEL). There is no Continue entry. Leaving the menu is
+// an instant reset (0x70D670: every call has the instant flag), so a choice is
+// reported at once and the model returns to its start state; the slide speeds
+// of i15 Q10 are arguments that are ignored there [C i22 section 2].
 //
 // Each row is the bar sprite of table MENU_B (main rows L_OT / L_OV / L_DW +
 // L_MARK studs, sub rows M_OT / M_OV / M_DW + M_LA / M_RA arrows) with the
@@ -37,10 +41,15 @@ const (
 const (
 	MainMenuHoldMS = 1000 // +0x342A intro delay
 	mmRowSpeed     = 3500.0
-	mmAlabSpeed    = 1200.0 // alab_l / alab_r
-	mmLeaSpeed     = 1600.0 // lea_l / lea_r
-	mmBarSpeed     = 7680.0 // logo_bar
-	mmRowNextX     = -301   // [C 0x70ACB0] the next row starts once this one passed x > -0x12D
+	mmRowAccel     = -1500.0 // main / sub rows sliding in
+	mmRowBrake     = -4000.0 // accel overwritten once x is in [-409.6, 0)
+	mmRowBrakeX    = -409.6  // 0x9DEC80
+	mmLeaveSpeed   = 10.0    // the ease-in of the rows sent back to x = -512
+	mmLeaveAccel   = 12000.0 // 0x463B8000
+	mmAlabSpeed    = 1200.0  // alab_l / alab_r
+	mmLeaSpeed     = 1600.0  // lea_l / lea_r
+	mmBarSpeed     = 7680.0  // logo_bar
+	mmRowNextX     = -301    // [C 0x70ACB0] the next row starts once this one passed x > -0x12D
 	mmOff          = -512.0
 )
 
@@ -104,12 +113,15 @@ type MainMenuResult struct {
 type MainMenuModel struct {
 	TimeMS         int64
 	Sub            bool // the difficulty rows are up
-	Leaving        bool // a choice was made, the groups slide out
 	Hover, Pressed string
+	// Sounds are the cues raised since the last DrainSounds: MENU_SLIDE_IN,
+	// BUTTON_SLIDE_MANY (rows and sub rows start), MENU_SLIDE_OUT (cancel).
+	Sounds []string
 
 	// Slid positions (x; y is fixed per row).
 	alabL, alabR, leaL, leaR, barX float32
 	mainX, subX                    [5]float32
+	mainS, subS                    [5]*rowSlide
 	// Alphas of the decor sprites, faded in one after the other by the intro
 	// cascade (0 until their turn).
 	aMain, aAlabS, aGold, aLogo, aSphere, aJoan, aStripe fade
@@ -117,8 +129,66 @@ type MainMenuModel struct {
 	alabGo, leaGo, barGo bool
 	rowGo                [5]bool
 	sentIn               bool // the slide-in cue fired (MENU_SLIDE_IN)
-	pending              MainMenuResult
-	finished             bool
+}
+
+// rowSlide is the animator of a menu row (0x61E020 with speed and accel):
+// along the 1-D distance s = v0*t + a*t^2/2 until the target; rows sliding in
+// switch the accel to -4000 once x is in [-409.6, 0). Closed form per piece, so
+// it does not depend on the frame length.
+type rowSlide struct {
+	x0, target float64
+	v0, a      float64
+	brake      bool
+	t          float64 // seconds since the start
+}
+
+// solveDist returns the smallest t >= 0 with v*t + a*t*t/2 = d (d >= 0), or
+// ok = false when the motion stalls before covering d.
+func solveDist(v, a, d float64) (float64, bool) {
+	if d <= 0 {
+		return 0, true
+	}
+	if a == 0 {
+		return d / v, v > 0
+	}
+	disc := v*v + 2*a*d
+	if disc < 0 {
+		return 0, false
+	}
+	t := (-v + math.Sqrt(disc)) / a
+	return t, t >= 0
+}
+
+// at is the position after the elapsed time and whether the target was reached.
+func (r *rowSlide) at() (float64, bool) {
+	dir := 1.0
+	if r.target < r.x0 {
+		dir = -1
+	}
+	dist := math.Abs(r.target - r.x0)
+	type piece struct{ a, upto float64 }
+	pieces := []piece{{r.a, dist}}
+	if line := (mmRowBrakeX - r.x0) * dir; r.brake && line > 0 && line < dist {
+		pieces = []piece{{r.a, line}, {mmRowBrake, dist}}
+	}
+	t, v, s0 := r.t, r.v0, 0.0
+	for _, p := range pieces {
+		tp, ok := solveDist(v, p.a, p.upto-s0)
+		if !ok { // the speed runs out first: the row stops where it is
+			tt := 0.0
+			if p.a < 0 && v > 0 {
+				tt = math.Min(t, -v/p.a)
+			}
+			return r.x0 + dir*(s0+v*tt+p.a*tt*tt/2), false
+		}
+		if t < tp {
+			return r.x0 + dir*(s0+v*t+p.a*t*t/2), false
+		}
+		t -= tp
+		v += p.a * tp
+		s0 = p.upto
+	}
+	return r.target, true
 }
 
 // fade is an alpha moving to a target at rate per second.
@@ -160,9 +230,9 @@ func approach(cur, target float32, speed float64, dtMS int64) float32 {
 	return cur
 }
 
-// Active reports whether the rows can be clicked: slid in, nothing leaving.
+// Active reports whether the rows can be clicked: slid in.
 func (m *MainMenuModel) Active() bool {
-	if m.Leaving || m.TimeMS < MainMenuHoldMS {
+	if m.TimeMS < MainMenuHoldMS {
 		return false
 	}
 	xs := &m.mainX
@@ -177,39 +247,33 @@ func (m *MainMenuModel) Active() bool {
 	return true
 }
 
-// Advance moves the menu by dtMS. It returns the choice once the slide-out of
-// a New Campaign / Credits / Quit choice has finished (exactly once).
+// Advance moves the menu by dtMS. The choice itself is reported by Click: the
+// original leaves by an instant reset, with no slide-out. The return value is
+// kept for callers and is always empty.
 func (m *MainMenuModel) Advance(dtMS int64) MainMenuResult {
 	m.TimeMS += dtMS
 	if m.TimeMS < MainMenuHoldMS {
 		return MainMenuResult{}
 	}
-	if !m.Leaving {
-		m.cascade()
-	}
-	// target of a decor slide: its rest position once triggered, the start
-	// position before, off screen while leaving.
-	decor := func(cur *float32, go1 bool, start, rest, off float32, speed float64) {
+	m.cascade()
+	decor := func(cur *float32, go1 bool, start, rest float32, speed float64) {
 		target := start
 		if go1 {
 			target = rest
 		}
-		if m.Leaving {
-			target = off
-		}
 		*cur = approach(*cur, target, speed, dtMS)
 	}
-	decor(&m.alabL, m.alabGo, -188, 0, -188, mmAlabSpeed)
-	decor(&m.alabR, m.alabGo, 1024, 836, 1024, mmAlabSpeed)
-	decor(&m.leaL, m.leaGo, -264, 0, -264, mmLeaSpeed)
-	decor(&m.leaR, m.leaGo, 1024, 760, 1024, mmLeaSpeed)
-	decor(&m.barX, m.barGo, 1024, 0, 1024, mmBarSpeed)
+	decor(&m.alabL, m.alabGo, -188, 0, mmAlabSpeed)
+	decor(&m.alabR, m.alabGo, 1024, 836, mmAlabSpeed)
+	decor(&m.leaL, m.leaGo, -264, 0, mmLeaSpeed)
+	decor(&m.leaR, m.leaGo, 1024, 760, mmLeaSpeed)
+	decor(&m.barX, m.barGo, 1024, 0, mmBarSpeed)
 	for _, f := range []*fade{&m.aMain, &m.aAlabS, &m.aGold, &m.aLogo, &m.aSphere, &m.aJoan, &m.aStripe} {
 		f.step(dtMS)
 	}
 	// The rows start one after the other once the stripe is up: row 0 when the
 	// stripe alpha is 1, row i when row i-1 passed x > -301 [C 0x70ACB0].
-	if !m.rowGo[0] && m.aStripe.cur == 1 {
+	if !m.rowGo[0] && m.aStripe.cur == 1 && m.mainX[0] == mmOff {
 		m.rowGo[0] = true
 	}
 	for i := 1; i < len(m.rowGo); i++ {
@@ -219,23 +283,52 @@ func (m *MainMenuModel) Advance(dtMS int64) MainMenuResult {
 	}
 	for i := range m.mainX {
 		mainT, subT := float32(0), float32(mmOff)
-		switch {
-		case m.Leaving:
-			mainT = mmOff
-		case m.Sub:
+		if m.Sub {
 			mainT, subT = mmOff, 0
 		}
-		if !m.rowGo[len(m.rowGo)-1] && !m.rowGo[i] { // first slide-in: not started yet
-			continue
+		if m.rowGo[i] {
+			m.slideRow(i, &m.mainX[i], &m.mainS[i], mainT, dtMS)
 		}
-		m.mainX[i] = approach(m.mainX[i], mainT, mmRowSpeed, dtMS)
-		m.subX[i] = approach(m.subX[i], subT, mmRowSpeed, dtMS)
-	}
-	if m.Leaving && !m.finished && m.slidOut() {
-		m.finished = true
-		return m.pending
+		m.slideRow(i, &m.subX[i], &m.subS[i], subT, dtMS)
 	}
 	return MainMenuResult{}
+}
+
+// slideRow moves one row toward target: a new target starts a slide at 3500 px/s
+// with accel -1500 (-4000 inside [-409.6, 0)) when going in, or the ease-in
+// (10 px/s, +12000) when going back to x = -512 [C 0x70ACB0 / 0x70B94A].
+func (m *MainMenuModel) slideRow(i int, x *float32, s **rowSlide, target float32, dtMS int64) {
+	if *s == nil || (*s).target != float64(target) {
+		if *x == target {
+			*s = nil
+			return
+		}
+		sl := &rowSlide{x0: float64(*x), target: float64(target)}
+		if target == 0 {
+			sl.v0, sl.a, sl.brake = mmRowSpeed, mmRowAccel, true
+			if i == 0 {
+				m.Sounds = append(m.Sounds, "BUTTON_SLIDE_MANY")
+			}
+		} else {
+			sl.v0, sl.a = mmLeaveSpeed, mmLeaveAccel
+		}
+		*s = sl
+	}
+	sl := *s
+	sl.t += float64(dtMS) / 1000
+	pos, done := sl.at()
+	if done {
+		*x = target
+		return
+	}
+	*x = float32(math.Trunc(pos))
+}
+
+// DrainSounds returns and clears the cues raised since the last call.
+func (m *MainMenuModel) DrainSounds() []string {
+	s := m.Sounds
+	m.Sounds = nil
+	return s
 }
 
 // cascade is the intro chain of 0x70ACB0: each decor piece starts when the
@@ -274,28 +367,17 @@ func (m *MainMenuModel) cascade() {
 	}
 }
 
-func (m *MainMenuModel) slidOut() bool {
-	if m.alabL != -188 || m.alabR != 1024 || m.leaL != -264 || m.leaR != 1024 || m.barX != 1024 {
-		return false
-	}
-	for i := range m.mainX {
-		if m.mainX[i] != mmOff || m.subX[i] != mmOff {
-			return false
-		}
-	}
-	return true
-}
-
 // Esc backs out of the sub-menu (the CANCEL row's hot key).
 func (m *MainMenuModel) Esc() {
 	if m.Active() && m.Sub {
 		m.Sub = false
+		m.Sounds = append(m.Sounds, "MENU_SLIDE_OUT")
 	}
 }
 
-// Click applies a click on a row. Load and Options act at once (their pages
-// open over the menu); the others start the slide-out and report through
-// Advance.
+// Click applies a click on a row. New Campaign opens the difficulty rows;
+// every other choice is returned at once and the menu resets itself to its
+// start state like 0x70D670 (no slide-out).
 func (m *MainMenuModel) Click(id string) MainMenuResult {
 	if !m.Active() {
 		return MainMenuResult{}
@@ -304,9 +386,10 @@ func (m *MainMenuModel) Click(id string) MainMenuResult {
 		switch id {
 		case MMIDCancel:
 			m.Sub = false
+			m.Sounds = append(m.Sounds, "MENU_SLIDE_OUT")
 		case "d0", "d1", "d2", "d3":
 			d, _ := strconv.Atoi(id[1:])
-			m.Leaving, m.pending = true, MainMenuResult{Action: MMNewGame, Difficulty: d}
+			return m.leave(MainMenuResult{Action: MMNewGame, Difficulty: d})
 		}
 		return MainMenuResult{}
 	}
@@ -318,11 +401,18 @@ func (m *MainMenuModel) Click(id string) MainMenuResult {
 	case MMIDOptions:
 		return MainMenuResult{Action: MMOptions}
 	case MMIDCredits:
-		m.Leaving, m.pending = true, MainMenuResult{Action: MMCredits}
+		return m.leave(MainMenuResult{Action: MMCredits})
 	case MMIDQuit:
-		m.Leaving, m.pending = true, MainMenuResult{Action: MMQuit}
+		return m.leave(MainMenuResult{Action: MMQuit})
 	}
 	return MainMenuResult{}
+}
+
+// leave is 0x70D670: every widget is teleported to its start position, the
+// flags and the intro timer are cleared, then the mode changes.
+func (m *MainMenuModel) leave(r MainMenuResult) MainMenuResult {
+	*m = *NewMainMenu()
+	return r
 }
 
 // MainMenuButtons are the hit rectangles of the visible group at its current

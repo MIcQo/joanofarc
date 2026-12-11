@@ -52,6 +52,8 @@ type frontEnd struct {
 	loadSave    *savecompat.SAVFile
 
 	quit *ui.QuitFadeModel // the quit fade in progress (0x6E4C00), nil = none
+	// ending is the slide show in progress over the paused mission, nil = none.
+	ending *ui.EndingModel
 
 	cfg *savecompat.ConfigDat // CONFIG.DAT (+0x0A difficulty, options)
 }
@@ -389,14 +391,33 @@ func (fe *frontEnd) nextMission() {
 }
 
 // startEnding is 0x6D19E0(type): 0 good ending (NEXT MISSION on mission 8),
-// 1 bad ending (script verb show_ending(1)). TODO(ending): the slide show
-// (docs/ghidra/i15-frontend.md Q8b state machine) is not built: its per-slide
-// pan/zoom arguments of 0x61EA80/0x61E020 are only in the 0x6CE450 decompile and
-// not in the spec. Until then the ending hands over to the credits, which is
-// where the original goes when the slides end (state 16: setter(15)).
+// 1 bad ending (script verb show_ending(1)). The slide show (ui.EndingModel)
+// runs over the paused mission and ends in the credits (state 16 / the first
+// frame of the bad ending's state 15: setter(15)).
 func (fe *frontEnd) startEnding(kind int) {
-	fe.e.Logger.Warn("ending slide show not implemented, going to the credits", "ending", kind)
-	fe.e.Modes.Request(ModeCredits)
+	if fe.ending != nil {
+		return
+	}
+	fe.ending = ui.NewEnding(kind)
+	fe.e.SetPaused(true) // the modal pause of 0x6D19E0 (DAT_00A500D2)
+}
+
+// tickEnding advances the slide show on the real frame dt and plays its cues;
+// at its end the scenario is released and the credits start.
+func (fe *frontEnd) tickEnding(dtMS int64) {
+	en := fe.ending
+	if en == nil {
+		return
+	}
+	en.Advance(dtMS)
+	for _, s := range en.DrainSounds() {
+		fe.e.Audio.playCode(s)
+	}
+	if en.Done() {
+		fe.ending = nil
+		fe.e.SetPaused(false)
+		fe.e.Modes.Request(ModeCredits)
+	}
 }
 
 // startQuit is 0x6E4C00: arg QuitToMenu / QuitToWindows.
@@ -537,9 +558,15 @@ func (mm *menuMode) Update(dtMS int64, _ platform.InputSnapshot) {
 		return
 	}
 	mm.act(mm.m.Advance(dtMS))
-	// TODO(menu audio): MENU_SLIDE_IN / BUTTON_SLIDE_MANY cues and the menu
-	// music need the audio runtime, which is only opened with a mission.
-	mm.m.SlideInStarted()
+	// The cues of 0x70ACB0 / 0x70B94A (no hover or click sound exists). The
+	// audio runtime is only opened with a mission, so they are silent until
+	// one was played [H].
+	if mm.m.SlideInStarted() {
+		fe.e.Audio.playCode("MENU_SLIDE_IN")
+	}
+	for _, c := range mm.m.DrainSounds() {
+		fe.e.Audio.playCode(c)
+	}
 }
 
 func (mm *menuMode) Render(w platform.Window) {
@@ -710,6 +737,7 @@ func (f *missionFlow) assets() ui.Assets {
 func (f *missionFlow) update(dtMS int64) {
 	fe := f.e.fe
 	fe.tickQuit(dtMS)
+	fe.tickEnding(dtMS)
 	if f.over != nil {
 		f.over.Advance(dtMS)
 	}
@@ -740,7 +768,7 @@ func (f *missionFlow) input(in platform.InputSnapshot) bool {
 	down := in.MouseDown[platform.MouseLeft]
 	click := down && !f.down
 	f.down = down
-	if fe.quit != nil {
+	if fe.quit != nil || fe.ending != nil {
 		return true
 	}
 	if f.over == nil {
@@ -776,6 +804,9 @@ func (f *missionFlow) overlay() {
 	}
 	if f.over != nil {
 		h.renderer.Draw(ui.BuildGameOver(h.assets, ui.Default, f.over))
+	}
+	if en := f.e.fe.ending; en != nil {
+		h.renderer.Draw(ui.BuildEnding(h.assets, ui.Default, en))
 	}
 	if q := f.e.fe.quit; q != nil {
 		h.renderer.Draw(ui.BuildQuitFade(h.assets, ui.Default, q))

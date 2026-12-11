@@ -154,9 +154,19 @@ func (ps *playSession) heroJumpAttack(heavy bool) bool {
 // heroControls handles the hero's action keys in the order of the original
 // controller: bow toggle and fire, potions, energy attack, then the rush and
 // jump chords. It reports whether a key consumed the frame's attack presses.
-func (ps *playSession) heroControls(f *input.Frame) bool {
+func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 	cb := ps.cb
 	light, heavy := f.IsPressed(input.ActLightAttack), f.IsPressed(input.ActHeavyAttack)
+	if cu := ps.heroCU(); cu != nil && cb.mounted(cu) {
+		// 0x43C5C0 -> 0x43CA90: the rider only has the lance attacks; the
+		// on-foot chain never starts [C].
+		if heavy {
+			ps.heroMountedAttack(true)
+		} else if light {
+			ps.heroMountedAttack(false)
+		}
+		return light || heavy
+	}
 	if f.IsPressed(input.ActUseHPItem) {
 		cb.usePotion(ps.heroCU(), true)
 	}
@@ -174,8 +184,19 @@ func (ps *playSession) heroControls(f *input.Frame) bool {
 	if ps.heroBow(f, light) {
 		return true
 	}
+	// 0x437910: energy = the key or both attack keys together.
 	if f.IsPressed(input.ActEnergyAttack) || light && heavy {
-
+		if ps.heroEnergyAttack() {
+			return true
+		}
+	}
+	// 0x4363A0(defend): the defend key starts the down attack when a downed
+	// enemy is in reach; otherwise it is the guard (0x436250) [C].
+	if f.IsDown(input.ActDefend) && ps.heroDownAttackKey() {
+		return true
+	}
+	if ps.heroJumpKey(f, dtMs) {
+		return true
 	}
 	if ps.jumpPhase {
 		switch {
@@ -438,14 +459,14 @@ func (ps *playSession) stepBodyAlone(dtMs int) {
 		ps.bodyStepped = false
 		return
 	}
-	if ps.body.OnGround && ps.body.VZ == 0 {
+	if ps.body.OnGround && ps.body.VZ == 0 && !ps.jump.active() {
 		return
 	}
 	gh := ps.pos[2]
 	if st := ps.mp.stage; st != nil && st.Nav != nil {
 		gh = st.Nav.GroundHeight(ps.pos[0], ps.pos[1], ps.pos[2])
 	}
-	ps.body.Step(gh/physics.UnitsPerMetre, 1, float32(dtMs)/1000)
+	ps.stepBody(gh/physics.UnitsPerMetre, dtMs)
 	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
 	ps.placeHero()
 }

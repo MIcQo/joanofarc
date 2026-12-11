@@ -109,13 +109,68 @@ func TestSMSTicker(t *testing.T) {
 	if len(s.Nodes) != 3 || s.Nodes[2].Text != "f3" {
 		t.Fatalf("flag 1: %+v", s.Nodes)
 	}
-	s.Advance(2999)
-	if s.Head() != "urgent" {
-		t.Fatal("held 3000 ms")
+	// The 3000 ms hold starts once the line has slid in (fade 1.5/s: 0.67 s),
+	// and the line pops after it has slid out again.
+	ms := 0
+	for ; s.Head() == "urgent" && ms < 20000; ms += 2 {
+		s.Advance(2)
 	}
-	s.Advance(1)
-	if s.Head() != "b" {
-		t.Fatalf("popped: %q", s.Head())
+	if s.Head() != "b" || ms < 3000+660 || ms > 3000+660+1500 {
+		t.Fatalf("popped %q after %d ms", s.Head(), ms)
+	}
+}
+
+// i22 addendum B3: slide-in at 2700 px/s (accel -1000), hold, text out with
+// +1600, the bar after the text passed 20 % of its width; frame length does
+// not matter.
+func TestSMSSlideTimeline(t *testing.T) {
+	run := func(dt int) (arrived, popped int, barLate bool) {
+		s := SMSTicker{Measure: func(string) int { return 300 }}
+		s.Push("You have picked up a sword.", 0, 0)
+		s.Advance(dt)
+		if s.W1.X >= 0 || s.W2.X >= 0 || s.W1.Alpha > 0.1 {
+			t.Fatalf("starts off screen: %d %d", s.W1.X, s.W2.X)
+		}
+		ms := dt
+		for ; s.Head() != "" && ms < 20000; ms += dt {
+			s.Advance(dt)
+			if arrived == 0 && s.W1.X == 0 && s.W1.Alpha == 1 && s.W2.X == 0 {
+				arrived = ms
+			}
+			if s.state == smsOutBar && s.W1.X > -60 {
+				barLate = true // the bar may only leave once the text is 60 px (20 %) out
+			}
+		}
+		return arrived, ms, barLate
+	}
+	a2, p2, late := run(2)
+	a33, p33, _ := run(33)
+	if late {
+		t.Fatal("the bar left before the text passed 20 % of its width")
+	}
+	if a2 < 660 || a2 > 700 { // alpha 1.5/s dominates the 0.1 s slide
+		t.Fatalf("arrival %d ms", a2)
+	}
+	if d := a2 - a33; d < -34 || d > 34 {
+		t.Fatalf("arrival differs: %d vs %d", a2, a33)
+	}
+	if d := p2 - p33; d < -100 || d > 100 {
+		t.Fatalf("pop differs: %d vs %d", p2, p33)
+	}
+	if p2 < a2+3000+400 {
+		t.Fatalf("popped too early: %d (arrived %d)", p2, a2)
+	}
+}
+
+func TestBuildSMSDrawsBarAndBlackText(t *testing.T) {
+	s := SMSTicker{Measure: func(string) int { return 300 }}
+	s.Push("Map loaded.", 0, 0)
+	for i := 0; i < 400; i++ {
+		s.Advance(2)
+	}
+	out := BuildSMS(newFake(), Default, &s).String()
+	if !strings.Contains(out, "SMS/QLC_BAR @0,516") || !strings.Contains(out, `text L9 "Map loaded." font=Goudy14(22) white @0,518`) || !strings.Contains(out, "rgba=0,0,0,255") {
+		t.Fatalf("draw list:\n%s", out)
 	}
 }
 

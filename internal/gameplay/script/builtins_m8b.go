@@ -472,6 +472,9 @@ func registerM8b(r Registry) {
 		// returned. [H] for the target selection.
 		m := misc(c)
 		m.SwitchRequests = append(m.SwitchRequests, a.Int(0))
+		if g, ok := c.Host.(GameHost); ok {
+			g.SwitchControllable(a.Int(0)) // 0x432300 resolves and rebinds the controller
+		}
 		return Int(1), nil
 	})
 	r.reg("del_end_condition", func(c *Ctx, a Args) (Value, error) { // 0x65A370 -> 0x471EF0
@@ -509,9 +512,13 @@ func registerM8b(r Registry) {
 		return Int(0), nil
 	})
 	r.reg("get_minimap_icon_display_enable", func(c *Ctx, a Args) (Value, error) { // 0x65ECF0
-		// Needs the minimap object (0x44CF30/0x44CF10) and the icon table
-		// (0x71D1E0): no minimap UI is attached to the script host, so the
-		// original's "no minimap" answer 0 is returned.
+		// 0 without a minimap (0x44CF30/0x44CF10); else the display byte of
+		// the marker of that name, 0 on a miss (0x71D1E0).
+		if g, ok := c.Host.(GameHost); ok {
+			if on, present := g.MinimapIconEnabled(a.Str(0)); present && on {
+				return Int(1), nil
+			}
+		}
 		return Int(0), nil
 	})
 	r.reg("set_can_recruit_flag", func(c *Ctx, a Args) (Value, error) { // 0x654BC0 (facility, flag): byte +0x97
@@ -660,7 +667,13 @@ func registerM8b(r Registry) {
 		// Re-creates the unit's default weapon items from its two equipment
 		// slots (+0x1BD/+0x1BF); the equipment containers are not modelled
 		// (stub): the call only reports whether the unit exists.
-		return Bool(unitRec(h, a.Int(0)) != nil), nil
+		if unitRec(h, a.Int(0)) == nil {
+			return Bool(false), nil
+		}
+		if g, ok := h.(GameHost); ok {
+			g.DefaultWeapon(a.Int(0)) // the equipment side effect (0x49EA90 / 0x50A480)
+		}
+		return Bool(true), nil
 	})
 	r.reg("get_gate_need_key", func(c *Ctx, a Args) (Value, error) { // 0x652590 (item): the gate object's byte at +0xCE
 		if a.Int(0) == 0 {
@@ -974,12 +987,25 @@ func registerM8b(r Registry) {
 		return Float(0), nil
 	})
 	ru("unit_dist_to_track", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65D6F0 (unit, track, 0|1): float
-		// Distance in x,y from the unit to the first (0) or last (1) point of a
-		// track; 0.0 when the unit has no track object (+0x339, its +0x5C) or the
-		// track is missing. The track data (.cm paths, 0x49AB40) is not loaded
-		// in the script host, so the result is the original's "no track" 0.0
-		// (stub for the geometry).
-		return Float(0), nil
+		// Distance in x,y from the unit to the first (0) or last (nonzero) key
+		// of the track; 0.0 for an unknown unit or track. The original also
+		// needs the unit's path object (+0x339 -> +0x5C); the port has none per
+		// unit, so only the track lookup is tested [H].
+		r := unitRec(h, a.Int(0))
+		g, ok := h.(GameHost)
+		if r == nil || !ok {
+			return Float(0), nil
+		}
+		first, last, ok := g.TrackEnds(a.Int(1) & 0xFFFF)
+		if !ok {
+			return Float(0), nil
+		}
+		end := first
+		if a.Int(2) != 0 {
+			end = last
+		}
+		dx, dy := float64(end[0]-r.f32(uPos)), float64(end[1]-r.f32(uPos+4))
+		return Float(math.Sqrt(dx*dx + dy*dy)), nil
 	})
 	ru("is_unit_parked", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65D560: unit +4 = place recno, +6 = parking slot (1-based)
 		r := unitRec(h, a.Int(0))
@@ -1310,16 +1336,26 @@ func registerM8b(r Registry) {
 		return Int(0), nil
 	})
 	ru("is_facing_enemy", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6526E0 (unit, other)
-		// The decompile compares a truncated angle with the x87 top of stack
-		// and cannot be read back into a formula (0x50AC00 follows the angle
-		// helper); documented stub returning 0 of the original int/bool type.
-		return Int(0), nil
+		// 0x6526E0: the bearing from the first to the second unit goes through
+		// the byte angle (rad * 40.74366543152521, low byte of the truncation;
+		// degrees = byte * 1.40625) and is compared with the first unit's
+		// desired heading float (+0x1E) for exact equality. No nation test.
+		u, o := unitRec(h, a.Int(0)), unitRec(h, a.Int(1))
+		if u == nil || o == nil {
+			return Int(0), nil
+		}
+		return Bool(FacingEquals(o.f32(uPos)-u.f32(uPos), o.f32(uPos+4)-u.f32(uPos+4), u.f32(uHeading))), nil
 	})
 	ru("can_attack_down", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x652AA0 (unit): 0x500D40(0x22)
-		// Asks the unit's animation object (+0x2F1) whether the 0x22 attack
-		// exists in its action list (0x4168D0 tables, not loaded in the script
-		// host): documented stub, 0 (the original's answer for a unit without an
-		// animation object).
+		// Asks the unit's animation object whether the 0x22 attack exists in
+		// its action list; 0 for a unit without one. The downed-enemy scan is
+		// 0x652820, not this call.
+		if unitRec(h, a.Int(0)) == nil {
+			return Int(0), nil
+		}
+		if g, ok := h.(GameHost); ok && g.UnitCanAttackDown(a.Int(0)) {
+			return Int(1), nil
+		}
 		return Int(0), nil
 	})
 	hostileToHero := func(h UnitHost, n int) bool { // 0x5094D0 from the main character
@@ -1574,4 +1610,14 @@ func registerM8b(r Registry) {
 // create a unit of a type id for a nation slot (0x51DFC0).
 type UnitSpawner interface {
 	SpawnUnitByType(typeID, nation int) int
+}
+
+// FacingEquals is the comparison of is_facing_enemy (0x6526E0): the bearing of
+// (dx, dy) quantised through the 0..255 byte angle (0x576240: x40.743665..., low
+// byte of the truncation; 0x576300: x1.40625 degrees) and truncated to an
+// integer, compared exactly with the desired heading in degrees.
+func FacingEquals(dx, dy, desiredDeg float32) bool {
+	rad := math.Atan2(float64(dy), float64(dx))
+	b := byte(int32(rad * 40.74366543152521))
+	return float32(int32(float64(b)*1.40625)) == desiredDeg
 }

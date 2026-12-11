@@ -143,6 +143,12 @@ func newHUD(e *Engine, scene *rendering.Scene, mp *missionPreview) (*hudRuntime,
 			}
 		}
 	}
+	h.sms.Measure = func(text string) int { // 0x624F00 in the SMS font
+		if f, err := h.assets.Font(ui.FontSMS); err == nil && f != nil {
+			return ui.MeasureText(f, text)
+		}
+		return 0
+	}
 	e.UIOwnsEscape = true
 	return h, nil
 }
@@ -298,6 +304,7 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 		return
 	}
 	ws := sc.State()
+	applyIcons(h.enabled, ws.Icons)
 	if h.sc.victory != nil {
 		h.sc.victory.AgeMs += realDtMs
 	}
@@ -465,6 +472,9 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	}
 	if ps.rts.Active && h.pages.Current == ui.PageNone {
 		h.renderer.Draw(ui.BuildRTS(h.assets, ui.Default, h.rtsModel(ps)))
+	}
+	if ws == nil || !ui.SMSSuppressed(ws.Cut.Active) {
+		h.renderer.Draw(ui.BuildSMS(h.assets, ui.Default, &h.sms)) // 0x6E5280: not drawn during cut scenes
 	}
 	if ws != nil {
 		h.drawModal(ws, ps)

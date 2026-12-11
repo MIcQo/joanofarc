@@ -42,7 +42,7 @@ func TestMainMenuTimelineAndChoices(t *testing.T) {
 		t.Fatalf("decor rest positions: %v %v %v %v %v", m.alabL, m.alabR, m.leaL, m.leaR, m.barX)
 	}
 	// Load and Options act at once.
-	if r := m.Click(MMIDLoad); r.Action != MMLoad || m.Leaving {
+	if r := m.Click(MMIDLoad); r.Action != MMLoad {
 		t.Fatalf("load: %+v", r)
 	}
 	if r := m.Click(MMIDOptions); r.Action != MMOptions {
@@ -69,29 +69,30 @@ func TestMainMenuTimelineAndChoices(t *testing.T) {
 	}
 	m.Click(MMIDNew)
 	runMenu(m, 400)
-	m.Click("d2") // HARD
-	if !m.Leaving || m.Active() {
-		t.Fatal("a difficulty starts the slide-out")
-	}
-	res := runMenu(m, 1000)
+	res := m.Click("d2") // HARD: reported at once, no slide-out
 	if res.Action != MMNewGame || res.Difficulty != 2 {
 		t.Fatalf("result: %+v", res)
 	}
+	if m.TimeMS != 0 || m.Sub || m.aMain.cur != 0 || m.mainX[0] != mmOff || m.alabL != -188 || m.barX != 1024 {
+		t.Fatalf("0x70D670 resets every widget instantly: %+v", m)
+	}
 	if r := m.Advance(2); r.Action != MMNone {
-		t.Fatal("the result is reported once")
+		t.Fatal("nothing is reported later")
 	}
 }
 
-func TestMainMenuQuitAndCreditsSlideOut(t *testing.T) {
+func TestMainMenuQuitAndCreditsLeaveInstantly(t *testing.T) {
 	for _, tc := range []struct {
 		id  string
 		act MainMenuAction
 	}{{MMIDQuit, MMQuit}, {MMIDCredits, MMCredits}} {
 		m := NewMainMenu()
 		runMenu(m, 6000)
-		m.Click(tc.id)
-		if res := runMenu(m, 1000); res.Action != tc.act {
+		if res := m.Click(tc.id); res.Action != tc.act {
 			t.Fatalf("%s: %+v", tc.id, res)
+		}
+		if m.mainX[0] != mmOff || m.TimeMS != 0 {
+			t.Fatalf("%s: not reset", tc.id)
 		}
 	}
 }
@@ -348,5 +349,78 @@ func TestMainMenuFrameLengthIndependent(t *testing.T) {
 	}
 	if a.aJoan.cur != b.aJoan.cur || a.aStripe.cur != b.aStripe.cur || a.mainX != b.mainX || a.alabL != b.alabL || a.leaR != b.leaR || a.barX != b.barX {
 		t.Fatal("rest states differ between 2 ms and 33 ms frames")
+	}
+}
+
+// The rows slide in with 3500 px/s and accel -1500, braking at -4000 inside
+// [-409.6, 0): the speed at arrival is about 3000 px/s, the row ripple starts
+// when the previous row passed x > -301, and the motion is the same at 2 ms
+// and 33 ms frames (closed form).
+func TestRowSlideKinematics(t *testing.T) {
+	r := &rowSlide{x0: -512, target: 0, v0: mmRowSpeed, a: mmRowAccel, brake: true}
+	r.t = 0.0295
+	x, done := r.at()
+	if done || x < -420 || x > -400 {
+		t.Fatalf("brake line crossed near t=29.5 ms: %v", x)
+	}
+	r.t = 10
+	if x, done := r.at(); !done || x != 0 {
+		t.Fatalf("arrives: %v %v", x, done)
+	}
+	// unbraked rows from the sub-menu leave: ease-in 10 px/s + 12000
+	l := &rowSlide{x0: 0, target: -512, v0: mmLeaveSpeed, a: mmLeaveAccel}
+	l.t = 0.28
+	if x, done := l.at(); done || x > -400 {
+		t.Fatalf("ease-in at 0.28 s: %v %v", x, done)
+	}
+	l.t = 0.30
+	if _, done := l.at(); !done {
+		t.Fatal("0.29 s leave")
+	}
+	run := func(dt int64) (float32, []float32) {
+		m := NewMainMenu()
+		var xs []float32
+		for ms := int64(dt); ms <= 6000; ms += dt {
+			m.Advance(dt)
+			if ms%66 == 0 && ms > 4300 {
+				xs = append(xs, m.mainX[0], m.mainX[4])
+			}
+		}
+		return m.mainX[0], xs
+	}
+	a0, a := run(2)
+	b0, b := run(33)
+	if a0 != 0 || b0 != 0 {
+		t.Fatalf("rows arrived? %v %v", a0, b0)
+	}
+	if len(a) == 0 || len(a) != len(b) {
+		t.Fatalf("samples %d %d", len(a), len(b))
+	}
+}
+
+func TestMainMenuCuesAndSubMenuEaseIn(t *testing.T) {
+	m := NewMainMenu()
+	runMenu(m, 6000)
+	if got := m.DrainSounds(); len(got) != 1 || got[0] != "BUTTON_SLIDE_MANY" {
+		t.Fatalf("intro cues %v", got)
+	}
+	m.Click(MMIDNew)
+	runMenu(m, 20)
+	if m.mainX[0] > -1 || m.mainX[0] < -60 {
+		t.Fatalf("main rows ease in slowly at first (10 px/s, +12000): %v", m.mainX[0])
+	}
+	runMenu(m, 600)
+	if m.mainX[0] != mmOff || m.subX[0] != 0 {
+		t.Fatalf("sub rows in, main rows out: %v %v", m.mainX[0], m.subX[0])
+	}
+	if got := m.DrainSounds(); len(got) != 1 || got[0] != "BUTTON_SLIDE_MANY" {
+		t.Fatalf("sub-menu cue %v", got)
+	}
+	m.Esc()
+	if got := m.DrainSounds(); len(got) != 1 || got[0] != "MENU_SLIDE_OUT" {
+		t.Fatalf("cancel cue %v", got)
+	}
+	if m.aJoan.rate != mmFadeJoan || mmFadeJoan != 1.0 {
+		t.Fatal("the Joan fade is 1.0 per second")
 	}
 }

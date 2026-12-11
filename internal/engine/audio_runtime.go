@@ -161,6 +161,13 @@ func (a *AudioRuntime) playCodeAt(code string, pos [3]float32) {
 	}
 }
 
+// playCode plays a 2D UI / cue sound by SOUND_CODE (menu slides, ending cues).
+func (a *AudioRuntime) playCode(code string) {
+	if a != nil && a.Sys != nil {
+		a.Sys.PlayCode(code)
+	}
+}
+
 // Advance steps the sound system (event queue, slot reaping) by dtMs.
 func (a *AudioRuntime) Advance(dtMs int) {
 	if a == nil {

@@ -86,9 +86,15 @@ type playSession struct {
 	airMs     int
 	// jumpPhase is U+0x213 == 1: only a hero jump sets it, and the port has no
 	// hero jump yet, so a knock hop does not count as airborne.
-	jumpPhase   bool
-	bodyStepped bool // locomote stepped the vertical body this tick
-	over        bool // game over interface shown (+0x9EC)
+	jumpPhase bool
+	jump      heroJump
+	// SwitchRequests counts 0x432300 calls; SwitchTarget is the last resolved
+	// hero unit and rebind (nil: not implemented) rebinds the live controller.
+	SwitchRequests int
+	SwitchTarget   int
+	rebind         func(rec int)
+	bodyStepped    bool // locomote stepped the vertical body this tick
+	over           bool // game over interface shown (+0x9EC)
 
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
 	drift     bool
@@ -370,6 +376,18 @@ func (ps *playSession) tick(dtMs int) {
 		}
 	}
 
+	if !ps.rts.Active && ps.cam.Mode != input.CameraTrack {
+		// SWITCH CHARACTER cycles (0x432300(0)); SWITCH TO <hero> picks a type
+		// (1..4). In RTS the hero keys select instead (0x451530).
+		if f.IsPressed(input.ActSwitchCharacter) {
+			ps.switchHero(0)
+		}
+		for i, a := range [...]input.Action{input.ActHero1, input.ActHero2, input.ActHero3, input.ActHero4} {
+			if f.IsPressed(a) {
+				ps.switchHero(i + 1)
+			}
+		}
+	}
 	if ps.rts.Active {
 		units, pick := ps.screenPick(&f)
 		ps.rtsUnits, ps.rtsPick, ps.rtsCX, ps.rtsCY = units, pick, float32(f.CursorX), float32(f.CursorY)
@@ -380,7 +398,7 @@ func (ps *playSession) tick(dtMs int) {
 	} else if ps.cam.Mode != input.CameraTrack {
 		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
 		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
-			consumed := ps.heroControls(&f)
+			consumed := ps.heroControls(&f, dtMs)
 			switch {
 			case consumed:
 			case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
@@ -580,16 +598,13 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	// Vertical: the hero rides the physics body (gravity + ground snap,
 	// 0x6A45A0); Drive's snapped height is the ground under the new xy.
 	ps.pos, ps.heading = r.Pos, r.Heading
-	ps.body.Step(r.Pos[2]/physics.UnitsPerMetre, 1, float32(dtMs)/1000)
+	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, dtMs)
 	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
 	ps.bodyStepped = true
-	if ps.jumpPhase {
-		ps.airMs += dtMs
-	} else {
-		ps.airMs = 0
-	}
 	ps.placeHero()
 	switch {
+	case ps.jumpPhase:
+		// the UP clip plays on; the jump has no locomotion clip [H]
 	case !r.Moving && in.Forward == 0 && in.Strafe == 0:
 		ps.setAnim(ps.anims["IDLE"], true)
 	case r.Gait == physics.Walk && ps.anims["WALK"] != nil:

@@ -253,3 +253,23 @@ func TestFrontEndGameOverRestart(t *testing.T) {
 		t.Fatal("fresh mission after the restart")
 	}
 }
+
+// show_ending(1) runs the bad ending over the paused mission and ends in the
+// credits; the world is released again.
+func TestFrontEndBadEndingGoesToCredits(t *testing.T) {
+	r := newFERig(t)
+	eng := r.eng
+	eng.fe.loadMission, eng.fe.loadKind = 1, ui.LoadKindNew
+	eng.Modes.Request(ModeScenarioLoad)
+	r.until("mission", 800, r.mode(ModeMission))
+	r.frames(5)
+	eng.preview.mission.script.State().Ending = 1
+	r.frames(3)
+	if eng.fe.ending == nil || !eng.Paused() {
+		t.Fatal("the ending pauses the world")
+	}
+	r.until("credits", 12000, r.mode(ModeCredits))
+	if eng.fe.ending != nil || eng.Paused() {
+		t.Fatal("the ending is torn down")
+	}
+}

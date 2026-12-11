@@ -680,7 +680,7 @@ func TestM8bUnimplementedStubsKeepOriginalResultTypes(t *testing.T) {
 		g = FUNC("unit_dist_to_track", 1, 2, 0) i = FUNC("get_unit_cur_track_recno", 1)
 		j = FUNC("switch_unit_model", 1, 1) k = FUNC("enable_unit_physic", 1, 0)
 	`)
-	ints(t, vm, map[string]int{"a": 0, "b": 1, "c": 0, "d": 0, "e": 1, "f": 0, "j": 1, "k": 1})
+	ints(t, vm, map[string]int{"a": 1, "b": 1, "c": 0, "d": 0, "e": 1, "f": 0, "j": 1, "k": 1}) // a: zero displacement, heading 0 compare equal
 	if v, _ := vm.Var("g"); v.T != fscript.Float || v.F != 0 {
 		t.Errorf("unit_dist_to_track %v", v)
 	}
@@ -730,5 +730,113 @@ func TestM8bActivationAndStopTasks(t *testing.T) {
 	}
 	if at.Occ[0] != 0 || at.Res[0] != 0 || rb.i32(uAttCache) != -1 || rb.i32(uAttEngine) != 0 {
 		t.Errorf("crew slot not freed: %v %v cache %d", at.Occ, at.Res, rb.i32(uAttCache))
+	}
+}
+
+// gameFake is a GameHost over the in-memory unit host.
+type gameFake struct {
+	*m8bHost
+	down      bool
+	tracks    map[int][2][3]float32
+	icons     map[string]bool
+	noMinimap bool
+	switched  []int
+	capacity  int
+	defaulted []int
+}
+
+func (g *gameFake) UnitCanAttackDown(u int) bool { return g.down }
+func (g *gameFake) TrackEnds(t int) (a, b [3]float32, ok bool) {
+	e, ok := g.tracks[t]
+	return e[0], e[1], ok
+}
+func (g *gameFake) MinimapIconEnabled(n string) (bool, bool) { return g.icons[n], !g.noMinimap }
+func (g *gameFake) SwitchControllable(a int)                 { g.switched = append(g.switched, a) }
+func (g *gameFake) DefaultWeapon(u int)                      { g.defaulted = append(g.defaulted, u) }
+
+// Q4.27: the six script built-ins reach the live game through GameHost and
+// keep the original's zero answers without it or for unknown objects.
+func TestQ427SixIntegrations(t *testing.T) {
+	g := &gameFake{m8bHost: newM8b(), down: true, icons: map[string]bool{"Gate": true},
+		tracks: map[int][2][3]float32{7: {{30, 40, 0}, {300, 400, 0}}}}
+	u := g.unit("A", 1, 1)
+	_ = u
+	// facing: the bearing (0,10) is 90 degrees = byte 64 -> 90 exactly; an
+	// unequal or unquantised heading is not "facing".
+	o := g.unit("B", 1, 1)
+	unitRec2(g, TabUnit, u).sf32(uPos, 0)
+	unitRec2(g, TabUnit, o).sf32(uPos+4, 10)
+	unitRec2(g, TabUnit, u).sf32(uHeading, 90)
+	vm := run(t, g, `INT a INT b INT c INT d INT e INT f FLOAT n FLOAT m FLOAT z`, `
+		a = FUNC("is_facing_enemy", 1, 2)
+		b = FUNC("can_attack_down", 1)
+		n = FUNC("unit_dist_to_track", 1, 7, 0) m = FUNC("unit_dist_to_track", 1, 7, 1) z = FUNC("unit_dist_to_track", 1, 8, 0)
+		c = FUNC("get_default_weapon", 1)
+		d = FUNC("get_minimap_icon_display_enable", "Gate") e = FUNC("get_minimap_icon_display_enable", "Nope")
+		f = FUNC("switch_controllable_unit", 3)
+	`)
+	ints(t, vm, map[string]int{"b": 1, "c": 1, "d": 1, "e": 0, "f": 1})
+	if v, _ := vm.Var("a"); v.AsInt() != 1 {
+		t.Fatalf("due-north displacement against desired heading 90: a=%v", v)
+	}
+	if !FacingEquals(0, 10, 90) || FacingEquals(0, 10, 88) {
+		t.Fatal("exact equality of the quantised bearing")
+	}
+	if v, _ := vm.Var("n"); v.F != 50 {
+		t.Errorf("first key distance %v", v.F) // (30,40)
+	}
+	if v, _ := vm.Var("m"); math.Abs(v.F-500) > 1e-6 {
+		t.Errorf("last key distance %v", v.F) // (300,400)
+	}
+	if v, _ := vm.Var("z"); v.F != 0 {
+		t.Errorf("unknown track %v", v.F)
+	}
+	if len(g.switched) != 1 || g.switched[0] != 3 || len(g.defaulted) != 1 {
+		t.Errorf("hooks %v %v", g.switched, g.defaulted)
+	}
+	g.noMinimap = true
+	vm = run(t, g, `INT d`, `d = FUNC("get_minimap_icon_display_enable", "Gate")`)
+	ints(t, vm, map[string]int{"d": 0})
+}
+
+func TestFacingEqualsQuantisesBearing(t *testing.T) {
+	if !FacingEquals(0, 0, 0) || FacingEquals(0, 0, 1) {
+		t.Fatal("zero vector -> 0")
+	}
+	// +X axis is byte 0 = 0 degrees; the desired heading must match exactly.
+	if !FacingEquals(10, 0, 0) || FacingEquals(10, 0, 1) {
+		t.Fatal("0 degrees")
+	}
+	// a negative bearing wraps through the low byte: -90 deg -> byte 192 -> 270
+	if !FacingEquals(0, -10, 270) {
+		t.Fatal("wrapped byte")
+	}
+}
+
+func (g *gameFake) TeamCapacity(l, n int) (int, bool) { return g.capacity, g.capacity > 0 }
+
+// share_team_member honours the host's capacity (0x448080 with equipment):
+// with capacity 1 only one member moves, without a host answer the plain
+// leadership capacity (>= 9) lets two move (the original's every-other quirk).
+func TestShareTeamMemberUsesHostCapacity(t *testing.T) {
+	share := func(capacity int) int {
+		g := &gameFake{m8bHost: newM8b(), capacity: capacity}
+		g.nation()
+		l1, a, b := g.unit("L1", 1, 1), g.unit("A", 1, 1), g.unit("B", 1, 1)
+		c := g.unit("C", 1, 1)
+		l2 := g.unit("L2", 1, 1)
+		run(t, g, "INT x", `
+			FUNC("set_unit_ranking", 1, "GENERAL") FUNC("set_unit_ranking", 5, "GENERAL")
+			FUNC("set_unit_team", 1, 5) FUNC("set_unit_team", 2, 5) FUNC("set_unit_team", 3, 5) FUNC("set_unit_team", 4, 5)
+			FUNC("set_unit_team", 5, 6)
+			x = FUNC("share_team_member", 5, 1, 2)`)
+		_, _, _, _ = l1, a, b, c
+		return len(teamMembers(g.Team(l2, false)))
+	}
+	if got := share(1); got != 1 {
+		t.Fatalf("capacity 1: destination holds %d", got)
+	}
+	if got := share(0); got != 2 {
+		t.Fatalf("no host capacity: destination holds %d", got)
 	}
 }

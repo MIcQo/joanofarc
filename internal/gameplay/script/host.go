@@ -63,6 +63,28 @@ type SearchHost interface {
 	SearchForUnitEx(u int, filter string, rng, fromLeader, place, angle1, angle2 int) int
 }
 
+// GameHost is the optional set of live-game services behind six built-ins
+// (doc 10 Q4.27). A host that does not implement it (or a method that reports
+// "unknown") keeps the original's "no such object" answers.
+type GameHost interface {
+	// UnitCanAttackDown is 0x500D40(0x22): the unit's action list has the
+	// down attack (with the player-controlled availability gate).
+	UnitCanAttackDown(u int) bool
+	// TrackEnds returns the first and last key position of a track
+	// (0x49AB40 +0x4A list, stride 0x54, position at +8).
+	TrackEnds(track int) (first, last [3]float32, ok bool)
+	// MinimapIconEnabled is the marker display byte by name (0x71D1E0);
+	// present is false when there is no minimap (0x44CF30/0x44CF10 == 0).
+	MinimapIconEnabled(name string) (enabled, present bool)
+	// SwitchControllable is 0x432300(arg).
+	SwitchControllable(arg int)
+	// DefaultWeapon re-creates the default weapon items of a unit (0x65B9B0).
+	DefaultWeapon(u int)
+	// TeamCapacity is 0x448080 for a leader with the live equipment term
+	// (enhancer 0x17); ok is false when the host cannot tell.
+	TeamCapacity(leader, members int) (capacity int, ok bool)
+}
+
 // BaseHost implements Host with no-ops (queries return 0, units are valid when
 // non-zero, OrderDone and every blocking predicate report "done"). Embed it and override what a test or the engine needs.
 type BaseHost struct {

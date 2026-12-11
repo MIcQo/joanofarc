@@ -253,6 +253,7 @@ func (e *Engine) attachMission(opts BootOptions, request bool) error {
 		}
 		if pv.mission != nil && pv.mission.script != nil {
 			ps.wireProgress(pv.mission.script, pv.hud)
+			ps.wireGameHooks(pv.mission.script, pv.hud)
 		}
 		// Warm-up (-anim-ms) with no input, e.g. to capture a cut-scene frame.
 		for tick, elapsed := uint64(0), 0; elapsed < opts.AnimMs; tick++ {

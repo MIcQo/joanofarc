@@ -45,6 +45,9 @@ type Cmd struct {
 	Clip Rect
 
 	W, H int // CmdRect size
+	// DstW/DstH, when > 0, stretch a CmdSprite to that destination size (the
+	// Ken-Burns pictures of the ending); 0 draws it 1:1.
+	DstW, DstH int
 
 	Font, Text string // CmdText
 	Align      Align
@@ -149,6 +152,9 @@ func (l *DrawList) String() string {
 			}
 			if c.Clip.W > 0 {
 				fmt.Fprintf(&b, " clip %d,%d %dx%d", c.Clip.X, c.Clip.Y, c.Clip.W, c.Clip.H)
+			}
+			if c.DstW > 0 && c.DstH > 0 {
+				fmt.Fprintf(&b, " dst %dx%d", c.DstW, c.DstH)
 			}
 		case CmdRect:
 			fmt.Fprintf(&b, "rect L%d @%d,%d %dx%d", c.Layer, c.X, c.Y, c.W, c.H)
@@ -267,6 +273,9 @@ func spriteQuad(a Assets, c Cmd) (Quad, bool) {
 		dw, dh = w, h
 	}
 	q.SX2, q.SY2, q.W, q.H = sx2, sy2, dw, dh
+	if c.DstW > 0 && c.DstH > 0 && q.Rot == 0 {
+		q.W, q.H = c.DstW, c.DstH // stretched: the source rectangle is unchanged
+	}
 	if c.Clip.W > 0 && q.Rot == 0 {
 		q = clipQuad(q, c.Clip)
 	}

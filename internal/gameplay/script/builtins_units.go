@@ -411,6 +411,16 @@ func teamCap(r rec, t []byte) int {
 	return c
 }
 
+// teamCapOf is teamCap with the engine's equipment term when it has one.
+func teamCapOf(h UnitHost, leader int, r rec, t []byte) int {
+	if g, ok := h.(GameHost); ok {
+		if c, ok := g.TeamCapacity(leader, int(int8(t[2]))); ok {
+			return c
+		}
+	}
+	return teamCap(r, t)
+}
+
 // joinTeam is 0x438F80(member, leaderRecno).
 func joinTeam(h UnitHost, u int, r rec, leader int) {
 	if leader == 0 {
@@ -1165,7 +1175,7 @@ func teamDefs(ru regFn) {
 		}
 		// The index keeps advancing while leaveTeam shifts the source list
 		// (original quirk: every other member moves).
-		for i := 0; i < int(int8(src[2])) && n != 0 && int(int8(dst[2])) < teamCap(tr, dst); i++ {
+		for i := 0; i < int(int8(src[2])) && n != 0 && int(int8(dst[2])) < teamCapOf(h, to, tr, dst); i++ {
 			m := int(int16(binary.LittleEndian.Uint16(src[3+2*i:])))
 			if mr := unitRec(h, m); mr != nil {
 				leaveTeam(h, m, mr)
