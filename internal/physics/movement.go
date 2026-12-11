@@ -91,16 +91,42 @@ func ArrivalSpeed(ms, distUnits, tickMs float32) float32 {
 	return ms
 }
 
-// Waypoint arrival radius multipliers on REACH_DT (world units) [S: 0x52DAA0;
-// which applies depends on 0x430190 and the unit type].
-const (
-	ReachMidFactor    = 5  // intermediate waypoint of a long path
-	ReachLastFactor   = 2  // last waypoint
-	ReachPlayerFactor = 10 // player-side variant
-)
+// ReachDT is GAMEPLAY.RES REACH_DT (DAT_00A3CC28 = 15 shipped): the unit of
+// the waypoint arrival radii.
+const ReachDT = 15
 
-// ReachRadius returns the waypoint switch radius REACH_DT × factor.
-func ReachRadius(reachDt, factor int) float32 { return float32(reachDt * factor) }
+// ReachRadii is the waypoint arrival radius table of 0x52DAA0 [C: i34 1.8,
+// re-read at 0x52DAA0:403-432] in world units: m is "mounted (0x430190) or
+// UnitClass 8", distClass is unit+0x22 (DistanceClass), task15 is a running
+// order 15 (+0x2A5 == 15, FOLLOW_FORMATION). Intermediate nodes: 15 (on foot,
+// class <= 1), 75 (on foot class >= 2, or m class <= 1), 150 (m, class >= 2);
+// the last node: 15 on foot class <= 1, else 30; task 15 forces 15 on the
+// last node. A node is passed when the planar dist2 <= float(r*r).
+func ReachRadii(reachDT int, m bool, distClass int, task15 bool) (mid, last float32) {
+	r := reachDT
+	switch {
+	case !m && distClass > 1, m && distClass < 2:
+		r = reachDT * 5
+	case m:
+		r = reachDT * 10
+	}
+	var l int
+	if m || distClass > 1 {
+		l = reachDT * 2
+	} else {
+		l = reachDT
+	}
+	if task15 {
+		l = reachDT
+	}
+	return float32(r), float32(l)
+}
+
+// reached is the 0x52DAA0 node test: planar dist2 <= float(r*r).
+func reached(p, wp [3]float32, r float32) bool {
+	dx, dy := p[0]-wp[0], p[1]-wp[1]
+	return dx*dx+dy*dy <= r*r
+}
 
 // WalkDistanceScale converts GAMEPLAY.RES WK_DIST to units: its comment says
 // a unit walks paths shorter than 500 while the stored value is 50 [H].
@@ -191,24 +217,43 @@ func WorldGround(w *world.World) GroundFunc {
 // no acceleration phase [C: 0x6B10A0, 0x6A45A0]; each tick moves Speed units
 // and never overshoots the next waypoint (arrival clamp, 0x52DAA0).
 type Mover struct {
-	Pos     [3]float32
-	Heading float32 // degrees
+	Pos [3]float32
+	// Heading is the body heading in degrees (+0x1A).
+	Heading float32
 	// Speed is units per tick (see Speed / UnitsPerTick); TurnRate degrees per
 	// tick. 0 is the on-foot path-following rule (SnapTurn: instant turn, one
 	// stalled tick when the error exceeds 3 degrees); > 0 turns gradually.
 	Speed    float32
 	TurnRate float32
-	// Stalled is true when the last Step was spent snapping the heading.
+	// ShapeRate > 0 switches on the original's two-heading model: the path
+	// step snaps the desired heading (Desired, +0x1E) and the body heading
+	// follows it through the 0x4F2190 turner (BodyTurn) at ShapeRate
+	// (TurnRateForShape) degrees per 33 ms, capped at TurnCapDeg per call
+	// (TurnCap; 0 = no cap). StallWhileTurning is the AI rule of 0x52C490:
+	// no path step while the turner reports turning [C: i30b G2].
+	ShapeRate         float32
+	TurnCapDeg        float32
+	StallWhileTurning bool
+	Desired           float32
+	// ReachMid or ReachLast > 0 switch on the 0x52DAA0 node radii
+	// (ReachRadii): every node within its radius is passed at the start of
+	// the step (several per call), the last one ends the route (ReachLast 0:
+	// only when landed on it); both 0 keep the exact landing on every
+	// waypoint.
+	ReachMid, ReachLast float32
+	// Stalled is true when the last Step was spent snapping or turning.
 	Stalled bool
 	path    [][3]float32
 	next    int
 }
 
 // Follow starts a new route (travel order, start first). The first point is
-// the unit's own position and is skipped.
+// the unit's own position and is skipped. The desired heading starts at the
+// body heading.
 func (m *Mover) Follow(points [][3]float32) {
 	m.path = points
 	m.next = 0
+	m.Desired = m.Heading
 	if len(points) > 0 && math.Hypot(float64(points[0][0]-m.Pos[0]), float64(points[0][1]-m.Pos[1])) < 0.5 {
 		m.next = 1
 	}
@@ -243,36 +288,25 @@ func TickScale(dtMs int) float32 { return float32(dtMs) / DefaultTickMs }
 // the same distance per second. The heading snap/stall of SnapTurn costs one
 // call, as in the original's per-frame mover. It returns true when the route
 // is finished.
+//
+// With ShapeRate > 0 the call is 0x52C490's order: the body turner first,
+// then (unless StallWhileTurning and still turning) the path step, whose
+// 3-degree snap acts on Desired, not on the body.
 func (m *Mover) StepDT(ground GroundFunc, dtMs int) bool {
 	if dtMs < 0 {
 		dtMs = 0
 	}
 	k := float64(TickScale(dtMs))
 	speed := float64(m.Speed) * k
-	if !m.Arrived() {
-		wp := m.path[m.next]
-		dx, dy := float64(wp[0]-m.Pos[0]), float64(wp[1]-m.Pos[1])
-		d := math.Hypot(dx, dy)
-		m.Stalled = false
-		if d > 0 {
-			target := HeadingTo(m.Pos, wp)
-			if m.TurnRate > 0 {
-				m.Heading = TurnToward(m.Heading, target, m.TurnRate*float32(k))
-			} else if h, snapped := SnapTurn(m.Heading, target); snapped {
-				// [C: 0x52DAA0] heading snaps, walk velocity is zeroed and the
-				// unit does not move this tick.
-				m.Heading, m.Stalled = h, true
-			}
-		}
-		if m.Stalled {
-			// no movement this tick
-		} else if d <= speed {
-			m.Pos[0], m.Pos[1] = wp[0], wp[1]
-			m.next++
-		} else {
-			m.Pos[0] += float32(dx / d * speed)
-			m.Pos[1] += float32(dy / d * speed)
-		}
+	m.Stalled = false
+	turning := false
+	if m.ShapeRate > 0 {
+		m.Heading, turning = BodyTurn(m.Heading, m.Desired, dtMs, m.ShapeRate, m.TurnCapDeg)
+	}
+	if turning && m.StallWhileTurning {
+		m.Stalled = true
+	} else if !m.Arrived() {
+		m.pathStep(speed, k)
 	}
 	if ground != nil {
 		if z, ok := ground(m.Pos[0], m.Pos[1], m.Pos[2]); ok {
@@ -280,6 +314,61 @@ func (m *Mover) StepDT(ground GroundFunc, dtMs int) bool {
 		}
 	}
 	return m.Arrived()
+}
+
+// pathStep is the movement part of 0x52DAA0 for one call.
+func (m *Mover) pathStep(speed, k float64) {
+	radii := m.ReachMid > 0 || m.ReachLast > 0
+	if radii {
+		for !m.Arrived() {
+			r := m.ReachMid
+			if m.next == len(m.path)-1 {
+				r = m.ReachLast
+			}
+			if !reached(m.Pos, m.path[m.next], r) {
+				break
+			}
+			m.next++
+		}
+		if m.Arrived() {
+			return
+		}
+	}
+	wp := m.path[m.next]
+	dx, dy := float64(wp[0]-m.Pos[0]), float64(wp[1]-m.Pos[1])
+	d := math.Hypot(dx, dy)
+	if d > 0 {
+		target := HeadingTo(m.Pos, wp)
+		switch {
+		case m.ShapeRate > 0:
+			if h, snapped := SnapTurn(m.Desired, target); snapped {
+				// [C: 0x52DAA0] desired heading snaps, the walk velocity is
+				// zeroed and the unit does not move; the body follows
+				// through the turner.
+				m.Desired, m.Stalled = h, true
+				return
+			}
+		case m.TurnRate > 0:
+			m.Heading = TurnToward(m.Heading, target, m.TurnRate*float32(k))
+		default:
+			if h, snapped := SnapTurn(m.Heading, target); snapped {
+				// [C: 0x52DAA0] heading snaps, walk velocity is zeroed and
+				// the unit does not move this tick.
+				m.Heading, m.Stalled = h, true
+				m.Desired = h
+				return
+			}
+		}
+	}
+	if d <= speed {
+		m.Pos[0], m.Pos[1] = wp[0], wp[1]
+		if !radii {
+			m.next++
+		}
+	} else {
+		m.Pos[0] += float32(dx / d * speed)
+		m.Pos[1] += float32(dy / d * speed)
+	}
 }
 
 // Distance-class thresholds (squared world units) of FUN_00508880, the value

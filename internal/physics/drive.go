@@ -26,6 +26,12 @@ type DriveResult struct {
 	Moving  bool
 	Gait    Gait // the speed used (Run, Walk, ShiftBack, ShiftLeft, ShiftRight, Diagonal)
 	Blocked bool // the move was cut short by a wall
+	// SlideTurn is set when the move slid along a blocking edge at
+	// |cos| > 0.707 to the requested direction: the original then sets the
+	// unit's desired heading (+0x1E) to SlideHeading (degrees) and, for the
+	// controlled hero, lets the camera yaw follow [C: 0x6A9570, i34 3.1].
+	SlideTurn    bool
+	SlideHeading float32
 }
 
 // Drive moves a directly controlled unit one tick [C: speeds are the unit.res
@@ -34,8 +40,8 @@ type DriveResult struct {
 // turn first, then move along the heading (forward: RunSpeed, or
 // WalkSpeed with Walk; back: ShiftBackSpeed) or sideways (ShiftLeft/
 // RightSpeed); diagonals use the forward speed. The unit stays on walkable
-// polygons of w: a move that leaves them is retried along x and along y
-// alone (sliding along walls), else dropped. A unit already off the mesh
+// polygons of w: a move that leaves them slides along the blocking edge, then
+// tries the 0.2 rad fan (wallSlide), else is dropped. A unit already off the mesh
 // moves freely over the terrain until it is back on it. Overlapping cylinders in
 // others push the unit out. ground snaps the height.
 func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float32, in DriveInput, self world.Cylinder, others []world.Cylinder) DriveResult {
@@ -81,12 +87,14 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 	}
 	d := Displace(w, pos, [2]float32{float32(dx / n * speed), float32(dy / n * speed)}, self, others)
 	r.Pos, r.Moving, r.Blocked = d.Pos, d.Moving, d.Blocked
+	r.SlideTurn, r.SlideHeading = d.SlideTurn, d.SlideHeading
 	return r
 }
 
 // Displace moves a unit by step (world units) with the same wall, slide and
-// push-out rules as Drive: the move is retried along x and along y alone when
-// it leaves the walkable polygons, else dropped. The unit's cylinder radius is
+// push-out rules as Drive: a move that leaves the walkable polygons slides
+// along the blocking edge or, failing that, along the fan (wallSlide), else
+// is dropped. The unit's cylinder radius is
 // the wall clearance [C: radius test 0x6718C0/0x671FB0, walls within the
 // radius block the body; H: a unit already inside the clearance band tests
 // with radius 0 so it cannot get stuck].
@@ -141,9 +149,7 @@ func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cyli
 	next, ok := try(step[0], step[1])
 	if !ok {
 		r.Blocked = true
-		if next, ok = try(step[0], 0); !ok {
-			next, ok = try(0, step[1])
-		}
+		next, ok = wallSlide(w, pos, step, clear, try, &r)
 	}
 	if !ok {
 		return r
@@ -160,4 +166,79 @@ func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cyli
 	r.Pos = next
 	r.Moving = next[0] != pos[0] || next[1] != pos[1]
 	return r
+}
+
+// Wall slide constants of 0x6A9570 [C: 0x9DD770 = 0.707, 0x9CFBB4 = 0.2].
+const (
+	slideTurnCos = 0.707
+	fanStart     = 0.01
+	fanStep      = 0.2
+)
+
+// wallSlide is the blocked-move rule of 0x6A9570 [C: docs/ghidra/i34 3.1]:
+//
+//  1. Edge slide: e = the blocking edge direction (flipped onto the move
+//     side), c = dot(m, e) for the move direction m; the unit moves by
+//     e * |step| * |c| (speed * |cos|). When |c| > 0.707 the slide turns the
+//     unit (SlideTurn / SlideHeading).
+//  2. Fan: the full step rotated by -0.01, +0.21, -0.21, +0.41, ... rad
+//     until a candidate is walkable or the angle passes pi/2; directions
+//     against the move (dot < 0) are skipped. The fan does not turn the unit.
+//
+// [H] The original scales a candidate shorter than one world unit
+// (eps 0.0216919746 m) by n = 2..99 in step 1 and by trunc(eps / max|v*dt|)
+// in step 2; both make the slide depend on the frame time (and the fan's n is
+// 0 for a step of a unit or more, leaving the move to the integrator). The
+// port moves exactly one step (step 1: scaled by |c|) so that 2 ms and 33 ms
+// frames slide the same distance per second.
+func wallSlide(w *world.World, pos [3]float32, step [2]float64, clear float32, try func(sx, sy float64) ([3]float32, bool), r *DriveResult) ([3]float32, bool) {
+	speed := math.Hypot(step[0], step[1])
+	if speed == 0 {
+		return pos, false
+	}
+	mx, my := step[0]/speed, step[1]/speed
+	if w != nil {
+		if st := w.StageAt(pos[0], pos[1]); st != nil && st.Nav != nil {
+			fx, fy := st.ToLocal(pos[0], pos[1])
+			tx, ty := st.ToLocal(pos[0]+float32(step[0]), pos[1]+float32(step[1]))
+			if a, b, ok := st.Nav.BlockingSide(fx, fy, tx, ty, clear); ok {
+				ex, ey := float64(b[0]-a[0]), float64(b[1]-a[1])
+				if l := math.Hypot(ex, ey); l > 0 {
+					ex, ey = ex/l, ey/l
+					c := mx*ex + my*ey
+					if c < 0 {
+						ex, ey, c = -ex, -ey, -c
+					}
+					vx, vy := ex*speed*c, ey*speed*c
+					if vx != 0 || vy != 0 {
+						if next, ok := try(vx, vy); ok {
+							if c > slideTurnCos {
+								r.SlideTurn = true
+								r.SlideHeading = HeadingTo([3]float32{}, [3]float32{float32(vx), float32(vy)})
+							}
+							return next, true
+						}
+					}
+				}
+			}
+		}
+	}
+	a := fanStart
+	for {
+		a = -a
+		if a > 0 {
+			a += fanStep
+		}
+		if a > math.Pi/2 {
+			return pos, false
+		}
+		sn, cs := math.Sincos(a)
+		vx, vy := step[0]*cs-step[1]*sn, step[0]*sn+step[1]*cs
+		if mx*vx+my*vy < 0 {
+			continue
+		}
+		if next, ok := try(vx, vy); ok {
+			return next, true
+		}
+	}
 }

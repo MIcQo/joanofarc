@@ -1,5 +1,7 @@
 package physics
 
+import "joanofarc/internal/rules"
+
 // Timer and distance units of the GAMEPLAY.RES movement keys [C: g3-movement
 // Q2.12]. The game clock is real milliseconds (DAT_00A500BA); callers on a
 // tick clock convert with the real tick length.
@@ -32,7 +34,9 @@ func JumpImpulse(holdMs, jumpMaxD int) float32 {
 	return 5000*float32(min(max(holdMs, 0), jumpMaxD))/float32(jumpMaxD) + 5000
 }
 
-// FellTimerMs is the base of the knocked-down timer in milliseconds [S:
-// 0x501190 area, unit+0x1D1 = FELL_DUR/5 + rand(…); the random part is the
-// caller's].
-func FellTimerMs(fellDur int) int { return fellDur / 5 }
+// FellTimerMs is the knocked-down timer unit+0x1D1 in milliseconds [C:
+// 0x501190, i34 2.5]: FELL_DUR/5 + rand(FELL_DUR), rand(n) in [0, n) (500 to
+// 2999 ms at 2500); it is rules.FellLock.
+func FellTimerMs(fellDur int, rng func(n int) int) int {
+	return rules.FellLock(rules.CombatConsts{FellDur: fellDur}, rng)
+}

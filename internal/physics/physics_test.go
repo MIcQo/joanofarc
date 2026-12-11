@@ -276,14 +276,16 @@ func TestDriveSlidesAndCollides(t *testing.T) {
 	if r.Heading != 350 || r.Moving {
 		t.Fatalf("turn = %+v", r)
 	}
-	// Running diagonally into the y = 200 wall slides along x.
+	// Running diagonally into the y = 200 wall slides along the edge at
+	// speed*|cos 45| and turns the unit (|cos| > 0.707) [C: 0x6A9570 step 3].
 	r = Drive(w, def, [3]float32{1100, 198, 7}, 45, DriveInput{Forward: 1}, self, nil)
-	if !r.Blocked || r.Pos[1] != 198 || r.Pos[0] <= 1100 {
+	if !r.Blocked || r.Pos[1] != 198 || !near(float64(r.Pos[0]), 1100+run*math.Sqrt(0.5), 1e-3) || !r.SlideTurn || r.SlideHeading != 0 {
 		t.Fatalf("slide = %+v", r)
 	}
-	// Straight into the x = 1400 end: blocked, stays.
+	// Straight into the x = 1400 end: |cos| = 0, so the fan (0.2 rad steps up
+	// to 90 degrees) finds +1.41 rad, mostly along the wall [C: step 4].
 	r = Drive(w, def, [3]float32{1398, 100, 7}, 0, DriveInput{Forward: 1}, self, nil)
-	if !r.Blocked || r.Pos != [3]float32{1398, 100, 7} || r.Moving {
+	if !r.Blocked || r.SlideTurn || r.Pos[0] > 1400 || !near(float64(r.Pos[1]), 100+run*math.Sin(1.41), 1e-3) {
 		t.Fatalf("wall = %+v", r)
 	}
 	// Another unit right ahead pushes back out of its cylinder.
@@ -355,8 +357,8 @@ func TestElevationFloorsAndTimers(t *testing.T) {
 	if !WithinFormation(300, 100, 160000) || WithinFormation(400, 0, 160000) {
 		t.Fatal("LD_FM_DT squared")
 	}
-	if FellTimerMs(2500) != 500 {
-		t.Fatal("FELL_DUR/5")
+	if FellTimerMs(2500, func(int) int { return 0 }) != 500 || FellTimerMs(2500, func(n int) int { return n - 1 }) != 2999 {
+		t.Fatal("FELL_DUR/5 + rand(FELL_DUR)")
 	}
 }
 

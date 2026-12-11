@@ -58,8 +58,11 @@ func worldCyl() world.Cylinder { return world.Cylinder{Radius: 15, Height: 78} }
 func TestDisplaceWallClearance(t *testing.T) {
 	w := oneStage() // walkable x 1000…1400, y 0…200
 	self := world.Cylinder{Radius: 15, Height: 78}
+	// Straight into the band: the edge slide has |cos| = 0, so the fan turns
+	// the step until it stays out of the band: +1.21 rad is the first walkable
+	// angle (-0.01, +0.21, -0.21, ..., +1.01, -1.01 all end within 15 units).
 	r := Displace(w, [3]float32{1100, 180, 7}, [2]float32{0, 10}, self, nil)
-	if !r.Blocked || r.Pos[1] != 180 {
+	if !r.Blocked || r.SlideTurn || r.Pos[1] >= 185 || !near(float64(r.Pos[0]), 1100-10*math.Sin(1.21), 1e-3) {
 		t.Fatalf("into the wall band: %+v", r)
 	}
 	r = Displace(w, [3]float32{1100, 180, 7}, [2]float32{5, 0}, self, nil)

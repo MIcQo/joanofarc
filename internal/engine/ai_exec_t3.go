@@ -8,6 +8,7 @@ import (
 	"joanofarc/internal/animation"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/physics"
+	"joanofarc/internal/rules"
 )
 
 // M9 tranche T3 executors: JUMP 3, MOVE 5, MOVE_ON_TRACK 9, APPROACH_PLACE 14,
@@ -16,16 +17,55 @@ import (
 // entry is the authoritative copy of the order: executors that rewrite a param
 // go through OrderQueue.SetParam.
 
-// reachDT is REACH_DT (DAT_A3CC28 = 15, gameplay.res): the arrival radius of
-// the path executors; doubled for class 8 (siege) units. Mounted units (also
-// doubled in the original) do not exist yet [H].
-const reachDT = 15
+// reachDT is REACH_DT (DAT_A3CC28 = 15, gameplay.res).
+const reachDT = physics.ReachDT
 
+// reach is the last-node arrival radius of the path executors, from the
+// 0x52DAA0 table (physics.ReachRadii) [C: i34 1.8]: REACH_DT 15 on foot near
+// the hero, 30 for class-8 units or distance class >= 2; FOLLOW_FORMATION
+// (task 15) uses reachTask15. Mounted AI units do not exist yet [H: the
+// mounted flag is false].
 func (rt *aiRuntime) reach(en *aiEnt) float32 {
-	if en.class == 8 {
-		return reachDT * 2
+	_, last := physics.ReachRadii(physics.ReachDT, en.class == rules.ClassSiege, rt.distClass(en.act, en.rec == rt.hero), false)
+	return last
+}
+
+// reachTask15 is reach for a unit running FOLLOW_FORMATION: the last radius
+// is REACH_DT whatever the class [C: 0x52DAA0 +0x2A5 == 15].
+func (rt *aiRuntime) reachTask15(en *aiEnt) float32 {
+	_, last := physics.ReachRadii(physics.ReachDT, en.class == rules.ClassSiege, rt.distClass(en.act, en.rec == rt.hero), true)
+	return last
+}
+
+// distClass is unit+0x22 for actor a (physics.DistanceClass to the hero).
+func (rt *aiRuntime) distClass(a *missionActor, isHero bool) int {
+	if a == nil || rt.ps == nil {
+		return 1
 	}
-	return reachDT
+	dx, dy := a.pos[0]-rt.ps.pos[0], a.pos[1]-rt.ps.pos[1]
+	return physics.DistanceClass(dx*dx+dy*dy, isHero, true)
+}
+
+// tuneMover applies the original's path-step rules to a freshly planned AI
+// walk [C: i30b G2, i34 1.8]: the body turns at the 0x4F2190 rate of the
+// type's Special kind (+0x118) with the 25 / 90 degree cap, the AI skips its
+// path step while turning, and intermediate nodes are passed at the 0x52DAA0
+// radii. The last node keeps the exact landing (ReachLast 0) because callers
+// such as MOVE_TO_TARGET end on their own stop distance; walkTo sets the
+// table radius. The distance class is the one at planning time [H: the
+// original re-reads it every tick].
+func (rt *aiRuntime) tuneMover(a *missionActor) {
+	if a == nil || a.mover == nil {
+		return
+	}
+	class := unitClassID(a.unit.Raw["unitclass"])
+	dc := rt.distClass(a, int(a.recno) == rt.hero)
+	m := a.mover
+	m.ShapeRate = physics.TurnRateForShape(specialKind(a.unit.Raw["special"]))
+	m.TurnCapDeg = physics.TurnCap(dc)
+	m.StallWhileTurning = true
+	m.ReachMid, _ = physics.ReachRadii(physics.ReachDT, class == rules.ClassSiege, dc, false)
+	m.ReachLast = 0
 }
 
 // hitSetH is the set H of the executors {0x40-0x42, 0x3C, 0x29, 0x4E}: every
@@ -47,7 +87,11 @@ func (rt *aiRuntime) moveTo(a *missionActor, goal [3]float32) bool {
 	if rt.moveFn != nil {
 		return rt.moveFn(a, goal)
 	}
-	return rt.ps.mp.orderMove(a, goal)
+	if !rt.ps.mp.orderMove(a, goal) {
+		return false
+	}
+	rt.tuneMover(a)
+	return true
 }
 
 // local converts a world position to the stage-local frame.
@@ -83,6 +127,9 @@ func (rt *aiRuntime) walkTo(en *aiEnt, goal [3]float32, reach float32, budgetMs 
 		en.goal, en.replanAt = goal, rt.clock+budgetMs
 		if !rt.moveTo(a, goal) {
 			return walkFailed
+		}
+		if a.mover != nil && rt.moveFn == nil {
+			a.mover.ReachLast = reach // the executor's own last radius (task 15: 15)
 		}
 	}
 	return walkMoving
@@ -372,7 +419,7 @@ func (rt *aiRuntime) followFormation(en *aiEnt, o *ai.Order) {
 		target[2] = a.pos[2]
 	}
 	d2 := sqDist2(target[0], target[1], a.pos[0], a.pos[1])
-	reach := rt.reach(en)
+	reach := rt.reachTask15(en)
 	if d2 <= reach*reach {
 		rt.stopWalk(en)
 		if lr := rt.rec(l); l != 0 && l != en.rec && lr != nil && lr.Sub33 != nil {
