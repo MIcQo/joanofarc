@@ -7,6 +7,7 @@ import (
 	"joanofarc/internal/audio"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/ui"
 )
 
 // First-frame warm-up. The original does all of its asset work inside the
@@ -76,6 +77,12 @@ func (fe *frontEnd) loadSteps() []loadStep {
 		loadStep{"savedata", 91, e.warmSaveData},
 		loadStep{"audio", 100, e.warmAudio},
 	)
+	// The bar value after step i is the loader's 0x75F3C0 formula with the
+	// step counter at i+2 (steps are 1-based and the value is read once the
+	// step is done); the hand-set values above are only placeholders.
+	for i := range steps {
+		steps[i].pct = ui.LoadProgress(0, len(steps), i+2, 0, 0)
+	}
 	return steps
 }
 

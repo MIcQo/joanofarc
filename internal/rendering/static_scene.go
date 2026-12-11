@@ -27,6 +27,10 @@ type StaticStageOptions struct {
 	WaterEMBM   bool
 	ShadowLevel int  // 0..3
 	EnableGrass bool // generate dynamic grass from .gri terrain
+	// TextureQuality is the CONFIG texture detail (folder search order) when
+	// SetTextureQuality is true; otherwise High as before.
+	TextureQuality    resources.TextureQuality
+	SetTextureQuality bool
 }
 
 // StaticStage holds a loaded static stage (terrain, sectors, props, sky,
@@ -71,7 +75,11 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 	scene.Water.BumpEMBM = opts.WaterEMBM
 	scene.Shadows.Level = opts.ShadowLevel
 
-	texLoader := resources.NewTextureLoader(fsys, resources.QualityHigh)
+	quality := resources.QualityHigh
+	if opts.SetTextureQuality {
+		quality = opts.TextureQuality
+	}
+	texLoader := resources.NewTextureLoader(fsys, quality)
 	stageDir := path.Dir(prefix)
 	gpuTexCache := make(map[string]platform.TextureID)
 

@@ -59,6 +59,11 @@ type Cmd struct {
 	// height starting at Y (the BOX primitive 0x626130 / BOX2 0x626E00).
 	VBoxH int
 
+	// Highlight enables the `_text_` red markup of the wrapped text draw
+	// 0x626320 (argument 16): the underscores are not drawn and the text
+	// between them is red (255,51,51) with the caller's alpha.
+	Highlight bool
+
 	Color color.NRGBA
 	// Turn is the number of clockwise quarter turns a CmdSprite is drawn with
 	// (the rotation argument of 0x633500); CropW/CropH/SrcX/SrcY stay in source
@@ -173,6 +178,9 @@ func (l *DrawList) String() string {
 			}
 			if c.VBoxH != 0 {
 				fmt.Fprintf(&b, " vbox=%d", c.VBoxH)
+			}
+			if c.Highlight {
+				b.WriteString(" hl")
 			}
 		}
 		if c.Color != White {

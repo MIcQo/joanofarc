@@ -29,6 +29,7 @@ type combatSim struct {
 	dc    rules.DamageConsts
 	cc    rules.CombatConsts
 	arw   resources.ProjectileParams
+	projs map[string]resources.ProjectileParams // THROWI rows by family prefix
 	items *resources.ItemCatalogue
 	aim   rules.AimConsts
 	diffD float32
@@ -171,6 +172,8 @@ type cunit struct {
 	exp    int
 	died   bool
 	diedAt uint32
+	// shape is the type's CollisionType block (shot_hits.go), read once.
+	shape *unitShape
 }
 
 type shot struct {
@@ -178,6 +181,7 @@ type shot struct {
 	shooter int
 	origin  [3]float32
 	dead    bool
+	fam     int // projectile family (physics.FamARW..FamCAN; shot_hits.go)
 }
 
 // Fallen-action helpers.
@@ -220,6 +224,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 		DefFall: gp.DefFall,
 	}
 	cb.arw = gp.Projectiles["ARW"]
+	cb.projs = gp.Projectiles
 	cb.jumpMaxD = gp.JumpMaxD
 	cb.minDexS, cb.maxDexS = gp.MinDexS, gp.MaxDexS
 	cb.items = items
@@ -1026,6 +1031,9 @@ func (cb *combatSim) shoot(shooter, target int) bool {
 	}
 	to := cb.pos(t)
 	to[2] += 40
+	if fam := cb.shotFamily(s); fam != physics.FamARW {
+		return cb.launchShot(s, fam, to) // siege and fire families (shot_hits.go)
+	}
 	cb.launchArrow(s, to)
 	return true
 }
@@ -1088,31 +1096,11 @@ func (cb *combatSim) stepShots(dt int) {
 			if rec == sh.shooter || !cb.alive(v) {
 				continue
 			}
-			p := cb.pos(v)
-			dx, dy := to[0]-from[0], to[1]-from[1]
-			l2 := dx*dx + dy*dy
-			t := float32(0)
-			if l2 > 0 {
-				t = ((p[0]-from[0])*dx + (p[1]-from[1])*dy) / l2
-			}
-			if t < 0 {
-				t = 0
-			} else if t > 1 {
-				t = 1
-			}
-			cx, cy := from[0]+dx*t-p[0], from[1]+dy*t-p[1]
-			z := from[2] + (to[2]-from[2])*t
-			if cx*cx+cy*cy > v.radius*v.radius {
-				continue
-			}
-			if !physics.CanHitUnit(false, true, 0, v.action, z, p[2], v.height) || z < p[2]-10 {
-				continue
-			}
-			if t < bestT {
+			if t, ok := cb.shotHitsUnit(v, from, to); ok && t < bestT { // shot_hits.go
 				bestT, best = t, v
 			}
 		}
-		if cb.arrowStructure(sh, from, to, bestT) { // a structure nearer than any unit (destructible.go)
+		if cb.shotStructure(sh, from, to, bestT) { // a structure nearer than any unit (shot_hits.go)
 			sh.dead = true
 			continue
 		}
@@ -1122,6 +1110,7 @@ func (cb *combatSim) stepShots(dt int) {
 			continue
 		}
 		if sh.pr.Landed {
+			cb.shotLanded(sh, to)
 			sh.dead = true
 		}
 	}

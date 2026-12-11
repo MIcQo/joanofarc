@@ -66,6 +66,36 @@ var (
 	ComboDownRect = Rect{648, 420, 24, 24}
 )
 
+// Known-list scroll bar: SRBAR (744,105) is the track [C], 10 rows (280 px)
+// tall [H]; the widget class 0x761990 was not decompiled, so the thumb (a
+// translucent rectangle proportional to the visible share) and the click /
+// drag mapping are Go-side [H].
+const (
+	comboTrackX, comboTrackY = 744, 105
+	comboTrackH              = ComboKnownRows * 28
+)
+
+// ComboKnownTrack is the hit rectangle of the known-list scroll bar.
+func ComboKnownTrack(a Assets) Rect {
+	w := 16
+	if r, ok := a.Sprite(TableAttCombo, "srbar"); ok && r.Width > 0 {
+		w = r.Width
+	}
+	return Rect{comboTrackX, comboTrackY, w, comboTrackH}
+}
+
+// KnownScrollAt maps a canvas y inside the track to a known-list offset (the
+// thumb centre follows the pointer), clamped to the scrollable range.
+func (m *ComboModel) KnownScrollAt(y int) int {
+	span := len(m.Known) - ComboKnownRows
+	if span <= 0 {
+		return 0
+	}
+	th := max(16, comboTrackH*ComboKnownRows/len(m.Known))
+	f := float64(y-comboTrackY-th/2) / float64(comboTrackH-th)
+	return min(max(int(f*float64(span)+0.5), 0), span)
+}
+
 // HoverKnown is the visible known row under the cursor (+0x44DE), -1 none.
 func (m *ComboModel) HoverKnown() int {
 	for i := 0; i < ComboKnownRows && m.KnownScroll+i < len(m.Known); i++ {
@@ -100,6 +130,12 @@ func BuildCombo(a Assets, m *ComboModel) *DrawList {
 	out.Sprite(comboLayer, TableAttCombo, "srbar", 744, 105)
 	if m == nil {
 		m = &ComboModel{}
+	}
+	if span := len(m.Known) - ComboKnownRows; span > 0 { // thumb [H]
+		tr := ComboKnownTrack(a)
+		th := max(16, comboTrackH*ComboKnownRows/len(m.Known))
+		ty := tr.Y + (comboTrackH-th)*min(m.KnownScroll, span)/span
+		out.Rect(comboLayer, tr.X+2, ty, max(1, tr.W-4), th, color.NRGBA{255, 255, 255, 0x66})
 	}
 	hover := m.HoverKnown()
 	for k := 0; k < ComboLearnRows; k++ { // [H] all three backdrops are drawn, even for empty rows

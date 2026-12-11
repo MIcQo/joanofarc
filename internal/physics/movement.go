@@ -243,9 +243,29 @@ type Mover struct {
 	ReachMid, ReachLast float32
 	// Stalled is true when the last Step was spent snapping or turning.
 	Stalled bool
+	// Move, when set, performs the planar displacement of a path step (the
+	// physics body move of 0x52DAA0: walls, other units, blockers) instead of
+	// the free move; nil keeps the free move. Blocked is the contact flag of
+	// the last step (body+0x298 == 1), false when the step did not move.
+	Move    func(from [3]float32, step [2]float32) MoveResult
+	Blocked bool
 	path    [][3]float32
 	next    int
 }
+
+// MoveResult is what a Mover.Move callback did with a step.
+type MoveResult struct {
+	Pos     [3]float32
+	Blocked bool
+	// SlideTurn / SlideHeading are DriveResult's: the wall slide turns the
+	// unit's desired heading (+0x1E) to SlideHeading [C: 0x6A9570, i34 3.1].
+	SlideTurn    bool
+	SlideHeading float32
+}
+
+// Append adds waypoints after the current route (the second leg of the
+// blocked-path detour, 0x66FA00).
+func (m *Mover) Append(points [][3]float32) { m.path = append(m.path, points...) }
 
 // Follow starts a new route (travel order, start first). The first point is
 // the unit's own position and is skipped. The desired heading starts at the
@@ -298,7 +318,7 @@ func (m *Mover) StepDT(ground GroundFunc, dtMs int) bool {
 	}
 	k := float64(TickScale(dtMs))
 	speed := float64(m.Speed) * k
-	m.Stalled = false
+	m.Stalled, m.Blocked = false, false
 	turning := false
 	if m.ShapeRate > 0 {
 		m.Heading, turning = BodyTurn(m.Heading, m.Desired, dtMs, m.ShapeRate, m.TurnCapDeg)
@@ -360,16 +380,48 @@ func (m *Mover) pathStep(speed, k float64) {
 			}
 		}
 	}
+	step := [2]float32{float32(dx / d * speed), float32(dy / d * speed)}
+	if d <= speed {
+		step = [2]float32{wp[0] - m.Pos[0], wp[1] - m.Pos[1]}
+	}
+	if m.Move != nil {
+		m.moveBy(step, d <= speed, wp, radii)
+		return
+	}
 	if d <= speed {
 		m.Pos[0], m.Pos[1] = wp[0], wp[1]
 		if !radii {
 			m.next++
 		}
 	} else {
-		m.Pos[0] += float32(dx / d * speed)
-		m.Pos[1] += float32(dy / d * speed)
+		m.Pos[0] += step[0]
+		m.Pos[1] += step[1]
 	}
 }
+
+// moveBy runs the Move callback for a path step. A landing step that the
+// callback cut short does not pass the waypoint. A wall slide that turns the
+// unit sets the desired heading (ShapeRate > 0; the body turner follows) or
+// the heading itself [C: 0x6A9570 writes +0x1E].
+func (m *Mover) moveBy(step [2]float32, landing bool, wp [3]float32, radii bool) {
+	r := m.Move(m.Pos, step)
+	m.Pos[0], m.Pos[1] = r.Pos[0], r.Pos[1]
+	m.Blocked = r.Blocked
+	if r.SlideTurn {
+		if m.ShapeRate > 0 {
+			m.Desired = r.SlideHeading
+		} else {
+			m.Heading, m.Desired = r.SlideHeading, r.SlideHeading
+		}
+	}
+	if landing && !radii && math.Abs(float64(m.Pos[0]-wp[0])) < landEps && math.Abs(float64(m.Pos[1]-wp[1])) < landEps {
+		m.Pos[0], m.Pos[1] = wp[0], wp[1]
+		m.next++
+	}
+}
+
+// landEps is the float32 rounding slack of a landing step through Move.
+const landEps = 0.01
 
 // Distance-class thresholds (squared world units) of FUN_00508880, the value
 // the per-frame loop 0x51E280 stores in unit+0x22 [C].

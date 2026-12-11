@@ -107,7 +107,7 @@ func TestRealPopupAndHelp(t *testing.T) {
 
 func TestParseStrategic(t *testing.T) {
 	ls := ParseStrategic("/STitle\n~\n/TPress _%1s_ now\nignored\n/XSame font\n/Nnote", []string{"TAB"})
-	if len(ls) != 5 || ls[0].Font != FontStrategyBold || !ls[1].Blank || ls[2].Font != FontStrategyNormal || ls[2].Text != "Press TAB now" ||
+	if len(ls) != 5 || ls[0].Font != FontStrategyBold || !ls[1].Blank || ls[2].Font != FontStrategyNormal || ls[2].Text != "Press _TAB_ now" ||
 		ls[3].Font != FontStrategyNormal || ls[4].Font != FontStrategyItalic {
 		t.Fatalf("%+v", ls)
 	}
@@ -205,4 +205,20 @@ func TestCriticalBanner(t *testing.T) {
 	if alphaAt(2) != alphaAt(33) || alphaAt(2) != 127 {
 		t.Errorf("alpha %d", alphaAt(2))
 	}
+}
+
+func TestBriefHub(t *testing.T) {
+	a := realAssets(t)
+	m := &BriefHubModel{Shift: MissionShift}
+	bs := BriefHubButtons(a, m)
+	if len(bs) != 8 || bs[0].Rect.Y != 210+MissionShift || bs[6].Rect.Y != 210+63*6+MissionShift || bs[7].ID != BriefBack {
+		t.Fatalf("hub buttons %+v", bs)
+	}
+	if BriefHubPage("hub5") != 8 || BriefHubPage("hub6") != 9 || BriefHubPage("hub0") != 1 || BriefHubPage("back") != 0 || BriefHubPage("hub9") != 0 {
+		t.Fatal("hub page mapping")
+	}
+	m.Hover = "hub2"
+	l := BuildBriefHub(a, Default, m)
+	checkResolved(t, a, l)
+	golden(t, "brief_hub", l.String())
 }

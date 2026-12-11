@@ -23,9 +23,10 @@ import (
 // Not wired yet: the model swap, clips and fades are state only (the stage
 // renderer draws the .stg models), gate blockers and the obstacle navigation
 // box do not reach the nav mesh, box contents are counted but not spawned
-// (no item spawn path), the unit half of a keg blast is counted only, the
-// interact key / AI GATE_OPEN orders do not post events, and the structure
-// save tails (section 10) are not written.
+// (no item spawn path), the unit half of a keg blast is counted only and the
+// structure save tails (section 10) are not written. The interact key
+// (interact_play.go) and the AI GATE_OPEN orders (facility_play.go) post
+// their events to the same set.
 
 // structureClass maps a STD.SET ITEMCLASS index to the classes the structure
 // runtime handles.

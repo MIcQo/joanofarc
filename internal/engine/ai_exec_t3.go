@@ -23,17 +23,25 @@ const reachDT = physics.ReachDT
 // reach is the last-node arrival radius of the path executors, from the
 // 0x52DAA0 table (physics.ReachRadii) [C: i34 1.8]: REACH_DT 15 on foot near
 // the hero, 30 for class-8 units or distance class >= 2; FOLLOW_FORMATION
-// (task 15) uses reachTask15. Mounted AI units do not exist yet [H: the
-// mounted flag is false].
+// (task 15) uses reachTask15. M is "mounted (0x430190) or class 8".
 func (rt *aiRuntime) reach(en *aiEnt) float32 {
-	_, last := physics.ReachRadii(physics.ReachDT, en.class == rules.ClassSiege, rt.distClass(en.act, en.rec == rt.hero), false)
+	_, last := physics.ReachRadii(physics.ReachDT, rt.reachM(en.rec, en.class), rt.distClass(en.act, en.rec == rt.hero), false)
 	return last
+}
+
+// reachM is the M flag of the 0x52DAA0 radius table: the unit rides
+// (+0x1E2 != 0, 0x430190) or is class 8 [C: i34 1.8].
+func (rt *aiRuntime) reachM(rec, class int) bool {
+	if class == rules.ClassSiege {
+		return true
+	}
+	return rt.cb != nil && rt.cb.mounted(rt.cb.get(rec))
 }
 
 // reachTask15 is reach for a unit running FOLLOW_FORMATION: the last radius
 // is REACH_DT whatever the class [C: 0x52DAA0 +0x2A5 == 15].
 func (rt *aiRuntime) reachTask15(en *aiEnt) float32 {
-	_, last := physics.ReachRadii(physics.ReachDT, en.class == rules.ClassSiege, rt.distClass(en.act, en.rec == rt.hero), true)
+	_, last := physics.ReachRadii(physics.ReachDT, rt.reachM(en.rec, en.class), rt.distClass(en.act, en.rec == rt.hero), true)
 	return last
 }
 
@@ -64,8 +72,11 @@ func (rt *aiRuntime) tuneMover(a *missionActor) {
 	m.ShapeRate = physics.TurnRateForShape(specialKind(a.unit.Raw["special"]))
 	m.TurnCapDeg = physics.TurnCap(dc)
 	m.StallWhileTurning = true
-	m.ReachMid, _ = physics.ReachRadii(physics.ReachDT, class == rules.ClassSiege, dc, false)
+	m.ReachMid, _ = physics.ReachRadii(physics.ReachDT, rt.reachM(int(a.recno), class), dc, false)
 	m.ReachLast = 0
+	if rt.ps != nil && rt.ps.mp != nil && rt.ps.hero != nil {
+		m.Move = rt.moveFor(a) // walls, units and blockers (path_block.go)
+	}
 }
 
 // hitSetH is the set H of the executors {0x40-0x42, 0x3C, 0x29, 0x4E}: every
@@ -91,6 +102,7 @@ func (rt *aiRuntime) moveTo(a *missionActor, goal [3]float32) bool {
 		return false
 	}
 	rt.tuneMover(a)
+	rt.moveRequested(a, true) // 0x505DD0 after a path clear (path_block.go)
 	return true
 }
 

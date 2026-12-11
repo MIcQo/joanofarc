@@ -53,6 +53,7 @@ func (w *World) Populate(ents *entities.WorldEntities, types *entities.UnitTypeT
 				}
 			}
 			rec := ents.Units.Add(u)
+			ents.AddNationMember(int32(u.NationID)) // 0x509250: the nation counts every unit it was given
 			if up, ok := ents.Units.Get(rec); ok {
 				up.Recno = int16(rec)
 				up.SyncToRaw()

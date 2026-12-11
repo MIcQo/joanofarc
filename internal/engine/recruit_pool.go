@@ -8,9 +8,10 @@ import "strings"
 // 0x469360, setter 0x469330), pool max +0x56 (0x4693B0), regen timer +0x5A,
 // pay kind +0x79, the four recruit rows +0xA4.. and the assigned-unit slots
 // +0x192 (count +0xC2). Most of them lie past the 0x75-byte saved base record
-// (entities.Facility.Raw), so the port holds them in recruitFacility. Nothing
-// in the live game creates recruit facilities on a fresh mission yet, so the
-// type is the callable rule set (not wired to a facility list).
+// (entities.Facility.Raw), so the port holds them in recruitFacility. In
+// play the tick runs on the raw place records every world frame
+// (facility_play.go tickPlacePools: 0x4C3330 takes ECX = the place, so pool,
+// max, timer and slots are fields of the 0x456C70 place).
 
 // Recruit facility constants [C 0x4C3330, 0x46A6F0].
 const (

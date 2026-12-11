@@ -34,6 +34,7 @@ type cardState struct {
 	movedMs   int64 // real time the cursor last moved (card tooltip delay)
 	knownTop  int   // known-list scroll offset (+0x427F)
 	learnTop  int   // learnable-list scroll offset (+0x44E0)
+	shown     int32 // card +0x6AF: the unit the card shows (0 = the controlled hero)
 
 	gp    *resources.GameplayConfig
 	gpTry bool
@@ -164,8 +165,25 @@ func encodeInventory(eq *entities.Equipment, d *ui.InvData) {
 	eq.SyncPointers()
 }
 
-// cardUnit is the unit the card shows: the controlled hero.
-func (h *hudRuntime) cardUnit(ps *playSession) *entities.Unit { return h.hero(ps) }
+// cardRec is the recno of the unit the card shows: the unit a world click
+// switched it to (card_switch.go), else the controlled hero.
+func (h *hudRuntime) cardRec(ps *playSession) int32 {
+	if h.card.shown > 0 && ps.mp != nil {
+		if _, ok := ps.mp.ents.Units.Get(h.card.shown); ok {
+			return h.card.shown
+		}
+	}
+	return ps.recno
+}
+
+// cardUnit is the unit the card shows.
+func (h *hudRuntime) cardUnit(ps *playSession) *entities.Unit {
+	if rec := h.cardRec(ps); rec != ps.recno {
+		u, _ := ps.mp.ents.Units.Get(rec)
+		return u
+	}
+	return h.hero(ps)
+}
 
 // cardItems is the item catalogue of the running mission.
 func (h *hudRuntime) cardItems(ps *playSession) *resources.ItemCatalogue {
@@ -228,6 +246,7 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 		}
 		c.mx, c.my = int(x), int(y)
 	}
+	h.cardSwitch(ps, press)
 	u := h.cardUnit(ps)
 	if u == nil {
 		return
@@ -251,6 +270,11 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 	if c.right == ui.RightCombo {
 		if press {
 			h.comboClick(ps, u)
+		}
+		if down { // known-list scroll bar: press or drag inside the track
+			if m := h.comboModel(ps, u); ui.ComboKnownTrack(h.assets).Contains(float32(c.mx), float32(c.my)) {
+				c.knownTop = m.KnownScrollAt(c.my)
+			}
 		}
 		return
 	}
@@ -277,7 +301,7 @@ func (h *hudRuntime) applyInventory(ps *playSession, u *entities.Unit, d *ui.Inv
 	}
 	encodeInventory(u.Equipment, d)
 	if d.WeaponsChanged {
-		ps.refreshEquipment(int(ps.recno))
+		ps.refreshEquipment(int(h.cardRec(ps)))
 	}
 }
 
@@ -295,7 +319,7 @@ func (c *cardHost) cu() *cunit {
 	if c.ps.cb == nil {
 		return nil
 	}
-	return c.ps.cb.get(int(c.ps.recno))
+	return c.ps.cb.get(int(c.h.cardRec(c.ps)))
 }
 
 // Drink runs the combat sim's potion handler on the hero (0x50B4F0 /
@@ -381,7 +405,7 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 		return true, false
 	}
 	d := c.d
-	if pick.Unit.Recno != ps.recno {
+	if pick.Unit.Recno != c.h.cardRec(ps) {
 		d = c.h.invData(ps, t)
 		if d == nil {
 			return true, false
@@ -400,9 +424,8 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 	return true, true
 }
 
-// DropGround (0x512830) needs world item spawning, which the port does not
-// have yet: the drop is refused and the item stays held / returns.
-func (c *cardHost) DropGround(ui.InvEntry) bool { return false }
+// DropGround is 0x512830 (ground_drop.go): the item is spawned beside the hero.
+func (c *cardHost) DropGround(e ui.InvEntry) bool { return c.h.dropToGround(c.ps, e) }
 
 // minimapWindow is 0x717A90: the point lies inside the zoom-0 minimap window
 // around the hero (|ftol(x - hx)| < ex/2 and |ftol(y - hy)| < ey/2); true
@@ -477,7 +500,7 @@ func (h *hudRuntime) upgradeAttribute(ps *playSession, u *entities.Unit, id int)
 	add16(entities.UnitOffXPPoints, -1)
 	u.SyncToRaw()
 	if ps.cb != nil {
-		if cu := ps.cb.get(int(ps.recno)); cu != nil {
+		if cu := ps.cb.get(int(h.cardRec(ps))); cu != nil {
 			ps.cb.refreshStats(cu)
 			cu.hp, cu.ep = int(u.HP), int(u.Energy)
 		}
@@ -518,7 +541,7 @@ func (h *hudRuntime) skills(ps *playSession) (*entities.SkillTable, []resources.
 // comboModel is 0x6F0FE0: the skill table sorted by display name, kinds
 // 9..0x10 only; known = slots == taken, learnable = slots > 0, slots !=
 // taken and the prerequisite (def +0x5D) empty or the code (+0x46, Para1)
-// of a known entry. The bound key names of 0x4CB5B0 are not built [H].
+// of a known entry. The bound key names of 0x4CB5B0 come from key_names.go.
 func (h *hudRuntime) comboModel(ps *playSession, u *entities.Unit) *ui.ComboModel {
 	c := &h.card
 	m := &ui.ComboModel{KnownScroll: c.knownTop, LearnScroll: c.learnTop, MouseX: c.mx, MouseY: c.my, MouseDown: c.leftDown}
@@ -549,7 +572,7 @@ func (h *hudRuntime) comboModel(ps *playSession, u *entities.Unit) *ui.ComboMode
 	known := map[string]bool{}
 	for _, x := range list {
 		if x.e.Slots == x.e.Taken {
-			m.Known = append(m.Known, ui.ComboRow{Index: x.idx, Name: x.row.Desc, Level: x.e.Learned})
+			m.Known = append(m.Known, ui.ComboRow{Index: x.idx, Name: x.row.Desc, Level: x.e.Learned, Keys: h.comboKeys(ps, upKind(x.row.Type))})
 			known[strings.ToUpper(strings.TrimSpace(x.row.Para1))] = true
 		}
 	}

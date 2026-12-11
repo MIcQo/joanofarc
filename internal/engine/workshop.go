@@ -1,0 +1,162 @@
+package engine
+
+// Workshop production queue (docs/ghidra/i30a top gap 5, i31 4.3, i41 1.2):
+// enqueue 0x46AB40, cancel 0x46AE20, per-frame update 0x46A040 and the UI
+// confirm 0x6EA1A0. The workshop's buildable types come from its RECRUIT_LIST
+// (0x46B840 -> 0x46B730); the recruit-list table (0x4CAD00 / 0x469520) is
+// not loaded by the port, so a live workshop offers no type yet and the
+// queue is reachable only through setTypes [H].
+
+const (
+	workshopMaxRows    = 80 // +0x112 capacity 0x50
+	workshopMaxPerType = 20 // counter +0xCC+4i limit 0x14
+	workshopUnassigned = recruitUnassign
+)
+
+// workshopType is one buildable type i: id +0xA4+2i, cost +0xB4+2i, build
+// time +0xBC+4i (ms, low i16), counter +0xCC+4i (queued + building).
+type workshopType struct {
+	Type, Cost, BuildMs int
+	Count               int
+}
+
+// workshopRow is one 0x93-byte queue row: type, started byte, stamp, start
+// clock, duration and group (+0x91).
+type workshopRow struct {
+	Type     int
+	Started  bool
+	Stamp    uint32
+	StartMs  uint32
+	Duration int
+	Group    int
+}
+
+// workshopQueue is the workshop part of a facility.
+type workshopQueue struct {
+	Types []workshopType
+	Rows  []workshopRow
+	// Funds is +0xF0 (i16), the enqueue's own budget cap [S]; FundMode is
+	// +0x79 (0 gold, 1 iron, 2 wood) and Fund the workshop fund +0x2F0A.
+	Funds    int
+	FundMode PayKind
+	Fund     int
+	last     uint32 // +0x2F06
+}
+
+func (w *workshopQueue) typeIndex(typ int) int {
+	for i := range w.Types {
+		if w.Types[i].Type == typ {
+			return i
+		}
+	}
+	return -1
+}
+
+// enqueue is 0x46AB40(type, group): refused when the queue is full, the main
+// character is gone (mainOK false), the type is not offered, funds < cost or
+// 20 of the type are queued or building. The stamp is clock, or last+1 when
+// last <= clock (i31 4.3: in practice a sequence counter). The cost is not
+// subtracted here.
+func (w *workshopQueue) enqueue(typ, group int, clock uint32, mainOK bool) bool {
+	i := w.typeIndex(typ)
+	if len(w.Rows) >= workshopMaxRows || !mainOK || i < 0 || w.Funds < w.Types[i].Cost || w.Types[i].Count >= workshopMaxPerType {
+		return false
+	}
+	stamp := clock
+	if w.last <= clock {
+		stamp = w.last + 1
+	}
+	w.last = stamp
+	w.Rows = append(w.Rows, workshopRow{Type: typ, Stamp: stamp, Duration: int(int16(w.Types[i].BuildMs)), Group: group})
+	w.Types[i].Count++
+	return true
+}
+
+// cancel is 0x46AE20(type): the row of that type with the largest stamp goes
+// [S]; its counter drops.
+func (w *workshopQueue) cancel(typ int) bool {
+	best := -1
+	for k := range w.Rows {
+		if w.Rows[k].Type == typ && (best < 0 || w.Rows[k].Stamp > w.Rows[best].Stamp) {
+			best = k
+		}
+	}
+	if best < 0 {
+		return false
+	}
+	w.Rows = append(w.Rows[:best], w.Rows[best+1:]...)
+	if i := w.typeIndex(typ); i >= 0 && w.Types[i].Count > 0 {
+		w.Types[i].Count--
+	}
+	return true
+}
+
+// update is 0x46A040: idle -> start the row with the smallest stamp (ties:
+// the last index) and play RTS_SIEGE_008 [H: the "RTS_SIEGE_009 is playing"
+// test is not ported]; running -> at clock >= start + duration the unit is
+// created (spawn(type, group)), the row removed and the counter decremented.
+// Clock-based, so the completion time differs between frame lengths by at
+// most one frame.
+func (w *workshopQueue) update(clock uint32, spawn func(typ, group int), voice func(string)) {
+	if len(w.Rows) == 0 {
+		return
+	}
+	run := -1
+	for k := range w.Rows {
+		if w.Rows[k].Started {
+			run = k
+			break
+		}
+	}
+	if run < 0 {
+		for k := range w.Rows {
+			if run < 0 || w.Rows[k].Stamp <= w.Rows[run].Stamp {
+				run = k
+			}
+		}
+		w.Rows[run].Started, w.Rows[run].StartMs = true, clock
+		if voice != nil {
+			voice("RTS_SIEGE_008")
+		}
+		return
+	}
+	r := w.Rows[run]
+	if clock < r.StartMs+uint32(max(r.Duration, 0)) {
+		return
+	}
+	w.Rows = append(w.Rows[:run], w.Rows[run+1:]...)
+	if i := w.typeIndex(r.Type); i >= 0 && w.Types[i].Count > 0 {
+		w.Types[i].Count--
+	}
+	if spawn != nil {
+		spawn(r.Type, r.Group)
+	}
+}
+
+// confirm is 0x6EA1A0: every wanted[i] of type i is enqueued with group 9999,
+// then the screen's pending cost is paid from the global gold (fund mode 0)
+// or the workshop fund (modes 1 and 2). Returns the new global gold.
+func (w *workshopQueue) confirm(wanted []int, pendingCost, gold int, clock uint32, mainOK bool) int {
+	for i, n := range wanted {
+		if i >= len(w.Types) {
+			break
+		}
+		for k := 0; k < n; k++ {
+			w.enqueue(w.Types[i].Type, workshopUnassigned, clock, mainOK)
+		}
+	}
+	if w.FundMode == PayNormal {
+		return gold - pendingCost
+	}
+	w.Fund -= pendingCost
+	return gold
+}
+
+// unitCost is the per-unit cost the workshop screen charges: type +0x161 in
+// fund mode 0, +0x165 in modes 1 and 2 (i41 1.2).
+func (w *workshopQueue) unitCost(cost161, cost165 int) int {
+	if w.FundMode == PayNormal {
+		return cost161
+	}
+	return cost165
+}

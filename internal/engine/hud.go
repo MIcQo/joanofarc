@@ -126,7 +126,7 @@ func (h *hudRuntime) autoSave(sc *missionScript, ps *playSession) {
 const worldGridShift = 11
 
 func newHUD(e *Engine, scene *rendering.Scene, mp *missionPreview) (*hudRuntime, error) {
-	assets, err := resources.OpenUIAssets(e.FS, resources.QualityHigh)
+	assets, err := resources.OpenUIAssets(e.FS, e.textureQuality())
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,7 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 			Ammo: h.heroAmmo(ps),
 		}
 		m.Slots = []ui.HeroSlot{{Portrait: "JOANC1", HP: int(hero.HP), MaxHP: int(hero.BaseMaxHP),
-			Morale: int(hero.Morale), Controlled: true, Active: true}}
+			Morale: int(hero.Morale), Controlled: true, Active: true, OnHold: unitOnHold(hero.Raw[:])}} // hud_hold.go
 	}
 	h.phase = (h.phase + dtMs*512/1000) % 512
 	alpha := uint8(0)
@@ -259,9 +259,14 @@ func (h *hudRuntime) cardModel(ps *playSession) *ui.CardModel {
 	if ps.mp.script != nil {
 		c.Gold = ps.mp.script.State().Gold
 	}
-	u := h.hero(ps)
+	u := h.cardUnit(ps)
 	if u == nil {
 		return c
+	}
+	if h.cardRec(ps) != ps.recno {
+		if n := cString(u.Raw[0x3D:]); n != "" {
+			c.Name = n
+		}
 	}
 	c.Level = max(1, entities.UnitLevel(u))
 	c.XP = int(u.XP)
@@ -300,6 +305,8 @@ func dialogBody(s string) string {
 // typewriter and the message-log feed.
 func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.sms.Advance(int(realDtMs))
+	h.critFire(h.ps)
+	h.syncGivenItems()
 	gt := h.e.Clock.GameTimeMS
 	h.banner.Advance(max(0, gt-h.bannerPrev))
 	h.bannerPrev = gt
@@ -444,6 +451,7 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 				h.cardInput(in, ps)
 			}
 		case ui.PageNone:
+			h.holdInput(in, click, ps) // HOLD / RESUME strip buttons (hud_hold.go)
 		default:
 			h.pageInput(in, click, sc)
 		}
@@ -531,6 +539,9 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	}
 	if !ps.rts.Active && ps.cb != nil && !ps.cb.dead(int(ps.recno)) { // 0x6FFED0 gate: not RTS mode, hero alive
 		h.renderer.Draw(ui.BuildLevelBanner(h.assets, ui.Default, &h.banner))
+	}
+	if ps.crit != nil && ps.crit.banner.Active && (ws == nil || !ws.Cut.Active) {
+		h.renderer.Draw(ui.BuildCritical(h.assets, ui.Default, &ps.crit.banner, h.e.Clock.GameTimeMS))
 	}
 	if ws == nil || !ui.SMSSuppressed(ws.Cut.Active) {
 		h.renderer.Draw(ui.BuildSMS(h.assets, ui.Default, &h.sms)) // 0x6E5280: not drawn during cut scenes

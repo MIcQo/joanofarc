@@ -237,9 +237,13 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 			tint = White
 		}
 		x := tbl64C(i) + shift
-		if !s.Controlled {
+		// The frame and the HOLD / RESUME button: every non-controlled slot, and
+		// every slot in RTS mode (controller mode 4) [C: i37 sec 7].
+		if !s.Controlled || m.RTSBack {
 			out.SpriteTint(LayerHUD, TableMainGame, "HR_FRAME", x, H-0x5A, tint)
 			out.SpriteTint(LayerHUD, TableMainGame, holdSprite(s.OnHold, s.Button), x, H-90, tint)
+		}
+		if !s.Controlled {
 			out.SpriteTint(LayerHUD, TableMainGame, "CMBASE", x-0x31E+800, H-0x19, tint)
 			for pip := 0; pip < s.Morale*6/100 && pip < len(tbl6CC); pip++ {
 				out.SpriteTint(LayerHUD, TableMainGame, "CMORAL", tbl6CC[pip]+x, H-0xD, tint)

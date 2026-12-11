@@ -631,6 +631,13 @@ type UniqueDropper interface {
 	DropUnique(u int)
 }
 
+// ItemGiver is the optional UnitHost extension that stores a script-given item
+// into the unit's real equipment (0x495F40), so the F1 card shows it. The
+// side counter ("inv:<unit>:<type>") stays the script-visible quantity.
+type ItemGiver interface {
+	GiveItem(u, typeID, level, qty int, troop bool)
+}
+
 // scriptUniqueDrop is 0x50B390 (docs/ghidra/i41 G1): when no live item lying
 // on the floor (+0xA2 != 0) has the unit's unique type +0x1C5, the death drop
 // runs with +0x114 forced to 0 (restored after). The original also shows the
@@ -1773,6 +1780,9 @@ func itemDefs(ru regFn) {
 			}
 			k := "inv:" + itoa(u) + ":" + itoa(t)
 			h.Side().Set(k, h.Side().Get(k)+qty)
+			if g, ok := h.(ItemGiver); ok && qty > 0 {
+				g.GiveItem(u, t, lv, qty, troop)
+			}
 			// SMS 4 "You have been given %1s!" (0x65C5F0/0x65C770); the item's
 			// display name is replaced by its code [H].
 			if w := c.Host.World(); w != nil && qty > 0 && u == h.MainUnit() { // only the controlled hero (DAT_00A5B9E8) is told
@@ -1833,6 +1843,9 @@ func miscDefs(ru regFn) {
 	// Facility sub-objects (+0x18 / +0x20 vtable getters): side state per facility.
 	ru("facility_barrack_add_leader", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6548F0 (fac, type, leaderId, flag, name, short)
 		h.Side().Append("barrack:"+itoa(s16(a.Int(0))), itoa(s16(a.Int(1)))+","+itoa(s16(a.Int(2)))+","+itoa(a.Int(3))+","+a.Str(4)+","+a.Str(5))
+		if g, ok := h.(GarrisonHost); ok { // 0x467DD0: type +0x7B, group +0x7F, level +0x7D (i31 4.2)
+			g.GarrisonLeader(s16(a.Int(0)), s16(a.Int(1)), s16(a.Int(2)), s16(a.Int(3)), a.Str(4), a.Str(5))
+		}
 		return Int(1), nil
 	})
 	ru("facility_barrack_add_leader_order", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x654D70: +0x101 = order id of arg 1

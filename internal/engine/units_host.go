@@ -26,8 +26,10 @@ type unitsHost struct {
 	ents   *entities.WorldEntities
 	side   gscript.SideState
 	utypes *entities.UnitTypeTable
-	items  *resources.ItemCatalogue
-	sells  *resources.SellLists // item\sellitem.res shop lists (nil without data)
+	// equipDirty lists units whose equipment a script changed (give_item.go).
+	equipDirty map[int]bool
+	items      *resources.ItemCatalogue
+	sells      *resources.SellLists // item\sellitem.res shop lists (nil without data)
 
 	// Spawn drop roll (0x4F8550, i23 section 7.1): drops are item\dropitem.res,
 	// the chances GAMEPLAY.RES *_DI; DropRand (0..n-1) enables the roll, nil
@@ -443,6 +445,7 @@ func (h *unitsHost) AddUnit(code, nation string) int {
 	}
 	u := entities.Unit{NationID: int16(h.NationID(nation))}
 	rec := h.ents.Units.Add(u)
+	h.ents.AddNationMember(int32(u.NationID))
 	up, _ := h.ents.Units.Get(rec)
 	up.Recno = int16(rec)
 	up.SyncToRaw()
@@ -604,6 +607,7 @@ func (h *unitsHost) SpawnUnitByType(typeID, nation int) int {
 		return 0
 	}
 	rec := h.ents.Units.Add(entities.Unit{NationID: int16(nation)})
+	h.ents.AddNationMember(int32(nation))
 	up, _ := h.ents.Units.Get(rec)
 	up.Recno = int16(rec)
 	up.SyncToRaw()

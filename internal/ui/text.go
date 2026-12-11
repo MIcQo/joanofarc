@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"math"
 	"strconv"
 	"strings"
@@ -50,7 +51,35 @@ var cp1252Extra = map[rune]byte{
 
 // WrapText breaks s into lines no wider than maxW (explicit '\n' always
 // breaks); a single word wider than maxW stays on its own line.
-func WrapText(f *resources.UIFont, s string, maxW int) []string {
+func WrapText(f *resources.UIFont, s string, maxW int) []string { return wrapText(f, s, maxW, false) }
+
+// highlightRed is the colour of a `_text_` span (DAT_009DA69C = FF 33 33; the
+// caller's alpha is kept) [C: i41 sec 1.3].
+var highlightRed = color.NRGBA{255, 51, 51, 255}
+
+// measure is MeasureText, where with hl the `_` markers advance by the font
+// spacing only (0x626320 with the highlight flag skips the glyph).
+func measure(f *resources.UIFont, s string, hl bool) int {
+	if !hl {
+		return MeasureText(f, s)
+	}
+	n := 0
+	for _, c := range []byte(encode1252(s)) {
+		if c == '_' {
+			n += f.Spacing
+		} else {
+			n += f.Advance(int(c))
+		}
+	}
+	return n
+}
+
+// WrapTextHighlight is WrapText for text drawn with Cmd.Highlight.
+func WrapTextHighlight(f *resources.UIFont, s string, maxW int) []string {
+	return wrapText(f, s, maxW, true)
+}
+
+func wrapText(f *resources.UIFont, s string, maxW int, hl bool) []string {
 	if maxW <= 0 {
 		return strings.Split(s, "\n")
 	}
@@ -62,7 +91,7 @@ func WrapText(f *resources.UIFont, s string, maxW int) []string {
 			if line != "" {
 				cand = line + " " + w
 			}
-			if line != "" && MeasureText(f, cand) > maxW {
+			if line != "" && measure(f, cand, hl) > maxW {
 				lines = append(lines, line)
 				line = w
 			} else {
@@ -86,7 +115,7 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 	}
 	lines := []string{c.Text}
 	if c.BoxW > 0 || strings.Contains(c.Text, "\n") {
-		lines = WrapText(f, c.Text, c.BoxW)
+		lines = wrapText(f, c.Text, c.BoxW, c.Highlight)
 	}
 	var out []Quad
 	y0 := c.Y
@@ -95,19 +124,31 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 		block := len(lines)*f.LineHeight() + (len(lines)-1)*c.LineGap
 		y0 += (c.VBoxH - block) / 2
 	}
+	col, marks := c.Color, 0 // `_text_` highlight state (0x626320, flag 16)
 	for li, line := range lines {
 		x := c.X
 		switch c.Align {
 		case AlignCenter:
-			x += max(0, (c.BoxW-MeasureText(f, line))/2) // clamped to the box's left edge
+			x += max(0, (c.BoxW-measure(f, line, c.Highlight))/2) // clamped to the box's left edge
 		case AlignRight:
-			x += c.BoxW - MeasureText(f, line)
+			x += c.BoxW - measure(f, line, c.Highlight)
 		}
 		y := y0 + li*lineStep(f, c.LineGap)
 		for _, ch := range []byte(encode1252(line)) {
+			if c.Highlight && ch == '_' { // not drawn; advances by the spacing; the first switches to red
+				marks++
+				if marks == 1 {
+					col = color.NRGBA{highlightRed.R, highlightRed.G, highlightRed.B, c.Color.A}
+				}
+				x += f.Spacing
+				continue
+			}
+			if marks >= 2 { // the first character after the closing marker restores the colour
+				col, marks = c.Color, 0
+			}
 			if g, ok := f.Glyph(int(ch)); ok && ch != ' ' {
 				out = append(out, Quad{Atlas: f.Atlas, SX1: g.X1, SY1: g.Y1, SX2: g.X2, SY2: g.Y2,
-					X: x, Y: y + g.YOffset, W: g.Width, H: g.Height, Color: c.Color})
+					X: x, Y: y + g.YOffset, W: g.Width, H: g.Height, Color: col})
 			}
 			x += f.Advance(int(ch))
 		}

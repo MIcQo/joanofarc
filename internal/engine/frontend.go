@@ -125,7 +125,7 @@ type canvas struct {
 // ui returns the asset source (an empty one without game data).
 func (c *canvas) ui() ui.Assets {
 	if c.assets == nil && !c.failed && c.e.FS != nil {
-		a, err := resources.OpenUIAssets(c.e.FS, resources.QualityHigh)
+		a, err := resources.OpenUIAssets(c.e.FS, c.e.textureQuality())
 		if err != nil {
 			c.failed = true
 			c.e.Logger.Warn("front end: interface assets unavailable", "err", err)
@@ -485,7 +485,9 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 	case ui.PageLoad:
 		id := hit(ui.SaveButtons(a, mm.sl))
 		mm.sl.Hover = id
-		if (esc && ui.SaveEsc(mm.sl)) || (click && id != "" && ui.SaveClickAt(mm.sl, id, time.Now().UnixMilli())) {
+		// Enter commits the delete confirmation (sub-state 1) as in the in-mission page.
+		if (esc && ui.SaveEsc(mm.sl)) || (in.IsKeyPressed(platform.KeyEnter) && ui.SaveEnter(mm.sl)) ||
+			(click && id != "" && ui.SaveClickAt(mm.sl, id, time.Now().UnixMilli())) {
 			mm.closePage()
 		}
 	default:

@@ -39,10 +39,13 @@ type Config struct {
 // System plays SOUND rows. It is driven by the game loop (Advance each
 // simulation step) and is not safe for concurrent use.
 type System struct {
-	mix  *platform.Mixer
-	tab  Table
-	bank PCMSource
-	log  *slog.Logger
+	// sfxOff is CONFIG +0x40 == 0: every SFX play call is refused (0x59EBD0,
+	// 0x59E400, 0x59E460).
+	sfxOff bool
+	mix    *platform.Mixer
+	tab    Table
+	bank   PCMSource
+	log    *slog.Logger
 
 	clips  map[string]platform.ClipID
 	failed map[string]bool
@@ -98,6 +101,9 @@ func (s *System) SetLoading(on bool) { s.blocked = on }
 
 // SetOptions applies the CONFIG volumes: music +0x3A, env +0x3C, sfx +0x41.
 func (s *System) SetOptions(music, env, sfx int) { s.mix.SetVolumes(music, env, sfx) }
+
+// SetSFXEnabled applies the SFX master switch (CONFIG +0x40).
+func (s *System) SetSFXEnabled(on bool) { s.sfxOff = !on }
 
 // SetFocus is window activation: focus loss mutes (0x603EB0), focus gain
 // restores the volumes (0x603F20).
@@ -211,6 +217,9 @@ func rowParams(row resources.SoundRow, id int) platform.SFXParams {
 func (s *System) playEntry(e *event) {
 	// 0x4D00E0 only for entries whose expiry word (+0x2A) is 0, i.e. persistent
 	// stage triggers; action sounds (expiry now+delay) skip the test (i7, i17).
+	if s.sfxOff {
+		return
+	}
 	if e.persistent && s.mix.ActiveAt(e.pos) {
 		return
 	}
@@ -249,7 +258,7 @@ func (s *System) PlayCode(code string) bool {
 
 // PlayRow2D plays a row at the listener position (SOURCE_RELATIVE 0).
 func (s *System) PlayRow2D(row resources.SoundRow) bool {
-	if s.blocked {
+	if s.blocked || s.sfxOff {
 		return false
 	}
 	clip, ok := s.clipFor(row)
@@ -263,6 +272,9 @@ func (s *System) PlayRow2D(row resources.SoundRow) bool {
 
 // PlayCodeAt is 0x4950A0: a one-shot at a world position, no stealing.
 func (s *System) PlayCodeAt(code string, pos [3]float32) bool {
+	if s.sfxOff {
+		return false
+	}
 	row, ok := s.tab.SoundByCode(code)
 	if !ok {
 		return false

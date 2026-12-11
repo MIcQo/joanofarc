@@ -34,6 +34,7 @@ type playSession struct {
 	cutCam   *cutCamera             // script cut-scene camera blend, nil when cut or idle
 	cutTpl   *resources.CameraTrack // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
 	rts      *input.RTS
+	crit     *criticalStrip // CRITICAL combo strip (critical_play.go)
 	// rtsUnits, rtsPick and rtsCur are the last RTS frame's projected units, pick
 	// and cursor (window pixels) for the order-cursor overlay.
 	rtsUnits     []input.ScreenUnit
@@ -103,6 +104,9 @@ type playSession struct {
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
 	drift     bool
 	moveAngle float32
+
+	ride rideState       // mounted hero movement (ride_play.go)
+	auto autoTargetState // melee auto-target (auto_target.go)
 }
 
 var heroAnimKeys = map[string]animation.ActionKey{
@@ -215,6 +219,8 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		return nil, err
 	}
 	ps.cb = cb
+	// CONFIG.DAT MeleeAutoTargetOff (auto_target.go)
+	ps.auto.enabled = e.meleeAutoTargetOn
 	cb.attachStructures(e.FS) // destructible.go
 	ps.attachAudio(e, opts)
 	if !opts.NoAI {
@@ -373,6 +379,7 @@ func (ps *playSession) tick(dtMs int) {
 		ps.ai.tick(dtMs)
 	}
 	ps.mm.clock += int64(dtMs)
+	ps.tickFacilities(dtMs)            // facility_play.go: 0x4C55D0, 0x46D4A0
 	ps.stepTerritoryPings(ps.mm.clock) // 0x4E4BB0: one territory per world tick
 	f := ps.sampler.Tick()
 	ps.mm.zoomKey(&f, ps.rts.Active, ps.audio.playCode) // 0x70EB20, action 0x2D
@@ -417,6 +424,9 @@ func (ps *playSession) tick(dtMs int) {
 		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
 		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
 			consumed := ps.heroControls(&f, dtMs)
+			if !consumed && f.IsPressed(input.ActInteract) {
+				ps.interact() // interact_play.go: action 0x11 chain of 0x4343E0
+			}
 			switch {
 			case consumed:
 			case f.IsPressed(input.ActLightAttack) && ps.anims["LIGHT"] != nil:
@@ -434,6 +444,7 @@ func (ps *playSession) tick(dtMs int) {
 			ps.queued, ps.combo = 0, "" // hit, down or dead: the chain ends
 		}
 	}
+	ps.autoTarget() // melee auto-target 0x434270 (auto_target.go)
 	// With a free cursor, right-drag orbits the follow camera.
 	if ps.cam.Mode == input.CameraFollow && f.RightDown && !ps.captured() {
 		ps.cam.YawOffset -= f.MouseDX * 0.25
@@ -471,6 +482,7 @@ func nextComboRow(set *animation.ActionSet, combo string, letter byte) *animatio
 // current action row (dt = ms since the attack started) and is then queued; it
 // starts once dt >= END_TIME, as the row looked up by combo string.
 func (ps *playSession) heroPress(letter byte) {
+	ps.critPress(letter)
 	sw := ps.cb.heroSwing()
 	if sw == nil {
 		ps.combo = ""
@@ -606,6 +618,9 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		ps.heading = input.MouseTurnHeading(ps.heading, in.TurnDeg)
 	}
 	ps.drift, ps.moveAngle = in.Drift, in.MoveAngle
+	if ps.rideLocomote(in, dtMs) { // mounted hero (ride_play.go)
+		return
+	}
 	others := ps.nearbyCylinders()
 	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
 	r := physics.DriveDT(w, ps.hero.unit, ps.pos, ps.heading,
@@ -613,6 +628,7 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others, dtMs)
 	// Vertical: the hero rides the physics body (gravity + ground snap,
 	// 0x6A45A0); Drive's snapped height is the ground under the new xy.
+	r = ps.driveFixups(r) // blockers and the wall-slide turn (ride_play.go)
 	ps.pos, ps.heading = r.Pos, r.Heading
 	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, dtMs)
 	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
@@ -781,6 +797,7 @@ func (ps *playSession) screenPick(f *input.Frame) ([]input.ScreenUnit, input.Pic
 		friendly := other == nation
 		add(a.recno, a.pos, friendly, !friendly && !ps.nationsHostile(nation, other))
 	}
+	ps.fillTypeIDs(units)
 	ground, onMap := ps.groundUnder(cam, float32(f.CursorX), float32(f.CursorY), w, h)
 	return units, input.PickAt(float32(f.CursorX), float32(f.CursorY), units, nil, ground, onMap)
 }

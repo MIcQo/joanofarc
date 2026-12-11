@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/platform"
@@ -67,6 +68,11 @@ type screens struct {
 
 	hover   string
 	pressed string
+
+	rtsAttack ui.AttackClass // last attack cursor family (type id 7 keeps it)
+	keys      keyTables
+	nav       briefNav // objective menu hub and sub pages (brief_nav.go)
+	dropRNG   *rng.LCG // ground-drop angle stream (ground_drop.go)
 }
 
 // ---- options store over CONFIG.DAT ----
@@ -106,6 +112,7 @@ func (h *hudRuntime) config() *savecompat.ConfigDat {
 func (h *hudRuntime) persistConfig() {
 	if h.sc.cfg != nil {
 		h.e.saveConfigDat()
+		h.e.applyAudioConfig()
 	}
 }
 
@@ -485,8 +492,15 @@ func (h *hudRuntime) debriefModel(sc *missionScript, ps *playSession) *ui.Debrie
 			}
 		}
 	}
-	// EnemyTotal needs Nation.Members (i40 4), which the world model lacks: 0
-	// gives a 0 % kill share [H].
+	// EnemyTotal = sum of the member counters (+0x10, never decremented on
+	// death) of the nations hostile to the hero's [C i40 sec 4].
+	if hn := ps.heroNation(); ps.mp != nil && ps.mp.ents != nil {
+		for n := int32(1); n <= int32(len(nationSlots)); n++ {
+			if int16(n) != hn && ps.nationsHostile(hn, int16(n)) {
+				gi.EnemyTotal += ps.mp.ents.NationMembers(n)
+			}
+		}
+	}
 	gi.SideDone, gi.SideTotal = d.SideDone, d.SideTotal
 	d.Grade = ui.DebriefGrade(gi)
 	return d
@@ -572,6 +586,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			} else {
 				s.brief = &ui.BriefModel{Shift: ui.MissionShift}
 			}
+			h.briefOpen() // F12 opens the objective menu hub (brief_nav.go)
 		}
 	}
 	x, y, ok := h.canvasMouse(in)
@@ -586,7 +601,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 	case ui.PageSave, ui.PageLoad:
 		id, hit = ui.HitButton(ui.SaveButtons(h.assets, s.sl), x, y)
 	case ui.PageBrief:
-		id, hit = ui.HitButton(ui.BriefButtons(h.assets, s.brief), x, y)
+		id, hit = ui.HitButton(h.briefButtons(), x, y)
 	}
 	if !ok {
 		id, hit = "", false
@@ -648,13 +663,10 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			h.closePage()
 		}
 	case ui.PageBrief:
-		s.brief.Hover = id
-		if click && id != "" && ui.ClickBrief(s.brief, id) {
+		if h.briefInput(in, id, click, esc, sc) {
 			h.closePage()
 		}
-		if in.IsKeyPressed(platform.KeyEnter) {
-			esc = true
-		}
+		esc = false // Esc / Enter / BACK step back inside briefInput
 	}
 	if esc && s.page != ui.PageCard && s.page != ui.PageLog {
 		h.closePage()
@@ -838,9 +850,7 @@ func (h *hudRuntime) drawPage(ps *playSession) bool {
 			h.renderer.Draw(ui.BuildSaveLoad(h.assets, ui.Default, s.sl))
 		}
 	case ui.PageBrief:
-		if s.brief != nil {
-			h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.brief))
-		}
+		h.briefDraw()
 	default:
 		return false
 	}
@@ -889,7 +899,7 @@ func (h *hudRuntime) rtsModel(ps *playSession) *ui.RTSModel {
 		m.Order = ui.OrderNone
 	case !u.Neutral && len(ps.rts.Selection()) > 0:
 		m.Order = ui.OrderAttack
-		m.Attack = ui.AttackInfantry // [H] the target's class is not read
+		m.Attack = h.attackClass(ps)
 	}
 	if x0, y0, ok := ps.rts.Drag(); ok {
 		a, b, _ := conv(x0, y0)

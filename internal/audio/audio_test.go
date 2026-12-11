@@ -390,3 +390,21 @@ func TestRangedActionGate(t *testing.T) {
 		t.Fatal("CROSSBOW shooter must pass the body-kind gate")
 	}
 }
+
+// CONFIG +0x40 == 0: every SFX play call is refused (0x59EBD0, 0x59E400, 0x59E460).
+func TestSFXMasterSwitchRefusesPlays(t *testing.T) {
+	r := newRig(row("HIT_L", nil))
+	r.sys.SetSFXEnabled(false)
+	if r.sys.PlayCode("HIT_L") || r.sys.PlayCodeAt("HIT_L", [3]float32{}) {
+		t.Fatal("sfx off: 2D and positional plays fail")
+	}
+	r.sys.PostActionSound(ActionSound{Code: "HIT_L"})
+	r.sys.Advance(5)
+	if len(r.dev.Starts) != 0 {
+		t.Fatalf("sfx off: %d sources started", len(r.dev.Starts))
+	}
+	r.sys.SetSFXEnabled(true)
+	if !r.sys.PlayCode("HIT_L") {
+		t.Fatal("sfx on again")
+	}
+}

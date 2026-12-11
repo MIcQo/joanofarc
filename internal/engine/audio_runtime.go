@@ -47,6 +47,7 @@ type AudioRuntime struct {
 type audioOptions struct {
 	Music, Env, SFX int
 	Sound3D         bool
+	SFXOff          bool // +0x40 == 0
 }
 
 func defaultAudioOptions() audioOptions {
@@ -55,7 +56,7 @@ func defaultAudioOptions() audioOptions {
 
 // audioOptionsFrom reads the option accessors of the CONFIG.DAT image.
 func audioOptionsFrom(c *savecompat.ConfigDat) audioOptions {
-	return audioOptions{Music: int(c.MusicVolume()), Env: int(c.EnvVolume()), SFX: int(c.SoundVolume()), Sound3D: c.Sound3D()}
+	return audioOptions{Music: int(c.MusicVolume()), Env: int(c.EnvVolume()), SFX: int(c.SoundVolume()), Sound3D: c.Sound3D(), SFXOff: !c.SFXEnabled()}
 }
 
 // loadAudioOptions reads CONFIG.DAT from the install directory, falling back
@@ -105,6 +106,7 @@ func (e *Engine) initAudioOn(std *resources.STDSet, bank *resources.SoundBank, d
 	a.Music = audio.NewDirector(mix, std.Music, a.loader, rnd, e.Logger)
 	a.Env = audio.NewEnvDirector(mix, std.Music, a.loader, rnd, e.Logger)
 	a.Sys.SetOptions(opt.Music, opt.Env, opt.SFX)
+	a.Sys.SetSFXEnabled(!opt.SFXOff)
 	e.Audio = a
 	e.OnDeactivate = func() { a.Sys.SetFocus(false) }
 	e.OnActivate = func() { a.Sys.SetFocus(true) }

@@ -34,6 +34,7 @@ type missionScript struct {
 	seed  uint32
 	cfgs  []func(*gscript.Config)
 	world *world.World
+	fac   *facilityRuntime // live facilities (facility_play.go)
 }
 
 // newMissionScript loads the script at path over the host. cfgs adjust the VM
@@ -79,6 +80,7 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 	} else {
 		host.seedPlaces(w)
 	}
+	m.seedFacilities(w)      // facility_play.go: before init{} so search_facility_by_name resolves
 	if host.structs == nil { // before init{}: its search_item_by_name finds the stage gates (destructible.go)
 		host.structs = buildStructures(host.fsys, w)
 	}

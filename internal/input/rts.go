@@ -62,8 +62,11 @@ type ScreenUnit struct {
 	Radius   float32 // pick radius in pixels
 	Depth    float32 // distance to the camera (nearer wins)
 	Friendly bool    // controllable by the player
-	Neutral  bool    // diplomacy protects units outside the player's control
-	Pos      [3]float32
+	// TypeID is the unit type id (type+2: unit class 1 infantry .. 9 cart) that
+	// picks the RTS attack cursor family (i37 sec 10); 0 = unknown.
+	TypeID  int
+	Neutral bool // diplomacy protects units outside the player's control
+	Pos     [3]float32
 	// Squad lists the member recnos pulled in when this unit, as a squad
 	// leader, is selected (h4 sec 3.1); empty for non-leaders.
 	Squad []int32

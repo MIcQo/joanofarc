@@ -26,11 +26,11 @@ sprite L3 GPOPUP/frame_b @436,604 dst 515x48
 sprite L3 GPOPUP/frame_br @951,604 dst 48x48
 text L3 "Controlling the camera" font=Goudy_bold_20 @432,196 box=523 align=1 vbox=77
 sprite L3 GPOPUP/goldbar @432,272 crop 523x0
-text L2 "Zooming the camera in or out" font=goudy_bold_14 @564,284 box=390 align=0 gap=2
-text L2 "There are two ways to zoom in or out. If your mouse has a mousewheel, you can either spin the mousewheel to zoom in or out, or if your mouse does not have a mousewheel, you can use the A and B keys to zoom in or out. " font=goudy_12 @564,303 box=390 align=0 gap=2
-text L2 "Moving the camera" font=goudy_bold_14 @564,409 box=390 align=0 gap=2
-text L2 "To move the camera and pan across the battlefield, move the cursor until it touches the screen edges." font=goudy_12 @564,428 box=390 align=0 gap=2
-text L2 "Rotating the camera" font=goudy_bold_14 @564,480 box=390 align=0 gap=2
-text L2 "There are two ways to rotate the camera. If your mouse has a mousewheel, hold the mousewheel down and move the mouse left or right to rotate the camera. If your mouse does not have a mousewheel, you can press the C and D keys to rotate the camera." font=goudy_12 @564,499 box=390 align=0 gap=2
+text L2 "Zooming the camera in or out" font=goudy_bold_14 @564,284 box=390 align=0 gap=2 hl
+text L2 "There are two ways to zoom in or out. If your mouse has a mousewheel, you can either _spin the mousewheel_ to zoom in or out, or if your mouse does not have a mousewheel, you can use the _A_ and _B_ keys to zoom in or out. " font=goudy_12 @564,303 box=390 align=0 gap=2 hl
+text L2 "Moving the camera" font=goudy_bold_14 @564,409 box=390 align=0 gap=2 hl
+text L2 "To move the camera and pan across the battlefield, _move_ the cursor until it touches the screen edges." font=goudy_12 @564,428 box=390 align=0 gap=2 hl
+text L2 "Rotating the camera" font=goudy_bold_14 @564,480 box=390 align=0 gap=2 hl
+text L2 "There are two ways to rotate the camera. If your mouse has a mousewheel, _hold the mousewheel down and move the mouse left or right_ to rotate the camera. If your mouse does not have a mousewheel, you can press the _C_ and _D_ keys to rotate the camera." font=goudy_12 @564,499 box=390 align=0 gap=2 hl
 sprite L2 STRATEGY/ST2_1 @432,284
 sprite L2 STRATEGY/ST2_2 @432,416

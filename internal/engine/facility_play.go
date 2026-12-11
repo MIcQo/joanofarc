@@ -1,0 +1,515 @@
+package engine
+
+import (
+	"encoding/binary"
+	"math"
+	"strings"
+
+	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/savecompat"
+	"joanofarc/internal/world"
+)
+
+// Live facilities (docs/ghidra/i31 4.2-4.4, i36 3.2, i40 2): the per-frame
+// place / facility passes of the world update 0x4E5FC0. The original keeps
+// two arrays: the places (0x456C70; the port's entities.Places, the recruit
+// pool and the parking slots of 0x4C3330) and the facilities (0x43C450:
+// barracks, shops, recruit posts and workshops with the garrison spawner
+// 0x467590, the barrack pending list and the workshop queue). The port has no
+// live facility records (entities.Facilities is filled only by a save), so
+// the facility runtime is built from the CreateFacility blocks of the stage
+// .pla files when the mission script is created and the names are registered
+// for search_facility_by_name.
+
+// Place record fields of the recruit pool (0x433EA0 constructor, 0x4C3330).
+const (
+	placeOffPool      = 0x52 // i32 pool (getter 0x469360, setter 0x469330)
+	placeOffPoolMax   = 0x56 // i32 pool max (getter 0x4693B0, setter 0x469380)
+	placeOffPoolTimer = 0x5A // u32 regen timer (ms)
+	placeOffSlotCount = 0xC2 // i32 assigned-unit slot count
+	placeOffSlots     = 0x192
+	placeOffSpawnCnt  = 0x1CA // i32 owner counter (+0x1CA) the barrack set-up adds to
+	placeOffBox       = 0x3A
+	placePoolDefault  = 400 // 0x433EA0: pool and max start at 400
+	garrisonMaxQueue  = 4   // 0x467EA0 refuses a fifth entry
+	unitOffAIFlag     = 0x102
+	unitOffShortName  = 0x7F
+	unitOffLongName   = 0x3D
+	unitOffGroupID    = 0x31
+)
+
+// garrisonEntry is one queue entry of 0x467EA0: type +0x124[i], count
+// +0x12C[i], level +0x134[i].
+type garrisonEntry struct{ Type, Count, Level int }
+
+// garrison is the facility block +0x79..+0x13B that 0x467F90 clears.
+type garrison struct {
+	LeaderType, LeaderRecno, Group, Level int
+	Name, Short                           string
+	Queue                                 []garrisonEntry
+}
+
+// pendingRecruit is one 10-byte record of the barrack pending list +0x89
+// (0x468CD0): type, group, count.
+type pendingRecruit struct{ Type, Group, N int }
+
+// liveFacility is one facility of the 0x43C450 array.
+type liveFacility struct {
+	Recno int
+	Name  string
+	Class uint16
+	// Place is the recno of the PLACE_NAME place (+0x6D owner): its nation
+	// (+0x26) is the nation of every spawned unit (0x509250).
+	Place int
+	// Box is the facility volume +0x39..+0x49 in world units: min x, min y,
+	// min z, max x, max y, max z (savecompat.NewFacility layout).
+	Box        [6]float32
+	X, Y, Z    float32
+	HeadingDeg float32
+
+	g garrison
+	// Barrack part (0x468600): pending list +0x89, recruit level +0x98 (1
+	// by default, set_recruit_level overrides), linked facility +0x91.
+	pending []pendingRecruit
+	link    int
+	ws      *workshopQueue
+}
+
+// facilityRuntime holds the live facilities of a mission.
+type facilityRuntime struct {
+	list  []*liveFacility
+	clock uint32
+	// Spawned counts the units the garrison spawner created.
+	Spawned int
+	// spawn creates one unit (nil: the play session is not attached yet).
+	spawn func(f *liveFacility, typ, level, leader int) int
+	// gateSeen is the number of AI GATE_OPEN events already posted.
+	gateSeen int
+	// stats are the interact counters (interact_play.go); UniqueDrops counts
+	// the script-delete unique drops (unique_drop.go).
+	stats       interactStats
+	UniqueDrops int
+}
+
+func (fr *facilityRuntime) get(recno int) *liveFacility {
+	if fr == nil || recno < 1 || recno > len(fr.list) {
+		return nil
+	}
+	return fr.list[recno-1]
+}
+
+// seedFacilities builds the live facilities of w in .pla order (one recno
+// per CreateFacility block of a known FACILITY_CLASS [H: the original's
+// creation order; the fresh-save builder skips the classes it cannot write]),
+// registers their names for search_facility_by_name and gives every place
+// the 0x433EA0 pool defaults.
+func (m *missionScript) seedFacilities(w *world.World) {
+	fr := &facilityRuntime{}
+	m.fac = fr
+	if w == nil {
+		return
+	}
+	placeRec := map[string]int{}
+	for i := 1; i <= m.ents.Places.Slots(); i++ {
+		if p, ok := m.ents.Places.Get(int32(i)); ok {
+			name := placeKey(cString(p.Raw[0x05 : 0x05+0x40]))
+			if _, dup := placeRec[name]; !dup {
+				placeRec[name] = i
+			}
+			if rdI32(p.Raw[:], placeOffPool) == 0 && rdI32(p.Raw[:], placeOffPoolMax) == 0 {
+				wrI32(p.Raw[:], placeOffPool, placePoolDefault)
+				wrI32(p.Raw[:], placeOffPoolMax, placePoolDefault)
+			}
+		}
+	}
+	for _, st := range w.Stages {
+		for _, pd := range st.Places {
+			if !pd.Facility {
+				continue
+			}
+			class, ok := savecompat.FacilityClassID(pd.FacilityClass)
+			if !ok {
+				continue
+			}
+			x := float32(float64(pd.X) + float64(int32(st.Origin[0])))
+			y := float32(float64(pd.Y) + float64(int32(st.Origin[1])))
+			hw, hl := pd.Width/2, pd.Length/2
+			f := &liveFacility{
+				Recno: len(fr.list) + 1, Name: pd.FacilityName, Class: class,
+				Place: placeRec[placeKey(pd.Name)],
+				Box:   [6]float32{x - hw, y - hl, pd.Z - 64, x + hw, y + hl, pd.Z + pd.Height + 64},
+				X:     x, Y: y, Z: pd.Z, HeadingDeg: pd.HD,
+			}
+			f.link = f.Recno // [H] +0x91 is the barrack's own facility
+			if class == 16 {
+				f.ws = &workshopQueue{}
+				// 0x46B840: the token after RECRUIT_LIST is the fund mode, the
+				// next one the workshop fund +0x2F0A.
+				if k, ok := parsePayKind(strings.TrimSuffix(strings.TrimSpace(pd.WorkshopType), ";")); ok {
+					f.ws.FundMode = k
+				}
+				f.ws.Fund = atoiC(strings.TrimSpace(pd.WorkshopRes))
+			}
+			fr.list = append(fr.list, f)
+			if f.Name != "" {
+				m.RegisterFacility(f.Name, f.Recno)
+			}
+		}
+	}
+}
+
+// placeKey is the place-name match key: the record keeps 0x20 characters
+// (0x433EA0 strncpy) and the port's nation (+0x26) and box (+0x3A) overlay
+// anything longer, so both sides compare the first 0x20 lower-case bytes.
+func placeKey(s string) string {
+	s = strings.ToLower(s)
+	if len(s) > 0x20 {
+		s = s[:0x20]
+	}
+	return s
+}
+
+var _ gscript.GarrisonHost = (*missionScript)(nil)
+
+// GarrisonLeader is 0x467DD0 on the facility's garrison: only while no
+// leader type is set; the owner place counter +0x1CA grows by one.
+func (m *missionScript) GarrisonLeader(fac, typ, group, level int, name, short string) {
+	f := m.fac.get(fac)
+	if f == nil || f.g.LeaderType != 0 {
+		return
+	}
+	f.g.LeaderType, f.g.Group, f.g.LeaderRecno, f.g.Level = typ, group, 0, level
+	f.g.Name, f.g.Short = name, short
+	m.addPlaceCount(f, 1)
+}
+
+// GarrisonMember is 0x467EA0: refused with four entries queued; sets the
+// group and adds n to the owner place counter.
+func (m *missionScript) GarrisonMember(fac, typ, group, n, level int) {
+	if f := m.fac.get(fac); f != nil && f.enqueue(typ, group, n, level) {
+		m.addPlaceCount(f, n)
+	}
+}
+
+func (f *liveFacility) enqueue(typ, group, n, level int) bool {
+	if len(f.g.Queue) >= garrisonMaxQueue {
+		return false
+	}
+	f.g.Group = group
+	f.g.Queue = append(f.g.Queue, garrisonEntry{Type: typ, Count: n, Level: level})
+	return true
+}
+
+func (m *missionScript) addPlaceCount(f *liveFacility, n int) {
+	if p, ok := m.ents.Places.Get(int32(f.Place)); ok && f.Place != 0 {
+		wrI32(p.Raw[:], placeOffSpawnCnt, rdI32(p.Raw[:], placeOffSpawnCnt)+n)
+	}
+}
+
+// ---- per-frame passes ------------------------------------------------------
+
+// tickFacilities runs the facility passes of one world frame in the order of
+// 0x4E5FC0: the place pool tick (0x4C55D0 -> 0x4C3330), then every
+// facility's per-frame method (0x46D4A0: barrack tick, garrison spawner,
+// workshop update). [H] The port runs the script VM before these passes (the
+// original runs it after the territory ping).
+func (ps *playSession) tickFacilities(dtMs int) {
+	sc := ps.mp.script
+	if sc == nil || sc.fac == nil {
+		return
+	}
+	fr := sc.fac
+	ps.attachGateOrders(fr)
+	ps.tickPlacePools(sc, dtMs)
+	fr.clock += uint32(dtMs)
+	if fr.spawn == nil {
+		fr.spawn = ps.garrisonSpawn
+	}
+	for _, f := range fr.list {
+		ps.barrackTick(sc, f)
+		fr.garrisonTick(sc, f)
+		if f.ws != nil {
+			f.ws.update(fr.clock, func(typ, group int) {
+				if rec := fr.spawn(f, typ, 1, 0); rec != 0 {
+					gscript.SetupGarrisonUnit(sc, rec, group, 0)
+				}
+			}, ps.audioCode)
+		}
+	}
+}
+
+func (ps *playSession) audioCode(code string) {
+	if ps.audio != nil {
+		ps.audio.playCode(code)
+	}
+}
+
+// placeRecruit adapts a place record to the recruit tick host.
+type placeRecruit struct {
+	ents *entities.WorldEntities
+	box  [6]float32
+}
+
+func (h placeRecruit) UnitValid(u int) bool { return h.ents.Units.IsLive(int32(u)) }
+
+func (h placeRecruit) InsideBox(u int) bool {
+	up, ok := h.ents.Units.Get(int32(u))
+	if !ok {
+		return false
+	}
+	p := [3]float32{up.X, up.Y, up.Z}
+	for i := 0; i < 3; i++ {
+		if p[i] < h.box[i] || p[i] > h.box[3+i] {
+			return false
+		}
+	}
+	return true
+}
+
+func (h placeRecruit) ReleaseUnit(u int) {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		putU16(up.Raw[:], 0x04, 0)
+		putU16(up.Raw[:], 0x06, 0)
+		up.SyncFromRaw()
+	}
+}
+
+// tickPlacePools is 0x4C55D0: 0x4C3330 for every live place, on the raw
+// record (pool +0x52, max +0x56, timer +0x5A, slots +0x192).
+func (ps *playSession) tickPlacePools(sc *missionScript, dtMs int) {
+	ents := sc.ents
+	for i := 1; i <= ents.Places.Slots(); i++ {
+		p, ok := ents.Places.Get(int32(i))
+		if !ok {
+			continue
+		}
+		b := p.Raw[:]
+		n := rdI32(b, placeOffSlotCount)
+		f := recruitFacility{Pool: rdI32(b, placeOffPool), PoolMax: rdI32(b, placeOffPoolMax),
+			TimerMs: binary.LittleEndian.Uint32(b[placeOffPoolTimer:])}
+		for k := 1; k <= n && placeOffSlots+4*k+4 <= len(b); k++ {
+			f.Slots = append(f.Slots, rdI32(b, placeOffSlots+4*k))
+		}
+		var h placeRecruit
+		h.ents = ents
+		for k := range h.box {
+			h.box[k] = rdF32(b, placeOffBox+4*k)
+		}
+		f.tick(dtMs, h)
+		wrI32(b, placeOffPool, f.Pool)
+		binary.LittleEndian.PutUint32(b[placeOffPoolTimer:], f.TimerMs)
+		for k, u := range f.Slots {
+			wrI32(b, placeOffSlots+4*(k+1), u)
+		}
+	}
+}
+
+// rectEmpty is 0x46DA90: no unit record (any nation, dead or alive) stands
+// with x in [min x, max x] and y in [min y, max y] of the facility.
+func (f *liveFacility) rectEmpty(ents *entities.WorldEntities) bool {
+	for i := ents.Units.Slots(); i >= 1; i-- {
+		u, ok := ents.Units.Get(int32(i))
+		if !ok {
+			continue
+		}
+		if f.Box[0] <= u.X && u.X <= f.Box[3] && f.Box[1] <= u.Y && u.Y <= f.Box[4] {
+			return false
+		}
+	}
+	return true
+}
+
+// garrisonTick is 0x467590 (i31 4.2): at most one unit per call, only while
+// the facility rectangle is empty; no timer.
+func (fr *facilityRuntime) garrisonTick(sc *missionScript, f *liveFacility) {
+	g := &f.g
+	if g.LeaderType == 0 && len(g.Queue) == 0 {
+		return
+	}
+	ents := sc.ents
+	if g.LeaderType != 0 {
+		if g.LeaderRecno == 0 {
+			if !f.rectEmpty(ents) {
+				return
+			}
+			if rec := fr.spawn(f, g.LeaderType, g.Level, -1); rec != 0 {
+				g.LeaderRecno = rec
+				fr.Spawned++
+			}
+			return
+		}
+		if !ents.Units.IsLive(int32(g.LeaderRecno)) {
+			*g = garrison{} // 0x467F90
+			return
+		}
+	}
+	switch {
+	case len(g.Queue) == 0:
+		*g = garrison{} // the leader is alive and nothing is queued: the block is forgotten
+	case g.Queue[0].Count == 0:
+		if len(g.Queue) < 2 {
+			*g = garrison{}
+		} else {
+			g.Queue = g.Queue[1:]
+		}
+	case f.rectEmpty(ents):
+		e := &g.Queue[0]
+		leader := g.LeaderRecno
+		if leader == 0 || !ents.Units.IsLive(int32(leader)) {
+			leader = groupLeader(ents, g.Group) // 0x51FE60
+		}
+		if rec := fr.spawn(f, e.Type, e.Level, leader); rec != 0 {
+			fr.Spawned++
+		}
+		e.Count--
+	}
+}
+
+// groupLeader is 0x51FE60: the first team leader carrying the group id.
+func groupLeader(ents *entities.WorldEntities, group int) int {
+	for i := 1; i <= ents.Units.Slots(); i++ {
+		if u, ok := ents.Units.Get(int32(i)); ok && u.Sub33 != nil && rdI16(u.Raw[:], unitOffGroupID) == group {
+			return i
+		}
+	}
+	return 0
+}
+
+// garrisonSpawn creates one garrison unit (0x51DFC0 + the set-up of
+// 0x467590): AI driven (+0x102 = 1), the owner place's nation, the rect
+// centre on the ground (0x467FD0 [H: the walk-mesh height when the stage
+// holds the point, else the facility z]), the facility heading, the group,
+// the level (0x523190), full HP. leader < 0 marks the garrison leader (names
+// +0x7F / +0x3D, team set-up); leader > 0 is the team a member joins. [H]
+// not ported: the rally order (+0x101), the FOLLOW_UNIT order on +0x13C, the
+// auto-upgrade 0x4A95A0 and the training-mode flags.
+func (ps *playSession) garrisonSpawn(f *liveFacility, typ, level, leader int) int {
+	sc := ps.mp.script
+	nation := 0
+	if p, ok := sc.ents.Places.Get(int32(f.Place)); ok && f.Place != 0 {
+		nation = rdI32(p.Raw[:], 0x26)
+	}
+	rec := sc.SpawnUnitByType(typ, nation)
+	if rec == 0 {
+		return 0
+	}
+	u, _ := sc.ents.Units.Get(int32(rec))
+	cx, cy := (f.Box[0]+f.Box[3])/2, (f.Box[1]+f.Box[4])/2
+	z := f.Z
+	if st := ps.mp.stage; st != nil && st.Nav != nil {
+		lx, ly := st.ToLocal(cx, cy)
+		if st.Nav.FindPolygon(lx, ly, z, 0) != nil {
+			z = st.Nav.GroundHeight(lx, ly, z)
+		}
+	}
+	u.X, u.Y, u.Z = cx, cy, z
+	u.Heading = f.HeadingDeg
+	u.AnimPhase = float32(float64(f.HeadingDeg) * math.Pi / 180)
+	u.SyncToRaw()
+	putU16(u.Raw[:], unitOffAIFlag, 1)
+	if leader < 0 {
+		copyName(u.Raw[:], unitOffShortName, f.g.Short)
+		copyName(u.Raw[:], unitOffLongName, f.g.Name)
+	}
+	u.SyncFromRaw()
+	sc.SetLevel(rec, level)
+	if u, ok := sc.ents.Units.Get(int32(rec)); ok {
+		u.HP = u.MaxHP
+		u.SyncToRaw()
+	}
+	gscript.SetupGarrisonUnit(sc, rec, f.g.Group, max(leader, 0))
+	sc.changes[int32(rec)] = true // the next script pass creates the actor
+	return rec
+}
+
+// ---- barrack recruit (i31 4.4, i30d G3) -------------------------------------
+
+// barrackSlotTypes are the six recruit slots of the barrack screen confirm
+// 0x6BDC00 (French only, hard-coded).
+var barrackSlotTypes = [6]string{"FRENCH_LIGHT_INFANTRY", "FRENCH_HEAVY_INFANTRY", "FRENCH_MACEMAN",
+	"FRENCH_POLEMAN", "FRENCH_ARCHER", "FRENCH_CROSSBOW_MAN"}
+
+// barrackRecruit is 0x468CD0: one {type, group, n} record appended to the
+// barrack's pending list.
+func (f *liveFacility) barrackRecruit(typ, group, n int) {
+	if typ != 0 && n > 0 {
+		f.pending = append(f.pending, pendingRecruit{Type: typ, Group: group, N: n})
+	}
+}
+
+// barrackConfirm is 0x6BDC00: every slot with a wanted amount queues its type
+// for the leader's group (recruitUnassign without a leader); the gold and the
+// pool are charged with the screen's pending totals. [H] the barrack screen
+// that fills wanted / cost is not reachable in play yet.
+func (m *missionScript) barrackConfirm(f *liveFacility, wanted [6]int, leaderGroup int, cost int) {
+	group := leaderGroup
+	if group == 0 {
+		group = recruitUnassign
+	}
+	total := 0
+	for i, n := range wanted {
+		if n == 0 {
+			continue
+		}
+		if ut, ok := m.utypes.ByCode(barrackSlotTypes[i]); ok {
+			f.barrackRecruit(ut.ID, group, n)
+		}
+		total += n
+	}
+	m.State().Gold -= cost
+	if p, ok := m.ents.Places.Get(int32(f.Place)); ok && f.Place != 0 {
+		wrI32(p.Raw[:], placeOffPool, rdI32(p.Raw[:], placeOffPool)-total)
+	}
+}
+
+// barrackTick is 0x468600: when the linked facility's spawn queue is empty
+// and a record is pending, one unit of record 1 moves into that queue
+// (0x467EA0(type, group, 1, level)); the record is deleted at 0. [H] the
+// MOVE order 0x4BB950(7, 5, ...) the original posts is not ported.
+func (ps *playSession) barrackTick(sc *missionScript, f *liveFacility) {
+	if len(f.pending) == 0 {
+		return
+	}
+	link := sc.fac.get(f.link)
+	if link == nil || len(link.g.Queue) != 0 {
+		return
+	}
+	r := &f.pending[0]
+	level := 1
+	if fs, ok := sc.State().Facilities[f.Recno]; ok && fs.RecruitLevel > 0 {
+		level = fs.RecruitLevel
+	}
+	link.enqueue(r.Type, r.Group, 1, level)
+	sc.addPlaceCount(link, 1)
+	r.N--
+	if r.N <= 0 {
+		f.pending = f.pending[1:]
+	}
+}
+
+// ---- AI GATE_OPEN -----------------------------------------------------------
+
+// attachGateOrders hooks the GATE_OPEN executor (ai_exec_t3.go) to the
+// structures: its state reads the gate state byte +0xD1 and every toggle
+// event it posted becomes event 0x20 on the gate (set.Order).
+func (ps *playSession) attachGateOrders(fr *facilityRuntime) {
+	rt, set := ps.ai, ps.cb.structs
+	if rt == nil || set == nil {
+		return
+	}
+	if rt.gates == nil {
+		rt.gates = func(id int) int {
+			if s := set.Get(id); s != nil {
+				return int(s.State)
+			}
+			return 0
+		}
+	}
+	for ; fr.gateSeen < len(rt.GateEvents); fr.gateSeen++ {
+		if s := set.Get(rt.GateEvents[fr.gateSeen].Gate); s != nil {
+			set.Clock = ps.cb.clock
+			set.Order(s)
+		}
+	}
+}

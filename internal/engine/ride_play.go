@@ -1,0 +1,171 @@
+package engine
+
+import (
+	"math"
+
+	"joanofarc/internal/input"
+	"joanofarc/internal/physics"
+)
+
+// Mounted movement and heading links (docs/ghidra/i34 2, i40 3.2; 0x6A45A0
+// capped servo, 0x4533E0 stop skid, 0x5174E0 horse follows rider) plus the
+// hero's drive fix-ups (structure blockers, wall-slide turn).
+//
+// A hero whose record has a mount link (+0x1E2, set by set_unit_ride_horse)
+// rides: the forward key runs the horse's capped walk slot (walk 5 m/s cap,
+// 40 m/s^2; gallop after 1000 ms held, 10 m/s cap, 55 m/s^2) through
+// physics.HorseServo, whose friction settles the speed at 4.53 / 6.23 m/s;
+// releasing it runs the stop skid (walk: instant stop; gallop: the horse
+// coasts on friction). The ridden horse copies the rider's position and
+// heading every tick. Not ported: the mounted clips (the hero keeps its foot
+// clips), back / strafe on the horse, the mounting animation and the mount
+// gate 0x42A4D0 (the script builtin sets the link directly) [H].
+
+// rideSubMs is the servo substep [H: the original integrates once per frame;
+// a fixed 2 ms step (the original's limiter period) keeps the friction decay
+// independent of the frame length].
+const rideSubMs = 2
+
+// stopCC is STOP_CC (DAT_00A3CCE4, 0.3 in gameplay.res) [C: i34 2.2].
+const stopCC float32 = 0.3
+
+// Mount actions of the stop skid (0x4533E0).
+const (
+	mountActGallop = 0x09
+	mountActWalk   = 0x0A
+)
+
+// rideState is the mounted hero's servo state.
+type rideState struct {
+	move    physics.HorseMove
+	vel     [3]float32 // horse body velocity, m/s
+	carryMs int
+	moving  bool
+	gallop  bool
+	// Stops counts stop skids (tests).
+	Stops int
+}
+
+// rideLocomote moves a mounted hero; false when the hero is on foot.
+func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
+	horse := ps.mountOf(int(ps.recno))
+	if horse == 0 || ps.mp == nil {
+		ps.ride = rideState{}
+		return false
+	}
+	st := &ps.ride
+	moving := in.Forward > 0
+	if st.moving && !moving {
+		act := mountActWalk
+		if st.gallop {
+			act = mountActGallop
+		}
+		rand01 := func() float32 { return 0 }
+		if ps.cb != nil && ps.cb.rng != nil {
+			rand01 = ps.cb.rng.Float32
+		}
+		if res, ok := physics.HorseStop(act, stopCC, rand01); ok {
+			st.Stops++
+			if res.ClearVelocity {
+				st.vel = [3]float32{}
+			}
+		}
+	}
+	st.moving = moving
+	rad := float64(ps.heading) * math.Pi / 180
+	dir := [2]float32{float32(math.Cos(rad)), float32(math.Sin(rad))}
+	var disp [2]float32
+	st.carryMs += dtMs
+	for st.carryMs >= rideSubMs {
+		st.carryMs -= rideSubMs
+		capMS, accel, ok := st.move.Step(moving, rideSubMs)
+		if !ok {
+			capMS, accel = 0, 0 // no slot push: the horse coasts on friction
+		}
+		st.gallop = ok && capMS == physics.HorseGallopCap
+		var d [3]float32
+		st.vel, d = physics.HorseServo(st.vel, dir, capMS, accel, rideSubMs/1000.0, [3]float32{0, 0, 1})
+		disp[0] += d[0] * physics.UnitsPerMetre
+		disp[1] += d[1] * physics.UnitsPerMetre
+	}
+	if disp[0] != 0 || disp[1] != 0 {
+		r := ps.blockedMove(nil, ps.pos, disp)
+		ps.pos = r.Pos
+	}
+	ps.body = physics.Body{Z: ps.pos[2] / physics.UnitsPerMetre, OnGround: true}
+	ps.bodyStepped = true
+	ps.followRider(int(ps.recno), horse)
+	ps.placeHeroSafe()
+	if st.vel[0] != 0 || st.vel[1] != 0 {
+		ps.setAnim(ps.anims["RUN"], true)
+	} else {
+		ps.setAnim(ps.anims["IDLE"], true)
+	}
+	return true
+}
+
+// followRider is the horse tick 0x5174E0: the ridden horse takes the rider's
+// position and body heading (the horse body always rotates here [H: no
+// rotation refusal is modelled]) and drops any route of its own.
+func (ps *playSession) followRider(rider, horse int) {
+	ha := ps.mp.actorByRecno(int32(horse))
+	if ha == nil {
+		return
+	}
+	var pos [3]float32
+	var heading float32
+	if rider == int(ps.recno) {
+		pos, heading = ps.pos, ps.heading
+	} else if ra := ps.mp.actorByRecno(int32(rider)); ra != nil {
+		pos, heading = ra.pos, ra.heading
+	} else {
+		return
+	}
+	act := 0
+	if ps.cb != nil {
+		act = ps.cb.actionOf(rider)
+	}
+	shared, _, ok := physics.FollowRider(heading, ha.heading, act, func(float32) bool { return true })
+	if !ok {
+		return
+	}
+	ha.mover = nil
+	ha.pos, ha.heading = pos, shared
+	ha.place()
+}
+
+// followRiders runs the horse link for every mounted AI unit.
+func (ps *playSession) followRiders() {
+	if ps.mp == nil {
+		return
+	}
+	for _, a := range ps.mp.actors {
+		if h := ps.mountOf(int(a.recno)); h != 0 {
+			ps.followRider(int(a.recno), h)
+		}
+	}
+}
+
+// driveFixups applies the structure blockers and the wall-slide turn to a
+// hero drive step: a step into a closed gate or a standing obstacle is
+// dropped; a slide along a wall edge at |cos| > 0.707 turns the hero to the
+// slide direction and the follow camera with it [C: 0x6A9570 writes the
+// desired heading +0x1E; H: the port's hero has no body turner, the heading
+// snaps].
+func (ps *playSession) driveFixups(r physics.DriveResult) physics.DriveResult {
+	rad := radiusOf(ps.hero.unit)
+	if r.Moving && ps.structBlocks(r.Pos, rad) && !ps.structBlocks(ps.pos, rad) {
+		r.Pos, r.Moving, r.Blocked, r.SlideTurn = ps.pos, false, true, false
+	}
+	if r.SlideTurn {
+		r.Heading = r.SlideHeading
+	}
+	return r
+}
+
+// placeHeroSafe is placeHero for sessions with a stage (tests run without).
+func (ps *playSession) placeHeroSafe() {
+	if ps.hero != nil && ps.mp != nil && ps.mp.stage != nil && ps.mp.ents != nil {
+		ps.placeHero()
+	}
+}

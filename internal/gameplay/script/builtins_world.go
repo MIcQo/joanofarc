@@ -89,9 +89,12 @@ type Dialog struct {
 	Start   int64
 	Done    bool // +0x334: text fully shown / voice finished (FinishDialog)
 	Choices []string
-	Choice  int // 1-based selected choice, 0 = none yet
-	HasRect bool
-	Rect    [4]int
+	// ChoiceFlags are the per-choice flag arguments (0x65FD70: the value after
+	// each choice text, stored as entry+0x335 = flag != 0 by 0x63D250).
+	ChoiceFlags []bool
+	Choice      int // 1-based selected choice, 0 = none yet
+	HasRect     bool
+	Rect        [4]int
 }
 
 // CameraCmd is one camera/cut-scene command for the camera subsystem.
@@ -1188,6 +1191,9 @@ func registerWorld(r Registry, p Predicates) {
 	fac("facility_barrack_add_member", func(c *Ctx, a Args, f *Facility) { // 0x654960
 		f.Members = append(f.Members, [5]int{a.Int(1), a.Int(2), a.Int(3), a.Int(4), 0})
 		f.Spawned += a.Int(2)
+		if g, ok := c.Host.(GarrisonHost); ok { // 0x467EA0(type, group, n, level) (i31 4.2)
+			g.GarrisonMember(s16(a.Int(0)), s16(a.Int(1)), s16(a.Int(2)), s16(a.Int(3)), s16(a.Int(4)))
+		}
 	})
 	fac("set_barrack_captured", func(c *Ctx, a Args, f *Facility) { f.Captured = a.Int(1) == 1 || f.Captured }) // 0x654C80
 	fac("reset_spawn_count_in_facility", func(c *Ctx, a Args, f *Facility) { f.Spawned = 0 })                   // 0x6541D0
@@ -1232,10 +1238,16 @@ func registerWorld(r Registry, p Predicates) {
 	dlg("del_all_dialog", func(c *Ctx, a Args, w *WorldState) Value { w.Dialogs = w.Dialogs[:0]; return Int(0) }) // 0x63D150
 	dlg("add_choice_dialog", func(c *Ctx, a Args, w *WorldState) Value {
 		var ch []string
+		var fl []bool
 		for i := 2; i < len(a); i += 2 {
 			ch = append(ch, a.Str(i))
+			fl = append(fl, i+1 < len(a) && a.Int(i+1) != 0)
 		}
-		return open(c, a, w, ch)
+		id := open(c, a, w, ch)
+		if n := len(w.Dialogs); n > 0 {
+			w.Dialogs[n-1].ChoiceFlags = fl
+		}
+		return id
 	})
 	dlg("get_choice", func(c *Ctx, a Args, w *WorldState) Value { // 0x63D770
 		for _, d := range w.Dialogs {

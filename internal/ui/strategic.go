@@ -119,9 +119,9 @@ type StrategicLine struct {
 // ParseStrategic reads the markup of the text files: `~` = blank line, `/S`,
 // `/T`, `/N` + text select goudy_bold_14, goudy_12, goudy_italic_12 (any other
 // letter keeps the font, the text starts at index 2), every other line is
-// ignored. keys fill %1s..%4s. The `_` highlight markers are removed: the
-// original recolours the text between them red (255,51,51) and text.go has no
-// such option [H].
+// ignored. keys fill %1s..%4s. The `_` highlight markers stay in the text:
+// BuildStrategic draws it with Cmd.Highlight, which recolours the text between
+// them red (255,51,51) [C: i41 sec 1.3].
 func ParseStrategic(body string, keys []string) []StrategicLine {
 	var out []StrategicLine
 	font := FontStrategyBold
@@ -149,7 +149,7 @@ func ParseStrategic(body string, keys []string) []StrategicLine {
 			if len(args) > 0 {
 				txt = Format(txt, args...)
 			}
-			out = append(out, StrategicLine{Font: font, Text: strings.ReplaceAll(txt, "_", "")})
+			out = append(out, StrategicLine{Font: font, Text: txt})
 		}
 	}
 	return out
@@ -197,8 +197,9 @@ func BuildStrategic(a Assets, l Layout, m *StrategicModel) *DrawList {
 			continue
 		}
 		out.TextBoxEx(2, ln.Font, ln.Text, strategicTextX, y, strategicTextW, AlignLeft, White, 2, 0)
+		out.Cmds[len(out.Cmds)-1].Highlight = true
 		if f, err := a.Font(ln.Font); err == nil && f != nil {
-			n := len(WrapText(f, ln.Text, strategicTextW))
+			n := len(WrapTextHighlight(f, ln.Text, strategicTextW))
 			y += n*f.LineHeight() - 2 + n*2
 		}
 	}

@@ -1,0 +1,75 @@
+package ui
+
+import "strconv"
+
+// Objective menu page 0, the hub F12 opens (ctor 0x71D2D0, input 0x720CA0,
+// page switch 0x721A60) [C: i26 sec 1, FACTS "Mission brief widgets"]: seven
+// 512 x 48 title buttons at (256, 210 + 63 k) (OBJMENU 4, 5, 6, 7, 8, 44, 63)
+// and BACK. The rows open the pages 1 (7 in a debrief), 2, 3, 4, 5, 8
+// (strategic command) and 9 (siege). The row-to-page order is the order of the
+// polls in 0x720CA0 [S: the polled widgets hide their ECX, so which widget is
+// which row was inferred from the widget order].
+const (
+	briefHubRows = 7
+	briefHubY0   = 210
+	briefHubPit  = 63
+	briefHubX    = 256
+	briefHubW    = 512
+	briefHubH    = 48
+	briefHubRow  = "hub" // ids "hub0".."hub6"
+)
+
+var (
+	// BriefHubLabels are the OBJMENU strings of the seven rows.
+	BriefHubLabels = [briefHubRows]int{4, 5, 6, 7, 8, 44, 63}
+	// BriefHubPages are the pages 0x721A60 opens per row: 1 background text, 2
+	// objectives, 3 townships, 4 commanders, 5 battleground, 8 strategic
+	// command, 9 siege weapons (labels OBJMENU 4..8, 44, 63).
+	BriefHubPages = [briefHubRows]int{1, 2, 3, 4, 5, 8, 9}
+)
+
+// BriefHubModel is the hub page state.
+type BriefHubModel struct {
+	Shift   int
+	Hover   string
+	Pressed bool
+}
+
+// BriefHubButtons are the rows and BACK.
+func BriefHubButtons(a Assets, m *BriefHubModel) []Button {
+	var bs []Button
+	for i := 0; i < briefHubRows; i++ {
+		bs = append(bs, Button{ID: briefHubRow + strconv.Itoa(i), Rect: Rect{briefHubX, briefHubY0 + briefHubPit*i + m.Shift, briefHubW, briefHubH},
+			Label: a.String("OBJMENU", BriefHubLabels[i])})
+	}
+	return append(bs, Button{ID: BriefBack, Rect: Rect{briefBackX, briefBarBottomY + m.Shift, 100, briefTabH}, Label: a.String("OBJMENU", 9)})
+}
+
+// BriefHubPage returns the page a hub button id opens, 0 for none.
+func BriefHubPage(id string) int {
+	if len(id) == len(briefHubRow)+1 && id[:len(briefHubRow)] == briefHubRow {
+		if i := int(id[len(briefHubRow)] - '0'); i >= 0 && i < briefHubRows {
+			return BriefHubPages[i]
+		}
+	}
+	return 0
+}
+
+// BuildBriefHub draws the shell and the seven title buttons (CS_OT / CS_OV /
+// CS_DW at the rect origin, label centred [C: i37 sec 3]).
+func BuildBriefHub(a Assets, l Layout, m *BriefHubModel) *DrawList {
+	out := &DrawList{}
+	sh := m.Shift
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY+sh)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY+sh)
+	for _, b := range BriefHubButtons(a, m) {
+		st := stateOf(b.ID, m.Hover, m.Pressed)
+		if b.ID == BriefBack {
+			mbutton(out, 2, b, st)
+			continue
+		}
+		out.Sprite(2, TableCommon2, "cs"+st.suffix(), b.Rect.X, b.Rect.Y)
+		out.BoxText(2, FontScreenBody, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+	}
+	return out
+}

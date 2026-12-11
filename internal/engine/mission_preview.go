@@ -96,6 +96,16 @@ type missionPreview struct {
 	// modelHidden is the RTS fog gate 0x7190B0 (minimap_play.go); nil hides
 	// nothing.
 	modelHidden func(rec int) bool
+	// paths runs the blocked-path rules around each mover step
+	// (path_block.go); nil moves freely.
+	paths pathHooks
+}
+
+// pathHooks wraps a mover step: beforeStep reports a unit that holds (waits)
+// this step; afterStep observes the step's contact flag.
+type pathHooks interface {
+	beforeStep(a *missionActor, dtMs int) (hold bool)
+	afterStep(a *missionActor, dtMs int)
 }
 
 // walker moves the -actor along a route.
@@ -419,9 +429,18 @@ func (mp *missionPreview) advanceUnits(dtMs int) {
 
 // stepOrders moves units with running RTS orders by dtMs of game time.
 func (mp *missionPreview) stepOrders(dtMs int) {
-	nav := mp.stage.Nav
-	ground := func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }
+	var ground physics.GroundFunc
+	if mp.stage != nil && mp.stage.Nav != nil {
+		nav := mp.stage.Nav
+		ground = func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }
+	}
 	for _, a := range mp.actors {
+		if a.mover == nil {
+			continue
+		}
+		if mp.paths != nil && mp.paths.beforeStep(a, dtMs) {
+			continue // waiting out a block (0x52DAA0)
+		}
 		if a.mover == nil {
 			continue
 		}
@@ -433,6 +452,9 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		}
 		if a.mover != nil {
 			a.pos = a.mover.Pos
+			if mp.paths != nil {
+				mp.paths.afterStep(a, dtMs)
+			}
 		}
 		a.place()
 	}

@@ -57,7 +57,12 @@ type BriefModel struct {
 	Title      string
 	Tab        BriefTab
 	Show2DHelp bool // [H] show 2D VIEW and HELP instead of BACK (page not identified)
-	Selected   int  // selected objective row (Objectives tab)
+	// HelpOnly is the siege page (9): the widget +0x171 (HELP, OBJMENU 75) moved to
+	// x = 387 replaces BACK; its click opens the siege help popup (0x73A320, ECX
+	// of the poll read with dis.sh) [C]. The 2D VIEW button (+0x20D) of page 5
+	// is [S].
+	HelpOnly   bool
+	Selected   int // selected objective row (Objectives tab)
 	Background string
 	Objectives []Objective
 	Hover      string // id of the hovered button
@@ -122,6 +127,8 @@ func BriefButtons(a Assets, m *BriefModel) []Button {
 			{ID: BriefLoad, Rect: Rect{412, by, 200, briefTabH}, Label: a.String("OBJMENU", 11)},
 			{ID: BriefNext, Rect: Rect{662, by, 200, briefTabH}, Label: a.String("OBJMENU", 12)},
 		}
+	} else if m.HelpOnly {
+		bs = []Button{{ID: BriefHelp, Rect: Rect{387, by, 100, briefTabH}, Label: a.String("OBJMENU", 75)}}
 	} else if m.Show2DHelp {
 		bs = []Button{
 			{ID: BriefView2D, Rect: Rect{387, by, 100, briefTabH}, Label: a.String("OBJMENU", 26)},

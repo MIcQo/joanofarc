@@ -174,12 +174,13 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 	add("stage", 25, func() error {
 		var err error
 		ss, err = rendering.LoadStaticStage(e.Window.RenderDevice(), e.FS, rendering.StaticStageOptions{
-			Stage:       opts.Stage,
-			LightStage:  opts.LightStage,
-			WaterLevel:  opts.WaterLevel,
-			WaterEMBM:   opts.WaterEMBM,
-			ShadowLevel: opts.ShadowLevel,
-			EnableGrass: true,
+			Stage:          opts.Stage,
+			LightStage:     opts.LightStage,
+			WaterLevel:     opts.WaterLevel,
+			WaterEMBM:      opts.WaterEMBM,
+			ShadowLevel:    opts.ShadowLevel,
+			EnableGrass:    true,
+			TextureQuality: e.textureQuality(), SetTextureQuality: true,
 		})
 		if err != nil {
 			return err

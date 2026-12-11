@@ -7,10 +7,9 @@ import (
 )
 
 // Hero interact searches (docs/ghidra/i36 sections 3.1 and 3.3, i34 section
-// 3.5). The engine has no INTERACT flow yet, so these are the callable target
-// rules: the talk / hire / free-prisoner unit scans of 0x46C1F0 / 0x46FA80 /
+// 3.5): the talk / hire / free-prisoner unit scans of 0x46C1F0 / 0x46FA80 /
 // 0x471C80, the talk acceptance 0x505820 and the item / ladder / gate search
-// 0x4D6320.
+// 0x4D6320. The INTERACT key flow that calls them is interact_play.go.
 
 // Search radii of the three unit scans and the acceptance distance [C].
 const (

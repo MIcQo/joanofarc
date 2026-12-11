@@ -1,0 +1,272 @@
+package engine
+
+import (
+	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/physics"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
+)
+
+// Path following with blocking and the blocked-path detour (docs/ghidra/i31
+// 5.2, i30b G3; 0x52DAA0, 0x4F7BF0).
+//
+// AI movers move through moveFor: the step goes through the same nav-mesh
+// wall slide and cylinder push-out as the hero (physics.Displace), a closed
+// gate or a standing obstacle stops it, and the contact flag (body+0x298 in
+// the original) is set when the step hit a wall, touched a unit ahead of it
+// or ran into a structure blocker [H: the original body collision is not
+// ported; contact = the unpushed step end overlaps a unit cylinder ahead].
+// A wall slide that runs along the edge turns the desired heading
+// (physics.MoveResult.SlideTurn, i34 3.1). The detour counters
+// (physics.Detour) run around each mover step: blocked for more than 500 ms
+// starts a wait of waitInit ticks without path following; when it ends and
+// no detour was tried since the last path clear, the unit side-steps
+// (Detour.Plan) and then walks on along its old travel heading
+// (SecondLeg). The executors (walkTo) replan to their goal once the detour
+// route ends.
+
+// aiPaths is the per-unit blocked-path state of the AI runtime.
+type aiPaths struct {
+	initWC, maxWC int
+	units         map[int32]*pathState
+	nav           *world.World // the stage in stage-local coordinates
+	// Holds / Steps count mover steps spent waiting / following (tests).
+	Holds, Steps int
+}
+
+type pathState struct {
+	d physics.Detour
+	// travel is the travel heading +0x40A (degrees) recorded when the block
+	// triggered (0x4360D0).
+	travel float32
+}
+
+// INIT_W_C / MAX_W_C fallbacks (gameplay.res ships 5 and 30).
+const (
+	defaultInitWC = 5
+	defaultMaxWC  = 30
+)
+
+// attachPaths wires the path rules into the mission's mover loop.
+func (rt *aiRuntime) attachPaths(gp *resources.GameplayConfig) {
+	p := &aiPaths{initWC: defaultInitWC, maxWC: defaultMaxWC, units: map[int32]*pathState{}}
+	if gp != nil && gp.InitWC > 0 && gp.MaxWC > 0 {
+		p.initWC, p.maxWC = gp.InitWC, gp.MaxWC
+	}
+	rt.paths = p
+	if rt.ps != nil && rt.ps.mp != nil {
+		rt.ps.mp.paths = rt
+	}
+}
+
+func (rt *aiRuntime) pathOf(a *missionActor) *pathState {
+	if rt.paths == nil {
+		rt.attachPaths(nil)
+	}
+	st := rt.paths.units[a.recno]
+	if st == nil {
+		st = &pathState{d: physics.NewDetour(rt.paths.initWC)}
+		rt.paths.units[a.recno] = st
+	}
+	return st
+}
+
+// moveRequested is the reset of a new move request 0x505DD0 (wait =
+// waitInit); clear also runs the path clear 0x422F10 (detour tried flag off),
+// which every executor replan does and the detour's own request does not.
+func (rt *aiRuntime) moveRequested(a *missionActor, clear bool) {
+	st := rt.pathOf(a)
+	st.d.MoveRequested()
+	if clear {
+		st.d.PathCleared()
+	}
+}
+
+// beforeStep runs ahead of a mover step: a mover that no AI executor tuned
+// (an RTS order) gets the AI path rules; a waiting unit counts down instead of
+// following its path (hold), and the end of the wait may start a detour.
+func (rt *aiRuntime) beforeStep(a *missionActor, dtMs int) bool {
+	if a.mover == nil {
+		return false
+	}
+	if a.mover.Move == nil {
+		rt.tuneMover(a)
+		rt.moveRequested(a, true) // an untuned mover is a fresh request (0x505DD0)
+	}
+	st := rt.pathOf(a)
+	if !st.d.Waiting() {
+		rt.paths.Steps++
+		return false
+	}
+	expired, detour := st.d.Countdown(dtMs, rt.paths.initWC, rt.paths.maxWC)
+	if !expired {
+		rt.paths.Holds++
+		return true
+	}
+	rt.paths.Steps++
+	if detour {
+		st.d.PathCleared()
+		rt.detour(a, st)
+	}
+	return false
+}
+
+// afterStep feeds the step's contact flag to the block counter. A unit that
+// spent the step turning or snapping does not run the block test (0x52DAA0
+// skips the path step).
+func (rt *aiRuntime) afterStep(a *missionActor, dtMs int) {
+	if a.mover == nil || a.mover.Stalled {
+		return
+	}
+	st := rt.pathOf(a)
+	if st.d.Waiting() {
+		return
+	}
+	if st.d.Observe(a.mover.Blocked, int(rt.clock), dtMs) {
+		// 0x4360D0: the travel heading follows the body velocity, which is
+		// the path direction (the desired heading) [S].
+		st.travel = a.mover.Desired
+	}
+}
+
+// detour is 0x4F7BF0 for actor a: the side-step target must lie on the
+// navigation mesh [H: the sector test 0x523E50] and give a path; the second
+// leg then runs from its last node along the travel heading. A failed detour
+// leaves the old route in place [H: the original has cleared it].
+func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
+	plan := st.d.Plan(rt.Rand, a.pos, st.travel, a.heading)
+	mp := rt.ps.mp
+	if mp == nil || mp.stage == nil || mp.stage.Nav == nil {
+		return
+	}
+	nav := mp.stage.Nav
+	if nav.FindPolygon(plan.Target[0], plan.Target[1], plan.Target[2], 0) == nil {
+		return
+	}
+	old := a.mover
+	if !mp.orderMove(a, plan.Target) {
+		a.mover = old
+		return
+	}
+	rt.tuneMover(a)
+	st.d.MoveRequested()
+	rest := a.mover.Remaining()
+	if len(rest) == 0 {
+		return
+	}
+	last := rest[len(rest)-1]
+	to := physics.SecondLeg(rt.Rand, last, st.travel)
+	start := nav.FindPolygon(last[0], last[1], last[2], 0)
+	if start == nil {
+		return
+	}
+	r := nav.FindPath(start, last[0], last[1], last[2], to[0], to[1], to[2], world.DefaultSearch)
+	if !r.Reached {
+		return
+	}
+	r.Smooth(2 * a.unit.CylinderRadius)
+	if pts := r.Walk(); len(pts) > 1 {
+		a.mover.Append(pts[1:])
+	}
+}
+
+// moveFor is the Mover.Move callback of AI actor a.
+func (rt *aiRuntime) moveFor(a *missionActor) func(from [3]float32, step [2]float32) physics.MoveResult {
+	return func(from [3]float32, step [2]float32) physics.MoveResult {
+		return rt.ps.blockedMove(a, from, step)
+	}
+}
+
+// navWorld is the stage in stage-local coordinates for physics.Displace.
+func (ps *playSession) navWorld() *world.World {
+	if ps.mp == nil || ps.mp.stage == nil {
+		return nil
+	}
+	return &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+}
+
+// blockedMove moves actor a (nil = the hero) from by step with the wall
+// slide, the unit push-out and the structure blockers, and reports contact.
+func (ps *playSession) blockedMove(a *missionActor, from [3]float32, step [2]float32) physics.MoveResult {
+	rec, radius := int(ps.recno), radiusOf(ps.hero.unit)
+	if a != nil {
+		rec, radius = int(a.recno), radiusOf(a.unit)
+	}
+	others := ps.cylindersNear(rec, from)
+	var w *world.World
+	if a != nil && ps.ai != nil && ps.ai.paths != nil {
+		if ps.ai.paths.nav == nil {
+			ps.ai.paths.nav = ps.navWorld()
+		}
+		w = ps.ai.paths.nav
+	} else {
+		w = ps.navWorld()
+	}
+	d := physics.Displace(w, from, step, world.Cylinder{Radius: radius, Height: 78}, others)
+	res := physics.MoveResult{Pos: d.Pos, Blocked: d.Blocked, SlideTurn: d.SlideTurn, SlideHeading: d.SlideHeading}
+	tgt := world.Cylinder{X: from[0] + step[0], Y: from[1] + step[1], Z: from[2], Radius: radius, Height: 78}
+	for _, o := range others {
+		if tgt.Overlaps(o) && (o.X-from[0])*step[0]+(o.Y-from[1])*step[1] > 0 {
+			res.Blocked = true
+			break
+		}
+	}
+	if ps.structBlocks(res.Pos, radius) && !ps.structBlocks(from, radius) {
+		res = physics.MoveResult{Pos: from, Blocked: true}
+	}
+	return res
+}
+
+// structBlocks reports a structure blocker (closed gate, standing obstacle)
+// under a unit of radius r at the stage-local point p.
+func (ps *playSession) structBlocks(p [3]float32, r float32) bool {
+	cb := ps.cb
+	if cb == nil || cb.structs == nil {
+		return false
+	}
+	for _, s := range cb.structs.All() {
+		if structure.BlocksMoveAt(s, cb.structLocal(s.Pos), p, r) {
+			return true
+		}
+	}
+	return false
+}
+
+// cylindersNear are the living unit cylinders within 200 units of p, without
+// unit rec and the unit it rides or is ridden by.
+func (ps *playSession) cylindersNear(rec int, p [3]float32) []world.Cylinder {
+	var out []world.Cylinder
+	add := func(r int, q [3]float32, radius float32) {
+		if dx, dy := q[0]-p[0], q[1]-p[1]; r == rec || dx*dx+dy*dy >= 200*200 {
+			return
+		}
+		if ps.cb != nil && ps.cb.dead(r) || ps.mountLinked(rec, r) {
+			return
+		}
+		out = append(out, world.Cylinder{X: q[0], Y: q[1], Z: q[2], Radius: radius, Height: 78})
+	}
+	for _, o := range ps.mp.actors {
+		add(int(o.recno), o.pos, radiusOf(o.unit))
+	}
+	if ps.hero != nil {
+		add(int(ps.recno), ps.pos, radiusOf(ps.hero.unit))
+	}
+	return out
+}
+
+// mountOf is the mount link +0x1E2 of unit rec (0 = on foot).
+func (ps *playSession) mountOf(rec int) int {
+	if ps.mp == nil || ps.mp.ents == nil {
+		return 0
+	}
+	u, ok := ps.mp.ents.Units.Get(int32(rec))
+	if !ok || u == nil {
+		return 0
+	}
+	return rdI16(u.Raw[:], unitOffMount)
+}
+
+// mountLinked: a rides b or b rides a.
+func (ps *playSession) mountLinked(a, b int) bool {
+	return a != 0 && b != 0 && (ps.mountOf(a) == b || ps.mountOf(b) == a)
+}

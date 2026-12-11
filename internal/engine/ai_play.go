@@ -60,6 +60,8 @@ type aiRuntime struct {
 	GateEvents []GateEvent
 	// mission returns the campaign mission number DAT_00A58FA7 (1..8).
 	mission func() int
+	// paths is the blocked-path detour state of the movers (path_block.go).
+	paths *aiPaths
 }
 
 type aiEnt struct {
@@ -149,9 +151,11 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	rt.RecruitHook = rt.recruitOne
 	rt.mission = e.missionNumber
 	rt.items, _ = resources.LoadItems(e.FS)
-	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
+	gp, err := resources.LoadGameplay(e.FS, false)
+	if err == nil {
 		rt.idle2Ch, rt.idle3Ch = gp.Idle2Ch, gp.Idle3Ch
 	}
+	rt.attachPaths(gp) // path_block.go
 	if ps.cb != nil {
 		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
 		ps.cb.heal = rt.autoHeal
@@ -619,6 +623,9 @@ func (rt *aiRuntime) tick(dtMs int) {
 		en.dead = rt.cb.dead(rec)
 	}
 	rt.updateFormations()
+	if rt.ps != nil {
+		rt.ps.followRiders() // ridden horses follow their riders (ride_play.go)
+	}
 	for _, rec := range rt.order {
 		en := rt.ents[rec]
 		if en.dead {
