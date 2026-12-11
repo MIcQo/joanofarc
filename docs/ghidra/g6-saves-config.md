@@ -241,7 +241,7 @@ Field map (offset, size, default from the ctor functions, meaning). Defaults mar
 | 0x9D | u8 | cpu: m<1001 -> 0 else 1 | 1 | shader/texture tier 0..2 (2 requires cube/pixel-shader caps, `0x45B240`) | medium |
 | 0x9E | u8 | 1 | 1 | feature flag requiring D3D caps bit `0x200000` and a 256x256 render-target format (`0x45B240`) - effect (e.g. reflection) | medium |
 | 0x9F | u8 | cpu: m<701 -> 0 else 1 | 1 | **grass on/off** (`0x464600(flag)` toggles `dyngrass`) | confirmed |
-| 0xA0 | i32 | 800; cpu: m<701 -> 500; m<2000 -> `(((m-700)*11/0x514)+5)*100`; else 1600 | 1600 | **grass count / density** (`0x4644D0` clamps to >= 100; slider value*20) | confirmed |
+| 0xA0 | i32 | 800, always overwritten (corrected by i38); cpu: m<701 -> 500; m<2000 -> `(((m-700)*11/0x514)+5)*100`; else 1600 | 1600 | **grass count / density** (`0x4644D0` clamps to >= 100; slider value*20) | confirmed |
 | 0xA4 | i32 | 0x32 (50); cpu: m<701 -> 30; m<2000 -> `(((m-700)*5/0x514)+3)*10`; else 80 | 80 | grass range (`DAT_00A5805C`, read by `0x465A20`) | medium |
 | 0xA8 | f32 | -0.2 (`0xBE4CCCCD`) | 0.0 | screen gamma-ramp parameter #1, clamped to [-1,1] by `0x602A50` (renderer +0x2EF) - brightness | medium |
 | 0xAC | f32 | 1.1 (`0x3F8CCCCD`) | 1.44 (`0x3FB851EC`) | #2, clamped to [0.5,3.0] by `0x602AD0` (renderer +0x2F3) - contrast | medium |

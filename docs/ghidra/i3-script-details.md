@@ -7,7 +7,7 @@ ANSWER: it ends ONLY the included script's pass; the parent continues with its n
 EVIDENCE
 - Include node vtbl `0x9DB1C8` (+0x10 parse = `0x645DE0`, +0xC run = `0x645D40`). Parse `0x645DE0` looks up an already parsed script by name (`0x648C50`, refcounted cache) or parses a new root (`0x63F190`, class vtbl `0x9DA9C8`) and stores its handle at node+0x14.
 - Run `0x645D40`: `r = includedRoot->run(ctx)` (root run = `0x649060`); stores r in node+0x10; returns **1 for r==1, r==-1, r==2 and other values; 0 only for r==0**. The root `0x649060` maps r==2 to "return 1" (loop break, no reset). So exit's code 2 never propagates through the include.
-- `exit` `0x640690` walks the parent chain (+4) to the top of ITS tree; the included root is created standalone (parent 0), so only the included script's containers are reset.
+- `exit` (corrected by i38: `0x640690` is `GOTO`; `EXIT` is `0x6409D0`, returns -1, and the include run maps every non-zero result to 1, so the conclusion holds) walks the parent chain (+4) to the top of ITS tree; the included root is created standalone (parent 0), so only the included script's containers are reset.
 - Corollary: the cache is shared by name and refcounted, so two SCRIPT("x") sites share ONE AST and cursor state.
 GO SPEC: Include.Run: `r := root.Run(); if r == Blocked {return Blocked}; return Done`. Exit inside the include resets only the include's containers. Share one parsed tree per script name (or accept per-site copies; no shipped script depends on it as far as known).
 

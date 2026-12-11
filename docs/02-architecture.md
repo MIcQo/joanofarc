@@ -134,8 +134,8 @@ main loop tick (frame due)
 | `0x5A3000–0x5AA000` | `elib` | `jpeg` (+ "TFAnimation" decoder [H]) |
 | `0x5AA000–0x614000` | `en3d` 3D engine | `actor`, `animdef`, `bonetree`, `morph`, `plane`, `pshader`, `reorder`, `scene_s`, `skin`, `sysen`, `texdir`, `texturea`, `vgabuf`, `vgalock` |
 | `0x620000–0x632000` | `en2d` 2D engine | `bmpres`, `font2d`, `image2d`, `popupwin`, `txtbox2d`, `widget2d` |
-| `0x637000–0x690000` | `uti3d` utilities | `blkarrb`, `dlgres`, `esstate2`, `lflare`, `pathsp`, `spindex`, `video`, `videocap` |
-| `0x690000–0x763000` | `interfac` UI | `combobox`, `i_barr`, `i_buy`, `i_letter`, `i_sms`, `i_work`, `list`, `minires`, `objmenu*`, `optmenui` |
+| `0x637000–0x690000` | `uti3d` utilities | `blkarrb`, `dlgres`, `esstate2`, `lflare`, `pathsp`, `spindex`, `video`, `videocap` (corrected by i30c/i30d: `0x662F60–0x67F380` is navigation and the particle simulation, `0x687000–0x68D760` the weapon slash trail and 2D clip helpers; no lens-flare or capture code of note there) |
+| `0x690000–0x763000` | `interfac` UI (corrected by i30d: `0x690000–0x6B8000` is the collision-primitive and rigid-body library, the UI classes start at `0x6B23B0`) | `combobox`, `i_barr`, `i_buy`, `i_letter`, `i_sms`, `i_work`, `list`, `minires`, `objmenu*`, `optmenui` |
 | `0x763000–0x7B1000` | Third-party static libs | D3DX8, zlib, libpng, libjpeg |
 | `0x7B1000–` | MSVC CRT | — |
 

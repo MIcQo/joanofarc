@@ -58,7 +58,7 @@ Script built-ins (table 0xA1A250, 60 B entries): `set_dialog_voice` (entry 321),
 CFG +0x3A music(77), +0x3C env(39), +0x3E dead voice(100, no reader), +0x41 sfx(100), +0x43 3D (1). Deactivate 0x603EB0: music vol 0 (0x59B150(0)), env/sfx 0 (0x586620(0)), pause voices; Activate 0x603F20 restores from DAT_00A57FF2/A4 (FACTS line 57). So **mute on focus loss** = set volumes to 0 and restore, not pause. [C]
 
 ## 7. Movies
-WMV via WMF; audio plays inside the decoder, no sync code in the audio layer. [S]
+WMV via WMF; audio plays inside the decoder, no sync code in the audio layer. [S] (Corrected by i38 2.10: refuted. The game pulls the audio itself; pump `0x685DD0` returns PCM that is queued on an AL source.)
 
 ## 8. Go divergences summary
 1. combat_audio.go JSON cue map (block/melee_hit/arrow_hit/arrow_launch) is invented: original = action-row SOUND/SOUND2 via 0x50DB80 (0x41B640 is a particle spawner, corrected) + SOUND_CODEs ARROW, EXPLOSIVEHIT1-3.

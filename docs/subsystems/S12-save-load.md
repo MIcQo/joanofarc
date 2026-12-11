@@ -323,7 +323,7 @@ Type `0x20` (M2 last record) holds uninitialised args (`0x4A37BE, 0x12445CC0 ...
 | 0x6F | f32 | 0.0 | **Mouse Sensitivity** `(slider-10)/10`, clamped [-1,1] (slider 0..20), into input object `+0xE1` | C (h5) |
 | 0x73 | u8 | 0 | **Invert Mouse** 0 normal / 1 inverted | C (h5) |
 | 0x74 | u8 | 0 | **Riding Mode** A/B | C (h5) |
-| 0x75 | u8 | 0 | **Melee Auto-Targeting**: On = 0, Off = 1 (polarity to re-check against the reader) | C widget / S polarity |
+| 0x75 | u8 | 0 | **Melee Auto-Targeting**: On = 0, Off = 1 (reader `0x434270` tests `DAT_00A5802D == 0`; confirmed by i30a) | C |
 | 0x76 | f32 | 90.0 | **Riding Camera Rotation Angle**, degrees (slider 0..180). **Not the field of view** (earlier "likely FOV" guess is wrong) | C (h5) |
 | 0x7A, 0x7E | i32, i32 | 0, 0 | ? | ? |
 | 0x82, 0x86, 0x8A, 0x8E | i32×4 | 1024, 768, 32, 60 | screen width, height, colour depth, refresh | S |

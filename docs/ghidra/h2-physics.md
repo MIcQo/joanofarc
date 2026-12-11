@@ -15,13 +15,13 @@ Path-following turn (`0x52DAA0`, the per-unit move/steer function, the block tha
 target = atan2(dy, dx)  (degrees, 0 = +X; via 0x577450, 0x577b90)
 cur    = unit.heading   (float at unit+0x1E; getter 0x50AC00, setter 0x50ABD0)
 if fabs(cur - target) > 3.0:          // FUN_007b1f6b = fabs, plain difference, no wrap
-    unit.heading = target             // 0x50ABD0, INSTANT snap
+    unit.heading = target             // 0x50ABD0 sets the DESIRED heading only (corrected by i30b)
     body.slot(+0x142/+0x146/+0x260) = 0   // zero the walk velocity (vx, vy, remaining time)
     return                            // this tick the unit does not move
 else:
     heading unchanged (kept within 3 deg of target); walk velocity uses the unit heading
 ```
-So for AI and path-following units, turning is **instantaneous**, with a one-tick stall when the error exceeds 3 degrees.
+So for AI and path-following units, turning is **instantaneous**, with a one-tick stall when the error exceeds 3 degrees. (Corrected by i30b: not instantaneous. `0x50ABD0` writes the desired heading `+0x1E`; the body heading `+0x1A` is eased by `0x4F2190` at `dt/33 * k` degrees per tick, k = 20 by default and 1, 2 or 5 for heavy body shapes, capped at 25 or 90, and AI units skip `0x52DAA0` while the turn is in progress.)
 There is no per-tick turn rate. There is no turn-in-place animation in `0x52DAA0`.
 No wrap handling: a 359 to 1 degree change reads as a 358 degree error and snaps (harmless: it snaps to the correct heading).
 
@@ -134,7 +134,7 @@ Family index -> prefix:
 | 4 | STC (stone car/trebuchet) | 5 | 0x14 |
 | 5 | CAN (cannon) | 0x12 | 0x13 |
 
-Record field (`0x498E90`) <- tag: `+0x32` <- TL (lifetime, ms), `+0x36` <- DL, `+0x3A` <- M (mass), `+0x3E` <- MXD (max distance), `+0x42` <- MND (min distance), `+0x46` <- TR, `+0x4A` <- FC (force constant), `+0x4E` <- AV (average velocity), `+0x52` <- GL (gravity level). ZE is stored separately (`DAT_00A39D8C` etc.) and is only used in the loader's derived values (`d48 = sqrt(2*GL*9.81*ZE/46.1)`, `d30 = ftol(...)`, with `GL == 0 -> d48 = 0, d30 = TL`). Those derived values were not traced further.
+Record field (`0x498E90`) <- tag: `+0x32` <- TL (lifetime, ms), `+0x36` <- DL (planar travel-distance limit, not a delay; i33 section 1), `+0x3A` <- M (mass), `+0x3E` <- MXD (max distance), `+0x42` <- MND (min distance), `+0x46` <- TR, `+0x4A` <- FC (force constant), `+0x4E` <- AV (average velocity), `+0x52` <- GL (gravity level). ZE is stored separately (`DAT_00A39D8C` etc.) and is only used in the loader's derived values (`d48 = sqrt(2*GL*9.81*ZE/46.1)`, `d30 = ftol(...)`, with `GL == 0 -> d48 = 0, d30 = TL`). Those derived values were not traced further.
 
 **Launch (live code is `0x5133E0`; `0x4945C0` is a stale duplicate that has no code callers, only a call from the CRT-adjacent region `0x7C7AB0`, and its family cases do not match `0x498E90`. Do not use its floors.)**
 `0x5133E0(proj, targetHandle, dirVec(param_3), yaw(param_4), pitch(param_5), ox, oy, oz)`:

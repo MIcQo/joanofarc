@@ -6,7 +6,7 @@ Note: there is no `internal/ui` package yet, so every "GO CHANGE" below describe
 
 ## Contradictions with existing docs (read first)
 
-1. **`sys+0x151` is NOT the modal pause flag.** A scan of every `MOV [reg+0x151]` finds only reads (`0x4D48F0`, `0x4E5FC0`, ...). The byte is never written (`w:151` shows no byte store). It is a dead flag that is always 0.
+1. **`sys+0x151` is NOT the modal pause flag.** A scan of every `MOV [reg+0x151]` finds only reads (`0x4D48F0`, `0x4E5FC0`, ...). The byte is never written (`w:151` shows no byte store). It is a dead flag that is always 0. (Corrected by i30e: g2 is right; `0x4D7F02` in the WM_CLOSE handler `0x4D7EF0` writes it, and `0x4E5FC0` reads it as a world-update gate.)
    - Doc 01 §sys+0x151 and S11 §2 ("modal open => world paused via `sys+0x151`") are wrong.
    - The real pause is **game speed = 0** (see Q4.8 below).
    - Consequence: `0x4D48F0` always renders, and the "MISSION UI update" block in `0x4E5FC0` always runs, even while a modal is open. This matches the old statement "interfaces keep updating", but for a different reason.
@@ -30,7 +30,7 @@ if (DAT_00a500d2 != 0) {            // 1 = "running"
     sys.SetSpeed(0.0f);             // FUN_0042F930
 }
 ```
-Closing runs the inverse (`FUN_006E09D0`, `FUN_006F43E0`, `FUN_006ED3E0`'s close, `FUN_006BA810`, `FUN_006F7E90`, `FUN_0073C9D0`, `FUN_0074DA40`, `FUN_007226A0`, `FUN_00751750`, ...):
+Closing runs the inverse (`FUN_006E09D0`, `FUN_006F43E0`, `FUN_006ED3E0`'s close, `FUN_006BA810`, `FUN_006F7E90`, `FUN_0073C9D0`, `FUN_0074DA40`, `FUN_007226A0` (corrected by i38 2.6: these three are openers, they clear `DAT_00A500D2`), `FUN_00751750`, ...):
 ```
 if (DAT_00a500d2 == 0) {
     DAT_00a500d2 = 1;

@@ -32,7 +32,7 @@ Method note: h3 scanned for `[reg+0x1D1]` and found the decrement missing becaus
             if rem==0: 0x50D0D0(); 0x508B90(0,1)      # request IDLE
       }
   # fallthrough only for main character under direct control (unit == mainChar && unit+0x102 == 0):
-  if anim+0x50 (loop flag) != 0 return;  if unit+0x235 == 1 return
+  if anim+0x50 (cross-fade duration, not a loop flag; corrected by i34) != 0 return;  if unit+0x235 == 1 return
   switch(action) { case 0x29,0x40,0x41,0x42,0x4E:
         unit+0x1D1 -= dt                              # EVERY frame, even while the clip plays
         if rem != 0 return
@@ -40,7 +40,7 @@ Method note: h3 scanned for `[reg+0x1D1]` and found the decrement missing becaus
         0x4FEA80(100); 0x501190(0x3C,0,1); unit+0x1E1 = 0;  return }
 ```
 `0x42D0E0` (dead) = `unit+0x135 (HP) < 1 && unit+0x120 == 0`. `0x4FEA80(100)` restores the stability meter to 100 (no knock-down is triggered; the zero case only fires at 0).
-`0x5045F0` = clip remaining time: `now - anim+0x4C` is elapsed; when `anim+0x50` (loop flag) is set elapsed is taken modulo the clip length (never 0), else `len - elapsed`, and 0.0 after the end. So `rem == 0` means "the clip has finished and is holding its last frame".
+`0x5045F0` = clip remaining time: `now - anim+0x4C` is elapsed; when `anim+0x50` (called a loop flag here; corrected by i34 2.4: it is the cross-fade duration, KNOCKDN looping is not settled) is set elapsed is taken modulo the clip length (never 0), else `len - elapsed`, and 0.0 after the end. So `rem == 0` means "the clip has finished and is holding its last frame".
 
 **Why the lock never seemed to expire:** `0x501190` (set action) refuses any new request except hit-reactions while in 0x29/0x40-0x42/0x4E when `unit+0x1D1 > 0 && unit != mainChar && unit+0x102 != 0` (`+0x102 == 1` for every spawned unit: all unit constructors write 1, e.g. `0x4C0AE6`, `0x79389D`; 0 only for the directly controlled hero), and DIE (0x2A) is rejected in that state too (`param_1 == 0x2A` -> return after the lock test, so a unit killed while down dies only when it gets up, via the direct `+0x215 = 0x2A` write above). Hit reactions (0x23, 0x26, 0x27, 0x28, 0x40-0x42) are rewritten to 0x29 DNATKED. The clip-end idle request of `0x52DAA0` is therefore discarded; the countdown in `0x7C7AB0` is the only exit.
 
@@ -118,7 +118,7 @@ return 1
 - back: `0x470430(0)`: hero 0x45 H_BACK, horse 0x10 MOVE_B (clip `0x6AD980(.., 1)`), `0x6B1D80(0, 5.0, 40.0)`;
 - run `0x466D50`: hero 0x44 (H_WALK anim), horse 0xA, and after the move has been held **1000 ms** (`ctl+...hero+0x1F1` stamp, set on the first call, cleared by every stop `0x4533E0`/`0x470430`) the gallop parameters `0x6B1D80(1, 10.0 (0x41200000), 55.0 (0x425C0000))` and the horse is re-issued action 10; before 1000 ms it uses (5.0, 40.0).
 - FPS with the horse-locked camera (`DAT_00A5802C == 1`) uses key codes 0x14/0xC/0xD (back variants) to select `0x470430(0)` vs forward; the stored heading `ctl+0xC9 = hero heading` is refreshed after each issue.
-- 0x6B1D80 stores `anim+0x2A2 (short forward flag)`, `+0x2A4 (float cap, m/s)`, `+0x2A8 (float accel)`. In the character servo `0x6A45A0` (0x6A5472-0x6A5916): when `+0x2A2 != 0` the walk-servo velocity term is replaced: `s = |v_h|`; `if cap - s > 0: servoVel' = dir*(cap - s); servoTarget' = dir*accel` (`dir` = normalised `body+0x10E` walk direction, z forced 0), otherwise the ordinary servo (target velocity of the unit walk speed) applies; with flag 0 (back) the ordinary servo is used. **Net effect:** a free-accelerating horse with max speed 5.0 m/s (230.5 u/s) walking and 10.0 m/s (461 u/s) after 1 s of continuous movement, accel parameter 40 / 55. CONFIDENCE: strong-inference for the numbers (read from the call sites and floats), medium for the exact force line (the common force expression after the substitution was not re-derived).
+- 0x6B1D80 stores `anim+0x2A2 (short forward flag)`, `+0x2A4 (float cap, m/s)`, `+0x2A8 (float accel)`. In the character servo `0x6A45A0` (0x6A5472-0x6A5916): when `+0x2A2 != 0` the walk-servo velocity term is replaced: `s = |v_h|`; `if cap - s > 0: servoVel' = dir*(cap - s); servoTarget' = dir*accel` (corrected by i34 2.1 / i38 2.2: the velocity is re-aimed at its own magnitude, `vel = dir*s`, `acc = dir*accel`, never `dir*(cap - s)`; steady speeds on flat ground are 4.53 / 6.23 m/s, the caps 5 / 10 are not reached) (`dir` = normalised `body+0x10E` walk direction, z forced 0), otherwise the ordinary servo (target velocity of the unit walk speed) applies; with flag 0 (back) the ordinary servo is used. **Net effect:** a free-accelerating horse with max speed 5.0 m/s (230.5 u/s) walking and 10.0 m/s (461 u/s) after 1 s of continuous movement, accel parameter 40 / 55. CONFIDENCE: strong-inference for the numbers (read from the call sites and floats), medium for the exact force line (the common force expression after the substitution was not re-derived).
 
 ### 2.4 Horse speeds for the player: summary
 Walk 5.0 m/s, gallop 10.0 m/s after 1000 ms held, reverse = ordinary servo of the horse's own walk speed (not capped via 0x6B1D80); stop = instant (WALK/MOVE_B stop) or skid clips (RUN/TIPTOE). The unit-class speeds (`WalkSpeed` x dex x 1.3, g3) apply only to AI-driven horses and to the reverse case.

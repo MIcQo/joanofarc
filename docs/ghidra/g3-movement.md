@@ -78,7 +78,7 @@ Then, in order:
 **GO CHANGE** (`internal/physics/movement.go`, `Speed`, `Mover`, `Drive`):
 - Replace the per-tick constant with a per-**second** speed in m/s: `v = base(action) × 1.3 × dexFactor × (AI_MOVE if AI)`. Move per tick `v·46.1·dtSeconds`, with dt the real tick ms (33/33/34 → 0.033…). WalkSpeed 3 gives 3.9 m/s = 179.8 u/s ≈ 5.99 u/tick. RunSpeed 5 gives 6.5 m/s = 299.7 u/s ≈ 9.99 u/tick.
 - Remove any acceleration. Apply an arrival clamp (never overshoot the waypoint in a tick).
-- Waypoint switch radius = `REACH_DT` (`DAT_00A3CC28`, in world units, from `GAMEPLAY.RES`). The `0x52DAA0` loop advances the route index when `dist² < r²`. `r` = `REACH_DT·5` for the intermediate waypoint of a long path, `·2` for the last, `·10` in the player-side variant. Which of the two blocks applies depends on `0x430190` and the unit type, so treat as [S].
+- Waypoint switch radius = `REACH_DT` (`DAT_00A3CC28`, in world units, from `GAMEPLAY.RES`). The `0x52DAA0` loop advances the route index when `dist² < r²`. `r` = `REACH_DT·5` for the intermediate waypoint of a long path, `·2` for the last, `·10` in the player-side variant. Which of the two blocks applies depends on `0x430190` and the unit type, so treat as [S]. (Corrected by i30e R1: there is no player-side split. With M = mounted or type class 8 and S = `unit+0x22`: not M and S <= 1 uses `REACH_DT` for every waypoint; not M with S >= 2, or M with S <= 1, uses x5 intermediate and x2 last; M with S >= 2 uses x10 intermediate and x2 last; task 15 uses x1 for the last.)
 - Steady-state friction factor ≈ 0.985 (negligible; optional).
 
 **Open (Q2.11 remainder):** the ground-snap formulas of `0x6ADFD0` / `0x6AE2A0` (slope handling), the jump impulse application `+0x359`, and the `0x9D0758` turn threshold were not read.
@@ -144,7 +144,7 @@ The same logic, for polygons whose class is 1 and "wall" sides, is repeated in `
 | `JUMPMAXD` | `DAT_00A3374C` | Milliseconds of jump-button hold. In `0x437B60`: `vertical = 5000·min(hold, JUMPMAXD)/JUMPMAXD + 5000` (constant `0x9CFC34` = 5000.0), stored at `unit.ctrl+0x361`. So jump impulse ranges 5000 (tap) to 10000 (full hold). Other readers: `0x4343E0`, `0x432D30`, `0x430480`. | confirmed-by-code |
 | `JUMPMIND` | `_DAT_00A33748` | **Dead**, never read. | confirmed-by-code |
 | `CHAINPRO` | `_DAT_00A33744` | Read only by `0x438820` (combo window). The existing docs' formula stands. | strong-inference |
-| `INVC_DUR` | `DAT_00A3CBE4` | Used in `0x501190`: when the action is a knock-down (`0x40, 0x41, 0x42, 0x4E`) and the unit's `+0x208` stat is `> 3`, `+0x1DD` (invincibility timer) is raised to at least `INVC_DUR`. The unit is ms like all timers. | confirmed-by-code for the condition |
+| `INVC_DUR` | `DAT_00A3CBE4` | Used in `0x501190`: when the action is a knock-down (`0x40, 0x41, 0x42, 0x4E`) and the unit's `+0x104` int (corrected by i30e; was written `+0x208`, the code indexes a `short*` by 0x82) is `> 3`, `+0x1DD` (invincibility timer) is raised to at least `INVC_DUR`. The unit is ms like all timers. | confirmed-by-code for the condition |
 | `FELL_DUR` | `DAT_00A3CC88` | Knocked-down duration, ms. For knock-down actions `0x40, 0x41, 0x42, 0x4E`, `unit+0x1D1 = FELL_DUR/5 + rand(…)` (`0x590540`). | strong-inference |
 | `REACH_DT` | `DAT_00A3CC28` | Waypoint arrival radius (world units), see Q2.11. | confirmed-by-code |
 | `TURN_ANG` | `DAT_00A33740` | Degrees per call, hero direct-control turn clamp in `0x43DAB0`, see Q2.11. | confirmed-by-code |

@@ -51,7 +51,7 @@ Records: `u8 +0x14D`, `u8 +0x14E`, `i32 +0x14F`, `i32 +0x153`, `0x28 B +0x157` (
 Meaning (objective banner list, UI class around `0x70xxxx`):
 | field | meaning | writers |
 |---|---|---|
-| +0x14D | banner visible | set 1 by notification pushes (`0x707400/0x707960/0x707B20/0x707CE0`), cleared by `0x704810` fade end and `0x6F9720` (UI reset) |
+| +0x14D | banner visible | set 1 by notification pushes (`0x707400/0x707960/0x707B20/0x707CE0`, plus `0x7076C0` for script `0x65A400`, added by i30d), cleared by `0x704810` fade end and `0x6F9720` (UI reset) |
 | +0x14E | user-pinned (key `0x2E` toggles in `0x42E1A0`), cleared 0 on notification | |
 | +0x14F | state 0 hidden, 1 fade-in, 2 fade-out, 3 shown 12000 ms (`0x704810`: 3 -> 2 when `clock-ts >= 12000` and not pinned) | |
 | +0x153 | game-clock ms of last state change | |

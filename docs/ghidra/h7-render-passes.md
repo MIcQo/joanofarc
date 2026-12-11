@@ -83,7 +83,7 @@ RS/combine numbers refer to g7 sections 2 and 4. "Z test/Z write/light" = the g7
 | **Selection indicators** (units, RTS) | `FUN_0047DAC0` loads `MODEL\select`, `select2`, `select3`, `select4` | model materials (no overrides found) | | | | | ordinary models |
 | **Decals / shadow blobs** | none exist; shadows = stencil volumes + quad only (g7 section 7) [C] | | | | | | |
 | **Water edge / foam / splash / ripple** | particle scripts `ripple.txt`, `watersplash`, `snow.txt`, `rain.txt` (`0x68B380/0x68B600/0x68B900`) -> particles row; rivers use texteff `BE_WATERRIVER*`/`RIVER_SECTOR*` (g7 section 8) | | | | | | |
-| **Full-screen fades** | no dedicated fade quad found; fades are script-driven (`FADE_IN1/2`, `FADE_OUT`, `FADE_DUR` strings) and use the 2D image path (RS 3 coloured quad) [H] | 3 | | | | | unresolved |
+| **Full-screen fades** | (corrected by i35 2.1/2.2: the fade is the dedicated function `0x6E47B0`, a black RS 3 quad; `FADE_IN1/2` are CRITICAL banner timings and `FADE_OUT`/`FADE_DUR` have no reader) no dedicated fade quad found; fades are script-driven (`FADE_IN1/2`, `FADE_OUT`, `FADE_DUR` strings) and use the 2D image path (RS 3 coloured quad) [H] | 3 | | | | | unresolved |
 
 ### 2.1 en2d blend tables (data at fixed addresses) [C]
 `FUN_00632A70(x1,y1,x2,y2, scene, color, tex, RS, ci, ai, fi, u1,v1,u2,v2, rot)` fills a material copy: `+0x38 = RS` (param_8), `+0x34 = A[ci] | 0x10000 | B[ai]`, `+0x3C = C[fi]`, `+0x40 = 2`, then vertices (pos, diffuse = `color`, uv; `rot` = texture-coordinate rotation 0..3). Tables (dwords):

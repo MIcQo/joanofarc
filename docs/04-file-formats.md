@@ -199,7 +199,7 @@ i32 nFrames
 nFrames × { char name[50]
             nObjects × { i32 count; count × { i32 vertexIndex; f32 pos[3]; f32 normal[3]; f32 v3[3]; f32 v4[3] } } }   ; 52 B
 ```
-Observed head `1, 121, 48, 59, floats…` = 1 object, 121 verts, 48 morphed, first index 59. An optional 4×4 transform is applied to positions (`point_transform`) and directions (`vector_transform`). The 3rd/4th vec3 (zeroed first so absent vertices read 0) are **loaded and transformed but never used by the runtime** [C/medium-high, h6 Q3.20] (probably authoring-tool tangent/binormal deltas); the morph blend `0x5C8360` has an original bug computing the normal delta from the position array (S05 §3d).
+Observed head `1, 121, 48, 59, floats…` = 1 object, 121 verts, 48 morphed, first index 59. An optional 4×4 transform is applied to positions (`point_transform`) and directions (`vector_transform`). The 3rd/4th vec3 (zeroed first so absent vertices read 0) are the **per-vertex position and normal deltas** read by the weighted morph `0x5C9120` / `0x5C9350` for speech lip-sync [C] (corrected by i30c; the earlier text said they were never used); the morph blend `0x5C8360` has an original bug computing the normal delta from the position array (S05 §3d).
 
 **`.MA` (15 files)** — morph animation, loader `0x5CAE80` (".MA" at `0x9D9630`, "Error loading Morph Animation : %1s"):
 ```
