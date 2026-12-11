@@ -11,7 +11,7 @@ Conventions used below: `ORDER(u, id, prio, team, p1, p2, p3, p4, timeoutMs)` = 
 3. The collision shape is not in the model file. It is the `CollisionType` block of `unit.res` / `.pro` (`Cylinder`, `Box3d`, `Sphere`, `None`), copied to model `+0xB8`. `unit type +0x1C3` is the collision kind, not a "default model state" (section 3.6).
 4. Melee auto-target is off while mounted (`ctl+0xC4` is the mounted flag), so the `0x49` trigger is dead; when it fires it **snaps** the hero heading to the target if the target is within 150 units (section 4).
 5. Archer handlers differ in several places the Go port merges: the idle re-search is centred on the leader, DEFEND_PLACE uses filter `"EP"`, task 8 shoots unit and structure in one think, type 7 RTS_ATTACK_ITEM shoots without a chance roll, type 7 has no leader preamble (section 1.1).
-6. `anim+0x50`, labelled "loop flag" in FACTS 328, is the blend duration of the running cross-fade, not a loop flag (section 2.4).
+6. `anim+0x50`, labelled "loop flag" in FACTS 328, is the blend duration of the running cross-fade, not a loop flag (section 2.4). (corrected by i40#3.1: this was wrong. The functions named in 2.4 act on the morph-target object, a different class; the unit anim object `+0x50` is the loop flag, as i1 said.)
 7. The wall slide first slides along the blocking edge with speed `|v| * |cos|`; the rotating fan (already documented) is only the fallback (section 3.1).
 
 ## 1. AI
@@ -210,6 +210,8 @@ Derived [S]: steady speed `s* = accel / (mu * 9.81 * n.z)` = 40/8.829 = **4.53 m
 
 ### 2.4 KNOCKDN clip looping
 
+**(corrected by i40#3.1: the paragraph below is wrong. `0x5C80D0`, `0x5C8360`, `0x5C9350` and `0x5C7FF0` belong to the morph-target object (`+0x48` start, `+0x4C` end, `+0x50` duration). The unit anim object `unit+0x2F5` is played by `0x5ABE30(set, clip, start, loop, blend, dur)` and its `+0x50` IS the loop flag; the clip starter `0x4FF9F0` passes loop = 0 for actions 0x40 / 0x41 / 0x42, so KNOCKDN is non-looping [C].)**
+
 **ANSWER [S], not settled from code.** The flag tested before the clip-end cases in `0x7C7AB0` (`anim+0x50 != 0 -> return`) is **not** a loop flag: `0x5C80D0`, `0x5C8360`, `0x5C9350` write the blend duration (ms) of the running cross-fade there (`+0x48` start, `+0x4C = start + dur`, `+0x50 = dur`) and `0x5C7FF0` clears it. So the stand-up logic waits for the blend to end and then for clip remainder 0; whether a row loops is decided inside the clip player, which was not traced. The stand-up path only works with non-looping KNOCKDN rows, so the assumption stands. Settle with the remainder computation of the clip player or a runtime capture.
 
 **Go.** No change; keep KNOCKDN, KNOCKDN2, KNOCKDN3, H_DROP, DNATKED non-looping.
@@ -297,7 +299,7 @@ Data check (read-only): `unit/unit.res` has 100 `Cylinder` blocks (foot units `(
 
 ## 5. Still open
 
-- KNOCKDN looping (2.4): clip player remainder or runtime capture.
+- KNOCKDN looping (2.4): clip player remainder or runtime capture. (corrected by i40#3.1: settled, non-looping [C].)
 - Horse terminal speeds 4.53 / 6.23 m/s (2.1): derived; confirm with a runtime speed capture.
 - How the horse's desired heading follows the rider (2.3).
 - Meaning of `unit+0x22` (1.8), `0x6547A0` (1.1), `unit+0x2D7` (autobow), `0x42D690` (ladder gate).
@@ -319,7 +321,7 @@ Add:
 - i34: capped servo 0x6A45A0 (anim+0x2A2 != 0): s=|vel|; dir=normalize(walkSlotVel) with z of normalize(vel), renormalised; if cap-s>0: vel=dir*s, acc=dir*accel (z kept); else unchanged; expiry does not zero the velocity; integration vel'=((1-d)*vel+acc*dt-onGround*n*(g.n)*dt)/(1+d), d=0.5*mu*|g.n|*dt clamped 1, pos'=pos+(vel+vel')*0.5*dt; steady speed accel/(0.9*9.81) = 4.53 m/s walk, 6.23 m/s gallop on flat ground (derived) (corrects "servoVel'=dir*(cap-s)") | 0x6A45A0 | C (steady speed S) | i34#2.1
 - i34: stop 0x4533E0 for mount actions 0x0A/0x10 zeroes horse body velocity (body+0x142) and sets walk slot remaining body+0x260=-1.0; skid clips (0x0B/9) keep the velocity; both set +0x356=1 on hero and mount | 0x4533E0 | C | i34#2.2
 - i34: mounted TURN_ANG (0x43DAB0 moving branch): clamp on the hero's desired heading +0x1E: diff=(heading-target) mod 360; <180 -> heading-=min(diff,TURN_ANG) else heading+=min(360-diff,TURN_ANG); once per controller call | 0x43DAB0 | C (horse follow S) | i34#2.3
-- i34: model anim+0x50 is the cross-fade duration set by 0x5C80D0/0x5C8360/0x5C9350 (+0x48 start, +0x4C end), cleared by 0x5C7FF0; not a loop flag (corrects the 0x7C7AB0 line); KNOCKDN looping not settled | 0x5C80D0,0x7C7AB0 | C (looping S) | i34#2.4
+- i34: model anim+0x50 is the cross-fade duration set by 0x5C80D0/0x5C8360/0x5C9350 (+0x48 start, +0x4C end), cleared by 0x5C7FF0; not a loop flag (corrects the 0x7C7AB0 line); KNOCKDN looping not settled | 0x5C80D0,0x7C7AB0 | C (looping S) | i34#2.4 (corrected by i40#3.1: morph-target object only; the unit anim +0x50 is the loop flag and KNOCKDN is non-looping [C])
 - i34: wall slide 0x6A9570 step 1: blocking edge e (flipped to the move side), v=e*speed*|dot(move,e)| (speed = |walk slot vel| or |knock slot vel|), cand=from+v*dt*n until it moves one world unit (eps 0.0216919746, n<100), accepted by 0x6AE610 -> walk slot vel=v, force 0, body+0x2AC=1, heading set to v when |dot|>0.707; radius max(body+0x27E,+0x282) for kinds 9,10,0xB,0xE,0xF,0x11, /3.0 for kinds 6,7, else 0 (edge test 0x664C60); step 2 fan: -0.01, +0.21, -0.21, +0.41 ... rad until > pi/2, n=trunc(eps/max(|vx dt|,|vy dt|)) | 0x6A9570 | C | i34#3.1
 - i34: projectile dirVec unit+0x365 is unit length: AI 0x50ACA0 normalize(target.pos - self.pos) (unit +0x0E feet, item +0x56), no target -> model forward with z+=0.15 for BodyShape 4/5; hero 0x42BA40 normalize(target.pos+(0,0,60) - cameraPos) or camera forward; 0x431480 only finds the projectile record and calls 0x5133E0; muzzle offset (5.337,0,7.5) when item +0x1BF has +0x50==0xC | 0x431480,0x50ACA0,0x42BA40 | C | i34#3.2
 - i34: footprint record writer 0x6AD270(idA,idB,offX,offY,bounds): +0 idA, +4 idB, +8/+0xC int offsets, +0x10/+0x14 float offsets, +0x18 0, +0x1C AABB 6 floats; stage loader 0x4F2F80 idA = MAP\<stage>.PFD nav, idB = <stage>m.PFD nav or idA; remove 0x6AD450, reset 0x6AD5D0; no m.PFD among the 38 shipped files | 0x6AD270,0x4F2F80 | C | i34#3.3
@@ -328,7 +330,7 @@ Add:
 - i34: melee auto-target apply: 0x433F40 both alive and 3-D dist <= 150.0, 0x434080 snaps hero+0x1E to atan2 toward the target and in FPS adds (new - trunc(old))*deg2rad to the camera yaw; 0x433C20 needs ctl+0xC4==0 (not mounted), so trigger 0x49 is dead; forward = model row 0 | 0x433C20,0x433F40,0x434080 | C | i34#4
 
 Correct:
-- Line 141 / 659 (Open i1): capped servo force line and TURN_ANG closed by i34#2.1, #2.3; KNOCKDN looping still S.
+- Line 141 / 659 (Open i1): capped servo force line and TURN_ANG closed by i34#2.1, #2.3; KNOCKDN looping still S. (corrected by i40#3.1: KNOCKDN non-looping is [C].)
 - Line 148 (interact search): S -> C, add the facing conditions (i34#3.5).
 - Line 147 (ladder attach): confirmed C; names compared with `_strcmp` (case-sensitive) (i34#3.4).
 - Line 224 (wall slide): S -> C, add the edge-slide step (i34#3.1).
@@ -341,4 +343,4 @@ Correct:
 - Line 292 / 293 (siege): sub-handlers S -> C; trebuchet is not "the same dispatch shape" (task 1 and 19 differ).
 - Line 295 (`DAT_A3CC90`): it is BLOCKPER (50), `0x512070` = trunc(BLOCKPER * difficulty factor).
 - Line 320 (type record): `+0x1C3` is the collision kind (block to `+0x202`), not a default model state.
-- Line 328 (`anim+0x50`): cross-fade duration, not a loop flag.
+- Line 328 (`anim+0x50`): cross-fade duration, not a loop flag. (corrected by i40#3.1: it is the loop flag.)

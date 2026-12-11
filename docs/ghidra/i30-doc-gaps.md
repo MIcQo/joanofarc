@@ -50,3 +50,6 @@ Collapse-time divisor `0x9D0338` reads 0; tower HP offset conflicts with the h3 
 - [i37](i37-ui-remainder.md): UI remainder left open by i32.
 - [i38](i38-weak-facts-remainder.md): the weak FACTS lines left over by i30e and i35.
 - [i39](i39-saves-render-leftovers.md): saves and render leftovers of i35.
+- [i40](i40-gameplay-leftovers.md): gameplay, AI and save leftovers of i31, i33, i34, i35, i37 and i39 (Q2.32, Q3.29).
+- [i41](i41-ui-leftovers.md): strategic page, workshop mode 2, credits / ending / main menu re-read, the 56 skim-only functions of i36.
+- [i42](i42-tiny-functions.md): triage of the 495 tiny undocumented functions.

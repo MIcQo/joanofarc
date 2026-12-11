@@ -133,7 +133,7 @@ Kinds and creators: 1 `0x4B9E20` (objective; nations from objective `+0x0E` / `+
 | `+0x10` | i32 | looping `ARROW` sound handle (`0x494810`, only when `DAT_00A57FFB`) |
 | `+0x14` | u32 | launch time on the game clock |
 | `+0x18`, `+0x1C`, `+0x20` | f32 | aim vector, z forced to 0 |
-| `+0x26` | ptr | stale, zeroed on load |
+| `+0x26` | i32 | hit target recno, 0 = flying, zeroed on load (corrected by i40#5.1; was "ptr, stale") |
 | `+0x2A` | i32 | attacker recno |
 | `+0x2E` | ptr | attacker actor body (stale) |
 | `+0x32` | i32 | TL lifetime ms |
@@ -183,7 +183,7 @@ Glow, with `T0 = FADE_IN1 + FADE_IN2` and `G1, G2, G3 = GLOW_IN1..3` (`0xA3CBFC`
 - next `G3` ms: glow 2 fades out and glow 3 fades in the same way.
 - after `T0+G1+G2+G3` the banner flag is cleared.
 
-Two variants share the code: flag `obj+0x1A` draws sprite `CF` with `CFGLOW01..03`, flag `obj+0x19` draws sprite `CA` with `CAGLOW01..03`.
+Two variants share the code: flag `obj+0x1A` draws sprite `CF` with `CFGLOW01..03`, flag `obj+0x19` draws sprite `CA` with `CAGLOW01..03`. (corrected by i40#6.2: three variants exist, `CA` / `GLOW0n` (`+0x19`), `CK` / `CKGLOW0n` (`+0x1B`), `CF` / `CFGLOW0n` (`+0x1A`); only `CA` is ever started; all sprites use layer 10 except `GLOW02` of `CA`, layer 2.)
 
 **CONFIDENCE.** [C] for the formulas (`dis 0x45FE8E..0x4601AE`, `0x4602AE..0x460827`; constants `0x9D0680` = 1.1 double, `0x9D0670` = 2.0, `0x9D0328` = 255.0, `0x9CFC20` = 10.0, `0x9CF794` = 2.0, `0x9CFB68` = 255.0). [S] for the glow layers (the decompile shows layer 2 for the outgoing and 10 for the incoming glow) and for the meaning of the two variants (critical finish / critical attack).
 
@@ -273,7 +273,7 @@ Current Go divergences: sector size 1024, private LCG, fade band 600..1200 to ze
 
 The item-type id is stored at `unit+0x42E`; a plain actor (`0x5AAB20`, 0x10C bytes) is created at `unit+0x325`, its node is parented to the unit actor's root node (`0x60EC70(unitActor+0x8C)`), it is added to the scene and hidden (`0x42CF20(0)`).
 
-Show/hide `0x519250(unit, show)`: always hidden for body shapes 2 and 7 and when the unit has no actor; `show != 0` re-parents, re-adds to the scene and shows. It is called only from the RTS selection functions (`0x43F940`, `0x43FC90`, `0x4489C0`, `0x449B30`, `0x44AAD0`, `0x44F750`, `0x451430`, `0x451530`, `0x452BE0`). The actor is detached when the unit model changes (`0x511060`) and destroyed with the unit (`0x461F10`, `0x4F07F0`).
+Show/hide `0x519250(unit, show)`: always hidden for body shapes 2 and 7 and when the unit has no actor; `show != 0` re-parents, re-adds to the scene and shows. It is called (corrected by i41#4: also through `0x452BE0` by cut-scene start with 0 and cut-scene end with 1) only from the RTS selection functions (`0x43F940`, `0x43FC90`, `0x4489C0`, `0x449B30`, `0x44AAD0`, `0x44F750`, `0x451430`, `0x451530`, `0x452BE0`). The actor is detached when the unit model changes (`0x511060`) and destroyed with the unit (`0x461F10`, `0x4F07F0`).
 
 No function writes a material field of the indicator at any time, so the materials are the SMO loader defaults for `Slash_01.tga` with trailer tags `-1, -1` (i35 2.8). There is no animation or scaling code; the indicator inherits the unit root transform only.
 
@@ -472,5 +472,5 @@ Correct:
 - LG_* numeric values: `Resource\STD.SET` is not plain text and was not decoded here.
 - Whether a merged class 6 decoration also keeps a separate live item actor (saves hold live class 6 items).
 - Item classes 4, 13, 14, 18 and facility classes 3, 16 are not present in the shipped saves: layouts are from code only.
-- Glow sprite layers of the CRITICAL banner (2 vs 10 in the decompile) and the meaning of its two variants.
+- Glow sprite layers of the CRITICAL banner (2 vs 10 in the decompile) and the meaning of its two variants. (settled by i40#6.2.)
 - Speech-script file source for `0x4D1BE0` and the identity of the three extra `0x5AE590` callers (`0x681070`, `0x6BA4B0`, `0x452D20`).

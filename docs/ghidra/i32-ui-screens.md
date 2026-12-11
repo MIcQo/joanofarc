@@ -110,7 +110,7 @@ A third caller, `0x736120`, opens an empty popup of fixed size 611 x 468 (townsh
 [C] Esc closes (`0x6ED3E0(0)`); Enter confirms (`0x6EA1A0`) then closes; the help button opens 1.3.
 Adding a unit is refused when the queue is full (`place+0x7D <= pending +0x49`) or
 `funds (+0x41) < pending cost (+0x45) + unit cost`, with cost = unit type `+0x161` in mode 0 and
-`+0x165` in mode 1 (mode = place `+0x79`; mode 2 branch not read [U]).
+`+0x165` in mode 1 (mode = place `+0x79`; mode 2 branch not read [U]; corrected by i41#1.2: mode 2 (wood) uses the same cost field `+0x165` as mode 1, only the unit word and icon differ [C]).
 
 ---
 

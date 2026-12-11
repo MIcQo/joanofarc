@@ -483,7 +483,7 @@ border record `z<L>b` when none does; the function then blits that one tile and 
 |---|---|
 | upgrade, kill, help box, military balance, generic popup | closed by i32 1.1 / 1.2 |
 | strategic command | page 8 of the objective menu, input `0x736120` [C]: 16 entries, 10 rows, scroll offset `+0x219` in 0..6 with up / down buttons; a row click selects entry `row + offset`, opens an empty generic popup of fixed size 611 x 468 (flags 0, no title, no body = frame only) and loads `DES\strategic_<n>.txt` (n = entry + 1, 1..16) into `+0x221`; Esc = `0x721A60(0)`. The draw that puts the text inside the frame was not read [U] |
-| armory, barrack, workshop | unchanged since i32 (workshop mode 2 cost branch still [U]) |
+| armory, barrack, workshop | unchanged since i32 (workshop mode 2 cost branch settled by i41#1.2: same as mode 1) |
 | credits, intro, ending | not re-read: `internal/ui` has no `[H]` marker left in `credits.go`, `ending.go` or the intro code, and i15 / i22 section 4 are [C] |
 
 ---
@@ -566,7 +566,7 @@ sprites are `F_JOAN1..3`.
   settled by walking the unit delete path (`0x49F370` callers of `0x509250`).
 - Formatter: alternative order of `%N?`, `%Nq`, `%Nj`; meaning of `%Nr` (`0x5A2D70`).
 - Alignment arguments of the reward amount text (`0x6255D0(…, 2, 2, …)`).
-- Strategic page draw (text placement inside the 611 x 468 frame); workshop mode 2 costs.
+- Strategic page draw (text placement inside the 611 x 468 frame); workshop mode 2 costs. (both settled by i41#1.1, #1.2.)
 - Main menu widget 2 (`+0xD51`), which the row chains skip.
 - Level-up banner: exact x of the `LEVELn` sprite (i32 [S]); overhead name colours and attention
   pop-up alpha (i32 4.5); dialog gate `DAT_00A5D38B`; six minimap edge constants (i24).
