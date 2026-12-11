@@ -475,17 +475,17 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 		if esc {
 			if ui.OptionEsc(mm.opt) {
 				e.saveConfigDat()
-				mm.page = ui.PageNone
+				mm.closePage()
 			}
 		} else if click && id != "" && ui.OptionClick(a, mm.opt, id, x) {
 			e.saveConfigDat()
-			mm.page = ui.PageNone
+			mm.closePage()
 		}
 	case ui.PageLoad:
 		id := hit(ui.SaveButtons(a, mm.sl))
 		mm.sl.Hover = id
 		if esc || (click && id != "" && ui.SaveClick(mm.sl, id)) {
-			mm.page = ui.PageNone
+			mm.closePage()
 		}
 	default:
 		id := hit(ui.MainMenuButtons(a, mm.m))
@@ -501,6 +501,13 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 			mm.act(mm.m.Click(id))
 		}
 	}
+}
+
+// closePage returns from the Options / Load page: Joan, the stripe and the
+// rows come back through the intro predicates (0x70ACB0).
+func (mm *menuMode) closePage() {
+	mm.page = ui.PageNone
+	mm.m.PageClosed()
 }
 
 // act performs a finished choice.
@@ -555,8 +562,10 @@ func (mm *menuMode) Render(w platform.Window) {
 	a := fe.cv.ui()
 	switch mm.page {
 	case ui.PageOptions:
+		fe.cv.draw(ui.BuildMainMenu(a, ui.Default, mm.m)) // the page opens over the remaining decor
 		fe.cv.draw(ui.BuildOptions(a, ui.Default, mm.opt))
 	case ui.PageLoad:
+		fe.cv.draw(ui.BuildMainMenu(a, ui.Default, mm.m))
 		fe.cv.draw(ui.BuildSaveLoad(a, ui.Default, mm.sl))
 	default:
 		fe.cv.draw(ui.BuildMainMenu(a, ui.Default, mm.m))

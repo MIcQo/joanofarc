@@ -153,15 +153,23 @@ var optPageStrings = map[int]int{OptMain: 34, OptVideo: 35, OptAudio: 36, OptInp
 const (
 	optRowY0      = 243 // label rect y of the first row, pitch 52
 	optRowPitch   = 52
-	optLabelRight = 412 // label rect (-100..412) is 512 wide; text right aligned at x2-40 [C: i37 sec 6]
-	optCtlX       = 448 // controls start at x = 448, 448 wide
-	optCtlW       = 448
+	optLabelRight = 372 // label rect (-100..412): text right aligned at x2-40 [C: i37 sec 6]
+	optCtlX       = 448 // controls start at x = 448, 464 x 52 [C: i37 sec 6]
+	optCtlW       = 464
+	optCtlH       = 52
 	optCtlDY      = -7 // control y = label y - 7
-	optBottomY    = 712
-	optMainBtnX   = 256
-	optMainBtnY0  = 320 // [S] four 512x64 buttons; which y goes to which button is [S]
-	optMainPitch  = 80
-	optTitleY     = 100 // original box (0,180)-(1024,210) [C: i37 sec 6]
+	// Slider/spinner internals relative to the control origin [C: i37 sec 6].
+	optArrowLDX, optArrowRDX, optArrowDY = 35, 390, 11
+	optDragX0, optDragX1                 = 80, 380 // drag area x range
+	optBarDX, optBarDY, optBarH          = 76, 10, 24
+	optMarkDX, optMarkDY                 = 74, 8
+	optTrackW                            = 300
+	optBottomY                           = 712
+	optMainBtnX                          = 256
+	optMainBtnY0                         = 320 // [S] four 512x64 buttons; which y goes to which button is [S]
+	optMainPitch                         = 80
+	optTitleY                            = 180 // title box (0,180)-(1024,210) on the top LONGBAR [C: i37 sec 6]
+	optTitleH                            = 30
 )
 
 // Option button ids.
@@ -198,24 +206,30 @@ func OptionButtons(a Assets, m *OptionsModel) []Button {
 	for i, r := range OptionRows(m.Page) {
 		y := optRowY0 + optRowPitch*i + optCtlDY + sh
 		if r.Kind == OptSlider {
-			bs = append(bs, Button{ID: optSlide + strconv.Itoa(i), Rect: Rect{optCtlX, y, optCtlW, 62}})
+			bs = append(bs, Button{ID: optSlide + strconv.Itoa(i), Rect: Rect{optCtlX, y, optCtlW, optCtlH}})
 			continue
 		}
-		w := optCtlW / len(r.Choices)
-		for c := range r.Choices {
-			bs = append(bs, Button{ID: optChoice + strconv.Itoa(i) + "_" + strconv.Itoa(c), Rect: Rect{optCtlX + w*c, y, w, 62}, Label: a.String("OPTMENU", r.Choices[c])})
-		}
+		// "Radio" = spinner: one value, two arrows [C: i37 sec 6].
+		bs = append(bs,
+			Button{ID: optChoice + strconv.Itoa(i) + "_l", Rect: Rect{optCtlX, y, optCtlW / 2, optCtlH}},
+			Button{ID: optChoice + strconv.Itoa(i) + "_r", Rect: Rect{optCtlX + optCtlW/2, y, optCtlW / 2, optCtlH}})
 	}
 	by := optBottomY + sh
-	if m.Page == OptInput {
-		// REMAP KEYS (212,712)-(362,742) [C h5-ui 2.4]; DEFAULT and BACK keep the
-		// shared bottom-row slots of every sub page (387 / 537, 100x30) [i37 sec 6 has the original slots 212/437/662; the
-		// earlier 437/662 150-wide row was the remap page's CONFIRM/CANCEL row].
-		bs = append(bs, Button{ID: OptRemap, Rect: Rect{212, by, 150, 30}, Label: a.String("OPTMENU", 11), Disabled: true}) // remap page not built
+	switch m.Page {
+	case OptGame:
+		bs = append(bs, Button{ID: OptBack, Rect: Rect{462, by, 100, 30}, Label: a.String("OPTMENU", 39)})
+	case OptInput:
+		// REMAP KEYS / DEFAULT / BACK at 212 / 437 / 662, 150 x 30 [C: i37 sec 6].
+		bs = append(bs,
+			Button{ID: OptRemap, Rect: Rect{212, by, 150, 30}, Label: a.String("OPTMENU", 11), Disabled: true}, // remap page not built
+			Button{ID: OptDefault, Rect: Rect{437, by, 150, 30}, Label: a.String("OPTMENU", 33)},
+			Button{ID: OptBack, Rect: Rect{662, by, 150, 30}, Label: a.String("OPTMENU", 39)})
+	default: // video, audio: DEFAULT 387, BACK 537
+		bs = append(bs,
+			Button{ID: OptDefault, Rect: Rect{387, by, 100, 30}, Label: a.String("OPTMENU", 33)},
+			Button{ID: OptBack, Rect: Rect{537, by, 100, 30}, Label: a.String("OPTMENU", 39)})
 	}
-	return append(bs,
-		Button{ID: OptDefault, Rect: Rect{387, by, 100, 30}, Label: a.String("OPTMENU", 33)},
-		Button{ID: OptBack, Rect: Rect{537, by, 100, 30}, Label: a.String("OPTMENU", 39)})
+	return bs
 }
 
 // OptionClick applies a click at canvas x on button id; it reports whether
@@ -239,17 +253,31 @@ func OptionClick(a Assets, m *OptionsModel, id string, x float32) (closed bool) 
 		i, _ := strconv.Atoi(id[len(optSlide):])
 		if rows := OptionRows(m.Page); i < len(rows) {
 			r := rows[i]
-			step := int(math.Round(float64(x-optCtlX) / optCtlW * float64(r.Steps)))
-			m.Store.Set(r.Key, r.Value(max(0, min(r.Steps, step))))
+			cur := r.Selection(m.Store.Get(r.Key))
+			rel := int(x) - optCtlX
+			switch {
+			case rel < optDragX0-5: // left arrow [H]: one step
+				cur--
+			case rel > optDragX1+5: // right arrow [H]
+				cur++
+			default:
+				cur = int(math.Round(float64(rel-optDragX0) / float64(optDragX1-optDragX0) * float64(r.Steps)))
+			}
+			m.Store.Set(r.Key, r.Value(max(0, min(r.Steps, cur))))
 		}
-	case strings.HasPrefix(id, optChoice):
-		var i, c int
+	case strings.HasPrefix(id, optChoice): // "ch<row>_l" / "ch<row>_r": spinner arrows
 		parts := strings.SplitN(id[len(optChoice):], "_", 2)
 		if len(parts) == 2 {
-			i, _ = strconv.Atoi(parts[0])
-			c, _ = strconv.Atoi(parts[1])
+			i, _ := strconv.Atoi(parts[0])
 			if rows := OptionRows(m.Page); i < len(rows) {
-				m.Store.Set(rows[i].Key, rows[i].Value(c+1))
+				r := rows[i]
+				d := 1
+				if parts[1] == "l" {
+					d = -1
+				}
+				// [H] the spinner clamps at its ends.
+				sel := max(1, min(len(r.Choices), r.Selection(m.Store.Get(r.Key))+d))
+				m.Store.Set(r.Key, r.Value(sel))
 			}
 		}
 	}
@@ -271,9 +299,9 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 	out := &DrawList{}
 	sh := m.Shift
 	out.Sprite(1, TableIngameB, "woodtex", 0, 0)
-	out.Sprite(1, TableCommon2, "longbar", 0, 180+sh)
+	out.Sprite(1, TableCommon2, "longbar", 0, optTitleY+sh)
 	out.Sprite(1, TableCommon2, "longbar", 0, optBottomY+sh)
-	out.BoxText(1, FontScreenLabel, a.String("OPTMENU", optPageStrings[m.Page]), 0, optTitleY+sh, l.W-1, optTitleY+sh+38, White)
+	out.BoxText(1, FontScreenLabel, a.String("OPTMENU", optPageStrings[m.Page]), 0, optTitleY+sh, l.W-1, optTitleY+sh+optTitleH-1, White)
 	hover := m.Hover
 	if m.Page == OptMain {
 		for _, b := range OptionButtons(a, m) {
@@ -286,29 +314,33 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 		}
 		return out
 	}
-	// i22 section 6: the audio page (23 text sites) draws Goudy14(22) white. The
-	// video/input/game pages draw no text in the original (sprite labels); the Go
-	// rows keep text there [C: i37 sec 6, original has text on every page] and use the same font.
+	// Labels are text on every page, Goudy14(22) white, right aligned at x2-40 [C: i37 sec 6].
 	rowFont := FontScreenBody
 	for i, r := range OptionRows(m.Page) {
 		y := optRowY0 + optRowPitch*i + sh
 		out.Num(1, rowFont, a.String("OPTMENU", r.Label), optLabelRight, y, White)
 		cur := r.Selection(m.Store.Get(r.Key))
+		cx, cy := optCtlX, y+optCtlDY
+		lb, rb := optChoice+strconv.Itoa(i)+"_l", optChoice+strconv.Itoa(i)+"_r"
+		over := hover == optSlide+strconv.Itoa(i) || hover == lb || hover == rb
+		bar := "PAGE_OT"
+		if over {
+			bar = "PAGE_OV"
+		}
+		out.Sprite(1, TableCommon2, bar, cx, cy)
 		if r.Kind == OptSlider {
-			cy := y + optCtlDY
-			out.SpriteCrop(1, TableCommon, "sbhb_ce", optCtlX, cy+29, optCtlW, 4)
-			out.Sprite(1, TableCommon, "sb_bull", optCtlX+cur*(optCtlW-24)/max(1, r.Steps), cy+19)
-			out.Num(1, FontScreenBody, strconv.Itoa(cur), optCtlX+optCtlW+60, y, White)
+			out.Sprite(1, TableCommon2, "aw_l_ot", cx+optArrowLDX, cy+optArrowDY)
+			out.Sprite(1, TableCommon2, "aw_r_ot", cx+optArrowRDX, cy+optArrowDY)
+			// fill width ftol(v/(max-min)*300 + 3), mark x + 74 + ftol(v*300/(max-min)) [C].
+			fill := int(float64(cur)/float64(max(1, r.Steps))*optTrackW + 3.0)
+			out.SpriteCrop(1, TableCommon2, "hl_bar", cx+optBarDX, cy+optBarDY, fill, optBarH)
+			out.Sprite(1, TableCommon2, "hl_mark", cx+optMarkDX+int(float64(cur)*optTrackW/float64(max(1, r.Steps))), cy+optMarkDY)
 			continue
 		}
-		w := optCtlW / len(r.Choices)
-		for c, str := range r.Choices {
-			x := optCtlX + w*c
-			if c+1 == cur {
-				out.Rect(1, x, y+optCtlDY+15, w, 32, selRow)
-				out.Sprite(1, TableCommon2, "hl_mark", x, y+optCtlDY+15)
-			}
-			out.BoxText(1, rowFont, a.String("OPTMENU", str), x, y+optCtlDY+15, x+w-1, y+optCtlDY+46, White)
+		out.Sprite(1, TableCommon2, "aw_l"+stateOf(lb, hover, m.Pressed).suffix(), cx+optArrowLDX, cy+optArrowDY)
+		out.Sprite(1, TableCommon2, "aw_r"+stateOf(rb, hover, m.Pressed).suffix(), cx+optArrowRDX, cy+optArrowDY)
+		if cur >= 1 && cur <= len(r.Choices) {
+			out.BoxText(1, rowFont, a.String("OPTMENU", r.Choices[cur-1]), cx, cy, cx+optCtlW-1, cy+optCtlH-1, White)
 		}
 	}
 	for _, b := range OptionButtons(a, m) {

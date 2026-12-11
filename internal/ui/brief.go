@@ -51,7 +51,8 @@ type BriefModel struct {
 	Shift      int  // 0 or MissionShift (game mode 9 moves every y up 48)
 	Title      string
 	Tab        BriefTab
-	Selected   int // selected objective row (Objectives tab)
+	Show2DHelp bool // [H] show 2D VIEW and HELP instead of BACK (page not identified)
+	Selected   int  // selected objective row (Objectives tab)
 	Background string
 	Objectives []Objective
 	Hover      string // id of the hovered button
@@ -83,36 +84,46 @@ const (
 	briefBodyX, briefBodyY, briefBodyW = 49, 208, 308 // inside TXT_FV
 	briefDetailTop                     = 202          // objective detail starts here
 	briefDetailH                       = 280
-	briefTabW, briefTabH               = 200, 30
-	// BACK is widget +0x70 of the objective_menu: ctor rect (462,664)-(562,694)
-	// = 100x30, polled with Esc on page 0 and on every sub-page [C, i26]. The
-	// bottom 162/412/662 buttons (+0x74/+0x78/+0x7C) exist only on the
-	// debrief page 0 (Restart/Load/Next), so the original never overlaps them
-	// with BACK. The Go tab selector has no original counterpart; it sits in
-	// the top bar row (y 132) [Go invention, i32 sec 2].
+	briefTabH                          = 30 // every bottom-bar button is 30 high
+	// Bottom bar (y 664) [C: i38 sec 2.8]: BACK (462) and 2D VIEW (387) / HELP
+	// (537) are 100x30; RESTART MISSION / LOAD GAME / NEXT MISSION (162 / 412 /
+	// 662) are 200x30 and exist only on the debrief page, which never shows
+	// BACK (they would overlap) [C, i26]. 2D VIEW (387) and HELP (537) overlap
+	// BACK too, so they replace it on the pages that show them; which pages
+	// those are was not read [H: BriefModel.Show2DHelp, off by default]. The old Go
+	// tab selector had no original counterpart and is gone; the page is chosen
+	// by the caller (BriefModel.Tab).
 	briefBackX = 462
-	briefTabY  = briefBarTopY // Go tab selector, no original
 )
-
-var briefTabX = [3]int{162, 412, 662}
 
 // Button ids of the brief page.
 const (
-	BriefBack = "back"
-	briefTab  = "tab" // tab ids are "tab0".."tab2"
-	briefRow  = "row" // objective rows "row0".."row9"
+	BriefBack    = "back"
+	BriefRestart = "restart"
+	BriefLoad    = "load"
+	BriefNext    = "next"
+	BriefView2D  = "view2d"
+	BriefHelp    = "help"
+	briefRow     = "row" // objective rows "row0".."row9"
 )
 
 // BriefButtons are the hit rectangles of the page in draw order.
 func BriefButtons(a Assets, m *BriefModel) []Button {
 	by := briefBarBottomY + m.Shift
-	ty := briefTabY + m.Shift
-	bs := []Button{
-		{ID: BriefBack, Rect: Rect{briefBackX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)},
-	}
-	names := [3]int{4, 5, 8}
-	for i, x := range briefTabX {
-		bs = append(bs, Button{ID: briefTab + itoa3(i), Rect: Rect{x, ty, briefTabW, briefTabH}, Label: a.String("OBJMENU", names[i])})
+	var bs []Button
+	if m.Debrief {
+		bs = []Button{
+			{ID: BriefRestart, Rect: Rect{162, by, 200, briefTabH}, Label: a.String("OBJMENU", 10)},
+			{ID: BriefLoad, Rect: Rect{412, by, 200, briefTabH}, Label: a.String("OBJMENU", 11)},
+			{ID: BriefNext, Rect: Rect{662, by, 200, briefTabH}, Label: a.String("OBJMENU", 12)},
+		}
+	} else if m.Show2DHelp {
+		bs = []Button{
+			{ID: BriefView2D, Rect: Rect{387, by, 100, briefTabH}, Label: a.String("OBJMENU", 26)},
+			{ID: BriefHelp, Rect: Rect{537, by, 100, briefTabH}, Label: a.String("OBJMENU", 75)},
+		}
+	} else {
+		bs = []Button{{ID: BriefBack, Rect: Rect{briefBackX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)}}
 	}
 	if m.Tab == TabObjectives {
 		for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
@@ -156,30 +167,21 @@ func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 		if strings.HasPrefix(b.ID, briefRow) {
 			continue
 		}
-		st := stateOf(b.ID, m.Hover, m.Pressed)
-		if b.ID == BriefBack {
-			mbutton(out, 2, b, st)
-			continue
-		}
-		sprite := "cs" + st.suffix()
-		if b.ID == briefTab+itoa3(int(m.Tab)) {
-			sprite = "cs_ds" // the current tab is drawn in its disabled/selected state
-		}
-		out.Sprite(2, TableCommon2, sprite, b.Rect.X-(512-b.Rect.W)/2, b.Rect.Y-(48-b.Rect.H)/2) // original draws the 512x48 art at the rect origin [C: i37 sec 3]; Go centres it
-		out.BoxText(2, FontPopupButton, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+		mbutton(out, 2, b, stateOf(b.ID, m.Hover, m.Pressed)) // art at the rect origin [C: i37 sec 3]
 	}
 	return out
 }
 
 func buildObjectives(out *DrawList, a Assets, m *BriefModel) {
 	sh := m.Shift
-	icon := map[ObjKind]string{ObjMain: "icon_f", ObjSide: "icon_m", ObjImperative: "icon_e"} // original uses box_p/box_c/box_f status boxes, icon_* belong to the commanders page [C: i37 sec 3]
+	// Status boxes box_p / box_c / box_f (pending / complete / failed), then box_bg [C: i37 sec 3].
+	box := map[ObjState]string{ObjPending: "box_p", ObjDone: "box_c", ObjFailed: "box_f"}
 	for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
 		o := m.Objectives[i]
 		y := briefRowY0 + briefRowPitch*i + sh
 		out.Sprite(2, TableObjMenu, "fancybar", briefFancyX, y)
+		out.Sprite(2, TableObjMenu, box[o.State], briefIconX, y-3)
 		out.Sprite(2, TableObjMenu, "box_bg", briefIconX, y-3)
-		out.Sprite(2, TableObjMenu, icon[o.Kind], briefIconX, y-3)
 		out.BoxText(2, FontScreenBoldBlack, o.Text, briefFancyX, y, 303, y+36, color.NRGBA{0, 0, 0, 255})
 	}
 	if m.Selected < 0 || m.Selected >= len(m.Objectives) {
@@ -203,8 +205,6 @@ func ClickBrief(m *BriefModel, id string) (closed bool) {
 	switch {
 	case id == BriefBack:
 		return true
-	case strings.HasPrefix(id, briefTab) && len(id) == 4:
-		m.Tab = BriefTab(id[3] - '0')
 	case strings.HasPrefix(id, briefRow) && len(id) == 4:
 		m.Selected = int(id[3] - '0')
 	}

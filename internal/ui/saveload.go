@@ -19,7 +19,7 @@ type SaveSlot struct {
 	Name    string // the player's description (the .SAV header's save name)
 	Mission int    // header mission number
 	Saved   time.Time
-	Auto    bool // an autosave (original has no protection [C: i37 sec 9])
+	Auto    bool // an autosave; the original does not protect it from load, delete or overwrite [C: i37 sec 9]
 }
 
 // SaveBackend is the file side of the menu.
@@ -48,19 +48,24 @@ const (
 	saveInBgX, saveInBgY                 = 286, 722
 	saveDescX1, saveDescY1               = 612, 657 // description wrap box (612,657)-(912,713)
 	saveDescX2, saveDescY2               = 912, 713
-	// Button row: original positions in i32 sec 2 [C]
-	saveBtnW, saveBtnH           = 150, 30
-	saveBackX, saveActX          = 237, 437 // BACK, SAVE/LOAD
-	saveDelX                     = 612      // DELETE
-	savePageArrowY               = 652
-	saveNextArrowX               = 420      // original spinner at (116,236) [C: i32 sec 2]; Go position, hit rect and sprite now agree
-	saveDateY, saveTimeY         = 560, 600 // label y; the value follows 14 px below
-	saveMissionY                 = 640
-	saveConfirmOKX               = 262
-	saveConfirmCancelX           = 462
-	saveTitleY                   = 100
-	savePageTextX, savePageTextY = 168, 266
-	saveEntryLift                = 60 // original lift 52 [C: i32 sec 2]; the description entry sits above the button row
+	// Button row: all 150x30 at y 712 [C: i32 sec 2; sets per i37 sec 9].
+	saveBtnW, saveBtnH = 150, 30
+	saveBackLoadX      = 437 // BACK on the load page
+	saveBackSaveX      = 612 // BACK on the save page
+	saveNewX           = 262 // SAVE NEW (save page, nothing selected)
+	saveActX           = 237 // SAVE / LOAD (a slot selected)
+	saveDelX           = 437 // DELETE
+	saveCancelX        = 637 // CANCEL (deselect)
+	saveConfirmOKX     = 262 // CONFIRM (delete confirmation)
+	saveConfirmCancelX = 612 // CANCEL (delete confirmation)
+	// Spinner (116,236): bar PAGE_OT / PAGE_OV 464x52, arrows aw_l at (151,247)
+	// and aw_r at (506,247) [C: i32 sec 2].
+	saveSpinX, saveSpinY, saveSpinW, saveSpinH = 116, 236, 464, 52
+	saveArrowLX, saveArrowRX, saveArrowY       = 151, 506, 247
+	saveDateY, saveTimeY                       = 560, 600 // label y; the value follows 14 px below
+	saveMissionY                               = 640
+	saveTitleY                                 = 100
+	saveEntryLift                              = 52 // IN_FRAME (228,712)->(228,660) [C: i32 sec 2]
 )
 
 // SaveLoadModel is the menu state.
@@ -69,10 +74,8 @@ type SaveLoadModel struct {
 	Shift   int  // 0 or MissionShift
 	Backend SaveBackend
 	Page    int // 0-based
-	// Selected is the slot index in the backend list (-1 none); in save mode
-	// SelNew selects the "SAVE NEW" row.
+	// Selected is the slot index in the backend list (-1 none).
 	Selected int
-	SelNew   bool
 	Desc     string // description being typed (save mode)
 	Confirm  bool   // delete confirmation open
 	Err      string
@@ -80,41 +83,36 @@ type SaveLoadModel struct {
 	Pressed  bool
 }
 
-// NewSaveLoad creates the model; in save mode "SAVE NEW" starts selected.
+// NewSaveLoad creates the model; nothing is selected.
 func NewSaveLoad(save bool, shift int, b SaveBackend) *SaveLoadModel {
-	return &SaveLoadModel{Save: save, Shift: shift, Backend: b, Selected: -1, SelNew: save}
+	return &SaveLoadModel{Save: save, Shift: shift, Backend: b, Selected: -1}
 }
 
-// rowsOnPage returns the slot indices (backend order, -2 = the SAVE NEW row)
-// shown on the current page.
+// rows returns the slot indices (backend order) shown on the current page.
 func (m *SaveLoadModel) rows() []int {
 	n := len(m.Backend.Slots())
-	var all []int
-	if m.Save {
-		all = append(all, -2)
-	}
-	for i := 0; i < n; i++ {
-		all = append(all, i)
-	}
 	lo := m.Page * SavePerPage
-	if lo >= len(all) {
+	if lo >= n {
 		return nil
 	}
-	return all[lo:min(len(all), lo+SavePerPage)]
+	hi := min(n, lo+SavePerPage)
+	all := make([]int, 0, hi-lo)
+	for i := lo; i < hi; i++ {
+		all = append(all, i)
+	}
+	return all
 }
 
-// Pages is the number of pages (at least 1).
+// Pages is ceil(count/10), at least 1 ("PAGE i OF n", i32 sec 2).
 func (m *SaveLoadModel) Pages() int {
 	n := len(m.Backend.Slots())
-	if m.Save {
-		n++
-	}
 	return max(1, (n+SavePerPage-1)/SavePerPage)
 }
 
 // Button ids.
 const (
 	SaveBack    = "back"
+	SaveNew     = "new" // SAVE NEW
 	SaveAct     = "act" // SAVE / LOAD
 	SaveDelete  = "delete"
 	SaveConfirm = "confirm"
@@ -124,46 +122,44 @@ const (
 	saveRow     = "slot" // "slot<i>" with i the row on the page
 )
 
-// SaveButtons returns the hit rectangles in draw order.
+// SaveButtons returns the hit rectangles in draw order. The button sets follow
+// the handler 0x74F230 [C: i37 sec 9]: nothing selected = BACK (+ SAVE NEW on
+// the save page); a slot selected = SAVE / LOAD, DELETE, CANCEL; delete
+// confirmation = CONFIRM, CANCEL.
 func SaveButtons(a Assets, m *SaveLoadModel) []Button {
-	sh := m.Shift
+	y := saveBarBottomY + m.Shift
+	btn := func(id string, x, str int) Button {
+		return Button{ID: id, Rect: Rect{x, y, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", str)}
+	}
 	if m.Confirm {
-		return []Button{
-			{ID: SaveConfirm, Rect: Rect{saveConfirmOKX, saveBarBottomY + sh, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", 4)},
-			{ID: SaveCancel, Rect: Rect{saveConfirmCancelX, saveBarBottomY + sh, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", 5)},
-		}
+		return []Button{btn(SaveConfirm, saveConfirmOKX, 4), btn(SaveCancel, saveConfirmCancelX, 5)}
 	}
 	var bs []Button
 	for i := range m.rows() {
-		bs = append(bs, Button{ID: saveRow + strconv.Itoa(i), Rect: Rect{saveSlotX, saveSlotY0 + saveSlotPitch*i + sh, 464, 36}})
+		bs = append(bs, Button{ID: saveRow + strconv.Itoa(i), Rect: Rect{saveSlotX, saveSlotY0 + saveSlotPitch*i + m.Shift, 464, 36}})
 	}
+	// Spinner arrows: the hit rect is the sprite's size.
+	arrow := func(id, sprite string, x int) Button {
+		w, h := 36, 28
+		if r, ok := a.Sprite(TableCommon2, sprite); ok {
+			w, h = r.Width, r.Height
+		}
+		return Button{ID: id, Rect: Rect{x, saveArrowY + m.Shift, w, h}}
+	}
+	bs = append(bs, arrow(SavePrev, "aw_l_ot", saveArrowLX), arrow(SaveNext, "aw_r_ot", saveArrowRX))
 	act := 2
 	if m.Save {
 		act = 1
 	}
-	bs = append(bs,
-		Button{ID: SaveBack, Rect: Rect{saveBackX, saveBarBottomY + sh, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", 19)},
-		Button{ID: SaveAct, Rect: Rect{saveActX, saveBarBottomY + sh, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", act), Disabled: !m.canAct()},
-		Button{ID: SaveDelete, Rect: Rect{saveDelX, saveBarBottomY + sh, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", 3), Disabled: !m.canDelete()},
-	)
-	if m.Page > 0 {
-		bs = append(bs, Button{ID: SavePrev, Rect: Rect{120, savePageArrowY + sh, 36, 28}})
-	}
-	if m.Page+1 < m.Pages() {
-		bs = append(bs, Button{ID: SaveNext, Rect: Rect{saveNextArrowX, savePageArrowY + sh, 36, 28}})
+	switch {
+	case m.Selected >= 0:
+		bs = append(bs, btn(SaveAct, saveActX, act), btn(SaveDelete, saveDelX, 3), btn(SaveCancel, saveCancelX, 5))
+	case m.Save:
+		bs = append(bs, btn(SaveBack, saveBackSaveX, 19), btn(SaveNew, saveNewX, 9))
+	default:
+		bs = append(bs, btn(SaveBack, saveBackLoadX, 19))
 	}
 	return bs
-}
-
-func (m *SaveLoadModel) canAct() bool {
-	if m.Save {
-		return m.SelNew || (m.Selected >= 0 && !m.slot(m.Selected).Auto)
-	}
-	return m.Selected >= 0
-}
-
-func (m *SaveLoadModel) canDelete() bool {
-	return m.Selected >= 0 && !m.slot(m.Selected).Auto
 }
 
 func (m *SaveLoadModel) slot(i int) SaveSlot {
@@ -175,35 +171,45 @@ func (m *SaveLoadModel) slot(i int) SaveSlot {
 }
 
 // SaveClick applies a click on button id; closed reports that the menu should
-// close (BACK, or after a successful load).
+// close (BACK, or after a successful load / save).
 func SaveClick(m *SaveLoadModel, id string) (closed bool) {
 	m.Err = ""
 	switch {
 	case id == SaveBack:
 		return true
 	case id == SavePrev:
-		m.Page--
+		m.Page = max(0, m.Page-1) // [H] the spinner clamps; the wrap rule was not read
+		m.Selected = -1
 	case id == SaveNext:
-		m.Page++
+		m.Page = min(m.Pages()-1, m.Page+1)
+		m.Selected = -1
 	case id == SaveDelete:
-		m.Confirm = true
+		if m.Selected >= 0 {
+			m.Confirm = true
+		}
 	case id == SaveCancel:
-		m.Confirm = false
+		if m.Confirm {
+			m.Confirm = false
+		} else {
+			m.Selected = -1
+		}
 	case id == SaveConfirm:
 		if err := m.Backend.Delete(m.Selected); err != nil {
 			m.Err = err.Error()
 		}
 		m.Confirm, m.Selected = false, -1
+	case id == SaveNew:
+		if err := m.Backend.Save(-1, m.Desc); err != nil {
+			m.Err = err.Error()
+			return false
+		}
+		return true
 	case id == SaveAct:
-		if !m.canAct() {
+		if m.Selected < 0 {
 			return false
 		}
 		if m.Save {
-			target := m.Selected
-			if m.SelNew {
-				target = -1
-			}
-			if err := m.Backend.Save(target, m.Desc); err != nil {
+			if err := m.Backend.Save(m.Selected, m.Desc); err != nil {
 				m.Err = err.Error()
 				return false
 			}
@@ -217,14 +223,12 @@ func SaveClick(m *SaveLoadModel, id string) (closed bool) {
 	case strings.HasPrefix(id, saveRow):
 		i, _ := strconv.Atoi(id[len(saveRow):])
 		if rows := m.rows(); i < len(rows) {
-			if rows[i] == -2 {
-				m.Selected, m.SelNew = -1, true
-			} else {
-				m.Selected, m.SelNew = rows[i], false
-				if m.Save {
-					m.Desc = m.slot(rows[i]).Name
-				}
+			m.Selected = rows[i]
+			if m.Save {
+				m.Desc = m.slot(rows[i]).Name
 			}
+		} else {
+			m.Selected = -1 // a click past the last save deselects
 		}
 	}
 	return false
@@ -270,24 +274,28 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 	for i, r := range m.rows() {
 		y := saveSlotY0 + saveSlotPitch*i + sh
 		id := saveRow + strconv.Itoa(i)
-		sel := (r == -2 && m.SelNew) || (r >= 0 && r == m.Selected)
+		sel := r == m.Selected
 		st := stateOf(id, m.Hover, m.Pressed)
 		if sel {
 			st = BtnDown
 		}
 		out.Sprite(1, TableCommon2, "slot"+st.suffix(), saveSlotX, y)
-		name := a.String("SAVEMENU", 9)
-		if r >= 0 {
-			name = slots[r].Name
+		out.BoxText(1, FontScreenBody, slots[r].Name, saveSlotX, y, saveSlotX+463, y+35, White)
+	}
+	// Page spinner (116,236): PAGE_OT / PAGE_OV bar, text centred, arrows.
+	spin := m.Hover == SavePrev || m.Hover == SaveNext
+	bar := "PAGE_OT"
+	if spin {
+		bar = "PAGE_OV"
+	}
+	out.Sprite(1, TableCommon2, bar, saveSpinX, saveSpinY+sh)
+	out.BoxText(1, FontScreenBody, Format(a.String("SAVEMENU", 22), m.Page+1, m.Pages()), saveSpinX, saveSpinY+sh, saveSpinX+saveSpinW-1, saveSpinY+sh+saveSpinH-1, White)
+	for _, ar := range [...]struct{ id, side string }{{SavePrev, "aw_l"}, {SaveNext, "aw_r"}} {
+		x := saveArrowLX
+		if ar.id == SaveNext {
+			x = saveArrowRX
 		}
-		out.BoxText(1, FontScreenBody, name, saveSlotX, y, saveSlotX+463, y+35, White)
-	}
-	out.TextBox(1, FontScreenBoldBlack, Format(a.String("SAVEMENU", 22), m.Page+1, m.Pages()), savePageTextX, savePageTextY+sh, 200, AlignLeft, White)
-	if m.Page > 0 {
-		out.Sprite(1, TableCommon2, "aw_l_ot", 120, savePageArrowY+sh)
-	}
-	if m.Page+1 < m.Pages() {
-		out.Sprite(1, TableCommon2, "aw_r_ot", saveNextArrowX, savePageArrowY+sh)
+		out.Sprite(1, TableCommon2, ar.side+stateOf(ar.id, m.Hover, m.Pressed).suffix(), x, saveArrowY+sh)
 	}
 
 	// File information of the selected slot.

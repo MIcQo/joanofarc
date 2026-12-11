@@ -468,9 +468,14 @@ func (h *hudRuntime) letterModel(sc *missionScript) *ui.LetterModel {
 
 func (h *hudRuntime) debriefModel(sc *missionScript, ps *playSession) *ui.DebriefModel {
 	ws := sc.State()
-	d := &ui.DebriefModel{Shift: ui.MissionShift, TimeText: ui.FormatMissionTime(sc.Clock()), Gold: ws.GoldPaid, XP: ws.XPPaid}
+	d := &ui.DebriefModel{Shift: ui.MissionShift, TimeText: ui.FormatMissionTime(sc.Clock()), HeroName: "Joan of Arc"}
+	gi := ui.GradeInput{Mission: ps.scenario, MissionMs: sc.Clock()}
 	if u := h.hero(ps); u != nil {
 		d.Slain = i16At(u.Raw[:], offKills)
+		gi.Kills = d.Slain
+		gi.Level = max(1, entities.UnitLevel(u))
+		gi.XP = int(u.XP)
+		gi.XPPrev, gi.XPNext, _ = h.levels.Bounds(gi.Level)
 	}
 	for _, e := range ws.EndCond {
 		if e.DescSet && e.Type == gscript.EndBonus {
@@ -480,7 +485,10 @@ func (h *hudRuntime) debriefModel(sc *missionScript, ps *playSession) *ui.Debrie
 			}
 		}
 	}
-	d.Grade = ui.DebriefGrade(true, d.SideDone, d.SideTotal)
+	// EnemyTotal needs Nation.Members (i40 4), which the world model lacks: 0
+	// gives a 0 % kill share [H].
+	gi.SideDone, gi.SideTotal = d.SideDone, d.SideTotal
+	d.Grade = ui.DebriefGrade(gi)
 	return d
 }
 
@@ -763,29 +771,32 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 			s.debriefStats = h.debriefModel(sc, ps)
 		}
 		if s.debrief != nil { // the de-brief page: BACK returns
-			bs := ui.DebriefButtons(h.assets, s.debriefStats)
-			if id := hit(bs); (click && id != "") || esc {
-				s.debrief = nil
-				s.victory.Continue = true
+			// The one victory button closed the victory screen; the debrief page
+			// carries BACK and the brief page's RESTART / LOAD / NEXT [C i37 1, 3].
+			bs := append(ui.DebriefButtons(h.assets, s.debriefStats), ui.BriefButtons(h.assets, s.debrief)...)
+			id := hit(bs)
+			s.debrief.Hover = id
+			if click && id != "" {
+				switch id {
+				case ui.BriefBack:
+					s.victoryDismis = true
+				case ui.BriefRestart:
+					h.hook("restart mission", s.hooks.Restart)
+				case ui.BriefLoad:
+					s.victoryDismis = true
+					h.pages.Press(ui.PageLoad)
+				case ui.BriefNext:
+					h.hook("next mission", s.hooks.Next)
+				}
+			} else if esc {
+				s.victoryDismis = true
 			}
 			return true
 		}
 		id := hit(ui.VictoryButtons(h.assets, ui.Default, s.victory))
 		s.victory.Hover = id
-		if click && id != "" {
-			switch id {
-			case ui.VictDebrief:
-				s.debrief = h.briefModel(ws, true)
-			case ui.VictRestart:
-				h.hook("restart mission", s.hooks.Restart)
-			case ui.VictLoad:
-				s.victoryDismis = true
-				h.pages.Press(ui.PageLoad)
-			case ui.VictNext:
-				h.hook("next mission", s.hooks.Next)
-			case ui.VictCont:
-				s.victoryDismis = true
-			}
+		if click && id == ui.VictDebrief {
+			s.debrief = h.briefModel(ws, true)
 		}
 		return true
 	}

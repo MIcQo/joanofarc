@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"strconv"
+	"strings"
 )
 
 // Victory screen (vict ctor 0x6E68F0, draw 0x6E6DC0, mission-win sequence
@@ -16,96 +17,65 @@ import (
 // buttons. The debrief page lists the completion time, the kills, the side
 // goals, the grade and the rewards.
 
-// Victory flash stages (+0xD28): 0x10 is the first frame, bits 8/4/2/1 grow
+// Victory flash bits (+0xD28): 0x10 is the G50 title alone, bits 8/4/2/1 grow
 // four nested G100 rectangles, 0x20/0x40/0x60 fade GGLOW in under G50.
 const (
-	StageStart = 0x10
-	StageGlow1 = 0x20
-	StageGlow2 = 0x40
-	StageFinal = 0x60
+	victFlashG50 = 0x10
+	victTickMs   = 50 // 0x6E7CF0: a tick when the clock moved more than 50 ms [C i37 1]
 )
 
-// victStageMs is how long each stage lasts in Go; the original ticks every 50 ms [C: i37 sec 1].
-const victStageMs = 150
+// victSeq is the (flash, text stage) pair after tick 1..15 of the sequence
+// shared with the game over screen [C i37 1]; tick 0 is (0, 0) and the last
+// pair stays.
+var victSeq = [15][2]uint8{{1, 0}, {3, 0}, {7, 0}, {0xF, 0}, {0x1F, 0}, {0x1E, 0}, {0x1C, 0}, {0x18, 0},
+	{0x20, 0}, {0x40, 0}, {0x60, 0}, {0x40, 1}, {0x20, 2}, {0x10, 3}, {0x10, 4}}
 
-// victStages is the stage sequence [C: i37 sec 1, 15-step pair sequence; S bit values].
-var victStages = []int{StageStart, 0x08, 0x0C, 0x0E, 0x0F, StageGlow1, StageGlow2, StageFinal}
-
-// VictoryStageAt is the stage after ms of real time since the win.
-func VictoryStageAt(ms int64) int {
-	i := int(ms / victStageMs)
-	if i < 0 {
-		i = 0
+// seqAt is the pair after ms of real time (the tick needs elapsed > 50 ms).
+func seqAt(ms int64) (flash, text int) {
+	i := int(min(max(ms, 0)/victTickMs, int64(len(victSeq))))
+	if i == 0 {
+		return 0, 0
 	}
-	if i >= len(victStages) {
-		i = len(victStages) - 1
-	}
-	return victStages[i]
+	p := victSeq[i-1]
+	return int(p[0]), int(p[1])
 }
 
-// victRing is one nested G100 rectangle of the grow animation: bit, width,
-// height, alpha (0x266x0x99 @0xCC, 0x2CCx0xB3 @0xB2, 0x333x0xCC @0x99,
-// 0x399x0xE6 @0xE6) [C sizes; the last alpha is S].
+// VictoryStateAt is (flash bits, text stage) after ms since the win.
+func VictoryStateAt(ms int64) (flash, text int) { return seqAt(ms) }
+
+// victRings are the four nested G100 rectangles of the grow animation:
+// bit, width, height, alpha [C i37 1].
 var victRings = [4]struct{ bit, w, h, alpha int }{
-	{8, 0x266, 0x99, 0xCC}, {4, 0x2CC, 0xB3, 0xB2}, {2, 0x333, 0xCC, 0x99}, {1, 0x399, 0xE6, 0xE6},
+	{8, 614, 153, 0xCC}, {4, 716, 179, 0xB2}, {2, 819, 204, 0x99}, {1, 921, 230, 0x7F},
 }
 
-// Victory buttons: 200x24 hit rects at (origin+300, origin+row) [C].
+// Victory button: one 200x24 hit rect at (origin+300, origin+520) [C i37 1].
 const (
 	victBtnX, victBtnW, victBtnH = 300, 200, 24
+	victBtnRow                   = 520
 	victTextX1, victTextY1       = 60, 366 // result sentence wrap box (+60,+366)-(+740,+502)
 	victTextX2, victTextY2       = 740, 502
 )
 
-// Victory button ids (VICT string index).
-const (
-	VictDebrief = "debrief" // VICT 1
-	VictRestart = "restart" // VICT 2
-	VictLoad    = "load"    // VICT 3
-	VictNext    = "next"    // VICT 4
-	VictCont    = "cont"    // VICT 5
-)
-
-// victRows maps the buttons to their row offsets inside the panel. The four
-// hit rects are at +520, +530, +570, +610; +520/+530 overlap, so the two are
-// alternatives [C]; 520 VICT 1, 530 VICT 2, 570 VICT 3, 610 VICT 4 [C: i37 sec 1].
-var victRows = []struct {
-	id  string
-	str int
-	row int
-}{
-	{VictDebrief, 1, 520},
-	{VictRestart, 2, 530},
-	{VictLoad, 3, 570},
-	{VictNext, 4, 610},
-}
+// VictDebrief is the only button of the screen (VICT 1, shown from text
+// stage 4); VICT 2..5 widgets are never shown [C i37 0.2].
+const VictDebrief = "debrief"
 
 // VictoryModel is the victory screen state.
 type VictoryModel struct {
 	Scenario int   // scenario index (VICTS n; 0 = "Yow win!")
 	AgeMs    int64 // real ms since the win
-	// Won shows the win buttons; a lost mission uses the GAMEOVER screen.
-	Hover   string
-	Pressed bool
-	// Continue replaces the four buttons with the single CONTINUE (VICT 5),
-	// the form shown once the debrief has been visited (the original has one De-brief button from text stage 4 [C: i37 sec 1]).
-	Continue bool
+	Hover    string
+	Pressed  bool
 }
 
-// VictoryButtons are the hit rectangles of the screen.
+// VictoryButtons are the hit rectangles of the screen: De-brief at text stage 4.
 func VictoryButtons(a Assets, l Layout, m *VictoryModel) []Button {
+	if _, text := VictoryStateAt(m.AgeMs); text != 4 {
+		return nil
+	}
 	ox, oy := l.Center800()
-	if m.Continue {
-		return []Button{{ID: VictCont, Rect: Rect{ox + victBtnX, oy + 610, victBtnW, victBtnH}, Label: a.String("VICT", 5)}}
-	}
-	var bs []Button
-	for _, r := range victRows {
-		if r.id == VictRestart { // restart replaces the de-brief row on a repeat visit (original has no restart row [C: i37 sec 1]); hidden on a win
-			continue
-		}
-		bs = append(bs, Button{ID: r.id, Rect: Rect{ox + victBtnX, oy + r.row, victBtnW, victBtnH}, Label: a.String("VICT", r.str)})
-	}
-	return bs
+	return []Button{{ID: VictDebrief, Rect: Rect{ox + victBtnX, oy + victBtnRow, victBtnW, victBtnH}, Label: a.String("VICT", 1)}}
 }
 
 // VictoryText is the success sentence of the scenario.
@@ -116,82 +86,146 @@ func VictoryText(a Assets, scenario int) string {
 	return a.String("VICTS", scenario)
 }
 
-// BuildVictory draws the victory screen at the model's stage.
+// BuildVictory draws the victory screen at the model's tick (0x6E6DC0).
 func BuildVictory(a Assets, l Layout, m *VictoryModel) *DrawList {
 	out := &DrawList{}
-	stage := VictoryStageAt(m.AgeMs)
-	cy := func(h int) int { return (l.H - h) / 2 }
-	if stage == StageStart {
-		out.Sprite(1, TableVict, "g50", (l.W-512)/2, cy(128))
+	flash, text := VictoryStateAt(m.AgeMs)
+	g50 := func() { out.Sprite(1, TableVict, "g50", (l.W-512)/2, (l.H-128)/2) }
+	if flash == victFlashG50 {
+		g50()
 	}
 	for _, r := range victRings {
-		if stage != StageStart && stage&r.bit != 0 && stage < StageGlow1 {
-			out.Image100(1, (l.W-r.w)/2, cy(r.h), r.w, r.h, r.alpha)
+		if flash&r.bit != 0 && flash < 0x20 {
+			out.StretchTint(1, TableVict, "g100", (l.W-r.w)/2, (l.H-r.h)/2, r.w, r.h, color.NRGBA{255, 255, 255, uint8(r.alpha)})
 		}
 	}
-	switch stage {
-	case StageGlow1, StageGlow2, StageFinal:
-		alpha := map[int]uint8{StageGlow1: 0x7F, StageGlow2: 0xBF, StageFinal: 0xFF}[stage]
-		out.SpriteTint(1, TableVict, "gglow", (l.W-512)/2, cy(128), color.NRGBA{255, 255, 255, alpha})
-		out.Sprite(1, TableVict, "g50", (l.W-512)/2, cy(128))
+	switch flash {
+	case 0x20, 0x40, 0x60:
+		alpha := map[int]uint8{0x20: 0x7F, 0x40: 0xBF, 0x60: 0xFF}[flash]
+		out.SpriteTint(1, TableVict, "gglow", (l.W-512)/2, (l.H-128)/2, color.NRGBA{255, 255, 255, alpha})
+		g50()
 	}
-	if stage == StageFinal {
+	if text != 0 && text != 8 {
 		ox, oy := l.Center800()
 		out.TextBoxEx(1, FontScreenResult, VictoryText(a, m.Scenario), ox+victTextX1, oy+victTextY1,
 			victTextX2-victTextX1, AlignCenter, White, 2, 0)
-		for _, b := range VictoryButtons(a, l, m) {
-			mbutton(out, 1, b, stateOf(b.ID, m.Hover, m.Pressed))
-		}
+	}
+	for _, b := range VictoryButtons(a, l, m) {
+		mbutton(out, 1, b, stateOf(b.ID, m.Hover, m.Pressed))
 	}
 	return out
 }
 
-// Image100 is a stretched G100 glow ring (the VICT G100 sprite scaled into a
-// w x h rectangle with the given alpha). Sprites cannot be stretched by the
-// draw list, so the ring is a translucent rectangle in the glow colour (original: G100 stretched to the ring rectangle [C: i37 sec 1]).
-func (l *DrawList) Image100(layer, x, y, w, h, alpha int) {
-	l.Rect(layer, x, y, w, h, color.NRGBA{255, 240, 190, uint8(alpha / 8)})
+// StretchTint is a sprite scaled into a w x h rectangle (the G100 rings).
+func (l *DrawList) StretchTint(layer int, table, name string, x, y, w, h int, c color.NRGBA) {
+	l.Cmds = append(l.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: table, Sprite: name, X: x, Y: y, DstW: w, DstH: h, Color: c})
 }
 
 // DebriefModel is the statistics page.
 type DebriefModel struct {
 	Shift     int
 	Title     string
+	HeroName  string // fancybar caption: the hero's name, upper-cased
 	TimeText  string // formatted mission time
-	Slain     int    // enemies slain (row 2)
-	SideDone  int    // side goals completed
+	Slain     int    // hero kills (row 2)
+	SideDone  int    // side goals completed (row 3 shows the count, only with SideTotal > 0)
 	SideTotal int
 	// UnitsSlain is the "enemies slain by units under your command" count,
 	// Surviving and Deceased the two squad lines.
 	UnitsSlain, Surviving, Deceased int
 	Grade                           int // 0..5 -> f d c b a ap
-	Gold, XP                        int // rewards paid by the end conditions
 	Hover                           string
 	Pressed                         bool
 }
 
 var gradeSprites = [6]string{"grade_f", "grade_d", "grade_c", "grade_b", "grade_a", "grade_ap"}
 
-// DebriefGrade picks the grade from the share of side goals done and the
-// result (the original formula is i37 sec 2 [C]). A lost mission is an F.
-func DebriefGrade(won bool, sideDone, sideTotal int) int {
-	if !won {
-		return 0
-	}
-	if sideTotal == 0 {
-		return 3 // B: the main objectives alone
-	}
-	return min(5, 2+sideDone*3/sideTotal) // C..A+ by the share of side goals
+// gradeRow is one mission of the per-mission tables at 0x9DF1A8..0x9DF264:
+// slow / fast time (ms), kill share bounds (%) and hero level bounds.
+var gradeRows = [8]struct{ slow, fast, killLo, killHi, lvlLo, lvlHi int }{
+	{1800000, 1620000, 80, 95, 3, 5}, {3000000, 2700000, 50, 70, 7, 9},
+	{3600000, 3240000, 40, 60, 11, 13}, {9000000, 8100000, 30, 50, 16, 18},
+	{9000000, 8100000, 12, 19, 20, 22}, {12600000, 11340000, 14, 22, 24, 26},
+	{12600000, 11340000, 25, 40, 27, 29}, {9000000, 8100000, 25, 40, 29, 30},
 }
 
-// FormatMissionTime renders ms as H:MM:SS (or M:SS).
+// GradeInput are the numbers the debrief grade is computed from [C i37 2].
+type GradeInput struct {
+	Mission    int   // 1..8
+	MissionMs  int64 // mission clock
+	Kills      int   // hero kills (+0x1B0)
+	EnemyTotal int   // sum of the member counters of the hostile nations
+	SideDone   int
+	SideTotal  int
+	Level, XP  int // hero level and XP; XPPrev / XPNext bound the level (table 0x4A4E60)
+	XPPrev     int
+	XPNext     int
+}
+
+// banded is the shared 0.9-to-1.0 ramp of the kill and level scores.
+func banded(v, lo, hi float64) float64 {
+	switch {
+	case v > hi:
+		return 1
+	case v <= lo:
+		return v / lo * 0.9
+	}
+	return 0.9 + 0.1*(v-lo)/(hi-lo)
+}
+
+// DebriefGradeScore is 25 * (time + kills + side goals + level) of 0x72A620.
+func DebriefGradeScore(in GradeInput) float64 {
+	r := gradeRows[max(1, min(8, in.Mission))-1]
+	t := float64(in.MissionMs)
+	var ts float64
+	switch {
+	case in.MissionMs < int64(r.fast):
+		ts = 1
+	case in.MissionMs < int64(r.slow):
+		// unsigned integer division: 1 only at T == fast
+		ts = 0.9 + 0.1*float64((int64(r.slow)-in.MissionMs)/int64(r.slow-r.fast))
+	default:
+		ts = max(0, (2-t/float64(r.slow))*0.9)
+	}
+	pct := 0.0
+	if in.EnemyTotal != 0 {
+		pct = float64(in.Kills) * 100 / float64(in.EnemyTotal)
+	}
+	ks := banded(pct, float64(r.killLo), float64(r.killHi))
+	ss := 1.0
+	if in.SideDone != in.SideTotal {
+		ss = float64(in.SideDone)/float64(in.SideTotal)*0.5 + 0.5
+	}
+	lv := float64(in.Level)
+	if span := in.XPNext - in.XPPrev; span > 0 {
+		lv += float64(in.XP-in.XPPrev) / float64(span)
+	}
+	ls := banded(lv, float64(r.lvlLo), float64(r.lvlHi))
+	return 25 * (ts + ks + ss + ls)
+}
+
+// DebriefGrade is the sprite index 0..5 (f d c b a a+) of the score: > 95 a+,
+// > 90 a, > 80 b, > 70 c, > 60 d, else f.
+func DebriefGrade(in GradeInput) int {
+	switch sc := DebriefGradeScore(in); {
+	case sc > 95:
+		return 5
+	case sc > 90:
+		return 4
+	case sc > 80:
+		return 3
+	case sc > 70:
+		return 2
+	case sc > 60:
+		return 1
+	}
+	return 0
+}
+
+// FormatMissionTime renders ms as "%d:%02d:%02d" (hours, minutes, seconds).
 func FormatMissionTime(ms int64) string {
 	s := ms / 1000
-	h, m, sec := s/3600, s/60%60, s%60
-	if h > 0 {
-		return strconv.FormatInt(h, 10) + ":" + pad2(m) + ":" + pad2(sec)
-	}
-	return strconv.FormatInt(m, 10) + ":" + pad2(sec)
+	return strconv.FormatInt(s/3600, 10) + ":" + pad2(s/60%60) + ":" + pad2(s%60)
 }
 
 func pad2(n int64) string {
@@ -204,8 +238,6 @@ const (
 	debBarW    = 376
 	debRowY0   = 204
 	debRowStep = 40
-	// debRewardY is the first rewards bar: the original shows rewards on the objectives hover panel [C: i37 sec 3].
-	debRewardY = 540
 )
 
 // DebriefButtons: only BACK (the shared bottom row).
@@ -226,7 +258,11 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 	out.BoxText(7, FontScreenLabel, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
 	// Header bar (528,164)-(816,204): the debrief caption.
 	out.Sprite(7, TableDebrief, "fancybar", 528, 164+sh)
-	out.BoxText(7, FontScreenBoldBlack, a.String("OBJMENU", 16), 528, 164+sh, 816, 204+sh, color.NRGBA{0, 0, 0, 255})
+	hero := m.HeroName
+	if hero == "" {
+		hero = a.String("OBJMENU", 16)
+	}
+	out.BoxText(7, FontScreenBoldBlack, strings.ToUpper(hero), 528, 164+sh, 816, 204+sh, color.NRGBA{0, 0, 0, 255})
 
 	rows := [3]struct {
 		label int
@@ -234,9 +270,12 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 	}{
 		{35, m.TimeText},
 		{36, strconv.Itoa(m.Slain)},
-		{37, strconv.Itoa(m.SideDone) + "/" + strconv.Itoa(m.SideTotal)},
+		{37, strconv.Itoa(m.SideDone)}, // the number done, not done/total [C i37 2]
 	}
 	for i, r := range rows {
+		if i == 2 && m.SideTotal == 0 { // the third bar exists only with side goals
+			continue
+		}
 		y := debRowY0 + debRowStep*i + sh
 		out.Sprite(7, TableDebrief, "largebar", debBarX, y)
 		out.BoxText(7, FontScreenBoldBlack, a.String("OBJMENU", r.label), debBarX, y+2, debBarX+debBarW-1, y+14, color.NRGBA{0, 0, 0, 255})
@@ -257,18 +296,6 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 	out.Sprite(7, TableDebrief, "goldbar", 488, 436+sh)
 	out.TextBox(7, FontScreenBold14, a.String("OBJMENU", 38), 568, 468+sh, 100, AlignLeft, color.NRGBA{0, 0, 0, 255})
 	out.Sprite(7, TableDebrief, gradeSprites[max(0, min(5, m.Grade))], 672, 448+sh)
-	// Rewards (placement: i37 sec 3 [C]): REWARDS: over two reward_b bars with the gold and
-	// experience icons and "%1,4d (rewarded)".
-	out.TextBox(7, FontScreenLabel, a.String("OBJMENU", 39), 504, debRewardY-24+sh, 200, AlignLeft, White)
-	for i, r := range [2]struct {
-		icon string
-		n    int
-	}{{"goldicon", m.Gold}, {"expicon", m.XP}} {
-		y := debRewardY + 56*i + sh
-		out.Sprite(7, TableObjMenu, "reward_b", debBarX, y)
-		out.Sprite(7, TableObjMenu, r.icon, debBarX+8, y+4)
-		out.Num(7, FontDebriefNumber, Format(a.String("OBJMENU", 40), r.n), debBarX+debBarW+16, y+18, White)
-	}
 	for _, b := range DebriefButtons(a, m) {
 		mbutton(out, 7, b, stateOf(b.ID, m.Hover, m.Pressed))
 	}

@@ -1,12 +1,12 @@
 rect L1 @0,0 1024x768 rgba=0,0,0,255
 sprite L1 CREDITS/bg2 @0,0
-sprite L2 CREDITS/t1 @257,-432
-sprite L2 CREDITS/t2 @257,200
-sprite L2 CREDITS/t3 @257,736
-sprite L2 CREDITS/t4 @257,1352
-sprite L2 CREDITS/t5 @257,1984
-sprite L3 CREDITS/bg2_mask @0,0
-sprite L3 CREDITS/border @0,0
-sprite L3 CREDITS/logo @372,24
-sprite L3 CREDITS/bar @316,112
-text L3 "CREDITS" font=goudy_bold_14 @316,112 box=392 align=1 vbox=24
+sprite L1 CREDITS/t1 @257,-417
+sprite L1 CREDITS/t2 @257,215
+sprite L1 CREDITS/t3 @257,751
+sprite L1 CREDITS/t4 @257,1367
+sprite L1 CREDITS/t5 @257,1999
+sprite L1 CREDITS/bg2_mask @0,0
+sprite L1 CREDITS/border @0,0
+sprite L1 CREDITS/logo @372,24
+sprite L1 CREDITS/bar @316,112
+text L1 "CREDITS" font=goudy_bold_14 @316,112 box=392 align=1 vbox=24

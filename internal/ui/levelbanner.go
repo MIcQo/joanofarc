@@ -14,13 +14,18 @@ import (
 // panel while the previous graphic leaves; 6 advances; 7 holds the same 2199 ms
 // rule; 8 advances; 9 clears the banner when the final alpha reaches 0.
 // The two holds (and the 500 ms ramp) are [C]; the interpolation operands of
-// states 5 and 9 are 300 ms and the sprite stack is settled [C: i32 sec 2, i41];
-// Go still uses 500 ms for the two below.
+// states 5 and 9 are 300 ms and the sprite stack is settled [C: i32 sec 2, i41].
+// The sprites live in table MGEXP; the level number is drawn with the digit
+// sprites l<d>_<n> (n = 1..3 matching LEVEL1..3), 80 px pitch.
 const (
+	// TableMGEXP holds levelup0..3, level1..3 and l0_1..l9_3 [C: i32 sec 2].
+	TableMGEXP = "MGEXP"
+
 	LevelBannerRampMs = 500
 	LevelBannerHoldMs = 2200 // elapsed > 2199
-	levelBannerSwapMs = 500  // original 300 [C: i32 sec 2]
-	levelBannerFadeMs = 500  // original 300 [C: i32 sec 2]
+	levelBannerSwapMs = 300  // state 5 cross-fade [C: i32 sec 2]
+	levelBannerFadeMs = 300  // state 9 fade [C: i32 sec 2]
+	levelDigitPitch   = 80   // digit sprite pitch at scale 1
 	levelBannerAnchor = 1024 // 0x400: x anchor of the scaled sprite
 	levelBannerBottom = 400  // H - 0x190
 )
@@ -78,7 +83,7 @@ func (b *LevelBanner) Phase() (BannerPhase, int64) {
 	return BannerFade, levelBannerFadeMs
 }
 
-// BuildLevelBanner draws the banner. The sprites live in MGEXP in the original [C data: i32 sec 2].
+// BuildLevelBanner draws the banner (sprites in MGEXP [C: i32 sec 2]).
 func BuildLevelBanner(a Assets, l Layout, b *LevelBanner) *DrawList {
 	out := &DrawList{}
 	ph, t := b.Phase()
@@ -86,18 +91,36 @@ func BuildLevelBanner(a Assets, l Layout, b *LevelBanner) *DrawList {
 		return out
 	}
 	frac := func(ms int64) float64 { return float64(min(t, ms)) / float64(ms) }
+	digits := strconv.Itoa(max(0, b.Level))
+	put := func(name string, x, y, w, h int, al uint8) {
+		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: 9, Table: TableMGEXP, Sprite: name, X: x, Y: y,
+			DstW: w, DstH: h, Color: color.NRGBA{255, 255, 255, al}})
+	}
 	stack := func(f float64, names ...string) {
 		al := uint8(max(0, min(255, int(f*255))))
 		for _, n := range names {
-			sp, ok := a.Sprite(TableMainGame, n)
+			sp, ok := a.Sprite(TableMGEXP, n)
 			if !ok {
 				continue
 			}
 			sw, sh := int(float64(sp.Width)*f), int(float64(sp.Height)*f)
 			x := levelBannerAnchor - sp.Width/2 - sw/2
 			y := l.H - levelBannerBottom + sp.Height/2 - sh/2
-			out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: 9, Table: TableMainGame, Sprite: n, X: x, Y: y,
-				DstW: sw, DstH: sh, Color: color.NRGBA{255, 255, 255, al}})
+			// LEVELn is shifted left by digits*80*scale and followed by the digit
+			// sprites l<d>_<n>; digit i (0 = units) at x = ftol(1024 - (i+1)*80*scale),
+			// same y and alpha [C names and pitch; S exact x of LEVELn: i32 sec 2].
+			if len(n) == 6 && n[:5] == "LEVEL" && n[5] >= '1' && n[5] <= '3' {
+				x -= int(float64(len(digits)*levelDigitPitch) * f)
+				for i := 0; i < len(digits); i++ {
+					d := digits[len(digits)-1-i]
+					dn := "l" + string(d) + "_" + n[5:]
+					if dsp, ok := a.Sprite(TableMGEXP, dn); ok {
+						put(dn, int(float64(levelBannerAnchor)-float64((i+1)*levelDigitPitch)*f), y,
+							int(float64(dsp.Width)*f), int(float64(dsp.Height)*f), al)
+					}
+				}
+			}
+			put(n, x, y, sw, sh, al)
 		}
 	}
 
@@ -113,15 +136,6 @@ func BuildLevelBanner(a Assets, l Layout, b *LevelBanner) *DrawList {
 		stack(1, "LEVEL1", "LEVEL2", "LEVEL3")
 	case BannerFade:
 		stack(1-frac(levelBannerFadeMs), "LEVEL1", "LEVEL2", "LEVEL3")
-	}
-	if ph >= BannerSwap {
-		al := uint8(255)
-		if ph == BannerSwap {
-			al = uint8(frac(levelBannerSwapMs) * 255)
-		} else if ph == BannerFade {
-			al = uint8((1 - frac(levelBannerFadeMs)) * 255)
-		}
-		out.Text(9, FontScreenNumber, strconv.Itoa(b.Level), levelBannerAnchor-120, l.H-levelBannerBottom+40, color.NRGBA{255, 255, 255, al}) // original: sprites L<digit>_<n> [C: i32 sec 2], x of LEVELn [S]
 	}
 	return out
 }

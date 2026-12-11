@@ -7,18 +7,8 @@ sprite L10 MENU1024/gold_l @45,0
 sprite L10 MENU1024/gold_r @755,0
 sprite L10 MENU1024/logo_bar @0,16
 sprite L10 MENU1024/logo @288,26
-sprite L10 MENU_B/M_OT @0,224
-text L10 "EASY" font=Goudy_bold_20 @222,229 rgba=0,0,0,255
-sprite L10 MENU_B/M_OV @0,276
-sprite L10 MENU_B/M_LA @121,290
-sprite L10 MENU_B/M_RA @318,290
-text L10 "NORMAL" font=Goudy_bold_20 @194,281
-sprite L10 MENU_B/M_OT @0,328
-text L10 "HARD" font=Goudy_bold_20 @214,333 rgba=0,0,0,255
-sprite L10 MENU_B/M_OT @0,380
-text L10 "VERY HARD" font=Goudy_bold_20 @172,385 rgba=0,0,0,255
-sprite L10 MENU_B/M_OT @0,432
-text L10 "CANCEL" font=Goudy_bold_20 @200,437 rgba=0,0,0,255
+sprite L10 MENU_B/L_OT @-325,528
+text L10 "Quit" font=Goudy_bold_24 @-100,539 rgba=0,0,0,255
 sprite L10 MENU1024/alab_s @0,0
 sprite L10 MENU1024/alab_l @0,0
 sprite L10 MENU1024/alab_r @836,0

@@ -101,7 +101,7 @@ func TestFrontEndNewGameQuitToMenuAndAgain(t *testing.T) {
 	}
 	r.frames(5)
 	r.newGame(2) // HARD
-	r.until("loading screen", 40, r.mode(ModeScenarioLoad))
+	r.until("loading screen", 200, r.mode(ModeScenarioLoad))
 	if eng.fe.difficulty != 2 || !eng.fe.diffSet || eng.fe.loadMission != 1 || eng.fe.loadKind != ui.LoadKindNew {
 		t.Fatalf("new game state: %+v", eng.fe)
 	}
@@ -192,7 +192,8 @@ func TestFrontEndOptionsAndLoadPagesOpenAndClose(t *testing.T) {
 	r.until("main menu", 20, r.mode(ModeMainMenu))
 	m := r.eng.fe.menu
 	r.until("rows", 300, func() bool { return m.m.Active() })
-	r.click(256, 376+36) // Options
+	r.click(256, 376+36) // Options: the rows leave and Joan fades before the page opens
+	r.until("options page", 200, func() bool { return m.page == ui.PageOptions })
 	if m.page != ui.PageOptions || m.opt.Shift != 0 {
 		t.Fatalf("options page: %v", m.page)
 	}
@@ -201,7 +202,9 @@ func TestFrontEndOptionsAndLoadPagesOpenAndClose(t *testing.T) {
 	if m.page != ui.PageNone || r.eng.QuitRequested {
 		t.Fatalf("Esc closes the options (page %v quit %v)", m.page, r.eng.QuitRequested)
 	}
+	r.until("rows back", 300, func() bool { return m.m.Active() })
 	r.click(256, 300+36) // Load a Campaign
+	r.until("load page", 200, func() bool { return m.page == ui.PageLoad })
 	if m.page != ui.PageLoad || m.sl.Shift != 0 || m.sl.Save {
 		t.Fatalf("load page: %v", m.page)
 	}
@@ -217,7 +220,7 @@ func TestFrontEndCreditsEscReturnsToMenu(t *testing.T) {
 	m := r.eng.fe.menu
 	r.until("rows", 300, func() bool { return m.m.Active() })
 	r.click(256, 452+36) // Credits
-	r.until("credits", 60, r.mode(ModeCredits))
+	r.until("credits", 200, r.mode(ModeCredits))
 	r.frames(20)
 	r.key(platform.KeyEscape)
 	r.until("menu", 40, r.mode(ModeMainMenu))

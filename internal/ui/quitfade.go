@@ -1,6 +1,9 @@
 package ui
 
-import "image/color"
+import (
+	"image/color"
+	"math"
+)
 
 // Quit fade (0x6E4C00(arg), class 0x6E4650, update 0x6E4A20, draw 0x6E47B0)
 // [C docs/ghidra/i15-frontend.md Q9]: a black fade-in at rate 6/s with the text
@@ -16,49 +19,114 @@ const (
 )
 
 const (
-	quitFadeMS = 1000 / 6 // alpha 0 -> 1 at 6 per second
-	quitHoldMS = 1000     // fade-out delay 1000
+	quitRate   = 6.0  // alpha per second
+	quitHoldMS = 1000 // fade-out delay
 )
 
-// QuitFadeModel is the fade object.
+// QuitFadeModel is the fade object: a six-state machine around an alpha tween
+// (0x620810) fed with the real frame time [C i39 2.9]. States 1, 2, 4 and 5
+// last one frame each.
 type QuitFadeModel struct {
 	Kind   int
 	TimeMS int64
-	// Unloaded is set (once) when the hold starts: the engine unloads the
-	// scenario then (0x41C780(0)).
-	unloaded bool
+	state  int
+	val    float64 // widget alpha 0..1
+	acc    float64 // sub-step accumulator of the tween
+	target float64
+	delay  float64 // ms
+	active bool
+	// unloaded is set (once) in state 2: the engine unloads the scenario then
+	// (0x41C780(0)).
+	unloaded, reported bool
 }
 
-// NewQuitFade starts a fade.
-func NewQuitFade(kind int) *QuitFadeModel { return &QuitFadeModel{Kind: kind} }
+// NewQuitFade starts a fade: the alpha tween to 1 at 6 per second.
+func NewQuitFade(kind int) *QuitFadeModel {
+	return &QuitFadeModel{Kind: kind, target: 1, active: true}
+}
 
-// Advance adds dtMS.
-func (q *QuitFadeModel) Advance(dtMS int64) { q.TimeMS += dtMS }
+// tick is 0x620810 with accel 0: delay first, then acc += rem / 1000 * speed
+// and the clamped step; the value is exactly the target when it arrives.
+func (q *QuitFadeModel) tick(dtMS int64) {
+	if !q.active {
+		return
+	}
+	if q.target == q.val {
+		q.active = false
+		return
+	}
+	dt := float64(dtMS)
+	if q.delay > dt {
+		q.delay -= dt
+		return
+	}
+	rem := dt - q.delay
+	q.delay = 0
+	if rem == 0 {
+		return
+	}
+	q.acc += rem / 1000 * quitRate
+	dist := math.Abs(q.target - q.val)
+	step := math.Max(0, math.Min(q.acc, dist))
+	q.acc -= step
+	if q.target > q.val {
+		q.val += step
+	} else {
+		q.val -= step
+	}
+	if dist-step <= 0 {
+		q.val = q.target
+	}
+}
+
+// Advance runs one frame of dtMS real milliseconds.
+func (q *QuitFadeModel) Advance(dtMS int64) {
+	if q.state >= 6 {
+		return
+	}
+	q.TimeMS += dtMS
+	q.tick(dtMS)
+	switch q.state {
+	case 0:
+		if q.val == 1 {
+			q.state = 1
+		}
+	case 1:
+		q.state = 2
+	case 2:
+		q.unloaded = true
+		q.target, q.delay, q.acc, q.active = 0, quitHoldMS, 0, true
+		q.state = 3
+	case 3:
+		if q.val == 0 {
+			q.state = 4
+		}
+	case 4:
+		q.state = 5
+	case 5:
+		q.state = 6
+	}
+}
 
 // UnloadNow reports (once) that the screen is fully black: the scenario unloads.
 func (q *QuitFadeModel) UnloadNow() bool {
-	if q.unloaded || q.TimeMS < quitFadeMS {
+	if q.reported || !q.unloaded {
 		return false
 	}
-	q.unloaded = true
+	q.reported = true
 	return true
 }
 
-// Done is the end of the fade-out: sub-state 5, the mode change runs.
-func (q *QuitFadeModel) Done() bool { return q.TimeMS >= quitFadeMS+quitHoldMS+quitFadeMS }
+// Done is the end of state 5: the mode change runs.
+func (q *QuitFadeModel) Done() bool { return q.state >= 6 }
 
-// Alpha is the black overlay's opacity 0..255.
+// Alpha is the black overlay's opacity 0..255; states 4 and 5 redraw full
+// black.
 func (q *QuitFadeModel) Alpha() uint8 {
-	var f float64
-	switch t := q.TimeMS; {
-	case t < quitFadeMS:
-		f = float64(t) / quitFadeMS
-	case t < quitFadeMS+quitHoldMS:
-		f = 1
-	default:
-		f = 1 - float64(t-quitFadeMS-quitHoldMS)/quitFadeMS
+	if q.state >= 4 {
+		return 255
 	}
-	return uint8(max(0, min(255, int(f*255))))
+	return uint8(max(0, min(255, int(q.val*255))))
 }
 
 // BuildQuitFade draws the overlay (nothing before the first frame).

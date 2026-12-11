@@ -41,9 +41,9 @@ const (
 	smsBarLeaves = -0.2 // the bar leaves when the text passed 20 % of its width
 	// FontSMS is the text font; the vertex tint (0,0,0,255) is black.
 	FontSMS = "Goudy14(22) white"
-	// TableSMS / SpriteSMSBar: the bar sprite [C: table QSAVE, i32 sec 2; the table that holds QLC_BAR
-	// is only in INTERFAC.SET; the size is read from it, never hard coded].
-	TableSMS     = "SMS"
+	// TableSMS / SpriteSMSBar: the bar sprite lives in table QSAVE [C: i32 sec 2];
+	// the size is read from it, never hard coded.
+	TableSMS     = "QSAVE"
 	SpriteSMSBar = "QLC_BAR"
 )
 

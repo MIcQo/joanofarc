@@ -13,10 +13,13 @@ import (
 // Campaign, Load a Campaign, Options, Credits, Quit; MAINMENU rows 1, 2, 3,
 // 11, 4) slide in from x = -512 once the decor has faded in; New Campaign
 // swaps them for the difficulty sub-menu (rows 5..9: EASY, NORMAL, HARD, VERY
-// HARD, CANCEL; Esc = CANCEL). There is no Continue entry. Leaving the menu is
-// an instant reset (0x70D670: every call has the instant flag), so a choice is
-// reported at once and the model returns to its start state; the slide speeds
-// of i15 Q10 are arguments that are ignored there [C i22 section 2].
+// HARD, CANCEL; Esc = CANCEL). There is no Continue entry. A click only sets a
+// pending choice [C i41 2.3, 0x70ACB0]: the rows leave first (chained, -512),
+// then Load / Options fade Joan and the stripe and are reported with the decor
+// kept (PageClosed brings everything back), Credits and a difficulty choice
+// run the intro cascade backwards and are reported once the backdrop is gone,
+// Quit is reported as soon as the rows are gone. Reporting is the Advance
+// result; Click returns nothing. The final reset is 0x70D670.
 //
 // Each row is the bar sprite of table MENU_B (main rows L_OT / L_OV / L_DW +
 // L_MARK studs, sub rows M_OT / M_OV / M_DW + M_LA / M_RA arrows) with the
@@ -115,7 +118,7 @@ type MainMenuModel struct {
 	Sub            bool // the difficulty rows are up
 	Hover, Pressed string
 	// Sounds are the cues raised since the last DrainSounds: MENU_SLIDE_IN,
-	// BUTTON_SLIDE_MANY (rows and sub rows start), MENU_SLIDE_OUT (cancel).
+	// BUTTON_SLIDE_MANY (rows and sub rows start), MENU_SLIDE_OUT (difficulty step).
 	Sounds []string
 
 	// Slid positions (x; y is fixed per row).
@@ -129,6 +132,13 @@ type MainMenuModel struct {
 	alabGo, leaGo, barGo bool
 	rowGo                [5]bool
 	sentIn               bool // the slide-in cue fired (MENU_SLIDE_IN)
+	// Pending choice (+0x3415..+0x341C), the rows' chained leave flags and the
+	// phase of the per-choice sequence.
+	pend                MainMenuAction
+	pendDiff            int
+	leaveMain, leaveSub [5]bool
+	fadingJoan, reverse bool
+	waitPage            bool // Load / Options reported: waiting for PageClosed
 }
 
 // rowSlide is the animator of a menu row (0x61E020 with speed and accel):
@@ -232,7 +242,7 @@ func approach(cur, target float32, speed float64, dtMS int64) float32 {
 
 // Active reports whether the rows can be clicked: slid in.
 func (m *MainMenuModel) Active() bool {
-	if m.TimeMS < MainMenuHoldMS {
+	if m.TimeMS < MainMenuHoldMS || m.pend != MMNone {
 		return false
 	}
 	xs := &m.mainX
@@ -247,15 +257,16 @@ func (m *MainMenuModel) Active() bool {
 	return true
 }
 
-// Advance moves the menu by dtMS. The choice itself is reported by Click: the
-// original leaves by an instant reset, with no slide-out. The return value is
-// kept for callers and is always empty.
+// Advance moves the menu by dtMS. The return value is the finished choice, set
+// once at the last step of its leave sequence (see the file comment).
 func (m *MainMenuModel) Advance(dtMS int64) MainMenuResult {
 	m.TimeMS += dtMS
 	if m.TimeMS < MainMenuHoldMS {
 		return MainMenuResult{}
 	}
-	m.cascade()
+	if m.pend == MMNone {
+		m.cascade() // the intro predicates run while no leave flag is set
+	}
 	decor := func(cur *float32, go1 bool, start, rest float32, speed float64) {
 		target := start
 		if go1 {
@@ -281,30 +292,135 @@ func (m *MainMenuModel) Advance(dtMS int64) MainMenuResult {
 			m.rowGo[i] = true
 		}
 	}
-	// The outgoing group is sent back first and the incoming group slides in once
-	// every outgoing row has left (i22 section 2 sub-menu: "first sent back ...
-	// then main rows slide in again") [C: i37 11.2, shared bottom row at x == -512].
+	// The outgoing group is sent back first, row by row, and the incoming group
+	// slides in once every outgoing row has left (i22 section 2 sub-menu; i41
+	// 2.3: first row when it rests at x 0, the next when the previous is at
+	// x <= -51.2) [C: i37 11.2, shared bottom row at x == -512].
 	mainGone, subGone := true, true
 	for i := range m.mainX {
 		mainGone = mainGone && m.mainX[i] == mmOff
 		subGone = subGone && m.subX[i] == mmOff
 	}
+	mainWant, subWant := float32(0), float32(mmOff)
+	if m.Sub {
+		mainWant, subWant = mmOff, 0
+	}
+	if m.pend != MMNone {
+		mainWant, subWant = mmOff, mmOff
+	}
+	if subWant == 0 && !mainGone {
+		subWant = mmOff
+	}
+	if mainWant == 0 && !subGone {
+		mainWant = mmOff
+	}
 	for i := range m.mainX {
-		mainT, subT := float32(0), float32(mmOff)
-		if m.Sub {
-			mainT, subT = mmOff, 0
-			if !mainGone {
-				subT = mmOff
-			}
-		} else if !subGone {
-			mainT = mmOff
-		}
 		if m.rowGo[i] {
-			m.slideRow(i, &m.mainX[i], &m.mainS[i], mainT, dtMS)
+			m.driveRow(i, &m.mainX, &m.mainS[i], &m.leaveMain, mainWant, dtMS)
 		}
-		m.slideRow(i, &m.subX[i], &m.subS[i], subT, dtMS)
+		m.driveRow(i, &m.subX, &m.subS[i], &m.leaveSub, subWant, dtMS)
+	}
+	return m.pendStep(mainGone && (subGone || m.pend == MMNewGame))
+}
+
+// driveRow applies the chained leave gate and moves row i of a group.
+func (m *MainMenuModel) driveRow(i int, xs *[5]float32, s **rowSlide, leave *[5]bool, want float32, dtMS int64) {
+	if want == 0 {
+		leave[i] = false
+	} else if !leave[i] && xs[i] != mmOff {
+		open := (i == 0 && xs[0] == 0) || (i > 0 && xs[i-1] <= -51.2)
+		if open {
+			leave[i] = true
+		} else { // keep the running slide-in, otherwise stay
+			want = xs[i]
+			if *s != nil {
+				want = float32((*s).target)
+			}
+		}
+	}
+	m.slideRow(i, &xs[i], s, want, dtMS)
+}
+
+// pendStep is the per-choice sequence of 0x70ACB0 once the rows are gone.
+func (m *MainMenuModel) pendStep(rowsGone bool) MainMenuResult {
+	if m.pend == MMNone || !rowsGone || m.waitPage {
+		return MainMenuResult{}
+	}
+	switch m.pend {
+	case MMQuit:
+		return m.leave(MainMenuResult{Action: MMQuit})
+	case MMLoad, MMOptions:
+		if !m.fadingJoan {
+			if m.aJoan.cur == 1 && m.aJoan.tgt == 1 {
+				m.fadingJoan = true
+				m.aJoan.tgt, m.aJoan.rate = 0, mmFadeDecor
+				m.aStripe.tgt, m.aStripe.rate = 0, mmFadeDecor
+			}
+		} else if m.aJoan.cur == 0 {
+			m.waitPage = true
+			return MainMenuResult{Action: m.pend}
+		}
+	case MMCredits, MMNewGame:
+		if !m.fadingJoan {
+			if m.pend == MMCredits {
+				if m.aJoan.cur == 1 && m.aJoan.tgt == 1 {
+					m.fadingJoan = true
+					m.aJoan.tgt, m.aJoan.rate = 0, mmFadeDecor
+					m.aStripe.tgt, m.aStripe.rate = 0, mmFadeDecor
+				}
+			} else if m.subX[3] == mmOff && m.aStripe.cur == 1 && m.aJoan.cur == 1 && m.aJoan.tgt == 1 {
+				m.fadingJoan = true
+				m.aStripe.tgt, m.aStripe.rate = 0, mmFadeDecor
+				m.aJoan.tgt, m.aJoan.rate = 0, mmFadeJoan
+				m.Sounds = append(m.Sounds, "MENU_SLIDE_OUT")
+			}
+			return MainMenuResult{}
+		}
+		m.reverseCascade()
+		if m.aMain.cur == 0 && m.aMain.tgt == 0 {
+			return m.leave(MainMenuResult{Action: m.pend, Difficulty: m.pendDiff})
+		}
 	}
 	return MainMenuResult{}
+}
+
+// reverseCascade is the intro chain backwards (i41 2.3), each step firing in
+// the first frame its predicate holds.
+func (m *MainMenuModel) reverseCascade() {
+	out := func(f *fade) { f.tgt, f.rate = 0, mmFadeDecor }
+	if m.aStripe.cur == 0 && m.aJoan.cur < 0.3 && m.aSphere.cur == 1 {
+		out(&m.aSphere)
+	}
+	if m.aSphere.cur == 0 && m.aLogo.cur == 1 {
+		out(&m.aLogo)
+	}
+	if m.aLogo.cur == 0 && m.barX == 0 {
+		m.barGo = false
+	}
+	if m.barX == 1024 && m.aGold.cur == 1 {
+		out(&m.aGold)
+	}
+	if m.aGold.cur == 0 && m.aAlabS.cur == 1 {
+		m.leaGo = false
+		out(&m.aAlabS)
+	}
+	if m.leaL == -264 && m.leaR == 1024 && m.aAlabS.cur == 0 && m.alabL == 0 {
+		m.alabGo = false
+	}
+	if m.alabL == -188 && m.alabR == 1024 && m.aMain.cur == 1 {
+		out(&m.aMain)
+	}
+}
+
+// PageClosed is called when the Load / Options page opened by the menu has
+// closed: the pending flags clear and the intro predicates fade Joan and the
+// stripe back in and return the rows.
+func (m *MainMenuModel) PageClosed() {
+	if !m.waitPage {
+		return
+	}
+	m.pend, m.waitPage, m.fadingJoan = MMNone, false, false
+	m.rowGo = [5]bool{}
 }
 
 // slideRow moves one row toward target: a new target starts a slide at 3500 px/s
@@ -319,11 +435,11 @@ func (m *MainMenuModel) slideRow(i int, x *float32, s **rowSlide, target float32
 		sl := &rowSlide{x0: float64(*x), target: float64(target)}
 		if target == 0 {
 			sl.v0, sl.a, sl.brake = mmRowSpeed, mmRowAccel, true
-			if i == 0 {
-				m.Sounds = append(m.Sounds, "BUTTON_SLIDE_MANY")
-			}
 		} else {
 			sl.v0, sl.a = mmLeaveSpeed, mmLeaveAccel
+		}
+		if i == 0 {
+			m.Sounds = append(m.Sounds, "BUTTON_SLIDE_MANY")
 		}
 		*s = sl
 	}
@@ -380,17 +496,17 @@ func (m *MainMenuModel) cascade() {
 	}
 }
 
-// Esc backs out of the sub-menu (the CANCEL row's hot key).
+// Esc backs out of the sub-menu (the CANCEL row's hot key). No sound:
+// MENU_SLIDE_OUT belongs to the difficulty step [C i41 2.3].
 func (m *MainMenuModel) Esc() {
 	if m.Active() && m.Sub {
 		m.Sub = false
-		m.Sounds = append(m.Sounds, "MENU_SLIDE_OUT")
 	}
 }
 
 // Click applies a click on a row. New Campaign opens the difficulty rows;
-// every other choice is returned at once and the menu resets itself to its
-// start state like 0x70D670 (no slide-out).
+// every other choice only becomes the pending action, reported later by
+// Advance. The returned value is always empty (kept for callers).
 func (m *MainMenuModel) Click(id string) MainMenuResult {
 	if !m.Active() {
 		return MainMenuResult{}
@@ -399,10 +515,9 @@ func (m *MainMenuModel) Click(id string) MainMenuResult {
 		switch id {
 		case MMIDCancel:
 			m.Sub = false
-			m.Sounds = append(m.Sounds, "MENU_SLIDE_OUT")
 		case "d0", "d1", "d2", "d3":
 			d, _ := strconv.Atoi(id[1:])
-			return m.leave(MainMenuResult{Action: MMNewGame, Difficulty: d})
+			m.pend, m.pendDiff = MMNewGame, d
 		}
 		return MainMenuResult{}
 	}
@@ -410,13 +525,13 @@ func (m *MainMenuModel) Click(id string) MainMenuResult {
 	case MMIDNew:
 		m.Sub = true
 	case MMIDLoad:
-		return MainMenuResult{Action: MMLoad}
+		m.pend = MMLoad
 	case MMIDOptions:
-		return MainMenuResult{Action: MMOptions}
+		m.pend = MMOptions
 	case MMIDCredits:
-		return m.leave(MainMenuResult{Action: MMCredits})
+		m.pend = MMCredits
 	case MMIDQuit:
-		return m.leave(MainMenuResult{Action: MMQuit})
+		m.pend = MMQuit
 	}
 	return MainMenuResult{}
 }

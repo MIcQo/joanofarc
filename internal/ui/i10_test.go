@@ -182,7 +182,7 @@ func TestBuildSMSDrawsBarAndBlackText(t *testing.T) {
 		s.Advance(2)
 	}
 	out := BuildSMS(newFake(), Default, &s).String()
-	if !strings.Contains(out, "SMS/QLC_BAR @0,516") || !strings.Contains(out, `text L9 "Map loaded." font=Goudy14(22) white @0,518`) || !strings.Contains(out, "rgba=0,0,0,255") {
+	if !strings.Contains(out, "QSAVE/QLC_BAR @0,516") || !strings.Contains(out, `text L9 "Map loaded." font=Goudy14(22) white @0,518`) || !strings.Contains(out, "rgba=0,0,0,255") {
 		t.Fatalf("draw list:\n%s", out)
 	}
 }

@@ -194,7 +194,7 @@ const (
 	endingFadeA    = 0.2   // picture fade rate per second
 	endingFadeB    = 0.3   // text fade-out rate
 	endingHeadMS   = 3000  // state 0: black before the first picture
-	endingFinHold  = 4000  // good ending: the Fin art stays this long
+	endingFinHold  = 4000  // bad ending: Fin fades out from this state time
 	endingLastFade = 19500 // good ending, show state 15: the Fin picture fades
 	FontEnding     = "dauphin_14_bold"
 )
@@ -227,7 +227,9 @@ type endSlide struct {
 	scroll         *endMove
 	bRate          float64 // static text fade-in rate per second
 	bDelay         int
-	aFade, bFade   int // ms of the state timer at which A / B start to fade out (0 = never)
+	bFadeRate      float64 // text fade-out rate per second (0 = endingFadeB)
+	idleZoom       bool    // 0x6CF82F: A.Scale(0.615, 33, 0) whenever A neither moves nor scales
+	aFade, bFade   int     // ms of the state timer at which A / B start to fade out (0 = never)
 	sndAt          int
 	snd            string
 }
@@ -241,14 +243,14 @@ var goodSlides = []endSlide{
 	{state: 3, sprite: "good2", x0: -745, y0: -453, panX: -45, panY: -53, panV: 33, text: []int{2},
 		bx: 450, by: 768, bw: 1000, bh: 968, scroll: &endMove{450, 460, 45, -3, 2000}, aFade: 19800, bFade: 21800, sndAt: 2000, snd: "END_GOOD_2"},
 	{state: 5, sprite: "good3", x0: -399, y0: -53, panX: -399, panY: -453, panV: 32, text: []int{3},
-		bx: 450, by: 768, bw: 1000, bh: 968, scroll: &endMove{450, 460, 45, -3, 2000}, aFade: 8750, bFade: 8750, sndAt: 2000, snd: "END_GOOD_3"},
-	{state: 7, sprite: "good4", x0: -58, y0: -53, zoomF: 0.63, zoomV: 50, zoomAnchor: 2, aFade: 6750, bFade: 8750},
+		bx: 450, by: 768, bw: 1000, bh: 968, scroll: &endMove{450, 460, 45, -3, 2000}, aFade: 8750, sndAt: 2000, snd: "END_GOOD_3"},
+	{state: 7, sprite: "good4", x0: -58, y0: -53, zoomF: 0.63, zoomV: 50, zoomAnchor: 2, aFade: 8750, bFade: 6750},
 	{state: 9, sprite: "good5", x0: -745, y0: -53, zoomF: 0.562, zoomV: 44, zoomAnchor: 3, text: []int{4},
 		bx: 450, by: 768, bw: 1000, bh: 968, scroll: &endMove{450, 460, 50, -4, 1500}, aFade: 14700, bFade: 17700, sndAt: 1500, snd: "END_GOOD_4"},
 	{state: 11, sprite: "good6", x0: -740, y0: -277, panX: -58, panY: -277, panV: 30, text: []int{5},
 		bx: 50, by: 460, bw: 600, bh: 660, bRate: 0.5, bDelay: 2000, aFade: 17800, bFade: 20800, sndAt: 2000, snd: "END_GOOD_5"},
 	{state: 13, sprite: "good7", pre: 0.615, x0: -53, y0: -70, zoomF: 1.627, zoomV: 37, zoomAnchor: 5, aDelay: 3000, text: []int{6},
-		bx: 237, by: 0, bw: 787, bh: 768, bRate: 0.5, aFade: 17200, bFade: 22200, sndAt: 17200, snd: "END_GOOD_6"},
+		bx: 237, by: 0, bw: 787, bh: 768, bRate: 0.5, aFade: 17200, bFade: 22200, sndAt: 0, snd: "END_GOOD_6"},
 }
 
 // good8 is the Fin art (show state 15): text 7 stays up from the swap.
@@ -257,12 +259,12 @@ var good8 = endSlide{state: 15, sprite: "good8", x0: -399, y0: -530, zoomF: 0.61
 
 var badSlides = []endSlide{
 	{state: 1, sprite: "bad1", pre: 0.682, x0: -109, y0: -67, zoomF: 1.333, zoomV: 19, zoomAnchor: 4, text: []int{9},
-		bx: 400, by: 768, bw: 950, bh: 1068, scroll: &endMove{400, -300, 33, 0, 2000}, aFade: 22200, bFade: 25700, sndAt: 2500, snd: "END_BAD_1"},
+		bx: 400, by: 768, bw: 950, bh: 1068, scroll: &endMove{400, -300, 33, 0, 2000}, aFade: 22200, bFade: 25700, bFadeRate: 0.2, sndAt: 2500, snd: "END_BAD_1"},
 	{state: 3, sprite: "bad2", x0: -743, y0: -519, zoomF: 0.615, zoomV: 38, zoomAnchor: 0, text: []int{10},
-		bx: 60, by: 768, bw: 610, bh: 1068, scroll: &endMove{60, -300, 39, 0, 2000}, bFade: 18900, sndAt: 2500, snd: "END_BAD_2"},
+		bx: 60, by: 768, bw: 610, bh: 1068, scroll: &endMove{60, -300, 39, 0, 2000}, aFade: 18900, bFade: 23900, sndAt: 2500, snd: "END_BAD_2"},
 	{state: 5, keepA: true, text: []int{11}, bx: 237, by: 0, bw: 787, bh: 768, bRate: 0.3, aFade: 14200, bFade: 14200, sndAt: 500, snd: "END_BAD_3"},
 	{state: 7, sprite: "bad3", x0: -53, y0: -53, panX: -745, panY: -502, panV: 50, text: []int{12, 13},
-		bx: 237, by: 0, bw: 787, bh: 768, bRate: 0.4, aFade: 38600, bFade: 38600, sndAt: 500, snd: "END_BAD_4"},
+		bx: 237, by: 0, bw: 787, bh: 768, bRate: 0.4, idleZoom: true, aFade: 38600, bFade: 38600, sndAt: 500, snd: "END_BAD_4"},
 	{state: 9, sprite: "bad4", x0: -55, y0: -278, panX: -744, panY: -278, panV: 28, text: []int{14, 15},
 		bx: 65, by: 768, bw: 615, bh: 1068, scroll: &endMove{65, -300, 35, 0, 1500}, aFade: 20000, bFade: 25000, sndAt: 2000, snd: "END_BAD_5"},
 	{state: 11, sprite: "bad5", x0: -399, y0: -514, zoomF: 0.617, zoomV: 30, zoomAnchor: 6, aDelay: 2000, text: []int{16},
@@ -390,10 +392,7 @@ func (e *EndingModel) Advance(dtMS int64) {
 			e.setup(1)
 		}
 	case e.Kind == EndingBad && e.State >= 15:
-		// The Fin widget C is never raised in the bad ending, so its alpha is
-		// already 0.0 and the teardown runs on the first frame of state 15
-		// (i22 addendum B1).
-		e.done = true
+		e.finBad()
 	case e.Kind == EndingGood && e.State == 15:
 		e.finGood()
 	case e.Kind == EndingGood && e.State == 16:
@@ -423,7 +422,14 @@ func (e *EndingModel) show() {
 	}
 	if s.bFade > 0 && !e.bFaded && e.TimeMS >= int64(s.bFade) {
 		e.bFaded = true
-		e.B.Fade(0, endingFadeB, false, 0)
+		rate := endingFadeB
+		if s.bFadeRate != 0 {
+			rate = s.bFadeRate
+		}
+		e.B.Fade(0, rate, false, 0)
+	}
+	if s.idleZoom && e.A.mv == nil && e.A.sc == nil {
+		e.A.Scale(0.615, 33, 0, false, 0)
 	}
 	aGone := s.aFade == 0 || (e.aFaded && e.A.Alpha == 0) // 0x6CF8A0: only the alpha is tested, a running pan/scroll never stalls the swap
 	bGone := s.bFade == 0 || (e.bFaded && e.B.Alpha == 0)
@@ -445,7 +451,9 @@ func (e *EndingModel) swap() {
 		return
 	}
 	if e.Kind == EndingBad && e.State == 14 {
-		e.State, e.TimeMS = 15, 0 // the last text is gone: state 15
+		// The last text is gone: state 15, Fin fades in (0x6D0B74 C.alpha(1, 0.5)).
+		e.State, e.TimeMS = 15, 0
+		e.C.Fade(1, 0.5, false, 0)
 		return
 	}
 	e.setup(e.State + 1)
@@ -465,10 +473,23 @@ func (e *EndingModel) finGood() {
 	}
 }
 
-// finHold is good-ending state 16: Fin is held for 4 s, fades out and the
-// teardown follows when C reaches 0.
-func (e *EndingModel) finHold() {
+// finBad is bad-ending state 15: Fin fades in, at 4000 ms it fades out and the
+// teardown follows when C is 0 again (0x6D0CC0). The cFaded gate keeps a 0 ms
+// first frame from ending the show at once [H].
+func (e *EndingModel) finBad() {
 	if !e.cFaded && e.TimeMS >= endingFinHold {
+		e.cFaded = true
+		e.C.Fade(0, endingFadeA, false, 0)
+	}
+	if e.cFaded && e.C.Alpha == 0 && e.C.Idle() {
+		e.done = true
+	}
+}
+
+// finHold is good-ending state 16: C fades out as soon as A is 0 (0x6D0D46,
+// no hold) and the teardown follows when C reaches 0.
+func (e *EndingModel) finHold() {
+	if !e.cFaded && e.A.Alpha == 0 {
 		e.cFaded = true
 		e.C.Fade(0, endingFadeA, false, 0)
 	}
@@ -507,17 +528,19 @@ func BuildEnding(a Assets, l Layout, e *EndingModel) *DrawList {
 		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: 1, Table: endingTable(e.Sprite), Sprite: e.Sprite,
 			X: e.A.X, Y: e.A.Y, DstW: e.A.W, DstH: e.A.H, Color: color.NRGBA{255, 255, 255, alphaByte(e.A.Alpha)}})
 	}
+	// Order is black, A, mask_t, mask_b, text, Fin; masks tinted black (0x6D0E54).
+	black := color.NRGBA{0, 0, 0, 255}
+	out.SpriteTint(1, "ENDING", "mask_t", 0, 0, black)
+	out.SpriteTint(1, "ENDING", "mask_b", 0, 640, black)
 	if e.B.Alpha > 0 && len(e.Texts) > 0 {
 		txt := ""
 		for _, n := range e.Texts {
 			txt += a.String("ENDING", n)
 		}
-		out.TextBox(2, FontEnding, txt, e.B.X, e.B.Y, e.B.W, AlignLeft, color.NRGBA{255, 255, 255, alphaByte(e.B.Alpha)})
+		out.TextBox(1, FontEnding, txt, e.B.X, e.B.Y, e.B.W, AlignLeft, color.NRGBA{255, 255, 255, alphaByte(e.B.Alpha)})
 	}
 	if e.C.Alpha > 0 {
-		out.SpriteTint(2, "ENDING", "fin", e.C.X, e.C.Y, color.NRGBA{255, 255, 255, alphaByte(e.C.Alpha)})
+		out.SpriteTint(1, "ENDING", "fin", e.C.X, e.C.Y, color.NRGBA{255, 255, 255, alphaByte(e.C.Alpha)})
 	}
-	out.Sprite(3, "ENDING", "mask_t", 0, 0)
-	out.Sprite(3, "ENDING", "mask_b", 0, 640)
 	return out
 }

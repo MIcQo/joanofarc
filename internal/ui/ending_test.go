@@ -143,28 +143,35 @@ func TestEndingGoodFlow(t *testing.T) {
 	}
 }
 
-// Bad ending (i22 addendum B1): no Fin hold, the teardown is on the first
-// frame of state 15, and the slides are state 1..13.
-func TestEndingBadEndsOnFirstFrameOfState15(t *testing.T) {
-	e := NewEnding(EndingBad)
-	var states []int
-	last := -1
-	var tail int64
-	for ms := int64(0); ms < 400000 && !e.Done(); ms += 33 {
-		if e.State == 15 {
-			tail++ // an update that starts in state 15
+// Bad ending (i41 2.2): Fin fades in on entering state 15, fades out from
+// 4000 ms and the teardown follows when C is 0; same at 2 ms and 33 ms frames.
+func TestEndingBadShowsFin(t *testing.T) {
+	run := func(dt int64) (states []int, finPeak float32, tail int64) {
+		e := NewEnding(EndingBad)
+		last := -1
+		for ms := int64(0); ms < 400000 && !e.Done(); ms += dt {
+			if e.State == 15 {
+				tail += dt
+			}
+			e.Advance(dt)
+			finPeak = max(finPeak, e.C.Alpha)
+			if e.State != last {
+				last = e.State
+				states = append(states, e.State)
+			}
 		}
-		e.Advance(33)
-		if e.State != last {
-			last = e.State
-			states = append(states, e.State)
+		if !e.Done() {
+			t.Fatal("never finished")
 		}
+		return
 	}
-	if !e.Done() {
-		t.Fatal("never finished")
+	states, peak, tail := run(33)
+	_, peak2, tail2 := run(2)
+	if peak != 1 || peak2 != 1 {
+		t.Fatalf("Fin peak %v %v", peak, peak2)
 	}
-	if states[len(states)-1] != 15 || tail != 1 {
-		t.Fatalf("states %v, frames in 15: %d", states, tail)
+	if tail < 8000 || tail > 10000 || tail2 < 8000 || tail2 > 10000 {
+		t.Fatalf("Fin phase %d / %d ms", tail, tail2)
 	}
 	for _, s := range []int{1, 3, 5, 7, 9, 11, 13} {
 		found := false
@@ -213,8 +220,15 @@ func TestBuildEndingDrawsScaledPictureAndMasks(t *testing.T) {
 	if !strings.Contains(s, "sprite L1 G_END1/good1") || !strings.Contains(s, " dst ") {
 		t.Fatalf("picture:\n%s", s)
 	}
-	if !strings.HasSuffix(strings.TrimSpace(s), "@0,640") && !strings.Contains(s, "ENDING/mask_b @0,640") {
-		t.Fatalf("masks are drawn last:\n%s", s)
+	if !strings.Contains(s, "ENDING/mask_b @0,640") {
+		t.Fatalf("masks missing:\n%s", s)
+	}
+	// Masks come before the text and Fin (0x6D0E54).
+	e.B.Alpha = 1
+	e.Texts = []int{1}
+	s = BuildEnding(a, Default, e).String()
+	if mi, ti := strings.Index(s, "mask_b"), strings.Index(s, "text L"); ti >= 0 && mi > ti {
+		t.Fatalf("masks drawn after the text:\n%s", s)
 	}
 }
 
@@ -245,5 +259,38 @@ func TestEndingSwapIgnoresRunningScroll(t *testing.T) {
 	advanceTo(e, 3000+31000, 33)
 	if e.State < 3 {
 		t.Fatalf("state %d at 34 s: swap stalled on the scroll", e.State)
+	}
+}
+
+// i41 2.2 fade mapping: good3 never fades its text, good4 picture 8750 /
+// text 6750, bad2 picture 18900 / text 23900, bad1 text rate 0.2, good7 sound
+// on the first frame.
+func TestEndingFadeMapping(t *testing.T) {
+	find := func(tbl []endSlide, sprite string) endSlide {
+		for _, s := range tbl {
+			if s.sprite == sprite {
+				return s
+			}
+		}
+		t.Fatal(sprite)
+		return endSlide{}
+	}
+	if s := find(goodSlides, "good3"); s.bFade != 0 || s.aFade != 8750 {
+		t.Fatalf("good3 %+v", s)
+	}
+	if s := find(goodSlides, "good4"); s.aFade != 8750 || s.bFade != 6750 {
+		t.Fatalf("good4 %+v", s)
+	}
+	if s := find(badSlides, "bad2"); s.aFade != 18900 || s.bFade != 23900 {
+		t.Fatalf("bad2 %+v", s)
+	}
+	if s := find(badSlides, "bad1"); s.bFadeRate != 0.2 {
+		t.Fatalf("bad1 %+v", s)
+	}
+	if s := find(goodSlides, "good7"); s.sndAt != 0 {
+		t.Fatalf("good7 %+v", s)
+	}
+	if s := find(badSlides, "bad3"); !s.idleZoom {
+		t.Fatal("bad3 idle zoom")
 	}
 }

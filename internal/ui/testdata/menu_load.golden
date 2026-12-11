@@ -23,8 +23,10 @@ sprite L1 COMMELE2/slot_ot @116,572
 text L1 "Slot xx" font=Goudy14(22) white @116,572 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,612
 text L1 "Slot " font=Goudy14(22) white @116,612 box=464 align=1 vbox=36
-text L1 "PAGE 1 OF 2" font=Goudy12 Bold Black @168,218 box=200 align=0
-sprite L1 COMMELE2/aw_r_ot @420,604
+sprite L1 COMMELE2/PAGE_OT @116,188
+text L1 "PAGE 1 OF 2" font=Goudy14(22) white @116,188 box=464 align=1 vbox=52
+sprite L1 COMMELE2/aw_l_ot @151,199
+sprite L1 COMMELE2/aw_r_ot @506,199
 sprite L1 SAVEMENU/pic @580,184
 sprite L1 SAVEMENU/info @612,312
 text L1 "FILE INFORMATION" font=Goudy12 Bold Black @612,284 box=300 align=1 vbox=28
@@ -35,8 +37,8 @@ text L1 "19:14" font=Goudy14(22) white @612,566 box=300 align=0
 text L1 "MISSION: Imperial Counterattack" font=Goudy14(22) white @612,592 box=300 align=0
 text L1 "Slot x" font=Goudy14(22) white @612,609 box=300 align=0 gap=2
 sprite L1 COMMELE/mbut_ot @237,664
-text L1 "BACK" font=Goudy12(18) black @237,664 box=150 align=1 vbox=30
+text L1 "LOAD" font=Goudy12(18) black @237,664 box=150 align=1 vbox=30
 sprite L1 COMMELE/mbut_ot @437,664
-text L1 "LOAD" font=Goudy12(18) black @437,664 box=150 align=1 vbox=30
-sprite L1 COMMELE/mbut_ot @612,664
-text L1 "DELETE" font=Goudy12(18) black @612,664 box=150 align=1 vbox=30
+text L1 "DELETE" font=Goudy12(18) black @437,664 box=150 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @637,664
+text L1 "CANCEL" font=Goudy12(18) black @637,664 box=150 align=1 vbox=30

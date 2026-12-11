@@ -4,42 +4,44 @@ sprite L1 COMMELE2/longbar @0,132
 sprite L1 COMMELE2/longbar @0,664
 text L1 "SAVE A GAME" font=Goudy_bold_18 @0,52 box=1024 align=1 vbox=39
 sprite L1 COMMELE2/slot_ot @116,252
-text L1 "SAVE NEW" font=Goudy14(22) white @116,252 box=464 align=1 vbox=36
+text L1 "Slot " font=Goudy14(22) white @116,252 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_dw @116,292
-text L1 "Slot " font=Goudy14(22) white @116,292 box=464 align=1 vbox=36
+text L1 "Slot x" font=Goudy14(22) white @116,292 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,332
-text L1 "Slot x" font=Goudy14(22) white @116,332 box=464 align=1 vbox=36
+text L1 "Slot xx" font=Goudy14(22) white @116,332 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,372
-text L1 "Slot xx" font=Goudy14(22) white @116,372 box=464 align=1 vbox=36
+text L1 "Slot " font=Goudy14(22) white @116,372 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,412
-text L1 "Slot " font=Goudy14(22) white @116,412 box=464 align=1 vbox=36
+text L1 "Slot x" font=Goudy14(22) white @116,412 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,452
-text L1 "Slot x" font=Goudy14(22) white @116,452 box=464 align=1 vbox=36
+text L1 "Slot xx" font=Goudy14(22) white @116,452 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,492
-text L1 "Slot xx" font=Goudy14(22) white @116,492 box=464 align=1 vbox=36
+text L1 "Slot " font=Goudy14(22) white @116,492 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,532
-text L1 "Slot " font=Goudy14(22) white @116,532 box=464 align=1 vbox=36
+text L1 "Slot x" font=Goudy14(22) white @116,532 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,572
-text L1 "Slot x" font=Goudy14(22) white @116,572 box=464 align=1 vbox=36
+text L1 "Slot xx" font=Goudy14(22) white @116,572 box=464 align=1 vbox=36
 sprite L1 COMMELE2/slot_ot @116,612
-text L1 "Slot xx" font=Goudy14(22) white @116,612 box=464 align=1 vbox=36
-text L1 "PAGE 1 OF 2" font=Goudy12 Bold Black @168,218 box=200 align=0
-sprite L1 COMMELE2/aw_r_ot @420,604
+text L1 "Slot " font=Goudy14(22) white @116,612 box=464 align=1 vbox=36
+sprite L1 COMMELE2/PAGE_OT @116,188
+text L1 "PAGE 1 OF 2" font=Goudy14(22) white @116,188 box=464 align=1 vbox=52
+sprite L1 COMMELE2/aw_l_ot @151,199
+sprite L1 COMMELE2/aw_r_ot @506,199
 sprite L1 SAVEMENU/pic @580,184
 sprite L1 SAVEMENU/info @612,312
 text L1 "FILE INFORMATION" font=Goudy12 Bold Black @612,284 box=300 align=1 vbox=28
 text L1 "SAVED DATE:" font=Goudy12 Bold Black @612,512 box=300 align=0
 text L1 "2026-12-08" font=Goudy14(22) white @612,526 box=300 align=0
 text L1 "SAVED TIME:" font=Goudy12 Bold Black @612,552 box=300 align=0
-text L1 "20:14" font=Goudy14(22) white @612,566 box=300 align=0
-text L1 "MISSION: The Arrival" font=Goudy14(22) white @612,592 box=300 align=0
-text L1 "Slot " font=Goudy14(22) white @612,609 box=300 align=0 gap=2
-sprite L1 SAVEMENU/in_frame @228,604
-sprite L1 SAVEMENU/in_bg @286,614
-text L1 "Slot " font=Goudy14(22) white @290,620 box=440 align=0
+text L1 "19:14" font=Goudy14(22) white @612,566 box=300 align=0
+text L1 "MISSION: Imperial Counterattack" font=Goudy14(22) white @612,592 box=300 align=0
+text L1 "Slot x" font=Goudy14(22) white @612,609 box=300 align=0 gap=2
+sprite L1 SAVEMENU/in_frame @228,612
+sprite L1 SAVEMENU/in_bg @286,622
+text L1 "Slot x" font=Goudy14(22) white @290,628 box=440 align=0
 sprite L1 COMMELE/mbut_ot @237,664
-text L1 "BACK" font=Goudy12(18) black @237,664 box=150 align=1 vbox=30
+text L1 "SAVE" font=Goudy12(18) black @237,664 box=150 align=1 vbox=30
 sprite L1 COMMELE/mbut_ot @437,664
-text L1 "SAVE" font=Goudy12(18) black @437,664 box=150 align=1 vbox=30
-sprite L1 COMMELE/mbut_ot @612,664
-text L1 "DELETE" font=Goudy12(18) black @612,664 box=150 align=1 vbox=30
+text L1 "DELETE" font=Goudy12(18) black @437,664 box=150 align=1 vbox=30
+sprite L1 COMMELE/mbut_ot @637,664
+text L1 "CANCEL" font=Goudy12(18) black @637,664 box=150 align=1 vbox=30

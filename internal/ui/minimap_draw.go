@@ -67,7 +67,6 @@ func tileName(zoom, r, c int) string { return fmt.Sprintf("z%dr%02dc%02d", zoom,
 func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 	out := &DrawList{}
 	table := m.Stage + "W"
-	panel := Rect{l.W - int(minimap.PanelRightIn), int(minimap.PanelTop), int(minimap.PanelSize), int(minimap.PanelSize)}
 
 	// World window per zoom level: tile extent = world size / tile grid of
 	// that zoom (0x71B6A0 fills minires +0x21/+0x25 for zoom 0 and +0x29/+0x2D
@@ -77,14 +76,8 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 		// idiv truncates: ex = ftol(+0x54)/maxCol, ey = ftol(+0x58)/maxRow [C].
 		ex, ey := float32(int(m.WorldW)/cols), float32(int(m.WorldH)/rows)
 		view := minimap.NewView(m.HeroX, m.HeroY, ex, ey)
-		// Background tile (z<n>b) fills the panel first (the original has no tiling; z<n>b replaces the hero tile when the hero is on no tile [S: i37 11.3]).
-		if bg, ok := a.Sprite(table, fmt.Sprintf("z%db", m.Zoom)); ok {
-			for y := 0; y < panel.H; y += bg.Height {
-				for x := 0; x < panel.W; x += bg.Width {
-					out.SpriteClip(LayerHUD, table, fmt.Sprintf("z%db", m.Zoom), panel.X+x, panel.Y+y, panel)
-				}
-			}
-		}
+		// No background tiling [C: i37 sec 11.3]: z<n>b is the border record, drawn in place
+		// of a missing tile (hero tile or neighbour) by mapTiles.
 		out.Append(mapTiles(a, l, m, table, rows, cols, int(ex), int(ey)))
 		out.Append(markers(a, l, m, view))
 	}
@@ -112,7 +105,16 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 			}
 		}
 	}
+	border := fmt.Sprintf("z%db", m.Zoom)
 	if hr == 0 {
+		// 0x71B520 returns the border record z<n>b when no tile holds the hero, and
+		// that one tile replaces the hero tile [C: i37 sec 11.3]. [H] the border has
+		// no world extent, so it is blitted whole at the panel origin.
+		if bw, bh, ok := sizeOf(a, table, border); ok {
+			rot := ((m.Rotation % 4) + 4) % 4
+			out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD, Table: table, Sprite: border, X: panel.X, Y: panel.Y,
+				SrcX: 0, SrcY: 0, CropW: min(bw, panel.W), CropH: min(bh, panel.H), Turn: minimap.TurnCW(rot), Clip: panel, Color: White})
+		}
 		return out
 	}
 	left := l.W - int(minimap.PanelRightIn)
@@ -146,7 +148,12 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 		nn := tileName(m.Zoom, nr, nc)
 		ntw, nth, ok := size(nn)
 		if nr < 1 || nc < 1 || nr > rows || nc > cols || !ok {
-			continue // a missing neighbour draws nothing; the border is the hero tile's only [C i24 s3]
+			// 0x71B3B0 falls back to the border record, which every caller draws
+			// [C: i38 sec 3.3; i24 sec 3 "draws nothing" is wrong].
+			nn = border
+			if ntw, nth, ok = size(nn); !ok {
+				continue // no border record at this zoom: lookup returns 0
+			}
 		}
 		// The window in the neighbour's pixel space: the tile left/above uses
 		// its own size, the tile right/below the current tile's [i24 sec 3, i38].
@@ -171,6 +178,11 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 		blit(nn, win.Shift(dx, dy), win.Shift(ddx, ddy), ntw, nth)
 	}
 	return out
+}
+
+func sizeOf(a Assets, table, name string) (int, int, bool) {
+	row, ok := a.Sprite(table, name)
+	return row.Width, row.Height, ok
 }
 
 func markers(a Assets, l Layout, m *MinimapModel, view minimap.View) *DrawList {

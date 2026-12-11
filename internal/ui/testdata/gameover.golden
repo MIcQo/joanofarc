@@ -1,6 +1,5 @@
-rect L3 @0,0 1024x768 rgba=0,0,0,102
-sprite L3 GAMEOVER/gglow @192,324
-text L3 "Joan has fallen." font=Goudy18(27) white @172,450 box=680 align=1 gap=2
-text L3 "Restart Mission" font=Goudy12(18) black @412,564 box=200 align=1 vbox=24
-text L3 "Load Game" font=Goudy12(18) black @412,604 box=200 align=1 vbox=24
-text L3 "Quit to main menu" font=Goudy12(18) black @412,644 box=200 align=1 vbox=24
+sprite L2 GAMEOVER/g50 @212,344
+text L2 "Joan has fallen." font=Goudy18(27) white @172,450 box=680 align=1 gap=2
+text L2 "Restart Mission" font=Goudy12(18) black @412,564 box=200 align=1 vbox=24
+text L2 "Load Game" font=Goudy12(18) black @412,604 box=200 align=1 vbox=24
+text L2 "Quit to main menu" font=Goudy12(18) black @412,644 box=200 align=1 vbox=24

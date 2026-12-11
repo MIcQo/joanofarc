@@ -94,7 +94,7 @@ func TestNoAssetLoadsAfterLoadingScreen(t *testing.T) {
 		r.until("main menu", 20, r.mode(ModeMainMenu))
 		r.frames(5)
 		r.newGame(1)
-		r.until("loading screen", 40, r.mode(ModeScenarioLoad))
+		r.until("loading screen", 200, r.mode(ModeScenarioLoad))
 		dev := r.win.NullDevice()
 		var progress []int
 		for i := 0; i < 20000 && eng.Modes.Current() != ModeMission; i++ {

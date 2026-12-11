@@ -51,8 +51,20 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 	if id, ok := HitButton(bs, 470, 664-48+5); !ok || id != BriefBack {
 		t.Fatalf("BACK hit: %q %v", id, ok)
 	}
-	if id, ok := HitButton(bs, 200, 132-48+5); !ok || id != "tab0" {
-		t.Fatalf("tab hit: %q", id)
+	for _, b := range bs {
+		if strings.HasPrefix(b.ID, "tab") {
+			t.Fatalf("the tab selector is gone: %s", b.ID)
+		}
+	}
+	// Debrief shell: RESTART / LOAD / NEXT at 162 / 412 / 662, 200x30, no BACK.
+	db := BriefButtons(a, &BriefModel{Debrief: true, Shift: MissionShift})
+	if len(db) != 3 || db[0].Rect != (Rect{162, 664 - 48, 200, 30}) || db[1].Rect.X != 412 || db[2].Rect.X != 662 {
+		t.Fatalf("debrief buttons %+v", db)
+	}
+	// 2D VIEW / HELP [H page]: 387 / 537, 100x30.
+	vh := BriefButtons(a, &BriefModel{Show2DHelp: true})
+	if len(vh) != 2 || vh[0].Rect != (Rect{387, 664, 100, 30}) || vh[1].Rect != (Rect{537, 664, 100, 30}) {
+		t.Fatalf("2D VIEW / HELP %+v", vh)
 	}
 	if id, ok := HitButton(bs, 100, 220-48+40+5); !ok || id != "row1" {
 		t.Fatalf("row hit: %q", id)
@@ -65,9 +77,6 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 	if id, ok := HitButton(bs, 500, 664-48+5); !ok || id != BriefBack {
 		t.Fatalf("BACK hit at 462..561: %q %v", id, ok)
 	}
-	if ClickBrief(m, "tab2") || m.Tab != TabBattleground {
-		t.Fatalf("tab click: %+v", m.Tab)
-	}
 	if ClickBrief(m, "row2"); m.Selected != 2 {
 		t.Fatal("row click selects")
 	}
@@ -79,16 +88,24 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 // ---- victory and debrief ----
 
 func TestVictoryStagesAndLayout(t *testing.T) {
-	if VictoryStageAt(0) != StageStart || VictoryStageAt(1<<40) != StageFinal {
-		t.Fatal("stage bounds")
+	// 50 ms 15-step sequence of i37 1: tick 0 is (0,0), the last pair stays.
+	if f, x := VictoryStateAt(0); f != 0 || x != 0 {
+		t.Fatal("tick 0")
 	}
-	prev := -1
-	for ms := int64(0); ms < 3000; ms += 50 {
-		s := VictoryStageAt(ms)
-		if s == prev {
-			continue
-		}
-		prev = s
+	if f, x := VictoryStateAt(1 << 40); f != 0x10 || x != 4 {
+		t.Fatal("final pair")
+	}
+	if f, x := VictoryStateAt(50); f != 1 || x != 0 {
+		t.Fatalf("tick 1: %x %d", f, x)
+	}
+	if f, x := VictoryStateAt(50*12 + 49); f != 0x40 || x != 1 {
+		t.Fatalf("tick 12: %x %d", f, x)
+	}
+	if _, x := VictoryStateAt(50*14 + 49); x != 3 {
+		t.Fatalf("text stage 3 at tick 14: %d", x)
+	}
+	if _, x := VictoryStateAt(750); x != 4 {
+		t.Fatalf("button at 750 ms: %d", x)
 	}
 	a := realAssets(t)
 	m := &VictoryModel{Scenario: 3, AgeMs: 1 << 30}
@@ -97,15 +114,15 @@ func TestVictoryStagesAndLayout(t *testing.T) {
 	dump(t, a, "victory", l)
 	golden(t, "victory_final", l.String())
 	s := l.String()
-	if !strings.Contains(s, "captured the English camps") || !strings.Contains(s, "Mission De-brief") || !strings.Contains(s, "Next Mission") {
+	if !strings.Contains(s, "captured the English camps") || !strings.Contains(s, "Mission De-brief") || strings.Contains(s, "Next Mission") {
 		t.Fatalf("victory text/buttons:\n%s", s)
 	}
-	// Buttons: 200x24 at (412, 84+520/570/610).
+	// One button: 200x24 at (412, 84+520).
 	bs := VictoryButtons(a, Default, m)
-	if id, ok := HitButton(bs, 450, 84+570+3); !ok || id != VictLoad {
-		t.Fatalf("hit %q", id)
+	if len(bs) != 1 || bs[0].ID != VictDebrief {
+		t.Fatalf("buttons %+v", bs)
 	}
-	if id, ok := HitButton(bs, 450, 84+610+3); !ok || id != VictNext {
+	if id, ok := HitButton(bs, 450, 84+520+3); !ok || id != VictDebrief {
 		t.Fatalf("hit %q", id)
 	}
 	early := BuildVictory(a, Default, &VictoryModel{Scenario: 3, AgeMs: 0})
@@ -113,37 +130,67 @@ func TestVictoryStagesAndLayout(t *testing.T) {
 	if strings.Contains(early.String(), "captured") {
 		t.Fatal("no text during the first stage")
 	}
+	if n := len(VictoryButtons(a, Default, &VictoryModel{Scenario: 3, AgeMs: 700})); n != 0 {
+		t.Fatalf("no button before text stage 4: %d", n)
+	}
 	if VictoryText(a, 0) != "Yow win!" {
 		t.Fatal("scenario 0 text")
-	}
-	cont := VictoryButtons(a, Default, &VictoryModel{Continue: true})
-	if len(cont) != 1 || cont[0].Label != "CONTINUE" {
-		t.Fatalf("continue: %+v", cont)
 	}
 }
 
 func TestRealDebrief(t *testing.T) {
 	a := realAssets(t)
-	m := &DebriefModel{Shift: MissionShift, TimeText: FormatMissionTime(754000), Slain: 37, SideDone: 1, SideTotal: 2,
-		UnitsSlain: 12, Surviving: 9, Deceased: 3, Grade: DebriefGrade(true, 1, 2), Gold: 500, XP: 250}
+	m := &DebriefModel{Shift: MissionShift, HeroName: "Joan of Arc", TimeText: FormatMissionTime(754000), Slain: 37, SideDone: 1, SideTotal: 2,
+		UnitsSlain: 12, Surviving: 9, Deceased: 3,
+		Grade: DebriefGrade(GradeInput{Mission: 1, MissionMs: 754000, Kills: 90, EnemyTotal: 100, SideDone: 2, SideTotal: 2, Level: 5, XP: 1, XPPrev: 0, XPNext: 1})}
 	l := BuildDebrief(a, Default, m)
 	checkResolved(t, a, l)
 	dump(t, a, "debrief", l)
 	golden(t, "debrief", l.String())
 	s := l.String()
-	for _, want := range []string{"12:34", "MISSION COMPLETION TIME", "ENEMIES SLAIN", "SIDE GOALS COMPLETED", "GRADE:", "grade_b", " 500 (rewarded)", " 250 (rewarded)", "1/2"} {
+	for _, want := range []string{"0:12:34", "JOAN OF ARC", "MISSION COMPLETION TIME", "ENEMIES SLAIN", "SIDE GOALS COMPLETED", "GRADE:", "grade_"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("debrief lacks %q", want)
 		}
 	}
+	if strings.Contains(s, "rewarded") || strings.Contains(s, "reward_b") || strings.Contains(s, "1/2") {
+		t.Errorf("debrief has no rewards block and shows the done count only:\n%s", s)
+	}
+	m.SideTotal = 0
+	if strings.Contains(BuildDebrief(a, Default, m).String(), "SIDE GOALS COMPLETED") {
+		t.Error("no side-goal bar without side goals")
+	}
 }
 
 func TestDebriefPure(t *testing.T) {
-	if FormatMissionTime(61000) != "1:01" || FormatMissionTime(3723000) != "1:02:03" {
+	if FormatMissionTime(61000) != "0:01:01" || FormatMissionTime(3723000) != "1:02:03" {
 		t.Fatalf("time %q %q", FormatMissionTime(61000), FormatMissionTime(3723000))
 	}
-	if DebriefGrade(false, 2, 2) != 0 || DebriefGrade(true, 0, 0) != 3 || DebriefGrade(true, 2, 2) != 5 || DebriefGrade(true, 0, 2) != 2 {
-		t.Fatal("grades")
+	// Mission 1: fast 1620000, slow 1800000, kills 80..95 %, level 3..5.
+	best := GradeInput{Mission: 1, MissionMs: 1000, Kills: 100, EnemyTotal: 100, SideDone: 1, SideTotal: 1, Level: 5, XP: 1, XPPrev: 0, XPNext: 1}
+	if sc := DebriefGradeScore(best); sc != 100 || DebriefGrade(best) != 5 {
+		t.Fatalf("best %v", sc)
+	}
+	// Integer division: between fast and slow the time part is 0.9 flat, 1 at fast.
+	mid := best
+	mid.MissionMs = 1700000
+	if sc := DebriefGradeScore(mid); sc < 97.4 || sc > 97.6 {
+		t.Fatalf("mid score %v, want 97.5", sc)
+	}
+	mid.MissionMs = 1620000
+	if sc := DebriefGradeScore(mid); sc != 100 {
+		t.Fatalf("at fast: %v", sc)
+	}
+	// 0 of 0 side goals count as 1.0; no enemies gives 0 %.
+	none := GradeInput{Mission: 8, MissionMs: 99999999, Level: 1}
+	if DebriefGrade(none) != 0 {
+		t.Fatalf("worst: %v", DebriefGradeScore(none))
+	}
+	// Thresholds: > 95 a+, > 90 a, > 80 b, > 70 c, > 60 d.
+	g := best
+	g.Kills = 0 // ks 0, others 1: 75
+	if sc := DebriefGradeScore(g); sc != 75 || DebriefGrade(g) != 2 {
+		t.Fatalf("kills 0: %v", sc)
 	}
 }
 
@@ -412,13 +459,13 @@ func TestOptionsInteraction(t *testing.T) {
 	if OptionClick(a, m, optPageBtn+"2", 0) || m.Page != OptAudio {
 		t.Fatal("page button opens audio")
 	}
-	// Slider: 448..896, music steps 0..100.
-	OptionClick(a, m, optSlide+"0", 448+224)
+	// Slider: drag area x+80..x+380 of the 464 wide control, music steps 0..100.
+	OptionClick(a, m, optSlide+"0", 448+80+150)
 	if store["MusicVolume"] != 50 {
 		t.Fatalf("slider click: %v", store["MusicVolume"])
 	}
-	// Radio: 3D Sound choices [Off(2), On(1)]; the first half selects Off = 0.
-	OptionClick(a, m, optChoice+"3_0", 0)
+	// Spinner: 3D Sound choices [Off(2), On(1)]; the left arrow steps to Off = 0.
+	OptionClick(a, m, optChoice+"3_l", 0)
 	if v, ok := store["Sound3D"]; !ok || v != 0 {
 		t.Fatalf("radio Off: %v", v)
 	}
@@ -499,7 +546,8 @@ func TestRealSaveLoad(t *testing.T) {
 				t.Errorf("%s menu lacks %q", name, want)
 			}
 		}
-		if save && !strings.Contains(s, "SAVE NEW") || !save && strings.Contains(s, "SAVE NEW") {
+		un := BuildSaveLoad(a, Default, NewSaveLoad(save, MissionShift, testSaves())).String() // nothing selected
+		if save && !strings.Contains(un, "SAVE NEW") || !save && strings.Contains(un, "SAVE NEW") || strings.Contains(s, "SAVE NEW") {
 			t.Errorf("%s: SAVE NEW only on the save page", name)
 		}
 	}
@@ -509,45 +557,83 @@ func TestSaveLoadFlow(t *testing.T) {
 	a := realAssets(t)
 	fb := testSaves()
 	m := NewSaveLoad(true, 0, fb)
-	if m.Pages() != 2 || len(m.rows()) != SavePerPage || m.rows()[0] != -2 {
+	if m.Pages() != 2 || len(m.rows()) != SavePerPage || m.rows()[0] != 0 {
 		t.Fatalf("paging: pages %d rows %v", m.Pages(), m.rows())
 	}
 	bs := SaveButtons(a, m)
 	if id, ok := HitButton(bs, 130, 300+40*3+4); !ok || id != saveRow+"3" {
 		t.Fatalf("row hit %q", id)
 	}
-	// New slot: SAVE NEW is selected at the start, typing fills the description.
+	// Nothing selected, save page: BACK (612) and SAVE NEW (262) at y 712.
+	want := map[string]int{SaveBack: 612, SaveNew: 262}
+	for _, b := range bs {
+		if x, ok := want[b.ID]; ok {
+			if b.Rect != (Rect{x, 712, 150, 30}) {
+				t.Fatalf("%s rect %+v", b.ID, b.Rect)
+			}
+			delete(want, b.ID)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing buttons %v", want)
+	}
+	// SAVE NEW saves a new slot with the typed description.
 	for _, r := range "Camp" {
 		m.TypeRune(r)
 	}
 	m.Backspace()
-	if SaveClick(m, SaveAct); len(fb.saved) != 1 || fb.saved[0] != "Cam" {
+	if !SaveClick(m, SaveNew) || len(fb.saved) != 1 || fb.saved[0] != "Cam" {
 		t.Fatalf("save: %v", fb.saved)
 	}
-	// An autosave cannot be overwritten or deleted.
-	SaveClick(m, saveRow+"5") // rows: [new, 0, 1, 2, 3, 4(auto)...] -> backend slot 4
-	if m.Selected != 4 || m.canAct() || m.canDelete() {
-		t.Fatalf("autosave protection: sel %d", m.Selected)
+	// No autosave protection: the autosave row selects, saves and deletes like any other [i37 sec 9].
+	m = NewSaveLoad(true, 0, fb)
+	SaveClick(m, saveRow+"4") // backend slot 4 is the autosave
+	if m.Selected != 4 {
+		t.Fatalf("select: %d", m.Selected)
+	}
+	bs = SaveButtons(a, m)
+	ids := map[string]Rect{}
+	for _, b := range bs {
+		ids[b.ID] = b.Rect
+	}
+	if ids[SaveAct] != (Rect{237, 712, 150, 30}) || ids[SaveDelete] != (Rect{437, 712, 150, 30}) || ids[SaveCancel] != (Rect{637, 712, 150, 30}) {
+		t.Fatalf("selected buttons %+v", ids)
+	}
+	if _, ok := ids[SaveBack]; ok {
+		t.Fatal("BACK is hidden while a slot is selected")
+	}
+	if SaveClick(m, SaveCancel); m.Selected != -1 {
+		t.Fatal("CANCEL deselects")
 	}
 	SaveClick(m, saveRow+"2")
-	if !m.canDelete() {
-		t.Fatal("a normal slot can be deleted")
-	}
 	SaveClick(m, SaveDelete)
 	if !m.Confirm || len(SaveButtons(a, m)) != 2 {
 		t.Fatal("delete asks first")
 	}
+	if cb := SaveButtons(a, m); cb[0].Rect.X != 262 || cb[1].Rect.X != 612 {
+		t.Fatalf("confirm buttons %+v", cb)
+	}
 	SaveClick(m, SaveConfirm)
-	if fb.deleted != 1 || m.Confirm || m.Selected != -1 {
+	if fb.deleted != 2 || m.Confirm || m.Selected != -1 {
 		t.Fatalf("delete: %d %v %d", fb.deleted, m.Confirm, m.Selected)
 	}
 	SaveClick(m, SaveNext)
-	if m.Page != 1 || len(m.rows()) != 3+0 {
-		// 12 slots + SAVE NEW = 13 rows -> 3 on the second page
+	if m.Page != 1 || len(m.rows()) != 2 {
+		// 12 slots after the delete -> 2 on the second page
 		t.Fatalf("page 2: %v", m.rows())
 	}
 	// Load: selects a slot, errors from the backend are shown and keep the menu open.
 	ld := NewSaveLoad(false, 0, testSaves())
+	if bs := SaveButtons(a, ld); func() bool {
+		for _, b := range bs {
+			if b.ID == SaveBack {
+				return b.Rect.X != 437
+			}
+		}
+		return true
+	}() {
+		t.Fatal("BACK at 437 on the load page")
+	}
 	ld.Backend.(*saveFake).failLoad = true
 	SaveClick(ld, saveRow+"0")
 	if SaveClick(ld, SaveAct) || ld.Err != "not supported" {
@@ -557,7 +643,7 @@ func TestSaveLoadFlow(t *testing.T) {
 	if !SaveClick(ld, SaveAct) || ld.Backend.(*saveFake).loaded != 0 {
 		t.Fatal("load closes the menu")
 	}
-	if !SaveClick(ld, SaveBack) {
+	if !SaveClick(NewSaveLoad(false, 0, testSaves()), SaveBack) {
 		t.Fatal("BACK")
 	}
 }

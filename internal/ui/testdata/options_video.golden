@@ -1,43 +1,53 @@
 sprite L1 INGAME_B/woodtex @0,0
 sprite L1 COMMELE2/longbar @0,132
 sprite L1 COMMELE2/longbar @0,664
-text L1 "VIDEO OPTIONS" font=Goudy_bold_18 @0,52 box=1024 align=1 vbox=39
-text L1 "Brightness" font=Goudy14(22) white @0,195 box=413 align=2
-sprite L1 COMMELE/sbhb_ce @448,217 crop 448x4
-sprite L1 COMMELE/sb_bull @617,207
-text L1 "40" font=Goudy14(22) white @0,195 box=957 align=2
-text L1 "Contrast" font=Goudy14(22) white @0,247 box=413 align=2
-sprite L1 COMMELE/sbhb_ce @448,269 crop 448x4
-sprite L1 COMMELE/sb_bull @668,259
-text L1 "52" font=Goudy14(22) white @0,247 box=957 align=2
-text L1 "Gamma" font=Goudy14(22) white @0,299 box=413 align=2
-sprite L1 COMMELE/sbhb_ce @448,321 crop 448x4
-sprite L1 COMMELE/sb_bull @660,311
-text L1 "50" font=Goudy14(22) white @0,299 box=957 align=2
-text L1 "Draw Distance" font=Goudy14(22) white @0,351 box=413 align=2
-sprite L1 COMMELE/sbhb_ce @448,373 crop 448x4
-sprite L1 COMMELE/sb_bull @638,363
-text L1 "9" font=Goudy14(22) white @0,351 box=957 align=2
-text L1 "Dynamic Grass" font=Goudy14(22) white @0,403 box=413 align=2
-text L1 "Off" font=Goudy14(22) white @448,411 box=224 align=1 vbox=32
-rect L1 @672,411 224x32 rgba=200,170,80,70
-sprite L1 COMMELE2/hl_mark @672,411
-text L1 "On" font=Goudy14(22) white @672,411 box=224 align=1 vbox=32
-text L1 "Dynamic Grass Draw Distance" font=Goudy14(22) white @0,455 box=413 align=2
-sprite L1 COMMELE/sbhb_ce @448,477 crop 448x4
-sprite L1 COMMELE/sb_bull @617,467
-text L1 "40" font=Goudy14(22) white @0,455 box=957 align=2
-text L1 "Dynamic Grass Draw Density" font=Goudy14(22) white @0,507 box=413 align=2
-sprite L1 COMMELE/sbhb_ce @448,529 crop 448x4
-sprite L1 COMMELE/sb_bull @660,519
-text L1 "50" font=Goudy14(22) white @0,507 box=957 align=2
-text L1 "Shadow" font=Goudy14(22) white @0,559 box=413 align=2
-text L1 "No Shadow" font=Goudy14(22) white @448,567 box=112 align=1 vbox=32
-text L1 "Low Shadow" font=Goudy14(22) white @560,567 box=112 align=1 vbox=32
-rect L1 @672,567 112x32 rgba=200,170,80,70
-sprite L1 COMMELE2/hl_mark @672,567
-text L1 "Medium Shadow" font=Goudy14(22) white @672,567 box=112 align=1 vbox=32
-text L1 "High Shadow" font=Goudy14(22) white @784,567 box=112 align=1 vbox=32
+text L1 "VIDEO OPTIONS" font=Goudy_bold_18 @0,132 box=1024 align=1 vbox=30
+text L1 "Brightness" font=Goudy14(22) white @0,195 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,188
+sprite L1 COMMELE2/aw_l_ot @483,199
+sprite L1 COMMELE2/aw_r_ot @838,199
+sprite L1 COMMELE2/hl_bar @524,198 crop 123x24
+sprite L1 COMMELE2/hl_mark @642,196
+text L1 "Contrast" font=Goudy14(22) white @0,247 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,240
+sprite L1 COMMELE2/aw_l_ot @483,251
+sprite L1 COMMELE2/aw_r_ot @838,251
+sprite L1 COMMELE2/hl_bar @524,250 crop 159x24
+sprite L1 COMMELE2/hl_mark @678,248
+text L1 "Gamma" font=Goudy14(22) white @0,299 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,292
+sprite L1 COMMELE2/aw_l_ot @483,303
+sprite L1 COMMELE2/aw_r_ot @838,303
+sprite L1 COMMELE2/hl_bar @524,302 crop 153x24
+sprite L1 COMMELE2/hl_mark @672,300
+text L1 "Draw Distance" font=Goudy14(22) white @0,351 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,344
+sprite L1 COMMELE2/aw_l_ot @483,355
+sprite L1 COMMELE2/aw_r_ot @838,355
+sprite L1 COMMELE2/hl_bar @524,354 crop 138x24
+sprite L1 COMMELE2/hl_mark @657,352
+text L1 "Dynamic Grass" font=Goudy14(22) white @0,403 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,396
+sprite L1 COMMELE2/aw_l_ot @483,407
+sprite L1 COMMELE2/aw_r_ot @838,407
+text L1 "On" font=Goudy14(22) white @448,396 box=464 align=1 vbox=52
+text L1 "Dynamic Grass Draw Distance" font=Goudy14(22) white @0,455 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,448
+sprite L1 COMMELE2/aw_l_ot @483,459
+sprite L1 COMMELE2/aw_r_ot @838,459
+sprite L1 COMMELE2/hl_bar @524,458 crop 123x24
+sprite L1 COMMELE2/hl_mark @642,456
+text L1 "Dynamic Grass Draw Density" font=Goudy14(22) white @0,507 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,500
+sprite L1 COMMELE2/aw_l_ot @483,511
+sprite L1 COMMELE2/aw_r_ot @838,511
+sprite L1 COMMELE2/hl_bar @524,510 crop 153x24
+sprite L1 COMMELE2/hl_mark @672,508
+text L1 "Shadow" font=Goudy14(22) white @0,559 box=373 align=2
+sprite L1 COMMELE2/PAGE_OT @448,552
+sprite L1 COMMELE2/aw_l_ot @483,563
+sprite L1 COMMELE2/aw_r_ot @838,563
+text L1 "Medium Shadow" font=Goudy14(22) white @448,552 box=464 align=1 vbox=52
 sprite L1 COMMELE/mbut_ot @387,664
 text L1 "DEFAULT" font=Goudy12(18) black @387,664 box=100 align=1 vbox=30
 sprite L1 COMMELE/mbut_ot @537,664
