@@ -1,6 +1,9 @@
 package ui
 
-import "strings"
+import (
+	"image/color"
+	"strings"
+)
 
 // Mission brief / objectives screen (objective_menu, ctor 0x71D2D0, open
 // 0x7226A0, F12 = page 6; also the debrief shell) [C geometry: h5 sec 6
@@ -75,8 +78,8 @@ const (
 	briefDetailY    = 502
 	briefDetailW    = 356
 
-	// [H] unresolved: the Background/Battleground text block and the detail
-	// pane for an objective are not in the extracted rows.
+	// Body: text box (262,210)-(788,610) with a scroll bar [C: i30d G7, i32 sec 2];
+	// the Go constants below predate that and are kept (geometry not changed).
 	briefBodyX, briefBodyY, briefBodyW = 49, 208, 308 // inside TXT_FV
 	briefDetailTop                     = 202          // objective detail starts here
 	briefDetailH                       = 280
@@ -86,9 +89,9 @@ const (
 	// bottom 162/412/662 buttons (+0x74/+0x78/+0x7C) exist only on the
 	// debrief page 0 (Restart/Load/Next), so the original never overlaps them
 	// with BACK. The Go tab selector has no original counterpart; it sits in
-	// the top bar row (y 132) [H].
+	// the top bar row (y 132) [Go invention, i32 sec 2].
 	briefBackX = 462
-	briefTabY  = briefBarTopY // [H]
+	briefTabY  = briefBarTopY // Go tab selector, no original
 )
 
 var briefTabX = [3]int{162, 412, 662}
@@ -137,7 +140,7 @@ func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 			title = a.String("OBJMENU", 14)
 		}
 	}
-	out.BoxText(2, FontScreenTitle, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
+	out.BoxText(2, FontScreenLabel, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
 	out.Sprite(2, TableObjMenu, "txt_fv", briefListX, briefListY+sh)
 
 	switch m.Tab {
@@ -162,22 +165,22 @@ func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 		if b.ID == briefTab+itoa3(int(m.Tab)) {
 			sprite = "cs_ds" // the current tab is drawn in its disabled/selected state
 		}
-		out.Sprite(2, TableCommon2, sprite, b.Rect.X-(512-b.Rect.W)/2, b.Rect.Y-(48-b.Rect.H)/2) // [H] the 512x48 art is centred on the hit rect
-		out.BoxText(2, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+		out.Sprite(2, TableCommon2, sprite, b.Rect.X-(512-b.Rect.W)/2, b.Rect.Y-(48-b.Rect.H)/2) // original draws the 512x48 art at the rect origin [C: i37 sec 3]; Go centres it
+		out.BoxText(2, FontPopupButton, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
 	}
 	return out
 }
 
 func buildObjectives(out *DrawList, a Assets, m *BriefModel) {
 	sh := m.Shift
-	icon := map[ObjKind]string{ObjMain: "icon_f", ObjSide: "icon_m", ObjImperative: "icon_e"} // [H] icon per group
+	icon := map[ObjKind]string{ObjMain: "icon_f", ObjSide: "icon_m", ObjImperative: "icon_e"} // original uses box_p/box_c/box_f status boxes, icon_* belong to the commanders page [C: i37 sec 3]
 	for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
 		o := m.Objectives[i]
 		y := briefRowY0 + briefRowPitch*i + sh
 		out.Sprite(2, TableObjMenu, "fancybar", briefFancyX, y)
 		out.Sprite(2, TableObjMenu, "box_bg", briefIconX, y-3)
 		out.Sprite(2, TableObjMenu, icon[o.Kind], briefIconX, y-3)
-		out.BoxText(2, FontScreenLabel, o.Text, briefFancyX, y, 303, y+36, White)
+		out.BoxText(2, FontScreenBoldBlack, o.Text, briefFancyX, y, 303, y+36, color.NRGBA{0, 0, 0, 255})
 	}
 	if m.Selected < 0 || m.Selected >= len(m.Objectives) {
 		return

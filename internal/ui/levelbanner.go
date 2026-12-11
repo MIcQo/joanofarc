@@ -14,13 +14,13 @@ import (
 // panel while the previous graphic leaves; 6 advances; 7 holds the same 2199 ms
 // rule; 8 advances; 9 clears the banner when the final alpha reaches 0.
 // The two holds (and the 500 ms ramp) are [C]; the interpolation operands of
-// states 5, 8 and 9 are hidden behind __ftol, so their 500 ms lengths and the
-// sprite stack in the holds are [H].
+// states 5 and 9 are 300 ms and the sprite stack is settled [C: i32 sec 2, i41];
+// Go still uses 500 ms for the two below.
 const (
 	LevelBannerRampMs = 500
 	LevelBannerHoldMs = 2200 // elapsed > 2199
-	levelBannerSwapMs = 500  // [H]
-	levelBannerFadeMs = 500  // [H]
+	levelBannerSwapMs = 500  // original 300 [C: i32 sec 2]
+	levelBannerFadeMs = 500  // original 300 [C: i32 sec 2]
 	levelBannerAnchor = 1024 // 0x400: x anchor of the scaled sprite
 	levelBannerBottom = 400  // H - 0x190
 )
@@ -78,7 +78,7 @@ func (b *LevelBanner) Phase() (BannerPhase, int64) {
 	return BannerFade, levelBannerFadeMs
 }
 
-// BuildLevelBanner draws the banner. The sprites live in MAINGAME [H].
+// BuildLevelBanner draws the banner. The sprites live in MGEXP in the original [C data: i32 sec 2].
 func BuildLevelBanner(a Assets, l Layout, b *LevelBanner) *DrawList {
 	out := &DrawList{}
 	ph, t := b.Phase()
@@ -121,7 +121,7 @@ func BuildLevelBanner(a Assets, l Layout, b *LevelBanner) *DrawList {
 		} else if ph == BannerFade {
 			al = uint8((1 - frac(levelBannerFadeMs)) * 255)
 		}
-		out.Text(9, FontScreenNumber, strconv.Itoa(b.Level), levelBannerAnchor-120, l.H-levelBannerBottom+40, color.NRGBA{255, 255, 255, al}) // [H] digits are a dynamic 0x417D90 sprite
+		out.Text(9, FontScreenNumber, strconv.Itoa(b.Level), levelBannerAnchor-120, l.H-levelBannerBottom+40, color.NRGBA{255, 255, 255, al}) // original: sprites L<digit>_<n> [C: i32 sec 2], x of LEVELn [S]
 	}
 	return out
 }

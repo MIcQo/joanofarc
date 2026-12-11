@@ -13,7 +13,7 @@ import (
 // crew of a siege weapon and toggle a gate under the cursor). So "the command
 // bar" of RTS is: (1) the order cursor under the mouse, (2) the drag-select
 // rectangle, (3) selection marks on the units, and (4) a count / group
-// readout [H: the readout and the marks are not in the extracted draw rows]. The
+// readout [C: i37 sec 10, none in the 2-D layer]. The
 // orders themselves (move / attack / follow / push) are issued by
 // internal/input/rts.go; RTSOrder is the layer-neutral name of them.
 
@@ -36,7 +36,7 @@ const (
 )
 
 // AttackClass picks the attack cursor family from the first selected unit's
-// class [H]: h4 says class 1 -> kind 3 and classes 2..4 -> kind 2 without
+// class [C: i37 sec 10, INF 1; HVY 2-4; ARC 5-6]: h4 says class 1 -> kind 3 and classes 2..4 -> kind 2 without
 // reading the names; the four RTSICON families are assigned by weapon.
 type AttackClass int
 
@@ -108,7 +108,7 @@ func padDigits(n, w int) string {
 }
 
 // cursorHot is the offset of the hot spot inside the sprite: the 64 px icons
-// are centred on the pointer, the 32 px POINT frames hang from the corner [H].
+// are centred on the pointer, the 32 px POINT frames hang from the corner [C: i37 sec 10, POINT* top-left].
 func cursorHot(w int) (dx, dy int) {
 	if w >= 64 {
 		return -w / 2, -w / 2
@@ -132,7 +132,7 @@ type RTSModel struct {
 	Group     int // active group 1..9, 0 = free selection
 }
 
-// [H] look of the stand-ins.
+// Look of the stand-ins (drag: 1 px outline, white 0xCC, no fill in the original [C: i37 sec 10]).
 var (
 	dragLine  = color.NRGBA{120, 255, 120, 255}
 	dragFill  = color.NRGBA{120, 255, 120, 40}
@@ -140,7 +140,7 @@ var (
 	panelBack = color.NRGBA{18, 23, 30, 200}
 )
 
-// Selection readout geometry [H]: a small box at the top centre.
+// Selection readout geometry (original has none, delete [C: i37 sec 10]): a small box at the top centre.
 const (
 	rtsPanelW, rtsPanelH = 120, 28
 	rtsPanelY            = 8

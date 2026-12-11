@@ -12,7 +12,7 @@ import (
 // ends when the load is done), 6 fade 2000, 7 hold 500, 8 -> setter(9). Load
 // kind 0 = new mission, 1 = load a save record, 2 = next-mission transition
 // (phase 4 waits 5000 ms, then phase 7) [C]. A transition starting in phase 4
-// is [H]: only the phase 4 wait is read.
+// is unreachable (no writer of kind 2) [S: i37 sec 5].
 
 // Loading phases.
 const (
@@ -115,7 +115,7 @@ func missionTable(n int) string {
 // through phases 4..7 [C 0x756430: every phase block draws bg/scr/title/name];
 // phases 0..2 cover the picture area with an opaque black rect, phase 3 lifts
 // it (alpha 255 - ftol, a fade-IN of the picture), phase 7 fades the whole
-// screen to black over 500 ms (rect (0,0,1024,768), alpha ramp [H] rising)
+// screen to black over 500 ms (rect (0,0,1024,768), alpha ramp rising, t/500*255 [C: i37 sec 5])
 // before mode 9, so there is no black gap between loading and the mission.
 func BuildLoading(a Assets, l Layout, m *LoadingModel) *DrawList {
 	out := &DrawList{}
@@ -150,7 +150,7 @@ func BuildLoading(a Assets, l Layout, m *LoadingModel) *DrawList {
 	}
 	if m.Phase >= LoadFrame && m.Phase <= LoadFade {
 		c := White
-		if m.Phase == LoadFrame { // frame fades in over its 1000 ms [H]
+		if m.Phase == LoadFrame { // frame fades in over its 1000 ms [C: i37 sec 5]
 			c = color.NRGBA{255, 255, 255, uint8(ramp(m.PhaseMS, 1000))}
 		}
 		if m.Phase == LoadFade {

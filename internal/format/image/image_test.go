@@ -259,6 +259,9 @@ func TestAllShippedImages(t *testing.T) {
 			}
 			return nil
 		}
+		if strings.HasPrefix(d.Name(), "._") {
+			return nil // macOS AppleDouble
+		}
 		ext := strings.ToLower(filepath.Ext(p))
 		if ext != ".dds" && ext != ".tga" && ext != ".bmp" {
 			return nil

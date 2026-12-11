@@ -170,7 +170,7 @@ func BuildMessageLog(a Assets, l Layout, pages []LogPage, spread int) *DrawList 
 	}
 	// BACK: LONGBAR slides to (0,712); hit rect (462,712)-(561,742).
 	out.Sprite(2, TableCommon2, "longbar", 0, 712)
-	out.TextBox(2, FontLogTitle, a.String("OBJMENU", 9), 462, 712, 100, AlignCenter, White)
+	out.TextBox(2, FontLogPage, a.String("OBJMENU", 9), 462, 712, 100, AlignCenter, White)
 	return out
 }
 

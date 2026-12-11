@@ -9,7 +9,7 @@ import (
 // Save / load menu (F7 = page 3, F8 = page 4; save_menu ctor 0x74CB10,
 // per-frame 0x751750) [C geometry: i2 sec 3.7 and h5 sec 4.1; texts SAVEMENU;
 // the button row, paging arrows and the delete confirmation positions are
-// [H]]. Ten slot rows per page at (116, 300+40i); the right pane shows the
+// settled [C: i32 sec 2, i41]]. Ten slot rows per page at (116, 300+40i); the right pane shows the
 // file information of the selected slot. Everything that touches files goes
 // through SaveBackend (the engine adapts internal/savecompat); the model never
 // restores a game itself.
@@ -19,7 +19,7 @@ type SaveSlot struct {
 	Name    string // the player's description (the .SAV header's save name)
 	Mission int    // header mission number
 	Saved   time.Time
-	Auto    bool // an autosave (cannot be overwritten or deleted from the menu) [H]
+	Auto    bool // an autosave (original has no protection [C: i37 sec 9])
 }
 
 // SaveBackend is the file side of the menu.
@@ -48,19 +48,19 @@ const (
 	saveInBgX, saveInBgY                 = 286, 722
 	saveDescX1, saveDescY1               = 612, 657 // description wrap box (612,657)-(912,713)
 	saveDescX2, saveDescY2               = 912, 713
-	// [H]
+	// Button row: original positions in i32 sec 2 [C]
 	saveBtnW, saveBtnH           = 150, 30
 	saveBackX, saveActX          = 237, 437 // BACK, SAVE/LOAD
 	saveDelX                     = 612      // DELETE
 	savePageArrowY               = 652
-	saveNextArrowX               = 420      // [H] position (no decoded original); hit rect and sprite now agree
+	saveNextArrowX               = 420      // original spinner at (116,236) [C: i32 sec 2]; Go position, hit rect and sprite now agree
 	saveDateY, saveTimeY         = 560, 600 // label y; the value follows 14 px below
 	saveMissionY                 = 640
 	saveConfirmOKX               = 262
 	saveConfirmCancelX           = 462
 	saveTitleY                   = 100
 	savePageTextX, savePageTextY = 168, 266
-	saveEntryLift                = 60 // [H] the description entry sits above the button row
+	saveEntryLift                = 60 // original lift 52 [C: i32 sec 2]; the description entry sits above the button row
 )
 
 // SaveLoadModel is the menu state.
@@ -264,7 +264,7 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 	if m.Save {
 		title = a.String("SAVEMENU", 6)
 	}
-	out.BoxText(1, FontScreenTitle, title, 0, saveTitleY+sh, l.W-1, saveTitleY+sh+38, White)
+	out.BoxText(1, FontScreenLabel, title, 0, saveTitleY+sh, l.W-1, saveTitleY+sh+38, White)
 
 	slots := m.Backend.Slots()
 	for i, r := range m.rows() {
@@ -282,7 +282,7 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 		}
 		out.BoxText(1, FontScreenBody, name, saveSlotX, y, saveSlotX+463, y+35, White)
 	}
-	out.TextBox(1, FontScreenSmall, Format(a.String("SAVEMENU", 22), m.Page+1, m.Pages()), savePageTextX, savePageTextY+sh, 200, AlignLeft, White)
+	out.TextBox(1, FontScreenBoldBlack, Format(a.String("SAVEMENU", 22), m.Page+1, m.Pages()), savePageTextX, savePageTextY+sh, 200, AlignLeft, White)
 	if m.Page > 0 {
 		out.Sprite(1, TableCommon2, "aw_l_ot", 120, savePageArrowY+sh)
 	}
@@ -293,15 +293,15 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 	// File information of the selected slot.
 	out.Sprite(1, TableSaveMenu, "pic", savePicX, savePicY+sh)
 	out.Sprite(1, TableSaveMenu, "info", saveInfoX, saveInfoY+sh)
-	out.BoxText(1, FontScreenLabel, a.String("SAVEMENU", 23), saveInfoX, saveInfoY+sh-28, saveInfoX+299, saveInfoY+sh-1, White)
+	out.BoxText(1, FontScreenBoldBlack, a.String("SAVEMENU", 23), saveInfoX, saveInfoY+sh-28, saveInfoX+299, saveInfoY+sh-1, White)
 	if m.Selected >= 0 && m.Selected < len(slots) {
 		s := slots[m.Selected]
-		out.TextBox(1, FontScreenSmall, a.String("SAVEMENU", 24), saveInfoX, saveDateY+sh, 300, AlignLeft, White)
-		out.TextBox(1, FontScreenSmall, s.Saved.Format("2006-01-02"), saveInfoX, saveDateY+14+sh, 300, AlignLeft, White)
-		out.TextBox(1, FontScreenSmall, a.String("SAVEMENU", 25), saveInfoX, saveTimeY+sh, 300, AlignLeft, White)
-		out.TextBox(1, FontScreenSmall, s.Saved.Format("15:04"), saveInfoX, saveTimeY+14+sh, 300, AlignLeft, White)
-		out.TextBox(1, FontScreenSmall, a.String("SAVEMENU", 21)+" "+missionName(a, s.Mission), saveInfoX, saveMissionY+sh, 300, AlignLeft, White)
-		out.TextBoxEx(1, FontScreenSmall, s.Name, saveDescX1, saveDescY1+sh, saveDescX2-saveDescX1, AlignLeft, White, 2, 0)
+		out.TextBox(1, FontScreenBoldBlack, a.String("SAVEMENU", 24), saveInfoX, saveDateY+sh, 300, AlignLeft, White)
+		out.TextBox(1, FontScreenBody, s.Saved.Format("2006-01-02"), saveInfoX, saveDateY+14+sh, 300, AlignLeft, White)
+		out.TextBox(1, FontScreenBoldBlack, a.String("SAVEMENU", 25), saveInfoX, saveTimeY+sh, 300, AlignLeft, White)
+		out.TextBox(1, FontScreenBody, s.Saved.Format("15:04"), saveInfoX, saveTimeY+14+sh, 300, AlignLeft, White)
+		out.TextBox(1, FontScreenBody, a.String("SAVEMENU", 21)+" "+missionName(a, s.Mission), saveInfoX, saveMissionY+sh, 300, AlignLeft, White)
+		out.TextBoxEx(1, FontScreenBody, s.Name, saveDescX1, saveDescY1+sh, saveDescX2-saveDescX1, AlignLeft, White, 2, 0)
 	}
 	if m.Save {
 		out.Sprite(1, TableSaveMenu, "in_frame", saveInFrameX, saveInFrameY-saveEntryLift+sh)
@@ -310,7 +310,7 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 		if text == "" {
 			text = a.String("SAVEMENU", 8)
 		}
-		out.TextBox(1, FontScreenSmall, text, saveInBgX+4, saveInBgY-saveEntryLift+sh+6, 440, AlignLeft, White)
+		out.TextBox(1, FontScreenBody, text, saveInBgX+4, saveInBgY-saveEntryLift+sh+6, 440, AlignLeft, White)
 	}
 	if m.Err != "" {
 		out.TextBox(1, FontScreenSmall, m.Err, saveInfoX, 280+sh, 300, AlignLeft, White)

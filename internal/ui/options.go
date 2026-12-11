@@ -8,7 +8,7 @@ import (
 
 // Options menu (F9, page 5; option_menu class 0x73BA80 and its four sub pages)
 // [C: h5 sec 2 -- every row, control, range and slider mapping; geometry from
-// sec 2.2 and 4.1; the controls' art (slider track, radio highlight) is [H]:
+// sec 2.2 and 4.1; the controls' art (slider track, radio highlight) is settled [C: i37 sec 6]:
 // they are drawn with the COMMELE scroll-bar pieces and the COMMELE2 highlight
 // mark, since the widget classes use sprites the draw rows do not name]. The
 // values are CONFIG.DAT fields written live through OptionsStore.
@@ -153,7 +153,7 @@ var optPageStrings = map[int]int{OptMain: 34, OptVideo: 35, OptAudio: 36, OptInp
 const (
 	optRowY0      = 243 // label rect y of the first row, pitch 52
 	optRowPitch   = 52
-	optLabelRight = 412 // label rect (-100..412) is 512 wide; text right aligned [H]
+	optLabelRight = 412 // label rect (-100..412) is 512 wide; text right aligned at x2-40 [C: i37 sec 6]
 	optCtlX       = 448 // controls start at x = 448, 448 wide
 	optCtlW       = 448
 	optCtlDY      = -7 // control y = label y - 7
@@ -161,7 +161,7 @@ const (
 	optMainBtnX   = 256
 	optMainBtnY0  = 320 // [S] four 512x64 buttons; which y goes to which button is [S]
 	optMainPitch  = 80
-	optTitleY     = 100 // [H]
+	optTitleY     = 100 // original box (0,180)-(1024,210) [C: i37 sec 6]
 )
 
 // Option button ids.
@@ -209,7 +209,7 @@ func OptionButtons(a Assets, m *OptionsModel) []Button {
 	by := optBottomY + sh
 	if m.Page == OptInput {
 		// REMAP KEYS (212,712)-(362,742) [C h5-ui 2.4]; DEFAULT and BACK keep the
-		// shared bottom-row slots of every sub page (387 / 537, 100x30) [H: the
+		// shared bottom-row slots of every sub page (387 / 537, 100x30) [i37 sec 6 has the original slots 212/437/662; the
 		// earlier 437/662 150-wide row was the remap page's CONFIRM/CANCEL row].
 		bs = append(bs, Button{ID: OptRemap, Rect: Rect{212, by, 150, 30}, Label: a.String("OPTMENU", 11), Disabled: true}) // remap page not built
 	}
@@ -273,7 +273,7 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 	out.Sprite(1, TableIngameB, "woodtex", 0, 0)
 	out.Sprite(1, TableCommon2, "longbar", 0, 180+sh)
 	out.Sprite(1, TableCommon2, "longbar", 0, optBottomY+sh)
-	out.BoxText(1, FontScreenTitle, a.String("OPTMENU", optPageStrings[m.Page]), 0, optTitleY+sh, l.W-1, optTitleY+sh+38, White)
+	out.BoxText(1, FontScreenLabel, a.String("OPTMENU", optPageStrings[m.Page]), 0, optTitleY+sh, l.W-1, optTitleY+sh+38, White)
 	hover := m.Hover
 	if m.Page == OptMain {
 		for _, b := range OptionButtons(a, m) {
@@ -288,7 +288,7 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 	}
 	// i22 section 6: the audio page (23 text sites) draws Goudy14(22) white. The
 	// video/input/game pages draw no text in the original (sprite labels); the Go
-	// rows keep text there [H] and use the same font.
+	// rows keep text there [C: i37 sec 6, original has text on every page] and use the same font.
 	rowFont := FontScreenBody
 	for i, r := range OptionRows(m.Page) {
 		y := optRowY0 + optRowPitch*i + sh
@@ -298,7 +298,7 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 			cy := y + optCtlDY
 			out.SpriteCrop(1, TableCommon, "sbhb_ce", optCtlX, cy+29, optCtlW, 4)
 			out.Sprite(1, TableCommon, "sb_bull", optCtlX+cur*(optCtlW-24)/max(1, r.Steps), cy+19)
-			out.Num(1, FontScreenNumber, strconv.Itoa(cur), optCtlX+optCtlW+60, y, White)
+			out.Num(1, FontScreenBody, strconv.Itoa(cur), optCtlX+optCtlW+60, y, White)
 			continue
 		}
 		w := optCtlW / len(r.Choices)

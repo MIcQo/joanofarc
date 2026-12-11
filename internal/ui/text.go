@@ -116,7 +116,7 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 
 // Format expands the printf-like codes of t_interf.txr strings [S]:
 // %Nd / %N,Wd integer argument N (1-based; ",W" zero-pads the original's
-// column width [H]), %Ns string, %Np{one|many} plural of integer argument N
+// column width [C: i37 11.4, format modes 1 grouped, 2 $, 3 %, 4 plain]), %Ns string, %Np{one|many} plural of integer argument N
 // (one when it is 1), %% a percent sign. Unknown codes are kept verbatim.
 func Format(tmpl string, args ...any) string {
 	var b strings.Builder

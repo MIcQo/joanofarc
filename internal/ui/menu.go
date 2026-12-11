@@ -2,7 +2,7 @@ package ui
 
 // In-game menu (Esc, page 1: ingame_menu ctor 0x6F2D70, slide-in 0x6F43E0,
 // background 0x6F1940, button draw 0x6F4C40) [C geometry: h5 sec 6
-// "ingame_menu" / "in_game_menu_bg"; order of the eight buttons is [H]
+// "ingame_menu" / "in_game_menu_bg"; order of the eight buttons confirmed [C: i37 11.1]
 // from the page-request comment of 0x6F3C90 (4 load, 3 save, 6 brief, 7 log)
 // followed by the remaining IGAMEMNU strings]. Choosing a page closes the
 // menu and opens that page; Restart, Quit To Main Menu and Quit To Windows ask
@@ -84,8 +84,8 @@ func MenuActionOf(id string) MenuAction {
 	return MenuNone
 }
 
-// confirmRect is the confirmation popup [H]: the generic popup sprite (404x216)
-// centred on the canvas.
+// confirmRect is the confirmation popup: the original is the generic popup, flags 3, auto size, width 456 [C: i32 1.2];
+// Go keeps the 404x216 sprite centred on the canvas.
 func confirmRect(l Layout) Rect { return Rect{(l.W - 404) / 2, (l.H - 216) / 2, 404, 216} }
 
 // MenuButtons are the hit rectangles in draw order. With a confirmation open
@@ -175,12 +175,12 @@ func BuildMenu(a Assets, l Layout, m *MenuModel) *DrawList {
 			// inside its 100x30 hit rect (462,712)-(561,742): the ctor makes no
 			// button sprite for it (only CM_* rows are drawn by 0x6F4C40), so the
 			// MBUT sprite (200 wide) must not be drawn here [C].
-			out.BoxText(1, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+			out.BoxText(1, FontScreenBlack, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
 			continue
 		}
 		st := "cm" + stateOf(b.ID, m.Hover, m.Pressed == b.ID).suffix()
 		out.Sprite(1, TableCommon2, st, b.Rect.X, b.Rect.Y)
-		out.BoxText(1, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+		out.BoxText(1, FontScreenBlack, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
 	}
 	if m.Confirm != MenuNone {
 		out.Rect(2, 0, 0, l.W, l.H, dimBack)

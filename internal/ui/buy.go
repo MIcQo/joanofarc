@@ -9,7 +9,7 @@ import "strconv"
 // item icons are the int8x6\item\<code>.dds textures (64 px per cell, drawn at
 // 40) -- the item records name them, the INTERFAC.SET tables do not; the
 // selected item shows its "#M" variant [C: i2 sec 3.2]. Where the detail text
-// goes is [H]. The window pauses the game; it closes with the close button
+// goes: no text block, only the hover tooltip [C: i32 sec 2, i41]. The window pauses the game; it closes with the close button
 // or Esc.
 
 // Geometry of the centred 800x600 panel (offsets from Center800) [C].
@@ -27,13 +27,13 @@ const (
 	buyTitleW, buyTitleH = 153, 41
 	buyCoinsX, buyCoinsY = 16, 464
 	buyGoldX, buyGoldY   = 201, 468 // NUM right edge
-	buyCloseX, buyCloseY = 103, 536 // c_out 104x32 [H: which of o/c is close]
+	buyCloseX, buyCloseY = 103, 536 // c_out 104x32 [C i37 sec 8: o_out closes (Enter/Esc too), c_out unused]
 
 	// Item grids, measured from the "main" art [C].
 	buyStockX, buyStockY, buyStockCols, buyStockRows = 257, 57, 6, 13
 	buyBagX, buyBagY, buyBagCols, buyBagRows         = 528, 57, 6, 8
 	buyCell                                          = 40
-	// [H] detail text below the bag grid.
+	// Detail text below the bag grid: the original has only the hover tooltip [C: i32 sec 2]; Go keeps the block.
 	buyDetailY  = 400
 	buyDetailX  = 528
 	buyDetailW  = 240
@@ -155,7 +155,7 @@ func (b *BuyState) Sell(i int) bool {
 }
 
 // Click selects a row, or performs the action (buy / sell) when the row is
-// already selected [H: the original's click scheme is not recovered].
+// already selected (original: drag and drop [C: i30d G2, i32 sec 2]; Go keeps click-to-select).
 func (b *BuyState) Click(side, i int) {
 	if b.Msg != 0 {
 		return

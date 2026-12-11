@@ -9,4 +9,4 @@ sprite L3 CREDITS/bg2_mask @0,0
 sprite L3 CREDITS/border @0,0
 sprite L3 CREDITS/logo @372,24
 sprite L3 CREDITS/bar @316,112
-text L3 "CREDITS" font=Goudy_bold_24 @316,112 box=392 align=1 vbox=24
+text L3 "CREDITS" font=goudy_bold_14 @316,112 box=392 align=1 vbox=24

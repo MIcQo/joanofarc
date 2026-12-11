@@ -24,4 +24,4 @@ text L2 "c" font=Times_10 @612,202 box=270 align=0 gap=2
 text L2 "Page 2/3" font=Goudy14(22) white @0,652 box=858 align=2 rgba=0,0,0,187
 sprite L2 COMMELE2/aw_r_ot @868,652
 sprite L2 COMMELE2/longbar @0,712
-text L2 "BACK" font=Goudy_bold_18 @462,712 box=100 align=1
+text L2 "BACK" font=Goudy14(22) white @462,712 box=100 align=1

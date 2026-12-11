@@ -46,9 +46,9 @@ const (
 	letterFSealX, letterFSealY = 448, 556
 )
 
-// FontLetter is the letter's text font [H]: the call site keeps the font in
+// FontLetter is the letter's text font (i28 Q4, 0x6E0795): Goudy12(18) black with a white tint; the call site keeps the font in
 // ECX behind a pointer.
-const FontLetter = FontScreenBody
+const FontLetter = FontScreenBlack
 
 // BuildLetter draws the letter.
 func BuildLetter(a Assets, l Layout, m *LetterModel) *DrawList {
@@ -61,6 +61,6 @@ func BuildLetter(a Assets, l Layout, m *LetterModel) *DrawList {
 	case SealFrench:
 		out.Sprite(6, TableLetter, "f_seal", x+letterFSealX, y+letterFSealY)
 	}
-	out.TextBoxEx(6, FontLetter, m.Text, x+letterTextX1, y+letterTextY1, letterTextX2-letterTextX1+1, AlignLeft, letterInk, letterTextGap, 0)
+	out.TextBoxEx(6, FontLetter, m.Text, x+letterTextX1, y+letterTextY1, letterTextX2-letterTextX1+1, AlignLeft, White, letterTextGap, 0)
 	return out
 }

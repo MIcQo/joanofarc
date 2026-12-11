@@ -109,7 +109,7 @@ func BuildCredits(a Assets, l Layout, c *CreditsModel) *DrawList {
 	out.Sprite(3, "CREDITS", "border", 0, 0)
 	out.Sprite(3, "CREDITS", "logo", 372, 24)
 	out.Sprite(3, "CREDITS", "bar", 316, 112)
-	out.BoxText(3, FontScreenTitle, a.String("CREDITS", 1), 316, 112, 707, 135, White)
+	out.BoxText(3, FontScreenBold14, a.String("CREDITS", 1), 316, 112, 707, 135, White)
 	// fade in (rate 4/s) and out
 	var al int
 	switch {

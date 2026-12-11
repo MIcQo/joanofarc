@@ -25,11 +25,10 @@ const (
 	StageFinal = 0x60
 )
 
-// victStageMs is how long each stage lasts [H]: the stage timer is not
-// recovered.
+// victStageMs is how long each stage lasts in Go; the original ticks every 50 ms [C: i37 sec 1].
 const victStageMs = 150
 
-// victStages is the stage sequence [H order, S bit values].
+// victStages is the stage sequence [C: i37 sec 1, 15-step pair sequence; S bit values].
 var victStages = []int{StageStart, 0x08, 0x0C, 0x0E, 0x0F, StageGlow1, StageGlow2, StageFinal}
 
 // VictoryStageAt is the stage after ms of real time since the win.
@@ -69,7 +68,7 @@ const (
 
 // victRows maps the buttons to their row offsets inside the panel. The four
 // hit rects are at +520, +530, +570, +610; +520/+530 overlap, so the two are
-// alternatives [C]; which id takes which row is [H].
+// alternatives [C]; 520 VICT 1, 530 VICT 2, 570 VICT 3, 610 VICT 4 [C: i37 sec 1].
 var victRows = []struct {
 	id  string
 	str int
@@ -89,7 +88,7 @@ type VictoryModel struct {
 	Hover   string
 	Pressed bool
 	// Continue replaces the four buttons with the single CONTINUE (VICT 5),
-	// the form shown once the debrief has been visited [H].
+	// the form shown once the debrief has been visited (the original has one De-brief button from text stage 4 [C: i37 sec 1]).
 	Continue bool
 }
 
@@ -101,7 +100,7 @@ func VictoryButtons(a Assets, l Layout, m *VictoryModel) []Button {
 	}
 	var bs []Button
 	for _, r := range victRows {
-		if r.id == VictRestart { // restart replaces the de-brief row on a repeat visit [H]; hidden on a win
+		if r.id == VictRestart { // restart replaces the de-brief row on a repeat visit (original has no restart row [C: i37 sec 1]); hidden on a win
 			continue
 		}
 		bs = append(bs, Button{ID: r.id, Rect: Rect{ox + victBtnX, oy + r.row, victBtnW, victBtnH}, Label: a.String("VICT", r.str)})
@@ -138,7 +137,7 @@ func BuildVictory(a Assets, l Layout, m *VictoryModel) *DrawList {
 	}
 	if stage == StageFinal {
 		ox, oy := l.Center800()
-		out.TextBoxEx(1, FontScreenBody, VictoryText(a, m.Scenario), ox+victTextX1, oy+victTextY1,
+		out.TextBoxEx(1, FontScreenResult, VictoryText(a, m.Scenario), ox+victTextX1, oy+victTextY1,
 			victTextX2-victTextX1, AlignCenter, White, 2, 0)
 		for _, b := range VictoryButtons(a, l, m) {
 			mbutton(out, 1, b, stateOf(b.ID, m.Hover, m.Pressed))
@@ -149,7 +148,7 @@ func BuildVictory(a Assets, l Layout, m *VictoryModel) *DrawList {
 
 // Image100 is a stretched G100 glow ring (the VICT G100 sprite scaled into a
 // w x h rectangle with the given alpha). Sprites cannot be stretched by the
-// draw list, so the ring is a translucent rectangle in the glow colour [H].
+// draw list, so the ring is a translucent rectangle in the glow colour (original: G100 stretched to the ring rectangle [C: i37 sec 1]).
 func (l *DrawList) Image100(layer, x, y, w, h, alpha int) {
 	l.Rect(layer, x, y, w, h, color.NRGBA{255, 240, 190, uint8(alpha / 8)})
 }
@@ -174,8 +173,7 @@ type DebriefModel struct {
 var gradeSprites = [6]string{"grade_f", "grade_d", "grade_c", "grade_b", "grade_a", "grade_ap"}
 
 // DebriefGrade picks the grade from the share of side goals done and the
-// result [H]: the grade formula (0x72A620 reads a precomputed index) is not
-// recovered. A lost mission is an F.
+// result (the original formula is i37 sec 2 [C]). A lost mission is an F.
 func DebriefGrade(won bool, sideDone, sideTotal int) int {
 	if !won {
 		return 0
@@ -206,7 +204,7 @@ const (
 	debBarW    = 376
 	debRowY0   = 204
 	debRowStep = 40
-	// debRewardY is the first rewards bar [H]: placed under the grade row.
+	// debRewardY is the first rewards bar: the original shows rewards on the objectives hover panel [C: i37 sec 3].
 	debRewardY = 540
 )
 
@@ -225,10 +223,10 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 	if title == "" {
 		title = a.String("OBJMENU", 14)
 	}
-	out.BoxText(7, FontScreenTitle, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
+	out.BoxText(7, FontScreenLabel, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
 	// Header bar (528,164)-(816,204): the debrief caption.
 	out.Sprite(7, TableDebrief, "fancybar", 528, 164+sh)
-	out.BoxText(7, FontScreenLabel, a.String("OBJMENU", 16), 528, 164+sh, 816, 204+sh, White)
+	out.BoxText(7, FontScreenBoldBlack, a.String("OBJMENU", 16), 528, 164+sh, 816, 204+sh, color.NRGBA{0, 0, 0, 255})
 
 	rows := [3]struct {
 		label int
@@ -241,7 +239,7 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 	for i, r := range rows {
 		y := debRowY0 + debRowStep*i + sh
 		out.Sprite(7, TableDebrief, "largebar", debBarX, y)
-		out.BoxText(7, FontScreenLabel, a.String("OBJMENU", r.label), debBarX, y+2, debBarX+debBarW-1, y+14, White)
+		out.BoxText(7, FontScreenBoldBlack, a.String("OBJMENU", r.label), debBarX, y+2, debBarX+debBarW-1, y+14, color.NRGBA{0, 0, 0, 255})
 		out.BoxText(7, FontDebriefNumber, r.value, debBarX, y+13, debBarX+debBarW-1, y+30, White)
 	}
 	out.Sprite(7, TableDebrief, "goldbar", 488, 327+sh)
@@ -253,13 +251,13 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 	for _, r := range small {
 		out.Sprite(7, TableDebrief, "smallbar", 484, r.y+sh)
 		out.Sprite(7, TableDebrief, "small_a", 488, r.y+12+sh)
-		out.TextBox(7, FontScreenSmall, a.String("OBJMENU", r.label), 504, r.y+sh+9, 340, AlignLeft, White)
+		out.TextBox(7, FontScreenBoldBlack, a.String("OBJMENU", r.label), 504, r.y+sh+9, 340, AlignLeft, color.NRGBA{0, 0, 0, 255})
 		out.Num(7, FontDebriefNumber, strconv.Itoa(r.n), 854, r.y+2+sh, White)
 	}
 	out.Sprite(7, TableDebrief, "goldbar", 488, 436+sh)
-	out.TextBox(7, FontScreenLabel, a.String("OBJMENU", 38), 568, 468+sh, 100, AlignLeft, White)
+	out.TextBox(7, FontScreenBold14, a.String("OBJMENU", 38), 568, 468+sh, 100, AlignLeft, color.NRGBA{0, 0, 0, 255})
 	out.Sprite(7, TableDebrief, gradeSprites[max(0, min(5, m.Grade))], 672, 448+sh)
-	// Rewards [H placement]: REWARDS: over two reward_b bars with the gold and
+	// Rewards (placement: i37 sec 3 [C]): REWARDS: over two reward_b bars with the gold and
 	// experience icons and "%1,4d (rewarded)".
 	out.TextBox(7, FontScreenLabel, a.String("OBJMENU", 39), 504, debRewardY-24+sh, 200, AlignLeft, White)
 	for i, r := range [2]struct {

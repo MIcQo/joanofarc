@@ -77,7 +77,7 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 		// idiv truncates: ex = ftol(+0x54)/maxCol, ey = ftol(+0x58)/maxRow [C].
 		ex, ey := float32(int(m.WorldW)/cols), float32(int(m.WorldH)/rows)
 		view := minimap.NewView(m.HeroX, m.HeroY, ex, ey)
-		// Background tile (z<n>b) fills the panel first [H: tiled from the panel origin].
+		// Background tile (z<n>b) fills the panel first (the original has no tiling; z<n>b replaces the hero tile when the hero is on no tile [S: i37 11.3]).
 		if bg, ok := a.Sprite(table, fmt.Sprintf("z%db", m.Zoom)); ok {
 			for y := 0; y < panel.H; y += bg.Height {
 				for x := 0; x < panel.W; x += bg.Width {
@@ -149,7 +149,7 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 			continue // a missing neighbour draws nothing; the border is the hero tile's only [C i24 s3]
 		}
 		// The window in the neighbour's pixel space: the tile left/above uses
-		// its own size, the tile right/below the current tile's [H].
+		// its own size, the tile right/below the current tile's [i24 sec 3, i38].
 		// The original crops with the neighbour's real size on the left/up
 		// side but hard-codes 200 in the destination terms [C i24 s3].
 		dx, dy, ddx, ddy := 0, 0, 0, 0

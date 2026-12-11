@@ -8,8 +8,9 @@ import "image/color"
 // oy+480/520/560) of the centred 800x600 panel (ox,oy) = (112,84), enabled when
 // the intro animation reaches its text stage 4. The animation ticks every 51 ms
 // through a bit mask of title layers [S]; the exact tick on which the text
-// stage rises is [H], and the title layers are drawn at their sprite size
-// instead of the original's stretch to 600..1080 px [H].
+// stage rises is a 50 ms tick, text from stage 1, buttons at stage 4 [C: i37 sec 4];
+// the title layers are drawn at their sprite size instead of the original's
+// stretch to 720..1080 px [C: i37 sec 4].
 
 // Game-over buttons.
 const (
@@ -51,7 +52,7 @@ func (g *GameOverModel) Mask() int {
 	return 0x60
 }
 
-// Stage is +0x9E3, the text fade stage 0..4 [H: rises one per tick from tick 4].
+// Stage is +0x9E3, the text fade stage 0..4 [C: i37 sec 4].
 func (g *GameOverModel) Stage() int { return max(0, min(4, g.tick()-3)) }
 
 // Ready reports that the buttons are shown and clickable (stage 4).
@@ -75,7 +76,7 @@ func GameOverButtons(a Assets, l Layout, g *GameOverModel) []Button {
 // BuildGameOver draws the dimmed world's overlay.
 func BuildGameOver(a Assets, l Layout, g *GameOverModel) *DrawList {
 	out := &DrawList{}
-	out.Rect(3, 0, 0, l.W, l.H, color.NRGBA{0, 0, 0, 0x66}) // [H] the world is paused behind the panel
+	out.Rect(3, 0, 0, l.W, l.H, color.NRGBA{0, 0, 0, 0x66}) // original draws no dim rectangle [C: i37 sec 4]; Go keeps it
 	mask := g.Mask()
 	for i := 0; i < 5; i++ {
 		if mask&(1<<i) == 0 {
@@ -94,14 +95,11 @@ func BuildGameOver(a Assets, l Layout, g *GameOverModel) *DrawList {
 	ox, oy := goOrigin(l)
 	if st := g.Stage(); st >= 1 && g.Text != "" {
 		al := min(255, (st*25+25)*255/100)
-		out.TextBoxEx(3, FontScreenBody, g.Text, ox+60, oy+366, 680, AlignCenter, color.NRGBA{255, 255, 255, uint8(al)}, 2, 0)
+		out.TextBoxEx(3, FontScreenResult, g.Text, ox+60, oy+366, 680, AlignCenter, color.NRGBA{255, 255, 255, uint8(al)}, 2, 0)
 	}
 	for _, b := range GameOverButtons(a, l, g) {
-		c := White
-		if g.Hover == b.ID {
-			c = color.NRGBA{menuHoverR, menuHoverG, menuHB, 255}
-		}
-		out.BoxText(3, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, c)
+		// i28 Q4 (0x6B82D0): same font in every state; hover is the MBUT_MOT marks.
+		out.BoxText(3, FontScreenBlack, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
 	}
 	return out
 }

@@ -65,7 +65,7 @@ const (
 	fontMenuFooter                 = "Goudy12 Bold Black" // 0xA5D3C8 [C 0x70A8B0 ECX]
 	tblMenuBtn                     = "MENU_B"
 	tblMenu                        = "MENU1024"
-	menuHoverR, menuHoverG, menuHB = 255, 214, 96 // [H] hover tint (used by the game over buttons)
+	menuHoverR, menuHoverG, menuHB = 255, 214, 96 // hover tint: none in the original [C: i28, i32]; no longer used by the game over buttons
 )
 
 // Fade-in rates in alpha per second [C 0x70ACB0 / 0x61F1B0 arguments].
@@ -283,7 +283,7 @@ func (m *MainMenuModel) Advance(dtMS int64) MainMenuResult {
 	}
 	// The outgoing group is sent back first and the incoming group slides in once
 	// every outgoing row has left (i22 section 2 sub-menu: "first sent back ...
-	// then main rows slide in again") [H: the exact start predicate].
+	// then main rows slide in again") [C: i37 11.2, shared bottom row at x == -512].
 	mainGone, subGone := true, true
 	for i := range m.mainX {
 		mainGone = mainGone && m.mainX[i] == mmOff

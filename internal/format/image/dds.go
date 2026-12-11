@@ -58,6 +58,11 @@ func DecodeDDS(b []byte) (*Texture, error) {
 	gMask := binary.LittleEndian.Uint32(pf[20:24])
 	bMask := binary.LittleEndian.Uint32(pf[24:28])
 	aMask := binary.LittleEndian.Uint32(pf[28:32])
+	// Original (0x788229, i28 Q1): 16-bit, flags 0x41, alpha mask 0xF000 is
+	// always A4R4G4B4 regardless of the header colour masks.
+	if pfFlags == 0x41 && rgbBits == 16 && aMask == 0xF000 {
+		rMask, gMask, bMask = 0x0F00, 0x00F0, 0x000F
+	}
 
 	caps2 := binary.LittleEndian.Uint32(hdr[108:112])
 	isCube := (caps2 & ddsCaps2Cubemap) != 0

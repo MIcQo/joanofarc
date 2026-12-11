@@ -76,7 +76,7 @@ func BuildQuitFade(a Assets, l Layout, q *QuitFadeModel) *DrawList {
 		}
 		c := color.NRGBA{255, 255, 255, al}
 		out.SpriteTint(9, TableQuit, name, 0, 128, c)
-		out.Num(9, FontScreenTitle, a.String("QUIT", str), 1000, 656, c) // 0x626080(1000, 656, ...)
+		out.Num(9, FontCardName, a.String("QUIT", str), 1000, 656, c) // 0x626080(1000, 656, ...)
 	}
 	return out
 }
