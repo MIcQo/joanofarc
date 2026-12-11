@@ -42,10 +42,11 @@ func citizenIdle(w World, u int) {
 		// [C i14 Q8.7] num = self.y-enemy.y, den = self.x-enemy.x, atan (not
 		// atan2, so cos >= 0); p1 = sin*r, p2 = cos*r (0x7B2404 sin, 0x7B24B4 cos).
 		ang := math.Atan(float64(uy-ey) / float64(ux-ex))
+		// 0x545647 draws the third parameter first, then the planar magnitude [C i17 Q4.17].
+		dz := pushOut(w.Rand(400)-400, 100)
 		r := w.Rand(400)
 		dx := int(math.Sin(ang) * float64(r))
 		dy := int(math.Cos(ang) * float64(r))
-		dz := pushOut(w.Rand(400)-400, 100)
 		q := w.Queue(u)
 		q.Clear()
 		if w.Rand(5) <= 3 {
@@ -146,7 +147,9 @@ func retreat(w World, u int) int {
 	order(w, u, OrderApproachPlace, 99, p1, 30000)
 	if w.PlaceReached(p1, u) || p3 < 1 {
 		w.EndTask(u)
-		order(w, u, OrderIdle, 99, 1000) // TODO(ghidra g5): IDLE order timeout not decoded
+		// IDLE is executed at once, not queued, no timeout (0x6619D0 -> 0x4E4520 + 0x527FB0 [C i14 Q8]):
+		// the queue empties so the unit thinks again next tick [H].
+		w.Queue(u).Clear()
 	}
 	return 1
 }

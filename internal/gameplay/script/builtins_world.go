@@ -497,8 +497,8 @@ func (c *CutScene) step(dt int) {
 		case c.Closing && c.WipeOffset <= -c.TexW: // state 8 opened again: the cut scene is on
 			c.Closing = false
 			c.finishOpen()
-		case !c.Closing && c.WipeOffset >= WipeWidth && c.State == 8: // end wipe covered the screen
-			c.State, c.StateStart, c.Alpha = 7, c.Clock, 255
+		case !c.Closing && c.WipeOffset >= WipeWidth && c.State == 8: // state 8 counted up to W: state 7 with alpha 0 (i8)
+			c.State, c.StateStart, c.Alpha = 7, c.Clock, 0
 		case !c.Closing && c.WipeOffset >= WipeWidth: // state 6 opened: the cut scene is over
 			*c = CutScene{Skip: c.Skip, Aux: c.Aux, CameraEnd: c.CameraEnd}
 		}
@@ -920,7 +920,9 @@ func registerWorld(r Registry, p Predicates) {
 	// ---- strings ----
 	r.reg("get_key_string", func(c *Ctx, a Args) (Value, error) { // 0x65E0A0: known action names only
 		n := a.Str(0)
-		if !keyActions[n] {
+		if up := strings.ToUpper(n); keyActions[up] { // 0x65E0A0: case-insensitive action lookup (i6)
+			n = up
+		} else {
 			return Str(""), nil
 		}
 		if k, ok := ws(c).KeyNames[n]; ok {
@@ -964,16 +966,41 @@ func registerWorld(r Registry, p Predicates) {
 	uget("get_can_interact_flag", func(u UnitFlags) int { return u.CanInteract })              // 0x655DE0
 	uset("set_interact_stage", func(u *UnitFlags, v int) { u.Stage = int(int16(v)) })          // 0x655D80
 	uget("get_interact_stage", func(u UnitFlags) int { return u.Stage })                       // 0x655D30
-	uset("set_can_bribe_flag", func(u *UnitFlags, v int) {                                     // 0x655E90: 2 (bribed) is final
-		if u.CanBribe != 2 {
-			u.CanBribe = int(int16(v))
+	// The bribe flag is unit +0x2EB, shared with is_unit_bribed, contain_team_member and
+	// the set_units_*_can_bribe_flag built-ins; hosts with unit records use it.
+	r.reg("set_can_bribe_flag", func(c *Ctx, a Args) (Value, error) { // 0x655E90: 2 (bribed) is final
+		u := a.Int(0)
+		if !c.Host.UnitValid(u) {
+			return Int(1), nil
 		}
+		if rr := hostUnitRec(c, u); rr != nil {
+			if rr.i16(uBribe) != 2 {
+				rr.s16(uBribe, a.Int(1))
+				c.Host.(UnitHost).Touch(TabUnit, u)
+			}
+			return Int(1), nil
+		}
+		w := ws(c)
+		f := w.unit(u)
+		if f.CanBribe != 2 {
+			f.CanBribe = int(int16(a.Int(1)))
+		}
+		w.Units[u] = f
+		return Int(1), nil
 	})
-	uget("get_can_bribe_flag", func(u UnitFlags) int { // 0x655F10
-		if u.CanBribe == 2 {
-			return 0
+	r.reg("get_can_bribe_flag", func(c *Ctx, a Args) (Value, error) { // 0x655F10
+		u := a.Int(0)
+		if !c.Host.UnitValid(u) {
+			return Int(0), nil
 		}
-		return u.CanBribe
+		v := ws(c).unit(u).CanBribe
+		if rr := hostUnitRec(c, u); rr != nil {
+			v = rr.i16(uBribe)
+		}
+		if v == 2 {
+			return Int(0), nil
+		}
+		return Int(v), nil
 	})
 	r.reg("set_control_flag", func(c *Ctx, a Args) (Value, error) { // 0x6574A0: -1 invalid unit
 		u := a.Int(0)
@@ -984,6 +1011,10 @@ func registerWorld(r Registry, p Predicates) {
 		f := w.unit(u)
 		f.NoControl = a.Int(1) == 0
 		w.Units[u] = f
+		if rr := hostUnitRec(c, u); rr != nil { // +0x2F, shared with set_team_control_flag
+			rr.s8(uControl, b2i(f.NoControl))
+			c.Host.(UnitHost).Touch(TabUnit, u)
+		}
 		return Int(1), nil
 	})
 	r.reg("set_prisoner", func(c *Ctx, a Args) (Value, error) { // 0x65DAF0
@@ -998,6 +1029,10 @@ func registerWorld(r Registry, p Predicates) {
 			f.Prisoner = a.Int(1)
 		}
 		w.Units[u] = f
+		if rr := hostUnitRec(c, u); rr != nil { // +0x2E1, shared with set_team_prisoner
+			rr.s8(uPrisoner, f.Prisoner)
+			c.Host.(UnitHost).Touch(TabUnit, u)
+		}
 		return Int(1), nil
 	})
 	r.reg("free_prisoner", func(c *Ctx, a Args) (Value, error) { // 0x65DBA0
@@ -1009,6 +1044,11 @@ func registerWorld(r Registry, p Predicates) {
 		f := w.unit(u)
 		f.Prisoner = 0
 		w.Units[u] = f
+		if rr := hostUnitRec(c, u); rr != nil {
+			rr.s8(uPrisoner, 0)
+			rr.s8(uPrisoner2, 0)
+			c.Host.(UnitHost).Touch(TabUnit, u)
+		}
 		return Int(1), nil
 	})
 	r.reg("set_idle", func(c *Ctx, a Args) (Value, error) { // 0x657610 -> 0x508B90(0,1)
@@ -1067,13 +1107,7 @@ func registerWorld(r Registry, p Predicates) {
 		if !ok0 || !ok1 || (x0 == x1 && y0 == y1) {
 			return Int(0), nil
 		}
-		rel := math.Atan2(y1-y0, x1-x0)*180/math.Pi - c.Host.UnitDir(u)*180/math.Pi
-		for rel > 180 {
-			rel -= 360
-		}
-		for rel < -180 {
-			rel += 360
-		}
+		rel := relAngleDeg(c.Host.UnitDir(u), x0, y0, x1, y1)
 		return Int(ftol(rel)), nil
 	})
 	ret1("set_formation_pos", func(c *Ctx, a Args, w *WorldState) { // 0x658810
@@ -1355,9 +1389,18 @@ func startCut(c *Ctx, a Args) (Value, error) {
 	if len(a) <= 7 && !c.Host.UnitValid(a.Int(2)) {
 		return Int(0), nil // 0x6CB9E0: the unit form needs a valid target unit
 	}
-	// The last argument 1 starts the screen wipe (0x6CB9E0 / 0x6CAD50); the
-	// 5-argument short form ends in an angle expression, not a flag.
-	wipe := len(a) >= 6 && a.Int(len(a)-1) == 1
+	// The wipe flag is the final parameter of the full form: argument 7 of the
+	// unit form (flag, move, unit, dist, hdir, vdir, wipe; 0x6CB9E0) and
+	// argument 9 of the coordinate form (flag, move, x, y, z, dist, hdir, vdir,
+	// wipe; 0x6CAD50). A shorter call ends in a camera angle, never a flag [H:
+	// the unsupplied byte reads as 0].
+	wipe := false
+	switch {
+	case len(a) >= 9:
+		wipe = a.Int(8) == 1
+	case len(a) == 7:
+		wipe = a.Int(6) == 1
+	}
 	if !w.startCut(t, a.Int(1) != 0, wipe) {
 		return Int(0), nil
 	}
@@ -1389,4 +1432,13 @@ func b2i(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// hostUnitRec is the unit's packed record when the host has one (nil for the
+// bare test hosts, whose per-unit flags then live in WorldState.Units).
+func hostUnitRec(c *Ctx, u int) rec {
+	if h, ok := c.Host.(UnitHost); ok {
+		return unitRec(h, u)
+	}
+	return nil
 }

@@ -522,6 +522,9 @@ func (rt *aiRuntime) recruit(en *aiEnt) {
 	if !ok {
 		return
 	}
+	if id, known := rt.recruitType(en.rec); known && id == 0 {
+		return // no rank-0 type of the race: end before paying [C i16 Q3.3]
+	}
 	for int(int8(r.Sub33[teamOffCount])) < ai.FormationMax && recruitPays(nat) {
 		if rt.RecruitHook(en.rec) == 0 {
 			break

@@ -37,8 +37,11 @@ const (
 	FontScreenBody   = "Goudy14(22) white" // [H] running text (brief, letter, results)
 	FontScreenSmall  = "Goudy12(18) inner emboss"
 	FontScreenNumber = "18pt dark numbers" // [H] result numbers
-	FontBuyGold      = "24pt large numbers gold"
-	FontBuyItem      = "Goudy12(18) inner emboss" // [C] 0x6C3884 / 0x6C43BD
+	// FontDebriefNumber is the debrief statistics page (0x72A620) value font: it has
+	// letters and ":" for TimeText and "(rewarded)" (i9 1.3, 0xA56E30).
+	FontDebriefNumber = "goudy_bold_italic_18"
+	FontBuyGold       = "24pt large numbers gold"
+	FontBuyItem       = "Goudy12(18) inner emboss" // [C] 0x6C3884 / 0x6C43BD
 
 	// i22 addenda B/C [C]: generic_message body (0x6D2330), generic_popup OK /
 	// Cancel labels (0x6D3940, white tint) and the goal-counter (kill) panel

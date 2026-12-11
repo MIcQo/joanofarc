@@ -76,6 +76,7 @@ func TestPauseFreezesWorldKeepsUIAlive(t *testing.T) {
 	ticks, game, real, pos, clock := ps.Ticks, eng.Clock.GameTimeMS, eng.Clock.RealTimeMS, ps.pos, sc.Clock()
 
 	ws := sc.State()
+	ws.Cut.Busy, ws.Cut.State, ws.Cut.Alpha = true, 2, 255 // letterbox gate open (i9 Q5)
 	ws.Dialogs = append(ws.Dialogs, gscript.Dialog{ID: 900, Text: "Hear me, soldiers of France, we march at dawn."})
 	frames(eng, win, 10, 33*time.Millisecond)
 	if ps.Ticks != ticks || eng.Clock.GameTimeMS != game || ps.pos != pos || sc.Clock() != clock {
@@ -135,6 +136,7 @@ func TestDialogTypewriterFrameSizeIndependent(t *testing.T) {
 	eng, _ := uiEngine(t)
 	sc := eng.preview.mission.script
 	ws := sc.State()
+	ws.Cut.Busy, ws.Cut.State, ws.Cut.Alpha = true, 2, 255 // letterbox gate open (i9 Q5)
 	ws.Dialogs = append(ws.Dialogs[:0:0], gscript.Dialog{ID: 77, Text: strings.Repeat("x", 120)})
 	run := func(frame, total int64) int {
 		h := &hudRuntime{e: eng, seenDialog: map[int]bool{}, seenAttn: map[int]bool{}}
@@ -325,5 +327,54 @@ func TestXPLevelUpReachesHUDAndCard(t *testing.T) {
 	c := h.cardModel(ps)
 	if c.Level != 3 || c.XPPoints != 10 || c.ComboPoints != 2 || c.XPNext != 5800 {
 		t.Fatalf("card %+v", c)
+	}
+}
+
+// 0x6F3C90: Esc closes the in-game menu, and Esc on a card/log opened from the
+// menu returns to the menu first.
+func TestEscClosesIngameMenuAndReturnsFromSubPage(t *testing.T) {
+	eng, win := uiEngine(t)
+	h := eng.preview.hud
+	frames(eng, win, 3, 33*time.Millisecond)
+	pressKey(eng, win, platform.KeyEscape)
+	if h.pages.Current != ui.PageMenu {
+		t.Fatalf("Esc opens the menu, page %v", h.pages.Current)
+	}
+	frames(eng, win, 2, 33*time.Millisecond)
+	pressKey(eng, win, platform.KeyEscape)
+	if h.pages.Current != ui.PageNone || eng.Paused() {
+		t.Fatalf("Esc must close the menu: page %v paused %v", h.pages.Current, eng.Paused())
+	}
+	pressKey(eng, win, platform.KeyEscape)
+	pressKey(eng, win, platform.KeyF1)
+	if h.pages.Current != ui.PageCard {
+		t.Fatalf("F1 page %v", h.pages.Current)
+	}
+	pressKey(eng, win, platform.KeyEscape)
+	if h.pages.Current != ui.PageMenu {
+		t.Fatalf("Esc on a card opened from the menu returns to it, page %v", h.pages.Current)
+	}
+}
+
+// The reveal waits for the letterbox gate: closed bars keep the text at zero.
+func TestDialogTypewriterWaitsForGate(t *testing.T) {
+	eng, _ := uiEngine(t)
+	sc := eng.preview.mission.script
+	ws := sc.State()
+	ws.Dialogs = append(ws.Dialogs[:0:0], gscript.Dialog{ID: 78, Text: strings.Repeat("x", 120)})
+	h := &hudRuntime{e: eng, seenDialog: map[int]bool{}, seenAttn: map[int]bool{}}
+	ws.Cut.Busy, ws.Cut.State, ws.Cut.Alpha = true, 2, 200
+	for i := 0; i < 50; i++ {
+		h.update(20, sc)
+	}
+	if h.tw.Shown() != 0 {
+		t.Fatalf("shown %d before the gate opens", h.tw.Shown())
+	}
+	ws.Cut.Alpha = 255
+	for i := 0; i < 50; i++ {
+		h.update(20, sc)
+	}
+	if h.tw.Shown() != 40 {
+		t.Fatalf("shown %d after 1 s of open gate, want 40", h.tw.Shown())
 	}
 }

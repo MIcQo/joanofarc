@@ -8,6 +8,7 @@ import (
 
 	"joanofarc/internal/animation"
 	"joanofarc/internal/engine/rng"
+	"joanofarc/internal/entities"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
@@ -262,7 +263,10 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 		cu.maxH, cu.maxE = cu.hp, cu.ep
 		if ps.mp.script != nil {
 			if u, ok := ps.mp.ents.Units.Get(int32(rec)); ok {
-				cu.hp, cu.maxH = int(u.HP), int(u.MaxHP)
+				cu.hp = int(u.HP)
+				if u.BaseMaxHP > 0 { // +0x13D is max HP; +0x139 is an HP mirror [C i23]
+					cu.maxH = int(u.BaseMaxHP)
+				}
 				cu.ep, cu.maxE = int(u.Energy), int(u.MaxEnergy)
 			}
 		}
@@ -424,10 +428,11 @@ func (cb *combatSim) actionOf(rec int) int {
 
 func (cb *combatSim) aiControlled(cu *cunit) bool { return !cu.hero }
 
-// relAngle is the bearing of other from cu's facing, degrees -180..180 (CCW+).
+// relAngle is 0x505960: heading minus bearing to other, degrees -180..180
+// [C i17 Q4.16] (a target to the left, CCW, gives a negative value).
 func (cb *combatSim) relAngle(cu, other *cunit) float32 {
 	a, b := cb.pos(cu), cb.pos(other)
-	return wrap180(physics.HeadingTo(a, b) - cb.heading(cu))
+	return wrap180(cb.heading(cu) - physics.HeadingTo(a, b))
 }
 
 // ---- actions ----------------------------------------------------------------
@@ -484,10 +489,12 @@ func (cb *combatSim) beginSwing(rec, action int, act *animation.Action) {
 	if act != nil {
 		sw.hit, sw.dmg = act.Hit, act.Row.Damage
 		sw.rowStart, sw.rowEnd = act.Row.StartTime, act.Row.EndTime
-		sw.light = cu.hero && strings.EqualFold(act.Row.Combo, "A")
 		if c := strings.ToUpper(strings.TrimSpace(act.Row.Combo)); c != "" {
 			sw.letter = c[len(c)-1]
 		}
+		// Any chain whose current letter is 'A' (A, AA .. AAAAA) is light [C i4];
+		// AI letters stay [H] hero-only.
+		sw.light = cu.hero && sw.letter == 'A'
 	}
 	cu.sw, cu.action = sw, action
 }
@@ -546,6 +553,9 @@ func (cb *combatSim) fighter(cu *cunit, actionDmg int) rules.Fighter {
 		IsMain:          cu.hero, Combo: 1, LeaderLeadership: -1,
 		ClassSiege: cu.class == rules.ClassSiege,
 	}
+	if r := cb.record(cu); r != nil && cu.hero { // critical-attack flag +0x1B4 (i4, i16 Q4.5); no Go writer yet
+		f.Crit = r.Raw[entities.UnitOffCritFlag] != 0
+	}
 	cb.weaponTerms(cu, &f)
 	cb.reduceTerms(cu, &f)
 	return f
@@ -573,7 +583,21 @@ func (cb *combatSim) applyDamage(v *cunit, dmg int) {
 	if dmg < 0 {
 		dmg = 0
 	}
-	v.hp -= dmg
+	// 0x4FE510 "set HP": clamp to 0..maxHP; at 0 with +0x120 (Life) != 0 the
+	// unit revives with full HP and the count drops [C i14 section 1 item 5].
+	var raw []byte
+	if r := cb.record(v); r != nil {
+		raw = r.Raw[:]
+		v.flag = int32(binary.LittleEndian.Uint32(raw[entities.UnitOffStateFlag:]))
+	}
+	v.hp = min(max(v.hp-dmg, 0), cb.effMaxH(v))
+	if v.hp == 0 && v.flag != 0 {
+		v.flag--
+		v.hp = cb.effMaxH(v)
+		if raw != nil {
+			binary.LittleEndian.PutUint32(raw[entities.UnitOffStateFlag:], uint32(v.flag))
+		}
+	}
 	cb.syncRecord(v)
 }
 
@@ -785,14 +809,30 @@ func (cb *combatSim) melee(a, v *cunit) {
 	cb.Hits++
 	cb.noteHeroHit(a)
 	if down {
-		if sw.action == 0x22 { // DOWN attack: stand up as soon as DNATKED ends
+		cb.applyDamage(v, dmg)
+		if cb.afterDamage(v, a) {
+			return
+		}
+		cb.retaliate(v, a, dmg, 10)
+		// A hit on a downed unit rewrites its action to DNATKED (0x29) via the
+		// 0x501190 filter (the lock is not reset; the DOWN attack zeroes it)
+		// and the launch is scaled x0.7 [C i1 section 1, i4 steps 5/8].
+		if sw.action == 0x22 || (sw.action == 0x1C || sw.action == 0x49) && !cb.idleMode(v) {
+			act, ok := rules.FilterDownRequest(rules.HitReactionAction(rel), max(v.lock, 1), cb.aiControlled(v))
+			if sw.action == 0x22 || ok && act == rules.ActionDownAttacked {
+				v.action = rules.ActionDownAttacked
+				cb.play(v, "DNATKED", false)
+			}
+		}
+		if sw.action == 0x22 {
 			v.lock = rules.DownAttackLock
 			v.downHit = true
 		}
-		cb.applyDamage(v, dmg)
-		if !cb.afterDamage(v, a) {
-			cb.retaliate(v, a, dmg, 10)
+		f, vf := 3000, 500
+		if sw.hit != nil {
+			f, vf = int(sw.hit.AttackForce), int(sw.hit.VerticalAttackForce)
 		}
+		cb.knockBack(v, cb.pos(a), float32(f), float32(vf), rules.KnockScale(v.action))
 		return
 	}
 	cb.applyDamage(v, dmg)
@@ -811,7 +851,9 @@ func (cb *combatSim) melee(a, v *cunit) {
 	// melee actions 0x1C/0x49 flinch; every other action does stability only.
 	// i4 unresolved: the energy-attack event path (0x200) is not verified.
 	energy := sw.action >= 0x1E && sw.action <= 0x21 || sw.action == 0x53
-	if energy && cb.rng.Range(2) == 1 {
+	// 0x509000 skips mounted victims (no H_DROP from this path) and the whole
+	// step needs +0x2E1 == 0, so idle/prisoner units draw no RNG [C i4 step 2].
+	if energy && !cb.idleMode(v) && cb.rng.Range(2) == 1 && !cb.mounted(v) {
 		cb.knockDown(v, cb.pos(a), 0)
 	}
 	if !rules.InDownState(v.action) { // step 3: stability for every attacker action
@@ -907,6 +949,7 @@ func (cb *combatSim) die(v *cunit) {
 	if cb.play(v, "DIE", false) == nil {
 		v.anim.Advance(0)
 	}
+	cb.syncRecord(v) // ActionID 0x2A
 }
 
 func (cb *combatSim) react(v *cunit, action int) {
@@ -1025,7 +1068,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	}
 	// 0x5051E0 gates: 0x5094D0(victim, shooter) must hold (no friendly fire,
 	// nation-0 shooters cannot hurt anyone); the arrow is consumed regardless.
-	if a == nil || !cb.hostile(v, a) || rules.UntouchableAction(v.action) || rules.Invulnerable(v.invinc, 0) {
+	if a == nil || !cb.hostile(v, a) || rules.UntouchableAction(v.action) || rules.InDownState(v.action) || rules.Invulnerable(v.invinc, 0) { // arrows never hit a downed unit [C i4 step 5]
 		return
 	}
 	rel := cb.relAngle(v, a)
@@ -1044,8 +1087,8 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 		return
 	}
 	cb.retaliate(v, a, dmg, 5)
-	if rules.InDownState(v.action) {
-		return
+	if dmg == 0 {
+		return // like melee: stability, reactions and launch need damage
 	}
 	v.stability = rules.StabilityAfterArrow(cb.cc, v.stability)
 	if v.stability <= 0 {
@@ -1127,7 +1170,7 @@ func (cb *combatSim) updateUnit(u *cunit, dt int) {
 	cb.regen(u)
 	u.invinc = rules.TickInvincibility(u.invinc, int32(dt))
 	if rules.StabilityRegenDue(u.stability, u.stabStamp, cb.clock) {
-		u.stability = rules.StabilityRegen(cb.cc, u.stability, u.action == 0x40 || u.action == 0x41 || u.action == 0x42 || u.action == 0x29, u.def)
+		u.stability = rules.StabilityRegen(cb.cc, u.stability, u.action == 0x40 || u.action == 0x41 || u.action == 0x42 || u.action == 0x29, cb.effDef(u))
 		u.stabStamp = cb.clock
 	}
 	switch {
@@ -1135,6 +1178,7 @@ func (cb *combatSim) updateUnit(u *cunit, dt int) {
 		switch rules.StepDown(&u.lock, int32(dt), cb.clipDone(u), !cb.alive(u), cb.aiControlled(u)) {
 		case rules.DownStandUp:
 			u.stability = 100
+			u.downHit = false // +0x1E1 := 0 at stand-up [C i1]
 			u.action = rules.ActionStandUp
 			if cb.play(u, "STANDUP", false) == nil {
 				cb.toIdle(u)
@@ -1142,6 +1186,7 @@ func (cb *combatSim) updateUnit(u *cunit, dt int) {
 		case rules.DownDie:
 			u.action = rules.ActionDie
 			cb.play(u, "DIE", false)
+			cb.syncRecord(u) // ActionID 0x2A
 		}
 	case u.action == rules.ActionDie:
 	case !cb.alive(u):
@@ -1182,10 +1227,9 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 		return
 	}
 	sw.fired = true
-	attackerNation := cb.nation(a)
 	for _, rec := range cb.order { // victims ascending
 		v := cb.units[rec]
-		if v == a || !cb.alive(v) || !cb.ps.nationsHostile(attackerNation, cb.nation(v)) {
+		if v == a || !cb.alive(v) || !cb.hostile(v, a) {
 			continue
 		}
 		if !hs.InSwingVolume(cb.pos(a), cb.heading(a), cb.pos(v), a.wrange) {
@@ -1211,7 +1255,11 @@ func (cb *combatSim) stepKnock(dt int) {
 		p := cb.pos(u)
 		dist := vel[0] * eff / 1000 * physics.UnitsPerMetre
 		src := [3]float32{p[0] - u.knockDir[0], p[1] - u.knockDir[1], p[2]}
-		cb.setPos(u, physics.KnockBack(cb.local, p, src, dist))
+		np := physics.KnockBack(cb.local, p, src, dist)
+		if u.hero {
+			np[2] = p[2] // the hero's z rides the physics body: keep the vertical hop [C i23 5.2]
+		}
+		cb.setPos(u, np)
 		u.hopZ = 0 // KnockBack re-grounds z
 	}
 }

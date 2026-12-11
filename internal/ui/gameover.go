@@ -87,7 +87,7 @@ func BuildGameOver(a Assets, l Layout, g *GameOverModel) *DrawList {
 		}
 		out.SpriteTint(3, "GAMEOVER", name, (l.W-w)/2, (l.H-h)/2, color.NRGBA{255, 255, 255, goLayerAlpha[i]})
 	}
-	if mask&0x20 != 0 { // GGLOW 640x120 at (-20,-20) of the title
+	if mask&0x60 != 0 { // i15 Q8a: 0x20/0x40/0x60 all glow. GGLOW 640x120 at (-20,-20) of the title
 		al := map[int]uint8{0x20: 0x7F, 0x40: 0xBF, 0x60: 0xFF}[mask&0x60]
 		out.SpriteTint(3, "GAMEOVER", "gglow", (l.W-600)/2-20, (l.H-80)/2-20, color.NRGBA{255, 255, 255, al})
 	}

@@ -240,10 +240,10 @@ func TestHitCone(t *testing.T) {
 		{"ahead", 0, at(0, 50, 0), true},
 		{"out of range", 0, at(0, 75, 0), false},
 		{"at range", 0, at(0, 74, 0), true},
-		{"right edge -50", 0, at(-49.9, 50, 0), true},
-		{"beyond right -51", 0, at(-51, 50, 0), false},
-		{"left edge 30", 0, at(29.9, 50, 0), true},
-		{"beyond left 31", 0, at(31, 50, 0), false},
+		{"right edge -50", 0, at(49.9, 50, 0), true},
+		{"beyond right -51", 0, at(51, 50, 0), false},
+		{"left edge 30", 0, at(-29.9, 50, 0), true},
+		{"beyond left 31", 0, at(-31, 50, 0), false},
 		{"behind", 0, at(180, 50, 0), false},
 		{"heading rotates cone", 90, at(100, 50, 0), true},
 		{"heading rotates cone (out)", 90, at(0, 50, 0), false},
@@ -265,8 +265,8 @@ func TestHitCone(t *testing.T) {
 		{170, -180, 180, true}, {-179, -180, 180, true},
 		{100, -260, 45, true}, // span 305° from -260 (= 100°) ccw to 45
 		{60, -260, 45, false},
-		{-20, 180, -10, true}, // start > end: ccw arc 180 → 350
-		{10, 180, -10, false},
+		{-20, 180, -10, false}, // start > end: plain [min,max] = [-10,180] (0x5048B0)
+		{10, 180, -10, true},
 	} {
 		if got := angleInSpan(c.a, c.s, c.e); got != c.want {
 			t.Errorf("angleInSpan(%v, %v..%v) = %v", c.a, c.s, c.e, got)

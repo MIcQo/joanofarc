@@ -30,6 +30,6 @@ rect L2 @0,0 1024x768 rgba=0,0,0,150
 sprite L2 COMMELE/popup @310,276
 text L2 "Do you really want to quit?\n(you will lose all unsaved progress)" font=Goudy14(22) white @334,316 box=356 align=1 gap=2
 sprite L2 COMMELE/cbut_ot @370,426
-text L2 "OK" font=Goudy_bold_18 @370,426 box=110 align=1 vbox=24
+text L2 "OK" font=Goudy14(22) white @370,426 box=110 align=1 vbox=24
 sprite L2 COMMELE/cbut_ot @544,426
-text L2 "Cancel" font=Goudy_bold_18 @544,426 box=110 align=1 vbox=24
+text L2 "Cancel" font=Goudy14(22) white @544,426 box=110 align=1 vbox=24

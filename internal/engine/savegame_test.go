@@ -194,9 +194,17 @@ func TestRetailLoadThenResave(t *testing.T) {
 		t.Run(c.file, func(t *testing.T) {
 			sf := retailSave(t, root, c.file)
 			s := bringUp(t, fsys, c.step)
+			var gotMinute float32 = -1
+			s.setMinute = func(m float32) { gotMinute = m }
 			rep, err := s.Load(sf)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if want := savecompat.ViewFromCalendar(sf.Sections[0].FixedRecs[0]).Minutes; gotMinute != want {
+				t.Errorf("section 1 minute %v after load, save has %v", gotMinute, want)
+			}
+			if want := savecompat.ViewFromBattle(sf.Sections[3].Battle).PlayMs; uint32(s.playMs(s.m.Clock())) != want {
+				t.Errorf("mission play time %d after load, save has %d", s.playMs(s.m.Clock()), want)
 			}
 			retUnits := sf.Sections[12].Units
 			live := 0

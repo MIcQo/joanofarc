@@ -11,6 +11,7 @@ import (
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/savecompat"
+	"joanofarc/internal/world"
 )
 
 // soundRows is a SOUND table with STDSet's sorted-id and variant semantics.
@@ -185,4 +186,22 @@ func TestTerrainTextureAtAndPlaceAudio(t *testing.T) {
 	if terrainTextureAt(g, 500, 10) != "" || terrainTextureAt(nil, 0, 0) != "" {
 		t.Fatal("out of range must be empty")
 	}
+}
+
+func TestHeroPlaceAudioUsesTerritories(t *testing.T) {
+	w := &world.World{Territories: []resources.TerritoryDef{
+		{Name: "A", Scale: "paris", Areas: []resources.TerritoryArea{{Type: "circle", Center: [2]float32{100, 100}, Radius: 50}}},
+		{Name: "B", Scale: "castle", Areas: []resources.TerritoryArea{{Type: "rectangle", Points: [][2]float32{{500, 500}, {600, 600}}}}},
+	}}
+	ps := &playSession{mp: &missionPreview{world: w}}
+	check := func(x, y float32, wantChurch, wantCity bool) {
+		t.Helper()
+		ps.pos = [3]float32{x, y, 0}
+		if c, ct := ps.heroPlaceAudio(); c != wantChurch || ct != wantCity {
+			t.Fatalf("(%v,%v): church=%v city=%v", x, y, c, ct)
+		}
+	}
+	check(110, 90, true, true)
+	check(550, 550, false, true)
+	check(300, 300, false, false)
 }

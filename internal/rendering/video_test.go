@@ -14,6 +14,8 @@ func TestFitRect(t *testing.T) {
 		{640, 480, 1024, 768, 0, 0, 1024, 768},   // 4:3 fills the canvas
 		{1280, 720, 1024, 768, 0, 96, 1024, 576}, // 16:9 letterboxed
 		{320, 480, 1024, 768, 256, 0, 512, 768},  // portrait pillarboxed
+		{800, 450, 1024, 768, 0, 96, 1024, 576},  // INTRO: float32 1.28 product reaches 1024 (i15 Q1)
+		{512, 288, 1024, 768, 0, 96, 1024, 576},
 		{0, 0, 1024, 768, 0, 0, 0, 0},
 	}
 	for _, c := range cases {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	fscript "joanofarc/internal/format/script"
 )
@@ -57,19 +58,25 @@ type Scenario struct {
 // own stream, independent of the simulation RNG in internal/engine/rng.
 type GameRNG struct{ S uint32 }
 
-// Rand returns 0..n-1; n <= 0 gives 0.
+// Rand returns 0..n-1. 0x590540 advances the state first, so a non-positive
+// range still consumes one draw; the product ends in a LOGICAL shift right by
+// 15 (0x590576, i21), so a negative range wraps like the original.
 func (r *GameRNG) Rand(n int) int {
 	r.S = r.S*0x015A4E35 + 1
-	return int((int32(n) * int32((r.S>>16)&0x7FFF)) >> 15)
+	return int(uint32(int32(n)*int32((r.S>>16)&0x7FFF)) >> 15)
 }
 
 // Config creates a VM.
 type Config struct {
-	Host   Host
-	Funcs  Registry   // nil = Core()
-	Preds  Predicates // nil with Funcs nil = core predicates
-	State  *Scenario  // nil = new
-	Seed   uint32     // initial state of the script RNG (deterministic; default 0)
+	Host  Host
+	Funcs Registry   // nil = Core()
+	Preds Predicates // nil with Funcs nil = core predicates
+	State *Scenario  // nil = new
+	Seed  uint32     // initial state of the script RNG (deterministic; default 0)
+	// Rand, when set, replaces the private script RNG so the VM draws from the
+	// one shared simulation stream (0xA45FA8, i21): the function returns 0..n-1
+	// like GameRNG.Rand.
+	Rand   func(n int) int
 	Log    *slog.Logger
 	Trace  func(name string, args []Value) // called for every built-in call
 	Unimpl func(id int, name string)       // called once per unimplemented id
@@ -86,6 +93,8 @@ type VM struct {
 	src   *fscript.Script
 	root  *rootNode
 	vars  []Value
+	// includes holds the compiled include roots by lower-case path.
+	includes map[string]*includeNode
 
 	// pauseDeadline is the one global pause_script deadline (0xA6A254).
 	pauseDeadline int64
@@ -136,6 +145,7 @@ func (vm *VM) Reload() {
 	vm.initIncludes(vm.src.Body)
 	vm.pauseDeadline = 0
 	vm.root = &rootNode{}
+	vm.includes = nil // a rebuild re-parses every named root: no stale cursors or run-once flags
 	vm.root.kids = vm.compile(vm.src.Body.Stmts, vm.root)
 	vm.Err = nil
 }
@@ -381,7 +391,18 @@ func (vm *VM) compileStmt(s fscript.Stmt, parent container) node {
 	case *fscript.Include:
 		// The included script is a standalone root (parent 0): exit inside
 		// it resets only its own containers (i3 §1).
+		// 0x645DE0 parses a named root once and every include site points at
+		// that root, so all sites share its cursors, run-once state and
+		// variables (i21): the node is built at the first site only.
+		key := strings.ToLower(n.Path)
+		if b, ok := vm.includes[key]; ok {
+			return b
+		}
 		b := &includeNode{}
+		if vm.includes == nil {
+			vm.includes = map[string]*includeNode{}
+		}
+		vm.includes[key] = b
 		b.kids = vm.compile(n.Script.Body.Stmts, b)
 		return b
 	case *fscript.Init:

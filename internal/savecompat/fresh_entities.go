@@ -60,7 +60,8 @@ type ObjectItemSpec struct {
 // ObjectItemClassKnown reports the classes the section 10 reader knows.
 func ObjectItemClassKnown(class uint16) bool {
 	_, ok := DefaultItemExtraSizes[class]
-	return ok
+	_, tpl := itemTemplates[class] // a class the reader knows still needs a fresh-save template
+	return ok && tpl
 }
 
 // NewObjectItem builds the section 10 snapshot of a CreateObject item.
@@ -131,13 +132,18 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 }
 
 // FacilityClassID maps a .pla FACILITY_CLASS to the section 9 class id:
-// BARRACK 1, SHOP 2 [C on Mission2-AutoSave]. RECRUIT and WORKSHOP are open.
+// BARRACK 1, SHOP 2 [C on Mission2-AutoSave]; RECRUIT 3 and WORKSHOP 16 (i23
+// 9.1, 0x46D820). NewFacility has no writer layout for those two yet.
 func FacilityClassID(name string) (uint16, bool) {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
 	case "BARRACK":
 		return 1, true
 	case "SHOP":
 		return 2, true
+	case "RECRUIT":
+		return 3, true
+	case "WORKSHOP":
+		return 16, true
 	}
 	return 0, false
 }

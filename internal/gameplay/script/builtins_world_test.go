@@ -295,7 +295,7 @@ func TestCutSceneWipeBlackHold(t *testing.T) {
 func TestCutSceneBlackScreenWait(t *testing.T) {
 	src := `{
 		INT black INT done
-		FUNC("start_cut_scene_2", 1, 0, 3, 200, 90, 1)
+		FUNC("start_cut_scene_2", 1, 0, 3, 200, 90, 0, 1) // the wipe flag is the 7th argument
 		WAIT { FUNC("is_cut_scene_status_black_screen") }
 		black = 1
 		FUNC("end_cut_scene_2", 0, 1)

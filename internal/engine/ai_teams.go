@@ -273,7 +273,7 @@ func (rt *aiRuntime) updateFormation(l int, recentre bool) {
 			HasSlot: rdF32(mr.Raw[:], unitOffSlotDepth) != 0,
 		})
 	}
-	for _, a := range ai.MatchSlots(members, slots, anchor, old, delta) {
+	for _, a := range ai.MatchSlots(members, slots, [2]float32{lp[0], lp[1]}, old, delta) { // slot world = NEW anchor + offset [C i16 Q3.2]
 		mr := rt.rec(a.Rec)
 		sl := slots[a.Slot]
 		wrF32(mr.Raw[:], unitOffSlotX, sl.OffX)
@@ -347,29 +347,40 @@ func (rt *aiRuntime) freezePrevAnchor(l int) {
 // at the leader's position plus its slot offset, facing the leader's heading
 // (0x4C09A0). Returns the new recno, 0 when nothing could be made. The actor
 // is created by the next script sync.
+// recruitType finds the rank-0 type of the leader's race (0x4C09A0: the type is
+// searched before any payment). ok is false when the type table or the leader
+// type is unavailable.
+func (rt *aiRuntime) recruitType(leader int) (typeID int, ok bool) {
+	if rt.ps == nil || rt.ps.mp.script == nil {
+		return 0, false
+	}
+	sc := rt.ps.mp.script
+	lr := rt.rec(leader)
+	if lr == nil || sc.utypes == nil {
+		return 0, false
+	}
+	lt, found := sc.utypes.ByID(int(binary.LittleEndian.Uint16(lr.Raw[entities.UnitOffType:])))
+	if !found {
+		return 0, false
+	}
+	race := lt.Def.Raw["raceid"]
+	for i := len(sc.utypes.Types) - 1; i >= 0; i-- {
+		t := sc.utypes.Types[i]
+		if t.Def.Raw["raceid"] == race && rankingID(t.Def.Raw["ranking"]) == 0 {
+			return t.ID, true
+		}
+	}
+	return 0, true
+}
+
 func (rt *aiRuntime) recruitOne(leader int) int {
 	if rt.ps == nil {
 		return 0
 	}
 	sc := rt.ps.mp.script
 	lr := rt.rec(leader)
-	if sc == nil || lr == nil || sc.utypes == nil {
-		return 0
-	}
-	lt, ok := sc.utypes.ByID(int(binary.LittleEndian.Uint16(lr.Raw[entities.UnitOffType:])))
-	if !ok {
-		return 0
-	}
-	race := lt.Def.Raw["raceid"]
-	typeID := 0
-	for i := len(sc.utypes.Types) - 1; i >= 0; i-- {
-		t := sc.utypes.Types[i]
-		if t.Def.Raw["raceid"] == race && rankingID(t.Def.Raw["ranking"]) == 0 {
-			typeID = t.ID
-			break
-		}
-	}
-	if typeID == 0 {
+	typeID, ok := rt.recruitType(leader)
+	if !ok || typeID == 0 || lr == nil {
 		return 0
 	}
 	rec := sc.SpawnUnitByType(typeID, int(lr.NationID))

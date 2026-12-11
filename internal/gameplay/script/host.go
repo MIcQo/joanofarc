@@ -114,8 +114,10 @@ func (*BaseHost) UnitDir(u int) float64                           { return 0 }
 func (h *BaseHost) CutsceneCameraDone() bool {
 	return h.world == nil || h.Now >= h.world.Cut.CameraEnd || h.world.Cut.Skip || !h.world.Cut.Active
 }
-func (h *BaseHost) BuyOpen() bool             { return h.World().BuyOpen(h.Now) }
-func (h *BaseHost) TitleBusy() bool           { return h.World().TitleUntil >= h.Now }
+func (h *BaseHost) BuyOpen() bool { return h.World().BuyOpen(h.Now) }
+func (h *BaseHost) TitleBusy() bool {
+	return h.World().TitleUntil != 0 && h.World().TitleUntil >= h.Now
+}                                             // 0 = no title shown (the zero value is not a deadline at Now == 0)
 func (h *BaseHost) BriefOpen() bool           { return h.World().BriefOpen(h.Now) }
 func (h *BaseHost) LetterOpen() bool          { return h.World().LetterOpen(h.Now) }
 func (h *BaseHost) CutState() int             { return h.World().CutStateAt(h.Now) }

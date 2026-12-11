@@ -286,9 +286,13 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 		}
 		return out
 	}
+	// i22 section 6: the audio page (23 text sites) draws Goudy14(22) white. The
+	// video/input/game pages draw no text in the original (sprite labels); the Go
+	// rows keep text there [H] and use the same font.
+	rowFont := FontScreenBody
 	for i, r := range OptionRows(m.Page) {
 		y := optRowY0 + optRowPitch*i + sh
-		out.Num(1, FontScreenLabel, a.String("OPTMENU", r.Label), optLabelRight, y, White)
+		out.Num(1, rowFont, a.String("OPTMENU", r.Label), optLabelRight, y, White)
 		cur := r.Selection(m.Store.Get(r.Key))
 		if r.Kind == OptSlider {
 			cy := y + optCtlDY
@@ -304,7 +308,7 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 				out.Rect(1, x, y+optCtlDY+15, w, 32, selRow)
 				out.Sprite(1, TableCommon2, "hl_mark", x, y+optCtlDY+15)
 			}
-			out.BoxText(1, FontScreenLabel, a.String("OPTMENU", str), x, y+optCtlDY+15, x+w-1, y+optCtlDY+46, White)
+			out.BoxText(1, rowFont, a.String("OPTMENU", str), x, y+optCtlDY+15, x+w-1, y+optCtlDY+46, White)
 		}
 	}
 	for _, b := range OptionButtons(a, m) {

@@ -217,3 +217,33 @@ func TestBuildEndingDrawsScaledPictureAndMasks(t *testing.T) {
 		t.Fatalf("masks are drawn last:\n%s", s)
 	}
 }
+
+// i22 Appendix A: T4074a0 args are bottom-right coords, so every text slide wraps at 550 px.
+func TestEndingTextWrapWidth(t *testing.T) {
+	for _, kind := range []int{EndingGood, EndingBad} {
+		e := NewEnding(kind)
+		for i := 0; i < 400 && !e.Done(); i++ {
+			e.Advance(500)
+			if len(e.Texts) > 0 && e.B.W != 550 {
+				t.Fatalf("kind %d state %d: wrap width %d, want 550", kind, e.State, e.B.W)
+			}
+		}
+	}
+	for _, tbl := range [][]endSlide{goodSlides, badSlides} {
+		for _, s := range tbl {
+			if len(s.text) > 0 && s.bw-s.bx != 550 {
+				t.Fatalf("slide %s state %d: box %d wide, want 550", s.sprite, s.state, s.bw-s.bx)
+			}
+		}
+	}
+}
+
+// 0x6CF8A0 tests only the widgets' alpha: B1's scroll (1068 px at 33 px/s) is still
+// running when its text has faded, which must not stall the swap.
+func TestEndingSwapIgnoresRunningScroll(t *testing.T) {
+	e := NewEnding(EndingBad)
+	advanceTo(e, 3000+31000, 33)
+	if e.State < 3 {
+		t.Fatalf("state %d at 34 s: swap stalled on the scroll", e.State)
+	}
+}

@@ -8,6 +8,7 @@ import (
 
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
@@ -140,7 +141,12 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				// RNG order [H: the original shares the one global generator].
 				dropRNG := rng.New(e.RNG.Sim.Seed() ^ 0xD20D20D2)
 				host.DropRand = func(n int) int { return int(dropRNG.Range(uint32(n))) }
-				scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused)
+				// 0x590540 on the one global stream (0xA45FA8): the script's
+				// random_number and search_for_unit draw from the sim RNG (i21).
+				simRand := func(n int) int { return int(e.RNG.Sim.Intn(int32(n))) }
+				host.SearchRand = simRand
+				scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused,
+					func(c *gscript.Config) { c.Rand = simRand })
 				if err != nil {
 					return err
 				}

@@ -1,8 +1,6 @@
 package rendering
 
 import (
-	"math"
-
 	"joanofarc/internal/platform"
 )
 
@@ -67,7 +65,8 @@ func FitRect(srcW, srcH, dstW, dstH float32) (x, y, w, h float32) {
 	if t := dstH / srcH; t < s {
 		s = t
 	}
-	r := func(v float32) float32 { return float32(math.Round(float64(v))) }
-	w, h = r(srcW*s), r(srcH*s)
-	return r((dstW - w) / 2), r((dstH - h) / 2), w, h
+	// 0x6D5B6B (i15 Q1): float32 factor, __ftol (truncation) of the float32
+	// product, signed integer halving that rounds toward zero.
+	iw, ih := int(float32(srcW*s)), int(float32(srcH*s))
+	return float32((int(dstW) - iw) / 2), float32((int(dstH) - ih) / 2), float32(iw), float32(ih)
 }

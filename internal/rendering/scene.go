@@ -363,6 +363,17 @@ func (s *Scene) renderToTarget(
 		stats.ActorDraws++
 	}
 
+	// Pass 5a: Z-pass stencil shadow volumes (doc 06 §7, Q5.3). h7 5.2 / 0.1: FUN_005EBAC0 runs
+	// the volumes and tint quad in the opaque pass, before transparents and grass.
+	stats.PassOrder = append(stats.PassOrder, "stencil_shadows")
+	if s.Shadows.Level >= 2 && !r.ShadowMaps && len(shadowCasters) > 0 {
+		draws, err := s.renderStencilShadows(shadowCasters, vp, light)
+		if err != nil {
+			return stats, err
+		}
+		stats.ShadowVolumeDraws = draws
+	}
+
 	// Pass 5: Render transparent geometry back-to-front + dynamic grass with distance alpha.
 	stats.PassOrder = append(stats.PassOrder, "transparent_back_to_front")
 	if len(transparents) > 1 {
@@ -380,16 +391,6 @@ func (s *Scene) renderToTarget(
 	}
 	if err := s.renderGrass(vp, eye, light, &stats.GrassDraws); err != nil {
 		return stats, err
-	}
-
-	// Pass 6: Z-pass stencil shadow volumes (doc 06 §7, Q5.3).
-	stats.PassOrder = append(stats.PassOrder, "stencil_shadows")
-	if s.Shadows.Level >= 2 && !r.ShadowMaps && len(shadowCasters) > 0 {
-		draws, err := s.renderStencilShadows(shadowCasters, vp, light)
-		if err != nil {
-			return stats, err
-		}
-		stats.ShadowVolumeDraws = draws
 	}
 
 	// Pass 7: Key-sorted late RenderOrder queue (doc 06 §3).
@@ -492,13 +493,22 @@ func (s *Scene) renderSkybox(cam Camera, light ActiveLightState, clip bool, clip
 	return nil
 }
 
+// reflFog is FOGVERTEXMODE during the planar reflection: NONE (h7 section 1.3,
+// DAT_00A52569 != 0) instead of the scene's linear fog.
+func reflFog(reflecting bool, f FogMode) FogMode {
+	if reflecting {
+		return FogNone
+	}
+	return f
+}
+
 func (s *Scene) renderTerrain(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightState, clip bool, clipPlane [4]float32, drawCount *int) error {
 	if s.Terrain == nil || len(s.Terrain.Batches) == 0 {
 		return nil
 	}
 	key := ShaderKey{
 		Kind:      ShaderTerrain,
-		Fog:       s.FogMode,
+		Fog:       reflFog(clip, s.FogMode),
 		Scatter:   light.Scatter.Enabled,
 		ClipPlane: clip,
 	}
@@ -558,6 +568,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 	if fog == FogNone {
 		fog = s.FogMode
 	}
+	fog = reflFog(clip, fog)
 	key := ShaderKey{
 		Kind:        ShaderStandard,
 		Skinned:     len(p.Bones) > 0,
@@ -709,7 +720,7 @@ func (s *Scene) renderWaterReflection(cam Camera, light ActiveLightState) error 
 	s.State.SetViewport(0, 0, s.waterReflRT.Width, s.waterReflRT.Height)
 	s.State.SetColorMask(true, true, true, true)
 	s.State.SetDepthState(true, true, platform.CompareLessEqual)
-	dev.Clear(true, true, false, [4]float32{light.SkyTint[0], light.SkyTint[1], light.SkyTint[2], 1.0})
+	dev.Clear(true, true, false, [4]float32{light.FogColor[0], light.FogColor[1], light.FogColor[2], 1.0}) // h7 1.3: fog colour clear
 
 	if err := s.renderSkybox(reflCam, light, true, clipPlane); err != nil {
 		return err

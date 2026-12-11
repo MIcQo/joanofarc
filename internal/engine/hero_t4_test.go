@@ -180,7 +180,8 @@ func TestArrowFallDropsMountedRider(t *testing.T) {
 	cb, a, v := synthetic(t)
 	vr, _ := cb.ps.mp.ents.Units.Get(int32(v.rec))
 	binary.LittleEndian.PutUint32(vr.Raw[unitOffMount:], 9)
-	v.stability = 20 // one ARR_FALL (25) from zero
+	a.ranged, a.dex = 50, 10 // non-zero damage: stability only runs on a real hit
+	v.stability = 20         // one ARR_FALL (25) from zero
 	cb.arrowHit(&shot{shooter: a.rec, origin: cb.pos(a), pr: &physics.Projectile{}}, v)
 	if v.action != rules.ActionHDrop {
 		t.Fatalf("action %#x", v.action)

@@ -144,6 +144,10 @@ func (e *EnvDirector) startOneShot(c int, eType string, scenario int) {
 // running one out over EnvFadeMs and then starts the new one.
 func (e *EnvDirector) drive(c, dtMs, want int, ok, loop bool) {
 	ch := &e.ch[c]
+	if loop && !ok && ch.state != musicIdle {
+		e.stop(c) // 0x4E6FE0: a missing candidate stops channel 0 at once (i19 Q1.22)
+		return
+	}
 	switch ch.state {
 	case musicIdle:
 		if ok && loop {

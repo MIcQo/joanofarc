@@ -171,8 +171,14 @@ func TestObjectAndFacilityBuilders(t *testing.T) {
 	if c, ok := FacilityClassID("SHOP"); !ok || c != 2 {
 		t.Error("SHOP")
 	}
-	if _, ok := FacilityClassID("WORKSHOP"); ok {
-		t.Error("WORKSHOP class id is open")
+	if c, ok := FacilityClassID("WORKSHOP"); !ok || c != 16 {
+		t.Error("WORKSHOP is class 16")
+	}
+	if c, ok := FacilityClassID("RECRUIT"); !ok || c != 3 {
+		t.Error("RECRUIT is class 3")
+	}
+	if DefaultItemExtraSizes[4] != 0x2D || DefaultItemExtraSizes[11] != -1 {
+		t.Error("WALL (4: 0x2D) and LADDER (11: -1) extra sizes")
 	}
 	fb, err := NewFacility(FacilitySpec{Class: 1, Recno: 1, Name: "Additional Spawn 9", X: 10306.28, Y: 12666.96, HD: 180, Width: 128, Length: 128, Place: 11})
 	if err != nil {

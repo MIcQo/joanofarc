@@ -142,9 +142,10 @@ func (c *Clock) StepTick() int64 {
 	dtMS := TickDeltaMS(c.Tick)
 	c.Tick++
 	c.LastDeltaMS = dtMS
+	c.ScaledDeltaMS = int64(float32(dtMS) * c.TimeScale) // sys+0x36: speed 0 (pause) freezes game time
 	c.RealTimeMS += dtMS
 	if !c.Paused {
-		c.GameTimeMS += dtMS
+		c.GameTimeMS += c.ScaledDeltaMS
 	}
 	return dtMS
 }

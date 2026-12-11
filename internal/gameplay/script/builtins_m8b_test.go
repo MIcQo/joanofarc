@@ -317,8 +317,9 @@ func TestM8bItemQueries(t *testing.T) {
 		px = FUNC("get_item_pos_x", 4) pz = FUNC("get_item_pos_z", 4) pbad = FUNC("get_item_pos_x", 99)
 	`)
 	ints(t, vm, map[string]int{"g1": 1, "g0": 0, "w1": 1, "b1": 1, "b0": 0, "bad": 0, "dist": 13, "dist0": 0, "fl": 0, "ret": 1})
-	// Target at atan2(4,3) = 53.13 degrees with heading 0 -> truncated 53.
-	ints(t, vm, map[string]int{"rot": 53, "ad": 53, "ad0": 0})
+	// Target at atan2(4,3) = 53.13 degrees with heading 0: 0x505A00 is heading
+	// minus bearing (i17), so -53.13 truncates to -53.
+	ints(t, vm, map[string]int{"rot": -53, "ad": -53, "ad0": 0})
 	if v, _ := vm.Var("px"); v.F != 3 {
 		t.Errorf("px %v", v.F)
 	}
@@ -348,7 +349,7 @@ func TestM8bBearingAndAngleDiff(t *testing.T) {
 		d0 = FUNC("get_angle_diff", 1, 2) d1 = FUNC("get_angle_diff", 2, 1) inv = FUNC("get_angle_diff", 1, 9)
 		same = FUNC("get_angle_diff", 1, 1)
 	`)
-	ints(t, vm, map[string]int{"d0": 0, "d1": -90, "inv": 0, "same": 0})
+	ints(t, vm, map[string]int{"d0": 0, "d1": 90, "inv": 0, "same": 0})
 }
 
 func TestM8bWillBeAttackedAndKnockDown(t *testing.T) {

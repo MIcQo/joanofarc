@@ -40,13 +40,17 @@ type Fighter struct {
 	// [C i23 section 4].
 	WeaponMult, PowerMult   float32
 	ReduceMelee, ReduceRank float32
+	// Mods marks the four factors above as set: a genuine 0.0 (for example
+	// 100% damage reduction) then stays 0.0 instead of reading as unset [C i23].
+	Mods bool
 	// RangedAmmo: an ammo item is equipped, the ranged power divides by 200
 	// instead of 100 (0x510BF0, RangedValue then is bow + ammo).
 	RangedAmmo bool
 }
 
-func orOne(f float32) float32 {
-	if f == 0 {
+// modOne reads an enhancer factor: unset (0 without Mods) is 1.
+func modOne(set bool, f float32) float32 {
+	if f == 0 && !set {
 		return 1
 	}
 	return f
@@ -97,8 +101,8 @@ func (c DamageConsts) MoraleFactor(m int) float32 {
 // MeleePower is 0x5104F0 steps 2-3: (str*STR_DAM + weapon - WP_DAMG + 100) *
 // actionDamage / 100.
 func (c DamageConsts) MeleePower(a Fighter) float32 {
-	base := float32(a.WeaponValue)*orOne(a.WeaponMult) - float32(c.WpDamg) + 100
-	return (float32(a.Strength)*c.StrDam + base) * float32(a.ActionDamage) / 100 * orOne(a.PowerMult)
+	base := float32(a.WeaponValue)*modOne(a.Mods, a.WeaponMult) - float32(c.WpDamg) + 100
+	return (float32(a.Strength)*c.StrDam + base) * float32(a.ActionDamage) / 100 * modOne(a.Mods, a.PowerMult)
 }
 
 // RangedPower is 0x510BF0: (dex*DEX_DAM + 100) * item / 100.
@@ -107,7 +111,7 @@ func (c DamageConsts) RangedPower(a Fighter) float32 {
 	if a.RangedAmmo {
 		div = 200
 	}
-	return (float32(a.Dexterity)*c.DexDam + 100) * (float32(a.RangedValue) * orOne(a.WeaponMult)) / div * orOne(a.PowerMult)
+	return (float32(a.Dexterity)*c.DexDam + 100) * (float32(a.RangedValue) * modOne(a.Mods, a.WeaponMult)) / div * modOne(a.Mods, a.PowerMult)
 }
 
 // Defence is the D term: moraleD * (def*(100-pierce)*DEF_RAT/100 + armour*AMR_DEF).
@@ -153,7 +157,7 @@ func (c DamageConsts) MeleeDamage(a, d Fighter, diffD float32, pierce int) int {
 	if k1 == 0 {
 		k1 = 1
 	}
-	dmg := c.core(k1*c.MoraleFactor(a.Morale)*p, c.Defence(d, pierce)) * orOne(d.ReduceMelee)
+	dmg := c.core(k1*c.MoraleFactor(a.Morale)*p, c.Defence(d, pierce)) * modOne(d.Mods, d.ReduceMelee)
 	if a.IsMain {
 		if a.Crit {
 			dmg *= 2
@@ -196,7 +200,7 @@ func (c DamageConsts) RangedDamage(a, d Fighter, dist float32, kind int, diffD f
 	if a.HostileToPlayer {
 		p *= diffD
 	}
-	dmg := c.core(p*c.MoraleFactor(a.Morale)*RangedK1, c.Defence(d, pierce)) * orOne(d.ReduceRank)
+	dmg := c.core(p*c.MoraleFactor(a.Morale)*RangedK1, c.Defence(d, pierce)) * modOne(d.Mods, d.ReduceRank)
 	if !d.ClassSiege {
 		dmg *= c.FallOff(dist)
 	}

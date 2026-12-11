@@ -203,8 +203,8 @@ func (m *moviesMode) skip() {
 	now := m.e.Clock.GameTimeMS
 	m.stopMovie()
 	switch m.state {
-	case 1:
-		m.state, m.stamp = 2, now
+	case 1: // 0x6D6130: state++, and a new state 2 is bumped to 3 (the TREVOR card is skipped too)
+		m.state, m.stamp = 3, now
 	case 2:
 		m.state = 3
 	case 3:
@@ -322,6 +322,11 @@ func (m *moviesMode) openSink(p *movie.Player) {
 		music, _, _ := mix.Volumes()
 		m.sink = &movieSink{mix: mix, own: own, prevMusic: music}
 	}
+	if m.sink.prevMusic == 0 {
+		// i15 Q3: the movie audio only starts while the music source is on
+		// (volume != 0); the 77 gain is never forced over a muted setting.
+		return
+	}
 	rate, ch := p.AudioFormat()
 	mix := m.sink.mix
 	_, env, sfx := mix.Volumes()
@@ -334,7 +339,11 @@ func (m *moviesMode) pumpAudio() {
 	if m.sink == nil || m.player == nil {
 		return
 	}
-	if s := m.player.TakeAudio(); len(s) > 0 {
+	s := m.player.TakeAudio()
+	if m.sink.prevMusic == 0 {
+		s = nil // muted: the samples are dropped
+	}
+	if len(s) > 0 {
 		if err := m.sink.mix.QueueStream(s); err != nil {
 			m.e.Logger.Warn("movie audio queue failed", "err", err)
 		}

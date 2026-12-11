@@ -181,11 +181,18 @@ func TestDuplicatePositionIsSkippedAndCullByMaxDist(t *testing.T) {
 	r.mix.SetListener([3]float32{0, 0, 0}, [3]float32{1, 0, 0}, [3]float32{0, 0, 1})
 	at := [3]float32{100, 0, 0}
 	r.sys.PostActionSound(ActionSound{Unit: 1, Code: "AAA", Pos: at})
-	r.sys.PostActionSound(ActionSound{Unit: 2, Code: "AAA", Pos: at}) // same position: skipped
-	r.sys.PostActionSound(ActionSound{Unit: 3, Code: "AAA", Pos: [3]float32{900, 0, 0}})
+	// Action sounds (expiry != 0) skip the duplicate test (0x4C0680, entry+0x2A).
+	r.sys.PostActionSound(ActionSound{Unit: 2, Code: "AAA", Pos: at})
+	r.sys.PostActionSound(ActionSound{Unit: 3, Code: "AAA", Pos: [3]float32{900, 0, 0}}) // out of radius
 	r.sys.Advance(1)
-	if len(r.dev.Starts) != 1 {
-		t.Fatalf("starts = %d, want 1 (duplicate and out-of-radius dropped)", len(r.dev.Starts))
+	if len(r.dev.Starts) != 2 {
+		t.Fatalf("starts = %d, want 2 (out-of-radius dropped, same-position action sound kept)", len(r.dev.Starts))
+	}
+	// A persistent stage trigger at an occupied position is the duplicate case.
+	r.sys.AddTrigger("AAA", at, 0)
+	r.sys.Advance(1)
+	if len(r.dev.Starts) != 2 {
+		t.Fatalf("starts = %d, want the trigger duplicate dropped", len(r.dev.Starts))
 	}
 }
 

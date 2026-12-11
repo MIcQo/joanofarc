@@ -106,8 +106,9 @@ func enemyNearHero(t *testing.T, ps *playSession, dist float32) *missionActor {
 	t.Helper()
 	for _, a := range ps.mp.actors {
 		en := ps.ai.ents[int(a.recno)]
-		if a.nation == 1 && en.hasRow && en.aiID >= 1 && en.aiID <= 5 && clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: "A"}) != nil {
-			a.pos = [3]float32{ps.pos[0] + dist, ps.pos[1], ps.pos[2]}
+		if a.nation == 1 && ps.ai.Leader(int(a.recno)) == 0 && en.hasRow && en.aiID >= 1 && en.aiID <= 5 && clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: "A"}) != nil {
+			ps.ai.EndTask(int(a.recno))                                // spawn task IDLE(7) has no native engage code; the script wakes it
+			a.pos = [3]float32{ps.pos[0] - dist, ps.pos[1], ps.pos[2]} // away from the allied Jean de Metz east of the hero
 			a.mover = nil
 			a.place()
 			return a
@@ -277,10 +278,11 @@ func TestPlayAIManyEngageHero(t *testing.T) {
 		var group []*missionActor
 		for _, a := range ps.mp.actors {
 			en := ps.ai.ents[int(a.recno)]
-			if a.nation != 1 || en == nil || !en.hasRow || en.aiID < 1 || en.aiID > 5 ||
+			if a.nation != 1 || en == nil || ps.ai.Leader(int(a.recno)) != 0 || !en.hasRow || en.aiID < 1 || en.aiID > 5 ||
 				clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: "A"}) == nil {
 				continue
 			}
+			ps.ai.EndTask(int(a.recno)) // spawn task IDLE(7) does not engage until woken
 			ang := float64(len(group)) * 0.9
 			d := float32(250 + 40*len(group))
 			a.pos = [3]float32{ps.pos[0] + d*float32(math.Cos(ang)), ps.pos[1] + d*float32(math.Sin(ang)), ps.pos[2]}

@@ -259,6 +259,7 @@ func (lc *LightController) resolveStage(name string, preferSpecial bool) (Active
 	st := DefaultLightState()
 	st.StageName = name
 
+	haveAmbient := false
 	for _, l := range lights {
 		if !l.IsOn {
 			continue
@@ -266,6 +267,13 @@ func (lc *LightController) resolveStage(name string, preferSpecial bool) (Active
 		c := normalizeColorRGB(l.Red, l.Green, l.Blue)
 		switch l.Type {
 		case resources.LightAmbient:
+			// h7 section 3: ambient lights are summed (byte add, clamp 255) into RS AMBIENT.
+			if haveAmbient {
+				for i := range c {
+					c[i] = min(1, st.AmbientColor[i]+c[i])
+				}
+			}
+			haveAmbient = true
 			st.AmbientColor = c
 		case resources.LightDirectional:
 			st.SunColor = c

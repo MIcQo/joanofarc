@@ -82,7 +82,11 @@ func BuildWipe(l Layout, m WipeModel) *DrawList {
 	// Visible part of the sprite: [max(offset,0), min(offset+texW, W)).
 	x0, x1 := max(m.Offset, 0), min(m.Offset+texW, l.W)
 	if x1 > x0 {
-		out.Image(WipeLayer, WipeAtlas, x0-m.Offset, 0, x1-x0, WipeTexH, x0, 0, x1-x0, l.H)
+		srcX := x0 - m.Offset
+		if m.Flip { // the mirrored image's visible part is the opposite source range (i10 Q6)
+			srcX = texW - (x1 - m.Offset)
+		}
+		out.Image(WipeLayer, WipeAtlas, srcX, 0, x1-x0, WipeTexH, x0, 0, x1-x0, l.H)
 		if m.Flip {
 			out.Cmds[len(out.Cmds)-1].Flip = true
 		}

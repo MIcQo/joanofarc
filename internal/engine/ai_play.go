@@ -274,7 +274,8 @@ func (rt *aiRuntime) SetTarget(u, t int) { rt.get(u).target = t }
 
 func (rt *aiRuntime) hostile(a, b *aiEnt) bool {
 	na, nb := rt.nation(a), rt.nation(b)
-	return na != 0 && nb != 0 && rt.ps.nationsHostile(na, nb)
+	// 0x5094D0(A,B): only B's nation must be non-zero [C i4 section 4].
+	return nb != 0 && rt.ps.nationsHostile(na, nb)
 }
 
 func (rt *aiRuntime) nation(unit *aiEnt) int16 {
@@ -522,7 +523,8 @@ func (rt *aiRuntime) CanRush(u int) bool {
 }
 func (rt *aiRuntime) RefillEnergy(u int) {
 	if cu := rt.cb.get(u); cu != nil {
-		cu.ep = cu.maxE
+		cu.ep = rt.cb.effMaxE(cu) // 0x523700 getter, enhancers included
+		rt.cb.syncRecord(cu)
 	}
 }
 func (rt *aiRuntime) ScenarioIndex() int                    { return 0 }

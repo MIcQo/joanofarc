@@ -66,6 +66,9 @@ func (l *MsgLog) AddAt(stamp uint32, mission int, kind uint8, text, portrait str
 			return false
 		}
 	}
+	if kind == LogAttention && strings.EqualFold(portrait, "M0000") {
+		portrait = "M0009" // 0x4AD710 / 0x4AD9A0 (i10 Q1a): the attention popup name M0000 is replaced
+	}
 	l.recs = append(l.recs, LogEntry{Mission: mission, Kind: kind, Portrait: portrait, Text: text, Stamp: stamp})
 	return true
 }

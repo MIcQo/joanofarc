@@ -387,8 +387,8 @@ func TestScenePassOrderWaterStencilAndSavePreview(t *testing.T) {
 		"sort_cull_sectors",
 		"opaque_front_to_back",
 		"actors",
+		"stencil_shadows", // h7 5.2: shadows follow the opaque actors, before transparents
 		"transparent_back_to_front",
-		"stencil_shadows",
 		"render_order",
 		"ui_2d",
 	}
@@ -673,5 +673,24 @@ func TestSkyboxBindsFallbackTexturesWithoutClouds(t *testing.T) {
 		if dev.BoundTex[u] == 0 {
 			t.Fatalf("sky leaves texture unit %d empty", u)
 		}
+	}
+}
+
+// h7 1.3: FOGVERTEXMODE is NONE while the planar reflection renders.
+func TestReflectionDisablesFog(t *testing.T) {
+	if reflFog(true, FogLinear) != FogNone || reflFog(false, FogLinear) != FogLinear {
+		t.Fatal("reflection pass must drop linear fog, the main pass keep it")
+	}
+}
+
+// h7 section 3: ambient lights add into RS AMBIENT (clamped) instead of overwriting.
+func TestAmbientLightsSum(t *testing.T) {
+	lc := &LightController{CommonLights: &resources.LightSet{ByStage: map[string][]resources.LightEntry{"Noon": {
+		{IsOn: true, Type: resources.LightAmbient, Red: 0.25, Green: 0.5, Blue: 0.75},
+		{IsOn: true, Type: resources.LightAmbient, Red: 0.25, Green: 0.25, Blue: 0.5},
+	}}}}
+	st, ok := lc.EvaluateNamedStage("Noon")
+	if !ok || st.AmbientColor != [3]float32{0.5, 0.75, 1} {
+		t.Fatalf("ambient %v ok %v, want [0.5 0.75 1]", st.AmbientColor, ok)
 	}
 }

@@ -536,7 +536,9 @@ func (h *hudRuntime) closePage() {
 // pageInput drives the open full-screen page; click is the left-button press edge.
 func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missionScript) {
 	s := &h.sc
+	fresh := false
 	if h.pages.Current != s.page { // a page was opened or switched: build its model
+		fresh = true
 		s.page = h.pages.Current
 		s.hover, s.pressed = "", ""
 		switch s.page {
@@ -565,7 +567,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 		}
 	}
 	x, y, ok := h.canvasMouse(in)
-	esc := in.IsKeyPressed(platform.KeyEscape)
+	esc := in.IsKeyPressed(platform.KeyEscape) && !fresh // the Esc that opened the page must not close it
 	var id string
 	var hit bool
 	switch s.page {
@@ -591,6 +593,11 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 		if esc && s.menu.Confirm != ui.MenuNone {
 			s.menu.Confirm = ui.MenuNone
 			esc = false
+		}
+		if esc { // 0x6F3C90: Esc (like the hotkey) closes the in-game menu
+			h.pages.Close()
+			esc = false
+			return
 		}
 		if click && id != "" {
 			r := ui.MenuClick(s.menu, id)
@@ -630,7 +637,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			esc = true
 		}
 	}
-	if esc && s.page != ui.PageCard && s.page != ui.PageLog && s.page != ui.PageMenu {
+	if esc && s.page != ui.PageCard && s.page != ui.PageLog {
 		h.closePage()
 	}
 }

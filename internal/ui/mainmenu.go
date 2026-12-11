@@ -281,10 +281,23 @@ func (m *MainMenuModel) Advance(dtMS int64) MainMenuResult {
 			m.rowGo[i] = true
 		}
 	}
+	// The outgoing group is sent back first and the incoming group slides in once
+	// every outgoing row has left (i22 section 2 sub-menu: "first sent back ...
+	// then main rows slide in again") [H: the exact start predicate].
+	mainGone, subGone := true, true
+	for i := range m.mainX {
+		mainGone = mainGone && m.mainX[i] == mmOff
+		subGone = subGone && m.subX[i] == mmOff
+	}
 	for i := range m.mainX {
 		mainT, subT := float32(0), float32(mmOff)
 		if m.Sub {
 			mainT, subT = mmOff, 0
+			if !mainGone {
+				subT = mmOff
+			}
+		} else if !subGone {
+			mainT = mmOff
 		}
 		if m.rowGo[i] {
 			m.slideRow(i, &m.mainX[i], &m.mainS[i], mainT, dtMS)

@@ -25,7 +25,7 @@ func NewTexture2D(scene *Scene, pixels *image.NRGBA) *Texture2D {
 	}
 	device := scene.State.Device()
 	tex := device.CreateTexture2D(platform.TextureUpload{
-		Width: w, Height: h, Format: platform.TexRGBA8, ClampToEdge: true,
+		Width: w, Height: h, Format: platform.TexRGBA8, ClampToEdge: true, Nearest: true, // h7 5.7: UI images use POINT filtering
 		Mips: []platform.TextureMip{{Width: w, Height: h, Data: pixels.Pix[:w*h*4]}},
 	})
 	return &Texture2D{device: device, tex: tex, W: w, H: h}

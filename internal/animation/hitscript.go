@@ -59,8 +59,9 @@ func (h *HitScript) InCone(attacker [3]float32, headingDeg float32, target [3]fl
 	if horiz == 0 {
 		return true
 	}
-	bearing := math.Atan2(dy, dx)*180/math.Pi - float64(headingDeg)
-	return angleInSpan(bearing, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
+	// 0x505960 relative angle is heading minus bearing [C i17 Q4.16].
+	rel := float64(headingDeg) - math.Atan2(dy, dx)*180/math.Pi
+	return angleInSpan(rel, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
 }
 
 // InSwingVolume is the melee test of 0x5048B0 [i4 section 3]: the 3D distance
@@ -77,25 +78,20 @@ func (h *HitScript) InSwingVolume(attacker [3]float32, headingDeg float32, targe
 	if dx == 0 && dy == 0 {
 		return true
 	}
-	bearing := math.Atan2(dy, dx)*180/math.Pi - float64(headingDeg)
-	return angleInSpan(bearing, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
+	// 0x505960 relative angle is heading minus bearing [C i17 Q4.16].
+	rel := float64(headingDeg) - math.Atan2(dy, dx)*180/math.Pi
+	return angleInSpan(rel, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
 }
 
-// angleInSpan reports whether angle a (degrees) lies on the counter-clockwise
-// arc from start to end.
+// angleInSpan reports whether the relative angle a (degrees) lies in
+// [min(start,end), max(start,end)], tried at a, a-360 and a+360 [C i4 section 3,
+// 0x5048B0]. The bounds are not a wrapped CCW arc.
 func angleInSpan(a, start, end float64) bool {
-	span := end - start
-	if span >= 360 {
-		return true
+	lo, hi := math.Min(start, end), math.Max(start, end)
+	for _, v := range [3]float64{a, a - 360, a + 360} {
+		if v >= lo && v <= hi {
+			return true
+		}
 	}
-	span = math.Mod(span, 360)
-	if span < 0 {
-		span += 360
-	}
-	d := math.Mod(a-start, 360)
-	if d < 0 {
-		d += 360
-	}
-	const eps = 1e-9
-	return d <= span+eps || d >= 360-eps
+	return false
 }

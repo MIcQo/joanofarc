@@ -350,10 +350,16 @@ func (cb *combatSim) deathSound(v *cunit, vr *entities.Unit) {
 
 func (cb *combatSim) rewardKiller(v, k *cunit, vr, kr *entities.Unit) {
 	vl, kl := max(entities.UnitLevel(vr), 1), max(entities.UnitLevel(kr), 1) // [H] unset level reads as 1
+	hp0, ep0 := kr.HP, kr.Energy
 	cb.awardXP(k.rec, cb.killXP(v, k, vl, kl, kr.Raw[entities.UnitOffCritFlag] != 0), true)
-	// Level-ups may have changed the record: keep the combat copy in step.
-	if k.hero {
-		cb.refreshStats(k)
+	// Level-ups may have changed the record: keep the combat copy in step,
+	// including the level-up heal (syncRecord would overwrite it) [C i14].
+	cb.refreshStats(k)
+	if kr.HP != hp0 {
+		k.hp = int(kr.HP)
+	}
+	if kr.Energy != ep0 {
+		k.ep = int(kr.Energy)
 	}
 	tier := v.tier
 	ep := cb.kc.EPNor
@@ -469,6 +475,7 @@ func (cb *combatSim) reapCorpses() {
 		}
 	}
 	for _, cu := range gone {
+		cb.leaveTeam(cu.rec)
 		cb.ps.mp.ents.Units.Delete(int32(cu.rec)) // 0x51E1F0 -> 0x471530 free
 		cb.ps.removeMissionActor(cu.act)
 		cb.Reaped++
@@ -491,4 +498,52 @@ func (cb *combatSim) setMorale(u *cunit, ur *entities.Unit, next int) {
 		}
 	}
 	u.morale = entities.SetMorale(u.morale, next, has, drop, base)
+}
+
+// leaveTeam is the leader bookkeeping of the record removal (0x5288F0 via
+// 0x42FCB0, i14 G2 / i16 Q3.1): a member leaves its leader's list (count
+// drops, later entries shift down) and the formation is re-dealt; a leader
+// that is removed releases every member (leader and team fields cleared) so
+// a recycled recno never inherits a slot.
+func (cb *combatSim) leaveTeam(rec int) {
+	vr, ok := cb.ps.mp.ents.Units.Get(int32(rec))
+	if !ok {
+		return
+	}
+	if vr.Sub33 != nil { // disband (0x42DD70): every member leaves
+		sub := vr.Sub33[:]
+		for _, m := range teamList(sub) {
+			if mr, ok := cb.ps.mp.ents.Units.Get(int32(m)); ok && m != rec {
+				binary.LittleEndian.PutUint16(mr.Raw[entities.UnitOffLeader:], 0)
+				binary.LittleEndian.PutUint16(mr.Raw[entities.UnitOffTeam:], 0)
+			}
+		}
+		sub[teamOffCount] = 0
+		return
+	}
+	l := rdI16(vr.Raw[:], entities.UnitOffLeader)
+	lr, ok := cb.ps.mp.ents.Units.Get(int32(l))
+	if !ok || l == rec || lr.Sub33 == nil {
+		return
+	}
+	sub := lr.Sub33[:]
+	n := int(int8(sub[teamOffCount]))
+	for i := 0; i < n && 3+2*i+2 <= len(sub); i++ {
+		if int(int16(binary.LittleEndian.Uint16(sub[3+2*i:]))) != rec {
+			continue
+		}
+		for j := i; j+1 < n && 3+2*j+4 <= len(sub); j++ {
+			copy(sub[3+2*j:3+2*j+2], sub[3+2*(j+1):3+2*(j+1)+2])
+		}
+		if 3+2*(n-1)+2 <= len(sub) {
+			binary.LittleEndian.PutUint16(sub[3+2*(n-1):], 0)
+		}
+		sub[teamOffCount] = byte(n - 1)
+		break
+	}
+	binary.LittleEndian.PutUint16(vr.Raw[entities.UnitOffLeader:], 0)
+	binary.LittleEndian.PutUint16(vr.Raw[entities.UnitOffTeam:], 0)
+	if cb.ps.ai != nil {
+		cb.ps.ai.updateFormation(l, true) // 0x5288F0 ends in 0x4FA0F0(1,1)
+	}
 }

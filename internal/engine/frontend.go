@@ -778,6 +778,7 @@ func (f *missionFlow) input(in platform.InputSnapshot) bool {
 	}
 	switch id {
 	case ui.GOIDRestart:
+		f.over = nil // 0x6B8CF0: the panel hides before the reload
 		fe.restart()
 	case ui.GOIDLoad:
 		f.over = nil
@@ -785,6 +786,7 @@ func (f *missionFlow) input(in platform.InputSnapshot) bool {
 			f.pv.hud.pages.Press(ui.PageLoad)
 		}
 	case ui.GOIDQuit:
+		f.over = nil                // 0x6B7D50 hides the panel, then 0x6E4C00(0)
 		fe.startQuit(ui.QuitToMenu) // no confirm [C Q9]
 	}
 	return true

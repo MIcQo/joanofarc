@@ -17,8 +17,10 @@ var DefaultItemExtraSizes = map[uint16]int{
 	1:  0x19,
 	2:  0xC,
 	3:  0xC,
+	4:  0x2D, // WALL: 45 raw bytes after the base record (0x481A70, i23 9.2)
 	6:  -1,
 	10: 0xB,
+	11: -1, // LADDER: base record only (i23 9.2)
 	17: -1,
 	20: -1,
 }

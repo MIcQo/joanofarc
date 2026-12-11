@@ -34,6 +34,11 @@ type unitsHost struct {
 	drops            *resources.DropLists
 	dropInf, dropCap [7]int
 	DropRand         func(n int) int
+	// SearchRand is the shared simulation stream search_for_unit draws from
+	// (0..n-1); nil makes every re-roll of the search fail. IdleHook runs
+	// set_idle's 0x508B90 body.
+	SearchRand func(n int) int
+	IdleHook   func(u int)
 
 	// main is the controlled hero as the play session selected it; the script's
 	// set_main_character (DAT_00A47C36, WorldState.Main[1]) takes precedence.
@@ -181,7 +186,15 @@ func (h *unitsHost) SeedMission(w *world.World) {
 	}
 	h.seeded = true
 	spawns := w.Populate(h.ents, h.utypes)
-	for _, sp := range spawns {
+	var sector []gscript.SeedTeamUnit
+	flush := func() {
+		gscript.SeedSectorTeams(h, sector)
+		sector = sector[:0]
+	}
+	for i, sp := range spawns {
+		if i > 0 && sp.Stage != spawns[i-1].Stage {
+			flush()
+		}
 		u, ok := h.ents.Units.Get(sp.Recno)
 		if !ok {
 			continue
@@ -195,8 +208,8 @@ func (h *unitsHost) SeedMission(w *world.World) {
 		if sp.Type != nil {
 			tier = rankingID(sp.Type.Def.Raw["ranking"])
 		}
-		gscript.SeedUnitTeam(h, int(sp.Recno), tier, sp.Placement.Group)
 		h.SetLevel(int(sp.Recno), levelOr1(sp.Placement.UnitLevel))
+		sector = append(sector, gscript.SeedTeamUnit{Recno: int(sp.Recno), Tier: tier, Group: sp.Placement.Group})
 		if t := fscript.TaskID(sp.Placement.Task); t != 0 {
 			if h.Placed == nil {
 				h.Placed = map[int]PlacedTask{}
@@ -211,6 +224,7 @@ func (h *unitsHost) SeedMission(w *world.World) {
 			h.GiveTask(int(sp.Recno), t, p, false)
 		}
 	}
+	flush()
 	h.seedPlaces(w)
 }
 
@@ -328,6 +342,12 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	u.BaseMaxHP, u.MaxHP = u.HP, u.HP
 	u.Energy = int32(atoi(r["ep"]))
 	u.MaxEnergy = u.Energy
+	// 0x51DFC0 -> 0x4F8550 allocates the equipment object of every spawned
+	// unit (+0x1C1); the inventory built-ins test it (i8). An empty header: the
+	// hero's containers come from the profile.
+	if u.Equipment == nil {
+		u.Equipment = &entities.Equipment{}
+	}
 	u.SyncToRaw()
 	putU32(u.Raw[:], entities.UnitOffTier, uint32(rankingID(r["ranking"])))
 	putU32(u.Raw[:], 0x335, 1) // one world region
@@ -411,6 +431,9 @@ func (h *unitsHost) SearchUnitByCode(code string) int {
 func (h *unitsHost) LoadUnit(code, nation string) int { return 0 }
 
 func (h *unitsHost) AddUnit(code, nation string) int {
+	if _, ok := h.utypes.ByCode(code); !ok {
+		return 0 // 0x5270B0 finds no type: add_unit makes no unit (i8)
+	}
 	u := entities.Unit{NationID: int16(h.NationID(nation))}
 	rec := h.ents.Units.Add(u)
 	up, _ := h.ents.Units.Get(rec)
@@ -429,12 +452,17 @@ func (h *unitsHost) SetUnitPos(u int, x, y, z float64) {
 
 func (h *unitsHost) SetUnitDir(u int, deg float64) {
 	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		// 0x655590: the radians go to +0x1A (0x4FF870) and the raw degrees to
+		// +0x1E (0x50ABD0); the typed Heading is the +0x1E field the sim drives.
 		up.Heading = float32(deg)
+		up.AnimPhase = float32(deg * 0.0174533)
 		up.SyncToRaw()
 	}
 }
 
-// UnitDir is the heading in radians.
+// UnitDir is the heading in radians. The sim drives the degrees at +0x1E and
+// never refreshes the cached radians at +0x1A, so the radians are derived from
+// +0x1E [H]; set_unit_dir and the .UNI seed write both fields.
 func (h *unitsHost) UnitDir(u int) float64 {
 	if up, ok := h.ents.Units.Get(int32(u)); ok {
 		return float64(up.Heading) * 0.017453292
@@ -540,20 +568,25 @@ func (h *unitsHost) UnitTypeInfo(id int) gscript.UnitTypeInfo {
 }
 
 // specialKind maps the unit.res Special key to the type record's +0x118 kind
-// (the enum order of S06: NORMAL 0, MAIN, HORSE, ANIMAL, CART 4, AUTOBOW,
-// CANNON, FAUCONNEAU, CROSSBOW, BOMBARD, TREBUCHET 10, BATTERING_RAM, SEIGE_TOWER).
-// The attach built-ins switch on it (0x657670: 4..6, 8..11 are the crewed
-// engines, and TREBUCHET has three slots, BATTERING_RAM two genders) [H].
+// (0x525080, h3 section 1 / i24 6: NORMAL 0, HORSE 2, ELEPHANT 3, CANNON 4,
+// FAUCONNEAU 5, CROSSBOW 6, ANIMAL 7, SEIGE_TOWER 8, BOMBARD 9, TREBUCHET 10,
+// BATTERING_RAM 11, AUTOBOW 12, any other key 13). MAIN 1 is [H]: the table
+// has no entry for it and the script only tests 0/1 together. The attach
+// built-ins switch on this value (0x657670).
 func specialKind(s string) int {
-	for i, n := range []string{"NORMAL", "MAIN", "HORSE", "ANIMAL", "CART", "AUTOBOW", "CANNON", "FAUCONNEAU", "CROSSBOW", "BOMBARD", "TREBUCHET", "BATTERING_RAM", "SEIGE_TOWER", "SIEGE_TOWER"} {
-		if strings.EqualFold(strings.TrimSpace(s), n) {
-			if i == 13 {
-				i = 12
-			}
+	k := strings.ToUpper(strings.TrimSpace(s))
+	for i, n := range []string{"NORMAL", "MAIN", "HORSE", "ELEPHANT", "CANNON", "FAUCONNEAU", "CROSSBOW", "ANIMAL", "SEIGE_TOWER", "BOMBARD", "TREBUCHET", "BATTERING_RAM", "AUTOBOW"} {
+		if k == n {
 			return i
 		}
 	}
-	return 0
+	if k == "SIEGE_TOWER" {
+		return 8
+	}
+	if k == "" {
+		return 0
+	}
+	return 13
 }
 
 // SpawnUnitByType creates a unit of a type id for a nation slot (0x51DFC0,

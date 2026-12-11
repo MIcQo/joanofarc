@@ -48,7 +48,7 @@ func TestFormationGrid(t *testing.T) {
 	if BehindBack(1) != -100 || BehindBack(10) != -250 || BehindBack(20) != -300 {
 		t.Errorf("behind %v %v %v", BehindBack(1), BehindBack(10), BehindBack(20))
 	}
-	for n, want := range map[int]int{1: 200, 2: 300, 5: 400, 10: 500, 17: 600} {
+	for n, want := range map[int]int{1: 300, 2: 400, 5: 500, 10: 600, 17: 700} {
 		if FollowRadius(true, n) != want {
 			t.Errorf("FollowRadius(%d) = %d", n, FollowRadius(true, n))
 		}

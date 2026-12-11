@@ -364,7 +364,7 @@ func TestCitizen(t *testing.T) {
 	w.add(2, &fu{x: 100, y: 100})
 	w.search["E|600"] = 2
 	w.units[1].q.Add(Order{ID: 99})
-	w.rands = []int{200, 300, 3} // r=200, z rand(400)=300 -> 300-400=-100 -> -200, rand(5)=3 <=3
+	w.rands = []int{300, 200, 3} // z rand(400)=300 first (0x545647), then r=200; -> 300-400=-100 -> -200, rand(5)=3 <=3
 	Dispatch(w, AICitizen, 1)
 	if u.state != "DEFAULT" {
 		t.Error("state DEFAULT")
@@ -536,8 +536,8 @@ func TestSharedHandlers(t *testing.T) {
 	}
 	w.reached = true
 	Dispatch(w, AIHumanLightInfantry, 1)
-	if len(w.ended) != 1 || !u.q.Has(OrderIdle) {
-		t.Error("arrived: end task + IDLE prio 99")
+	if len(w.ended) != 1 || u.q.Len() != 0 { // IDLE executes at once, not queued
+		t.Error("arrived: end task, queue emptied (IDLE not queued)")
 	}
 	// APPROACH_PLACE prio 1
 	w = newFake()
@@ -772,7 +772,7 @@ func TestCitizenFleeSinCosOrder(t *testing.T) {
 	u := w.add(1, &fu{task: TaskSpecial})
 	w.add(2, &fu{x: 100, y: 0}) // num = 0, den = -100: ang = 0 -> sin 0, cos 1
 	w.search["E|600"] = 2
-	w.rands = []int{200, 300, 3}
+	w.rands = []int{300, 200, 3} // z first, then planar r
 	Dispatch(w, AICitizen, 1)
 	if o := first(u); o.P[0] != 0 || o.P[1] != 200 {
 		t.Errorf("p1,p2 = %d,%d want 0,200", o.P[0], o.P[1])

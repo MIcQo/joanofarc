@@ -362,7 +362,9 @@ func (e *EndingModel) setup(next int) {
 	if len(s.text) > 0 {
 		e.Texts = s.text
 		e.B.Move(s.bx, s.by, 1, 0, true, 0)
-		e.B.Resize(s.bw, s.bh)
+		// T4074a0 (0x6299B0) sets the rect's x2/y2 (+0xD/+0xF): bw/bh are bottom-right
+		// coordinates, so the wrap box is (bw-bx) x (bh-by) = 550 wide on every slide.
+		e.B.Resize(s.bw-s.bx, s.bh-s.by)
 		if s.scroll != nil {
 			e.B.Fade(1, 1, true, 0)
 			e.B.Move(s.scroll.x, s.scroll.y, s.scroll.speed, s.scroll.accel, false, s.scroll.delay)
@@ -423,8 +425,8 @@ func (e *EndingModel) show() {
 		e.bFaded = true
 		e.B.Fade(0, endingFadeB, false, 0)
 	}
-	aGone := s.aFade == 0 || (e.aFaded && e.A.Alpha == 0 && e.A.Idle())
-	bGone := s.bFade == 0 || (e.bFaded && e.B.Alpha == 0 && e.B.Idle())
+	aGone := s.aFade == 0 || (e.aFaded && e.A.Alpha == 0) // 0x6CF8A0: only the alpha is tested, a running pan/scroll never stalls the swap
+	bGone := s.bFade == 0 || (e.bFaded && e.B.Alpha == 0)
 	if e.aFaded || e.bFaded {
 		if aGone && bGone {
 			e.State++

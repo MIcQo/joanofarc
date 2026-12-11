@@ -4,8 +4,10 @@ import (
 	"log/slog"
 	"math"
 	"path"
+	"strings"
 
 	"joanofarc/internal/audio"
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
 )
@@ -57,12 +59,18 @@ func (a *AudioRuntime) addStageTriggers(trigs []resources.StageTrigger, log *slo
 // footsteps (SOUND_TIME -1 rows, gated by the row's SOUNDTIME cooldown [H: the
 // call cadence of the original is every frame the walk action is requested]),
 // the listener, the music/ambience situation and the event queue.
-func (ps *playSession) updateAudio(dtMs int) {
+func (ps *playSession) updateAudio(dtMs int) { ps.stepAudio(dtMs, true) }
+
+// stepAudio is updateAudio; footsteps false is the paused frame, where the
+// world update is skipped but 0x4E5FC0 still runs the music director 0x4E6FE0
+// (real dt fades, i5 Q5) and the sound system.
+func (ps *playSession) stepAudio(dtMs int, footsteps bool) {
 	a := ps.audio
 	if a == nil {
 		return
 	}
-	if ps.current != nil && !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
+	// 0x50DB80: footsteps only while the controller mode DAT_00A5B9F8 != 4 (RTS).
+	if footsteps && ps.current != nil && !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) && (ps.rts == nil || !ps.rts.Active) {
 		a.actionSounds(int(ps.recno), ps.pos, ps.current, true)
 	}
 	p := ps.cam.Pose
@@ -171,27 +179,76 @@ func terrainTextureAt(g *resources.GRI, x, y float32) string {
 	return ""
 }
 
-// heroPlaceAudio is the place query of the music director 0x4E6FE0 (i19 Q1.18):
-// the place of the controlled unit (short at unit +8) is church when +0x47 != 0
-// and +0x25 == 4; the city flag needs +0x47 != 0, +0x38 != -1 and +0x25 in {3,4}.
-// [H] the place field of a unit is only set from the .UNI placement, it is not
-// updated as the hero walks.
+// heroPlaceAudio is the place query of the music director 0x4E6FE0 (i19 Q1.18,
+// i24): the "place" of the controlled unit is a Section 18 territory record
+// (0xE0), selected by the per-frame inside test 0x4E4BB0 (state byte +0x47 =
+// inside). Church music needs inside and settlement type +0x25 == 4; the city
+// flag needs inside, owner +0x38 (i32) != -1 and type 3 or 4.
+// [H] the last containing territory in recno order wins (the original loop
+// writes unit+8 for every territory that contains the hero); the 4000 ms
+// throttle of 0x4E4BB0 is not modelled.
 func (ps *playSession) heroPlaceAudio() (church, city bool) {
-	if ps.mp == nil || ps.mp.ents == nil {
+	if ps.mp == nil || ps.mp.world == nil || len(ps.mp.world.Territories) == 0 {
 		return false, false
 	}
-	u, ok := ps.mp.ents.Units.Get(ps.recno)
-	if !ok {
-		return false, false
+	defs := ps.mp.world.Territories
+	order := territoryOrderOf(defs)
+	var side *gscript.SideState
+	if ps.mp.script != nil {
+		side = ps.mp.script.Side()
 	}
-	pl, ok := ps.mp.ents.Places.Get(int32(int16(uint16(u.Raw[8]) | uint16(u.Raw[9])<<8)))
-	if !ok {
-		return false, false
+	x, y := ps.pos[0], ps.pos[1]
+	for i := len(order) - 1; i >= 0; i-- {
+		d := order[i]
+		if !territoryContains(d, x, y) {
+			continue
+		}
+		typ := territoryScale[strings.ToLower(d.Scale)]
+		owner := int32(world.NationForKingdom(d.Kingdom))
+		if side != nil {
+			if v, ok := side.N[territoryKey(i+1)]; ok {
+				owner = int32(v)
+			}
+		}
+		church = typ == 4
+		city = owner != -1 && (typ == 3 || typ == 4)
+		return church, city
 	}
-	typ, flag, alt := pl.Raw[0x25], pl.Raw[0x47], int8(pl.Raw[0x38])
-	church = flag != 0 && typ == 4
-	city = flag != 0 && alt != -1 && (typ == 3 || typ == 4)
-	return church, city
+	return false, false
+}
+
+// territoryContains is the shape test of 0x4E4BB0: any shape of d holds (x, y).
+func territoryContains(d resources.TerritoryDef, x, y float32) bool {
+	for _, a := range d.Areas {
+		switch a.Type {
+		case "circle":
+			dx, dy := x-a.Center[0], y-a.Center[1]
+			if dx*dx+dy*dy <= a.Radius*a.Radius {
+				return true
+			}
+		case "rectangle":
+			if len(a.Points) < 2 {
+				continue
+			}
+			x0, x1 := min(a.Points[0][0], a.Points[1][0]), max(a.Points[0][0], a.Points[1][0])
+			y0, y1 := min(a.Points[0][1], a.Points[1][1]), max(a.Points[0][1], a.Points[1][1])
+			if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
+				return true
+			}
+		default:
+			in := false
+			p := a.Points
+			for i, j := 0, len(p)-1; i < len(p); j, i = i, i+1 {
+				if (p[i][1] > y) != (p[j][1] > y) && x < (p[j][0]-p[i][0])*(y-p[i][1])/(p[j][1]-p[i][1])+p[i][0] {
+					in = !in
+				}
+			}
+			if in {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // shooterInfo feeds audio.RangedSoundGate: the shooter's Special name and the

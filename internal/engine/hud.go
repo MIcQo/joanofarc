@@ -88,6 +88,7 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 	}
 	if ps != nil && ps.pv != nil {
 		s.minute = func() float32 { return ps.pv.minute }
+		s.setMinute = func(m float32) { ps.pv.minute = m }
 		s.dropActors = ps.dropAllActors
 		s.afterLoad = ps.afterLoad
 		s.scheme = controlSchemeNumber(h.e.Config.Controls.Scheme)
@@ -297,15 +298,22 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.banner.Advance(max(0, gt-h.bannerPrev))
 	h.bannerPrev = gt
 	d := currentDialog(sc)
+	// 0x63B830 (i9 Q5): the reveal only runs while the letterbox gate is open
+	// (state 2 and alpha 255); before that the text waits at zero characters.
+	gate := sc != nil && sc.State().Cut.Letterbox().DialogGate()
 	switch {
 	case d == nil:
 		h.twDialog = 0
 	case d.ID != h.twDialog:
 		h.twDialog = d.ID
 		h.tw.Reset()
-		h.tw.Advance(realDtMs)
+		if gate {
+			h.tw.Advance(realDtMs)
+		}
 	default:
-		h.tw.Advance(realDtMs)
+		if gate {
+			h.tw.Advance(realDtMs)
+		}
 	}
 	if sc == nil {
 		return
@@ -414,18 +422,21 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 		switch h.pages.Current {
 		case ui.PageLog:
 			if pressed(platform.KeyEscape) {
-				h.pages.Close()
+				h.closePage()
 			} else {
 				h.logInput(in, click)
 			}
 		case ui.PageCard:
 			if pressed(platform.KeyEscape) {
-				h.pages.Close()
+				h.closePage()
 			}
 		case ui.PageNone:
 		default:
 			h.pageInput(in, click, sc)
 		}
+	}
+	if h.pages.Current == ui.PageNone {
+		h.sc.page = ui.PageNone // the next opening rebuilds the page model (and counts as fresh)
 	}
 	want := modal || h.userPause || h.pages.Current != ui.PageNone
 	if want && h.ps != nil && h.ps.cursor != nil {
@@ -459,7 +470,7 @@ func (h *hudRuntime) logInput(in platform.InputSnapshot, click bool) {
 			}
 			switch {
 			case ui.LogBackRect.Contains(x, y):
-				h.pages.Close()
+				h.closePage()
 			case arrow("aw_l_ot", 120):
 				h.logSpread--
 			case arrow("aw_r_ot", 868):

@@ -150,6 +150,9 @@ func TestFocusLossMutesAndRestores(t *testing.T) {
 	if d.Gains[MusicSource] != float32(77)*0.01 || d.Gains[EnvSource0] != float32(39)*0.01 {
 		t.Fatalf("focus gain did not restore the saved volumes: %v", d.Gains[:EnvSource0+1])
 	}
+	if d.Gains[0] != 1 || d.Gains[1] != 1 {
+		t.Fatalf("sfx gains not restored on focus regain: %v %v", d.Gains[0], d.Gains[1])
+	}
 }
 
 func TestUpdateReapsFinishedSlots(t *testing.T) {

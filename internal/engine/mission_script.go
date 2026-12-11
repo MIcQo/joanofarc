@@ -139,6 +139,9 @@ func unitCode(m *missionScript, u *entities.Unit) string {
 
 func (m *missionScript) AddUnit(code, nation string) int {
 	recno := m.unitsHost.AddUnit(code, nation)
+	if recno == 0 {
+		return 0
+	}
 	m.changes[int32(recno)] = true
 	return recno
 }
@@ -253,6 +256,9 @@ func (ps *playSession) afterLoad() {
 	}
 	ps.recno = sc.playHero
 	ps.rts.Heroes[input.ActHero1] = ps.recno
+	if ps.audio != nil && ps.audio.Sys != nil {
+		ps.audio.Sys.SetMainChar(int(ps.recno)) // footsteps and MAIN_CHAR rows follow the loaded hero
+	}
 	if u, ok := sc.ents.Units.Get(ps.recno); ok {
 		x, y := ps.mp.stage.ToLocal(u.X, u.Y)
 		ps.pos, ps.heading = [3]float32{x, y, u.Z}, u.Heading

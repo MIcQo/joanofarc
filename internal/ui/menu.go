@@ -189,7 +189,7 @@ func BuildMenu(a Assets, l Layout, m *MenuModel) *DrawList {
 		out.TextBoxEx(2, FontScreenBody, confirmText(a, m.Confirm), r.X+24, r.Y+40, r.W-48, AlignCenter, White, 2, 0)
 		for _, b := range MenuButtons(a, l, m) {
 			out.Sprite(2, TableCommon, "cbut"+stateOf(b.ID, m.Hover, m.Pressed == b.ID).suffix(), b.Rect.X, b.Rect.Y)
-			out.BoxText(2, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+			out.BoxText(2, FontPopupButton, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
 		}
 	}
 	return out

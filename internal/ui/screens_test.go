@@ -601,3 +601,23 @@ func TestCursorAnimation(t *testing.T) {
 		t.Fatal("DragRect")
 	}
 }
+
+// The next-page arrow's hit rect covers its drawn sprite.
+func TestSaveNextArrowHitMatchesSprite(t *testing.T) {
+	a := newFake()
+	m := NewSaveLoad(true, 0, testSaves())
+	var hit Rect
+	for _, b := range SaveButtons(a, m) {
+		if b.ID == SaveNext {
+			hit = b.Rect
+		}
+	}
+	for _, c := range BuildSaveLoad(a, Default, m).Cmds {
+		if c.Sprite == "aw_r_ot" && (c.X < hit.X || c.X >= hit.X+hit.W) {
+			t.Fatalf("sprite x %d outside hit %+v", c.X, hit)
+		}
+	}
+	if hit.W == 0 {
+		t.Fatal("no next arrow")
+	}
+}

@@ -186,6 +186,7 @@ func (cb *combatSim) weaponTerms(cu *cunit, f *rules.Fighter) {
 	if eq == nil {
 		return
 	}
+	f.Mods = true
 	f.WeaponMult = float32(cb.guarded(cu, rules.EnhWeaponDamage)+100) * 0.01
 	f.PowerMult = float32(cb.guarded(cu, rules.EnhWeaponMult)+100) * 0.01
 	if weaponKind(eq) == 1 {
@@ -214,6 +215,7 @@ func (cb *combatSim) reduceTerms(cu *cunit, f *rules.Fighter) {
 	if cb.equipment(cu) == nil {
 		return
 	}
+	f.Mods = true
 	q16 := cb.guarded(cu, rules.EnhDamageSustain)
 	f.ReduceMelee = rules.MeleeReduce(cb.guarded(cu, rules.EnhReduceMelee), q16)
 	f.ReduceRank = rules.RangedReduce(q16)

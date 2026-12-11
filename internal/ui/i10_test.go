@@ -54,6 +54,19 @@ func TestWipeSidesAndFlip(t *testing.T) {
 	}
 }
 
+// A flipped sweep partly off the left edge crops the mirrored source range.
+func TestWipeFlipCropsOppositeEdge(t *testing.T) {
+	for _, tc := range []struct {
+		flip bool
+		src  int
+	}{{false, 100}, {true, 0}} {
+		l := BuildWipe(Default, WipeModel{Visible: true, Sweep: true, State: 8, Offset: -100, TexW: WipeTexW, Flip: tc.flip})
+		if c := l.Cmds[0]; c.SrcX != tc.src || c.CropW != 412 {
+			t.Fatalf("flip=%v: SrcX %d CropW %d, want %d 412", tc.flip, c.SrcX, c.CropW, tc.src)
+		}
+	}
+}
+
 func TestDialogGateOpen(t *testing.T) {
 	if !DialogGateOpen(2, 255) || DialogGateOpen(2, 254.9) || DialogGateOpen(1, 255) || DialogGateOpen(0, 0) {
 		t.Fatal("gate is state 2 with alpha 255")
@@ -240,5 +253,16 @@ func TestNeighbourOrder(t *testing.T) {
 	want := [8]minimap.Neighbour{{DCol: -1}, {DRow: -1}, {DRow: 1}, {DCol: 1}, {DCol: -1, DRow: -1}, {DCol: 1, DRow: -1}, {DCol: -1, DRow: 1}, {DCol: 1, DRow: 1}}
 	if minimap.NeighbourTable != want {
 		t.Fatalf("%v", minimap.NeighbourTable)
+	}
+}
+
+// i10 Q1a: an attention record's popup name M0000 is logged as M0009.
+func TestMsgLogAttentionPortraitRemap(t *testing.T) {
+	l := &MsgLog{}
+	l.Add(1, LogAttention, "a", "M0000")
+	l.Add(1, LogDialog, "b", "M0000")
+	e := l.Entries()
+	if e[0].Portrait != "M0009" || e[1].Portrait != "M0000" {
+		t.Fatalf("portraits %q %q", e[0].Portrait, e[1].Portrait)
 	}
 }

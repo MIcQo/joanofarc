@@ -50,25 +50,31 @@ func TestMainMenuTimelineAndChoices(t *testing.T) {
 	}
 	// New Campaign opens the difficulty rows; Esc and CANCEL go back.
 	m.Click(MMIDNew)
-	runMenu(m, 400)
+	runMenu(m, 100)
+	for i := range m.subX { // the incoming rows wait while a main row is still on screen
+		if m.subX[i] != mmOff && m.mainX[i] != mmOff {
+			t.Fatalf("row %d: sub x %v overlaps main x %v", i, m.subX[i], m.mainX[i])
+		}
+	}
+	runMenu(m, 900)
 	bs = MainMenuButtons(a, m)
 	if len(bs) != 5 || bs[0].ID != "d0" || bs[4].ID != MMIDCancel || bs[1].Rect.Y != 276 || bs[3].Rect.Y != 380 || bs[0].Rect.H != 48 {
 		t.Fatalf("sub buttons: %+v", bs)
 	}
 	m.Esc()
-	runMenu(m, 400)
+	runMenu(m, 1000)
 	if m.Sub || len(MainMenuButtons(a, m)) != 5 || MainMenuButtons(a, m)[0].ID != MMIDNew {
 		t.Fatal("Esc returns to the main group")
 	}
 	m.Click(MMIDNew)
-	runMenu(m, 400)
+	runMenu(m, 1000)
 	m.Click(MMIDCancel)
-	runMenu(m, 400)
+	runMenu(m, 1000)
 	if m.Sub {
 		t.Fatal("CANCEL returns to the main group")
 	}
 	m.Click(MMIDNew)
-	runMenu(m, 400)
+	runMenu(m, 1000)
 	res := m.Click("d2") // HARD: reported at once, no slide-out
 	if res.Action != MMNewGame || res.Difficulty != 2 {
 		t.Fatalf("result: %+v", res)
@@ -171,6 +177,21 @@ func TestQuitFadeTimeline(t *testing.T) {
 	}
 }
 
+// i15 Q9: art and text stay (at the fade alpha) through the whole fade-out.
+func TestQuitFadeTextDuringFadeOut(t *testing.T) {
+	q := NewQuitFade(QuitToMenu)
+	q.Advance(170 + 1000 + 40)
+	n := 0
+	for _, c := range BuildQuitFade(newFake(), Default, q).Cmds {
+		if c.Kind != CmdRect {
+			n++
+		}
+	}
+	if n == 0 || q.Alpha() == 0 || q.Alpha() == 255 {
+		t.Fatalf("mid fade-out: %d art/text cmds, alpha %d", n, q.Alpha())
+	}
+}
+
 func TestGameOverStagesAndButtons(t *testing.T) {
 	a := newFake()
 	g := NewGameOver("You failed")
@@ -191,6 +212,25 @@ func TestGameOverStagesAndButtons(t *testing.T) {
 	}
 	if m := g.Mask(); m != 0x40 && m != 0x60 {
 		t.Fatalf("idle mask %x", m)
+	}
+}
+
+// i15 Q8a: GGLOW is drawn on every idle tick (masks 0x40 and 0x60), never blanked.
+func TestGameOverGlowEveryIdleTick(t *testing.T) {
+	a := newFake()
+	g := NewGameOver("x")
+	g.Advance(51 * 30)
+	for i := 0; i < 4; i++ {
+		glow := 0
+		for _, c := range BuildGameOver(a, Default, g).Cmds {
+			if c.Kind == CmdSprite && c.Sprite == "gglow" {
+				glow++
+			}
+		}
+		if glow != 1 {
+			t.Fatalf("mask %x: %d glow sprites, want 1", g.Mask(), glow)
+		}
+		g.Advance(51)
 	}
 }
 

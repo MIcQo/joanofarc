@@ -151,9 +151,9 @@ func attachableAction(r rec) bool {
 }
 
 // crewPose is the switch on the engine's Special kind (type +0x118) that picks
-// the attached unit's pose word (+0x21D) in 0x657670/0x65F160. Kinds: 4 cart,
-// 5 autobow, 6 cannon, 8 crossbow, 9 bombard, 10 trebuchet (pose by slot),
-// 11 battering ram (pose by gender and side).
+// the attached unit's pose word (+0x21D) in 0x657670/0x65F160. Kinds: 4 cannon,
+// 5 fauconneau, 6 crossbow, 8 siege tower, 9 bombard, 10 trebuchet (pose by
+// slot), 11 battering ram (pose by gender and side).
 func crewPose(kind, slot, mask int, py float32) (int, bool) {
 	switch kind {
 	case 4:
@@ -221,16 +221,16 @@ func releaseCrew(h UnitHost, c *Ctx, e int, at *AttachSlots, i int) {
 	at.clear(i)
 }
 
-// bearing is 0x505A00 (the helper behind get_rotation): the angle in degrees
-// between the unit's heading and the direction to (tx, ty), in [-180, 180]; 0
-// when the target is at the same x,y. Heading is unit +0x1A (radians).
-func bearing(c *Ctx, u int, ur rec, tx, ty float64) float64 {
-	ux, uy := float64(ur.f32(uPos)), float64(ur.f32(uPos+4))
+// relAngleDeg is 0x505A00 (the helper behind get_rotation and the *_diff
+// built-ins): heading MINUS the bearing to (tx, ty), degrees wrapped once each
+// way into [-180, 180]; 0 when the target is at the same x,y (i17 q416: an
+// east-facing unit with the target due north gives -90). headingRad is unit
+// +0x1A. This is the one script-side copy of the helper.
+func relAngleDeg(headingRad, ux, uy, tx, ty float64) float64 {
 	if ux == tx && uy == ty {
 		return 0
 	}
-	rel := math.Atan2(ty-uy, tx-ux)*180/math.Pi - c.Host.UnitDir(u)*180/math.Pi
-	// 0x505A00 wraps once each way (> 180 -> -360, < -180 -> +360).
+	rel := headingRad*180/math.Pi - math.Atan2(ty-uy, tx-ux)*180/math.Pi
 	if rel > 180 {
 		rel -= 360
 	}
@@ -238,6 +238,11 @@ func bearing(c *Ctx, u int, ur rec, tx, ty float64) float64 {
 		rel += 360
 	}
 	return rel
+}
+
+// bearing is relAngleDeg for a unit record.
+func bearing(c *Ctx, u int, ur rec, tx, ty float64) float64 {
+	return relAngleDeg(c.Host.UnitDir(u), float64(ur.f32(uPos)), float64(ur.f32(uPos+4)), tx, ty)
 }
 
 func dist3(a, b rec, ao, bo int) float64 {
@@ -696,6 +701,10 @@ func registerM8b(r Registry) {
 		}
 		w := c.Host.World()
 		w.WallHP[a.Int(0)] = a.Int(1)
+		// get_wall_hp reads the wall object's field (+0xC6), the same storage.
+		if h, ok := c.Host.(UnitHost); ok {
+			h.Side().Set("wall:"+itoa(a.Int(0))+":hp", a.Int(1))
+		}
 		return Int(0), nil
 	})
 	ru("break_wall", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x650E70 (unit, item): always 0
@@ -1620,4 +1629,11 @@ func FacingEquals(dx, dy, desiredDeg float32) bool {
 	rad := math.Atan2(float64(dy), float64(dx))
 	b := byte(int32(rad * 40.74366543152521))
 	return float32(int32(float64(b)*1.40625)) == desiredDeg
+}
+
+// RelAngleDeg is the script-side 0x505A00/0x505960 helper (heading minus
+// bearing, degrees, [-180, 180]) for hosts that need the same angle in a
+// search filter.
+func RelAngleDeg(headingRad, ux, uy, tx, ty float64) float64 {
+	return relAngleDeg(headingRad, ux, uy, tx, ty)
 }

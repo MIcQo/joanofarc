@@ -53,6 +53,7 @@ const (
 	saveBackX, saveActX          = 237, 437 // BACK, SAVE/LOAD
 	saveDelX                     = 612      // DELETE
 	savePageArrowY               = 652
+	saveNextArrowX               = 420      // [H] position (no decoded original); hit rect and sprite now agree
 	saveDateY, saveTimeY         = 560, 600 // label y; the value follows 14 px below
 	saveMissionY                 = 640
 	saveConfirmOKX               = 262
@@ -149,7 +150,7 @@ func SaveButtons(a Assets, m *SaveLoadModel) []Button {
 		bs = append(bs, Button{ID: SavePrev, Rect: Rect{120, savePageArrowY + sh, 36, 28}})
 	}
 	if m.Page+1 < m.Pages() {
-		bs = append(bs, Button{ID: SaveNext, Rect: Rect{500, savePageArrowY + sh, 36, 28}})
+		bs = append(bs, Button{ID: SaveNext, Rect: Rect{saveNextArrowX, savePageArrowY + sh, 36, 28}})
 	}
 	return bs
 }
@@ -279,14 +280,14 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 		if r >= 0 {
 			name = slots[r].Name
 		}
-		out.BoxText(1, FontScreenLabel, name, saveSlotX, y, saveSlotX+463, y+35, White)
+		out.BoxText(1, FontScreenBody, name, saveSlotX, y, saveSlotX+463, y+35, White)
 	}
 	out.TextBox(1, FontScreenSmall, Format(a.String("SAVEMENU", 22), m.Page+1, m.Pages()), savePageTextX, savePageTextY+sh, 200, AlignLeft, White)
 	if m.Page > 0 {
 		out.Sprite(1, TableCommon2, "aw_l_ot", 120, savePageArrowY+sh)
 	}
 	if m.Page+1 < m.Pages() {
-		out.Sprite(1, TableCommon2, "aw_r_ot", 420, savePageArrowY+sh)
+		out.Sprite(1, TableCommon2, "aw_r_ot", saveNextArrowX, savePageArrowY+sh)
 	}
 
 	// File information of the selected slot.

@@ -514,6 +514,44 @@ func SeedUnitTeam(h UnitHost, u, tier, team int) {
 	}
 }
 
+// SeedTeamUnit is one placed unit of a sector for SeedSectorTeams.
+type SeedTeamUnit struct{ Recno, Tier, Group int }
+
+// SeedSectorTeams is the team post-pass of 0x558890 (i18): per sector, a first
+// pass turns every unit with rank >= 3 and a nonzero group into a team leader
+// (0x447600), then a second pass over the same sector list gives every unit
+// with rank < 3 and a nonzero group to the first leader of that sector and
+// group (0x44A660 / 0x438F80). Groups repeated in another sector do not mix,
+// and followers placed before their leader still join it. The caller has set
+// the units' levels first, so a follower is raised to its leader's level.
+func SeedSectorTeams(h UnitHost, sector []SeedTeamUnit) {
+	for _, su := range sector {
+		if r := unitRec(h, su.Recno); r != nil && su.Group != 0 {
+			r.s16(uTeam, su.Group)
+			if su.Tier >= 3 && !r.isLeader() {
+				makeLeader(h, su.Recno, r)
+			}
+			h.Touch(TabUnit, su.Recno)
+		}
+	}
+	for _, su := range sector {
+		r := unitRec(h, su.Recno)
+		if r == nil || su.Group == 0 || su.Tier >= 3 {
+			continue
+		}
+		for _, lu := range sector {
+			if lu.Group != su.Group || lu.Tier < 3 || lu.Recno == su.Recno {
+				continue
+			}
+			if lr := unitRec(h, lu.Recno); lr != nil && lr.isLeader() {
+				joinTeam(h, su.Recno, r, lu.Recno)
+				break
+			}
+		}
+		h.Touch(TabUnit, su.Recno)
+	}
+}
+
 // rankingID is 0x527130.
 func rankingID(s string) int {
 	switch strings.ToUpper(s) {
@@ -601,6 +639,11 @@ func registerUnits(r Registry) {
 	placeDefs(ru)
 	itemDefs(ru)
 	miscDefs(ru)
+	// 0x65B0E0: cutsceneObj+4 == 0 || state == 7 (the same test as the WAIT
+	// predicate 0x12F); it needs no unit table.
+	r.reg("is_cut_scene_status_black_screen", func(c *Ctx, a Args) (Value, error) {
+		return Bool(!c.Host.CutsceneBusy() || c.Host.CutState() == 7), nil
+	})
 }
 
 type regFn = func(name string, f func(h UnitHost, c *Ctx, a Args) (Value, error))
@@ -705,10 +748,6 @@ func unitsDefs(ru regFn) {
 			}
 		}
 		return Int(1), nil
-	})
-	// 0x65B0E0: no cut scene active -> true, else the cutscene state is 7.
-	ru("is_cut_scene_status_black_screen", func(h UnitHost, c *Ctx, a Args) (Value, error) {
-		return Bool(!c.Host.CutsceneActive() || c.Host.CutState() == 7), nil
 	})
 
 	withUnit(ru, "set_unit_name", 0, func(h UnitHost, r rec, u int, a Args) int { // 0x656350: strncpy(+0x3D, s, 0x40), returns 0
@@ -1588,7 +1627,7 @@ func itemDefs(ru regFn) {
 		it.sf32(iPos, float32(a.Float(2)))
 		it.sf32(iPos+4, float32(a.Float(3)))
 		it.sf32(iPos+8, float32(a.Float(4)))
-		it.sf32(0x1E, float32(float64(a.Int(5))*degToRad)) // heading 0x499FD0 [H offset]
+		it.sf32(0x62, float32(float64(a.Int(5))*degToRad)) // heading 0x499FD0 (+0x62, as set_item_dir; +0x1E is inside the name)
 		if h.ItemTypeInfo(t).Class == 10 {
 			if ct := h.ItemTypeID(a.Str(6)); ct != 0 {
 				h.Side().Set("box:"+itoa(n)+":item", ct)
@@ -1688,7 +1727,7 @@ func itemDefs(ru regFn) {
 			h.Side().Set(k, h.Side().Get(k)+qty)
 			// SMS 4 "You have been given %1s!" (0x65C5F0/0x65C770); the item's
 			// display name is replaced by its code [H].
-			if w := c.Host.World(); w != nil && qty > 0 {
+			if w := c.Host.World(); w != nil && qty > 0 && u == h.MainUnit() { // only the controlled hero (DAT_00A5B9E8) is told
 				w.Notices = append(w.Notices, SMSNotice{Row: 4, Arg: a.Str(0)})
 			}
 			return Int(1), nil
@@ -1714,7 +1753,7 @@ func itemDefs(ru regFn) {
 		}
 		k := "inv:" + itoa(a.Int(1)) + ":" + itoa(a.Int(0))
 		have := h.Side().Get(k)
-		if qty > have {
+		if qty < 1 || qty > have { // 0x458430: quantity < 1 deletes every matching entry (i6)
 			qty = have
 		}
 		h.Side().Set(k, have-qty)
@@ -1847,7 +1886,7 @@ func miscDefs(ru regFn) {
 	ru("get_enemy_bribed_cost", func(h UnitHost, c *Ctx, a Args) (Value, error) { return Int(h.Side().Get("bribed_cost")), nil })        // DAT_00A591AD
 	ru("get_enemy_bribed_count", func(h UnitHost, c *Ctx, a Args) (Value, error) { return Int(h.Side().Get("bribed_count")), nil })      // DAT_00A591A9
 	ru("get_bribed_enemy_kill_count", func(h UnitHost, c *Ctx, a Args) (Value, error) { return Int(h.Side().Get("bribed_kills")), nil }) // DAT_00A591B1
-	ru("get_unit_gold", func(h UnitHost, c *Ctx, a Args) (Value, error) { return Int(h.Side().Get("gold")), nil })                       // DAT_00A596C4
+	ru("get_unit_gold", func(h UnitHost, c *Ctx, a Args) (Value, error) { return Int(c.Host.World().Gold), nil })                        // DAT_00A596C4 = B+0x734, the field add_gold changes
 	ru("set_critical_attack_enabled", func(h UnitHost, c *Ctx, a Args) (Value, error) {                                                  // 0x65EE30: DAT_00A4F858 (byte)
 		h.Side().Set("critical_attack", a.Int(0)&0xFF)
 		return Int(1), nil

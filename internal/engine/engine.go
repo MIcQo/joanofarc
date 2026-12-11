@@ -299,7 +299,6 @@ func (e *Engine) StepFrame(dt time.Duration) {
 		// 0x499960: dt clamped to 1000 ms is added to the clocks even while
 		// inactive; update runs once per iteration iff active and not suspended.
 		dtMS := e.Clock.AdvanceFrame(dt.Milliseconds())
-		e.LogicFrames++
 		e.Frame = FrameInfo{RealDTMS: dtMS, ScaledDTMS: e.Clock.ScaledDeltaMS,
 			RealTimeMS: e.Clock.RealTimeMS, GameTimeMS: e.Clock.GameTimeMS, SpeedFactorK: SpeedFactor(dtMS)}
 		if e.Active && !e.Suspended {
@@ -310,6 +309,7 @@ func (e *Engine) StepFrame(dt time.Duration) {
 					h.Update(dtMS, input)
 				}
 			}
+			e.LogicFrames++ // ++sys+0x22 only when the update ran (0x499960)
 		}
 		if e.MaxTicks > 0 && e.Clock.Tick >= e.MaxTicks {
 			e.QuitRequested = true
@@ -323,11 +323,11 @@ func (e *Engine) StepFrame(dt time.Duration) {
 	ticks := e.Clock.Accumulate(dt)
 	for i := 0; i < ticks; i++ {
 		dtMS := e.Clock.StepTick()
-		e.LogicFrames++
 		if e.Active && !e.Suspended {
 			if h := e.Modes.Handler(); h != nil {
 				h.Update(dtMS, input)
 			}
+			e.LogicFrames++
 		}
 		if e.MaxTicks > 0 && e.Clock.Tick >= e.MaxTicks {
 			e.QuitRequested = true

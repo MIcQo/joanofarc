@@ -352,7 +352,11 @@ func (ps *playSession) feed(in platform.InputSnapshot) {
 // of the original loop (about 2 ms) or one fixed 33/33/34 ms tick.
 func (ps *playSession) tick(dtMs int) {
 	if sc := ps.mp.script; sc != nil {
-		if sc.failure != nil || (sc.driver.Paused != nil && sc.driver.Paused()) {
+		if sc.failure != nil {
+			return
+		}
+		if sc.driver.Paused != nil && sc.driver.Paused() {
+			ps.stepAudio(dtMs, false) // directors and fades keep running in the pause
 			return
 		}
 		if err := ps.runMissionScript(sc, dtMs); err != nil {
@@ -674,7 +678,9 @@ func (ps *playSession) nearbyCylinders() []world.Cylinder {
 // walls while swinging. Applies once per tick, any frame length.
 func (ps *playSession) attackMotion(in input.Intent, prevMs, nowMs int) {
 	act := ps.cb.actionOf(int(ps.recno))
+	turned := false
 	if in.TurnDeg != 0 && (act == 0x1C || act == 0x1D) {
+		turned = true
 		turn := in.TurnDeg
 		if act == 0x1C { // [C: 0x431790 state 0x1C clamp]
 			turn = max(-45, min(45, turn))
@@ -682,10 +688,16 @@ func (ps *playSession) attackMotion(in input.Intent, prevMs, nowMs int) {
 		ps.heading = input.MouseTurnHeading(ps.heading, turn)
 	}
 	if !ps.hero.anim.Pinned() {
+		if turned {
+			ps.placeHero() // the mouse turn must reach the model [C i25]
+		}
 		return
 	}
 	dx, dy := ps.hero.anim.RootDelta(prevMs, nowMs)
 	if dx == 0 && dy == 0 {
+		if turned {
+			ps.placeHero()
+		}
 		return
 	}
 	rad := float64(ps.heading) * math.Pi / 180

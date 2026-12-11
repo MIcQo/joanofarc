@@ -225,13 +225,9 @@ func TestMoviesSkipInput(t *testing.T) {
 	if r.mm().state != 1 {
 		t.Fatal("ENLIGHT not playing")
 	}
-	r.key() // stops ENLIGHT -> logo
-	if m := r.mm(); m.state != 2 || m.player != nil {
-		t.Fatalf("after key: state=%d player=%v", m.state, m.player)
-	}
-	r.key() // logo passed straight to INTRO
+	r.key() // stops ENLIGHT -> INTRO at once (0x6D6130: state 1 -> 2 -> 3, TREVOR card skipped)
 	if m := r.mm(); m.state != 3 || m.player == nil {
-		t.Fatalf("after 2nd key: state=%d player=%v", m.state, m.player)
+		t.Fatalf("after key: state=%d player=%v", m.state, m.player)
 	}
 	if len(r.dev.StreamStarts) != 2 {
 		t.Fatalf("stream starts %d", len(r.dev.StreamStarts))
@@ -259,8 +255,8 @@ func TestMoviesMouseButtonSkipsAndEscDoesNotQuit(t *testing.T) {
 	if r.eng.QuitRequested {
 		t.Fatal("Esc quit the engine instead of skipping the movie")
 	}
-	if r.mm().state != 2 {
-		t.Fatalf("Esc should skip ENLIGHT, state %d", r.mm().state)
+	if r.mm().state != 3 {
+		t.Fatalf("Esc should skip ENLIGHT and the logo, state %d", r.mm().state)
 	}
 	// A held button counts once (edge).
 	down := platform.InputSnapshot{Focused: true, MouseDown: map[platform.MouseButton]bool{platform.MouseLeft: true}}
@@ -268,8 +264,9 @@ func TestMoviesMouseButtonSkipsAndEscDoesNotQuit(t *testing.T) {
 	r.win.EnqueueInput(down)
 	r.step(10)
 	r.step(10)
-	if r.mm().state != 3 {
-		t.Fatalf("mouse button should skip the logo once, state %d", r.mm().state)
+	// The press skips INTRO exactly once: mode 14 ends (state 4 -> mode 1 -> 3), never beyond.
+	if r.eng.Modes.Current() == ModeMovies && r.mm().state != 4 {
+		t.Fatalf("mouse button should skip INTRO once, state %d", r.mm().state)
 	}
 }
 
@@ -294,6 +291,19 @@ func TestMoviesMusicVolumeRestored(t *testing.T) {
 	}
 	if mix.Streaming() {
 		t.Fatal("stream still owns the music source")
+	}
+}
+
+// With the music volume at 0 the movie audio stays off (no forced 77).
+func TestMoviesMutedMusicStaysMuted(t *testing.T) {
+	r := newMovieRig(t, true)
+	mix := platform.NewMixer(r.dev, true)
+	mix.SetVolumes(0, 39, 100)
+	r.eng.Audio = newAudioRuntime(mix, voiceTable{}, nil, nil, nil, rng.New(1), slog.Default())
+	r.step(10)
+	r.step(10)
+	if mu, _, _ := mix.Volumes(); mu != 0 || mix.Streaming() {
+		t.Fatalf("music %d streaming %v: a muted game must not play movie audio", mu, mix.Streaming())
 	}
 }
 

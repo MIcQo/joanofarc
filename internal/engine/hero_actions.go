@@ -159,6 +159,13 @@ func (ps *playSession) heroJumpAttack(heavy bool) bool {
 func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 	cb := ps.cb
 	light, heavy := f.IsPressed(input.ActLightAttack), f.IsPressed(input.ActHeavyAttack)
+	// F3/F4 work on foot and mounted (0x43C5C0 routes both keys) [C i16 Q4.7].
+	if f.IsPressed(input.ActUseHPItem) {
+		cb.usePotion(ps.heroCU(), true)
+	}
+	if f.IsPressed(input.ActUseEPItem) {
+		cb.usePotion(ps.heroCU(), false)
+	}
 	if cu := ps.heroCU(); cu != nil && cb.mounted(cu) {
 		// 0x43C5C0 -> 0x43CA90: the rider only has the lance attacks; the
 		// on-foot chain never starts [C].
@@ -168,12 +175,6 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 			ps.heroMountedAttack(false)
 		}
 		return light || heavy
-	}
-	if f.IsPressed(input.ActUseHPItem) {
-		cb.usePotion(ps.heroCU(), true)
-	}
-	if f.IsPressed(input.ActUseEPItem) {
-		cb.usePotion(ps.heroCU(), false)
 	}
 	// Forward double-tap arms the rush chord (tap == 4) for rushTapMs [H: the
 	// original recognises it on the edge frame only].
@@ -391,7 +392,7 @@ func (ps *playSession) heroBow(f *input.Frame, light bool) bool {
 			ps.bowFire(cu)
 		}
 	}
-	return light // while in range mode the attack key never starts a melee swing
+	return true // range mode owns the frame: no heavy, energy, rush or melee chain starts [H: 0x42A810 aim/fire replaces them]
 }
 
 // drawn reports whether the draw clip has run for duration*100/(q(0x11)+100).

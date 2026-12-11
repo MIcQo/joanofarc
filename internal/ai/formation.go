@@ -75,7 +75,7 @@ func FollowRadius(isLeader bool, n int) int {
 	if !isLeader {
 		return 200
 	}
-	return formationBucket(n) + 200
+	return formationBucket(n) + 300 // bucket*100+200, bucket 1..5 [C i16 Q3.6]
 }
 
 // FormationSlot is one slot of the grid: the world offset from the anchor and

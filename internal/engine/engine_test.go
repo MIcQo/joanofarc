@@ -169,3 +169,28 @@ func TestCloseRequestPausesAndConfirms(t *testing.T) {
 		t.Fatalf("confirmed=%v confirm=%v quit=%v", confirmed, eng.CloseConfirm, eng.QuitRequested)
 	}
 }
+
+func TestLogicFramesCountOnlyWhenUpdateRuns(t *testing.T) {
+	for _, orig := range []bool{true, false} {
+		win := platform.NewHeadlessWindow(platform.DefaultWindowConfig())
+		var logBuf bytes.Buffer
+		eng, err := New(Options{Config: DefaultConfig(), Window: win, Logger: NewLogger(&logBuf, "debug"),
+			SimSeed: 1, CosmeticSeed: 2, InitialMode: ModeMovies})
+		if err != nil {
+			t.Fatal(err)
+		}
+		eng.OriginalLoop = orig
+		eng.StepFrame(TickPeriod)
+		before := eng.LogicFrames
+		win.SetFocused(false)
+		eng.StepFrame(TickPeriod)
+		if eng.LogicFrames != before {
+			t.Fatalf("original=%v: LogicFrames %d -> %d while inactive", orig, before, eng.LogicFrames)
+		}
+		win.SetFocused(true)
+		eng.StepFrame(TickPeriod)
+		if eng.LogicFrames != before+1 {
+			t.Fatalf("original=%v: LogicFrames %d, want %d", orig, eng.LogicFrames, before+1)
+		}
+	}
+}

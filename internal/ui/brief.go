@@ -177,7 +177,7 @@ func buildObjectives(out *DrawList, a Assets, m *BriefModel) {
 		out.Sprite(2, TableObjMenu, "fancybar", briefFancyX, y)
 		out.Sprite(2, TableObjMenu, "box_bg", briefIconX, y-3)
 		out.Sprite(2, TableObjMenu, icon[o.Kind], briefIconX, y-3)
-		out.BoxText(2, FontScreenSmall, o.Text, briefFancyX, y, 303, y+36, White)
+		out.BoxText(2, FontScreenLabel, o.Text, briefFancyX, y, 303, y+36, White)
 	}
 	if m.Selected < 0 || m.Selected >= len(m.Objectives) {
 		return

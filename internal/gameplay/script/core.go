@@ -123,6 +123,9 @@ func Core() (Registry, Predicates) {
 		return Int(int(c.Host.UnitDir(a.Int(0)))), nil
 	})
 	r.reg("random_number", func(c *Ctx, a Args) (Value, error) { // 0..n-1 (0x590540)
+		if c.VM.cfg.Rand != nil {
+			return Int(c.VM.cfg.Rand(a.Int(0))), nil
+		}
 		return Int(c.VM.rng.Rand(a.Int(0))), nil
 	})
 

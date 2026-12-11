@@ -71,6 +71,14 @@ func RowType(r resources.MusicRow) TrackType {
 // limit. Returns the row index.
 func ChooseTrack(rows []resources.MusicRow, typ TrackType, eType string, scenario int, r *rng.LCG) (int, bool) {
 	var match []int
+	if typ == TrackEnvSide {
+		// 0x4B3940 type-5 arm: an E type is required and the scenario argument
+		// is ignored (i19 Q1.22).
+		if eType == "" {
+			return 0, false
+		}
+		scenario = -1
+	}
 	for i, row := range rows {
 		if RowType(row) != typ {
 			continue
@@ -78,7 +86,7 @@ func ChooseTrack(rows []resources.MusicRow, typ TrackType, eType string, scenari
 		if eType != "" && row.EType != eType {
 			continue
 		}
-		if !(row.StartSce == 0 && row.EndSce == 0) && (scenario < row.StartSce || scenario > row.EndSce) {
+		if scenario >= 0 && !(row.StartSce == 0 && row.EndSce == 0) && (scenario < row.StartSce || scenario > row.EndSce) {
 			continue
 		}
 		match = append(match, i)
@@ -243,7 +251,14 @@ func (d *Director) Update(dtMs int, sit Situation) {
 			}
 			return
 		}
-		d.beginFade() // other changes (and won/lost) start the fade at once
+		if d.cur == TrackMenu || desired == TrackWon || desired == TrackGameOver {
+			// 0x4E6FE0: current type 3, or desired 6/7, skips the fade: stop and
+			// start the new track at once (0x59AE60 calls 0x59AE00 first).
+			d.stop()
+			d.start(desired, sit.Scenario)
+			return
+		}
+		d.beginFade() // other changes start the fade at once
 	case musicFading:
 		d.stepFade(dtMs, desired, sit.Scenario)
 	}

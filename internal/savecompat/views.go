@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Typed views over the section records (M12, docs/ghidra/i11-save-state.md).
@@ -92,7 +93,12 @@ func CalendarRec(v CalendarView) []byte {
 	put32(b, 0x20, math.Float32bits(mpd))
 	put32(b, 0x3C, uint32(v.WallClock))
 	put32(b, 0x40, uint32(v.PlaySeconds))
-	put32(b, 0x48, 0x77)
+	// +0x48 = 0x57FEF0(year, month, day): Gregorian day of the year (29 Apr 1429 = 0x77).
+	doy := uint32(0x77)
+	if v.Year > 0 && v.Month >= 1 && v.Month <= 12 && v.Day >= 1 {
+		doy = uint32(time.Date(int(v.Year), time.Month(v.Month), int(v.Day), 0, 0, 0, 0, time.UTC).YearDay())
+	}
+	put32(b, 0x48, doy)
 	return b
 }
 

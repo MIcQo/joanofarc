@@ -209,7 +209,9 @@ func rowParams(row resources.SoundRow, id int) platform.SFXParams {
 // playEntry is the queued positional path 0x4C0680: duplicate-position skip,
 // max-radius cull, steal-farthest, then the row's source setup.
 func (s *System) playEntry(e *event) {
-	if s.mix.ActiveAt(e.pos) { // 0x4D00E0: an active source already sits there
+	// 0x4D00E0 only for entries whose expiry word (+0x2A) is 0, i.e. persistent
+	// stage triggers; action sounds (expiry now+delay) skip the test (i7, i17).
+	if e.persistent && s.mix.ActiveAt(e.pos) {
 		return
 	}
 	if e.radius != 0 && dist3(s.mix.ListenerPos(), e.pos) > float64(e.radius) {

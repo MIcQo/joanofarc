@@ -69,7 +69,7 @@ func BuildQuitFade(a Assets, l Layout, q *QuitFadeModel) *DrawList {
 		return out
 	}
 	out.Rect(9, 0, 0, l.W, l.H, color.NRGBA{0, 0, 0, al})
-	if q.TimeMS < quitFadeMS+quitHoldMS { // text while +0xBB < 4
+	{ // 0x6E47B0: art and text are drawn while +0xBB < 4, i.e. through the whole fade-out, at the fade alpha
 		name, str := "bg_qm", 1
 		if q.Kind == QuitToWindows {
 			name, str = "bg_qw", 2

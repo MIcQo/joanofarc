@@ -95,3 +95,14 @@ func TestAdvanceFrameClampAndScale(t *testing.T) {
 		t.Fatalf("scaled=%d game=%d", c.ScaledDeltaMS, c.GameTimeMS)
 	}
 }
+
+func TestStepTickHonoursZeroSpeed(t *testing.T) {
+	c := NewClock()
+	c.StepTick()
+	g := c.GameTimeMS
+	c.TimeScale = 0
+	c.StepTick()
+	if c.GameTimeMS != g || c.RealTimeMS == 0 {
+		t.Fatalf("game %d -> %d with speed 0, real %d", g, c.GameTimeMS, c.RealTimeMS)
+	}
+}

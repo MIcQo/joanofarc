@@ -61,6 +61,14 @@ type saveSession struct {
 	cmd     *rules.CommandPoints
 	minute  func() float32 // time of day (minutes), nil = 720
 	speed   func() float32 // game speed, nil = 1
+	// setMinute restores the time of day of a loaded section 1 (nil headless).
+	setMinute func(float32)
+	// playBase is the mission play time (B+0x1F1) of a loaded save; the play
+	// time keeps accumulating on top of it after 0x41EA60 restarts the clock.
+	// totalBase, valid when totalSet, replaces profile.PlayMs + mission time
+	// with the loaded B+0x740.
+	playBase, totalBase int64
+	totalSet            bool
 	// controller state of the play session (nil in headless use): the camera
 	// pose in degrees, whether the RTS view is active, and the control scheme
 	// number the original stores in the controller mode (K 0, J 1, FPS 3).
@@ -196,7 +204,7 @@ func (s *saveSession) battleView() savecompat.BattleView {
 		FlagBackup:      sc.FlagBackup,
 		Stages:          []savecompat.StageView{s.stageViewOf(s.m.world, sc, ws)},
 		StartClock:      uint32(ws.Misc.RealStart),
-		PlayMs:          uint32(max(0, clock-ws.Misc.RealStart)),
+		PlayMs:          uint32(s.playMs(clock)),
 		CitizenKilled:   uint32(ws.CitizenKilled), FCitizenKilled: uint32(ws.Misc.FCitizenKilled), HouseBurnt: uint32(ws.Misc.HouseBurnt),
 		GoldCrates: uint32(ws.GoldCratesGot), TotalFood: uint32(ws.TotalFood), FoodCrates: uint32(ws.FoodCratesGot), FoodPicked: uint32(ws.FoodPicked),
 		FoodCanBePicked: ws.FoodCanBePicked, ObjMenuOpened: ws.ObjectiveMenuOpen,
@@ -205,7 +213,7 @@ func (s *saveSession) battleView() savecompat.BattleView {
 		Reputation: int32(ws.Reputation), GeneralCount: int16(ws.Misc.GeneralCount), Challenge: ws.Misc.Challenge,
 		Result: uint8(ws.Result), Gold: int32(ws.Gold), DelayBeforeWin: uint32(ws.DelayBeforeWin), WinSince: uint32(ws.WinSince),
 		StopUnits:   s.stopUnits,
-		TotalPlayMs: uint32(int64(s.profile.PlayMs) + max(0, clock-ws.Misc.RealStart)),
+		TotalPlayMs: uint32(s.totalPlayMs(clock)),
 		ListA:       s.listA, ListB: s.listB,
 	}
 	for i := range b.CountTime {
@@ -399,7 +407,11 @@ func (s *saveSession) territories() []savecompat.Territory {
 // slots 1..n [C]. S3L1 (file Orleans, Bourges, Blois) is saved Blois, Bourges,
 // Orleans.
 func (s *saveSession) territoryOrder() []resources.TerritoryDef {
-	defs := append([]resources.TerritoryDef(nil), s.m.world.Territories...)
+	return territoryOrderOf(s.m.world.Territories)
+}
+
+func territoryOrderOf(all []resources.TerritoryDef) []resources.TerritoryDef {
+	defs := append([]resources.TerritoryDef(nil), all...)
 	key := func(d resources.TerritoryDef) string {
 		return strings.Map(func(r rune) rune {
 			if r >= 'A' && r <= 'Z' {
@@ -511,7 +523,7 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	bv := s.battleView()
 	in := savecompat.SynthInput{
 		Now: now, Local: time.Local, Description: desc, AutoFlag: flag,
-		Calendar: savecompat.NewCalendarView(date.Year(), int(date.Month()), date.Day(), minute, int32(max(0, clock-ws.Misc.RealStart)/1000), int32(now.Unix())),
+		Calendar: savecompat.NewCalendarView(date.Year(), int(date.Month()), date.Day(), minute, int32(s.playMs(clock)/1000), int32(now.Unix())),
 		Sys:      savecompat.SysView{Speed: speed, SavedSpeed: 1, Running: 1, ClockMs: uint32(clock)},
 		Ending:   s.shadow.Ending,
 		World:    s.worldSource(),
@@ -528,6 +540,20 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 		in.Messages.Entries = append(in.Messages.Entries, savecompat.MsgView{Mission: int16(e.Mission), Kind: e.Kind, Stamp: e.Stamp, Text: e.Text, Portrait: e.Portrait})
 	}
 	return in, nil
+}
+
+// playMs is the mission play time (B+0x1F1): the loaded value plus the time
+// since the clock restart of the load.
+func (s *saveSession) playMs(clock int64) int64 {
+	return s.playBase + max(0, clock-s.m.State().Misc.RealStart)
+}
+
+// totalPlayMs is B+0x740: after a load the saved total keeps counting.
+func (s *saveSession) totalPlayMs(clock int64) int64 {
+	if s.totalSet {
+		return s.totalBase + max(0, clock-s.m.State().Misc.RealStart)
+	}
+	return int64(s.profile.PlayMs) + s.playMs(clock)
 }
 
 // lightView is section 16: the light stage in force at the time of day (0x4A5020:
@@ -702,6 +728,21 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 		m.changes[r] = r != hero // the controlled actor is only "moved", never recreated
 	}
 
+	// Section 1: the calendar (date and time of day) is restored. [H] section 2
+	// (sys clock ms and speed) is not: the engine clock is monotonic.
+	if cal := sf.Sections[0].FixedRecs; len(cal) == 1 && len(cal[0]) >= 0x50 {
+		c := savecompat.ViewFromCalendar(cal[0])
+		if c.Year != 0 {
+			ws := m.State()
+			ws.StartDate[0], ws.StartDate[1], ws.StartDate[2] = int(c.Year), int(c.Month), int(c.Day)
+			ws.StartDate[3] = int(c.Minutes)
+			if s.setMinute != nil {
+				s.setMinute(c.Minutes)
+			}
+		}
+	}
+	s.playBase, s.totalBase, s.totalSet = int64(bv.PlayMs), int64(bv.TotalPlayMs), true
+
 	// 0x41EA60 clears the controller and the cut-scene object before reading:
 	// nothing transient of the live game may stall the restarted script.
 	ws := m.State()
@@ -730,7 +771,9 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	if t := sf.Sections[17].Territory; t != nil {
 		defs := s.territoryOrder()
 		for i, rec := range t.Recs {
-			if i < len(defs) && rec.Owner != int32(world.NationForKingdom(defs[i].Kingdom)) {
+			if i < len(defs) {
+				// always set: a stale override of the running game must not
+				// survive a load whose owner equals the world default.
 				m.Side().Set(territoryKey(i+1), int(rec.Owner))
 			}
 		}

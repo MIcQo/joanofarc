@@ -273,3 +273,23 @@ func TestFrontEndBadEndingGoesToCredits(t *testing.T) {
 		t.Fatal("the ending is torn down")
 	}
 }
+
+// Game over "Quit to main menu" hides the panel at once (0x6B7D50) and the quit
+// fade runs over the plain world.
+func TestFrontEndGameOverQuitHidesPanel(t *testing.T) {
+	r := newFERig(t)
+	eng := r.eng
+	eng.fe.loadMission, eng.fe.loadKind = 1, ui.LoadKindNew
+	eng.Modes.Request(ModeScenarioLoad)
+	r.until("mission", 800, r.mode(ModeMission))
+	r.frames(5)
+	eng.preview.mission.script.State().GameOverMsg = "Joan has fallen."
+	r.frames(42)
+	if eng.preview.flow.over == nil || !eng.preview.flow.over.Ready() {
+		t.Fatal("game over not ready")
+	}
+	r.click(512, 656) // Quit to main menu
+	if eng.fe.quit == nil || eng.preview.flow.over != nil {
+		t.Fatalf("quit %v, panel hidden %v", eng.fe.quit != nil, eng.preview.flow.over == nil)
+	}
+}

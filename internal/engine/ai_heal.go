@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"joanofarc/internal/ai"
 	"joanofarc/internal/entities"
 )
@@ -62,8 +63,8 @@ func (rt *aiRuntime) autoHeal(v *cunit) bool {
 		}
 		rec, _ := c.Items.Get(recs[p.Index])
 		rt.drink(v, p.Kind, p.Amount)
-		if rec[itRecStack] > 1 {
-			rec[itRecStack]--
+		if n := int16(binary.LittleEndian.Uint16(rec[itRecStack:])); n > 1 { // i16 count at +2
+			binary.LittleEndian.PutUint16(rec[itRecStack:], uint16(n-1))
 		} else {
 			c.Items.Delete(recs[p.Index])
 		}

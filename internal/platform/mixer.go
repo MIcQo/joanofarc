@@ -170,8 +170,8 @@ func (m *Mixer) SetVolumes(music, env, sfx int) {
 	m.sfx = clampVol(sfx)
 	for i := range m.slots {
 		if m.slots[i].Active {
-			m.slots[i].Gain = m.vol(m.sfx) * 0.01
-			m.dev.SetGain(i, m.slots[i].Gain)
+			m.slots[i].Gain = float32(m.sfx) * 0.01 // unmuted gain is what a focus regain restores
+			m.dev.SetGain(i, m.vol(m.sfx)*0.01)
 		}
 	}
 	m.pushStreams()
@@ -274,12 +274,13 @@ func (m *Mixer) PlaySFX(clip ClipID, p SFXParams) int {
 		pos = m.listener
 	}
 	i := slot - 1
-	gain := m.SFXGain(p.Gain)
+	gain := m.SFXGain(p.Gain) // slot keeps the unmuted gain so a focus regain restores it
+	devGain := gain
 	if m.muted {
-		gain = 0
+		devGain = 0
 	}
 	m.slots[i] = SlotState{Active: true, SoundID: p.SoundID, Pos: pos, Clip: clip, Gain: gain}
-	m.dev.Start(i, clip, SourceParams{Pos: pos, Gain: gain, RefDist: p.RefDist, MaxDist: p.MaxDist, Rolloff: p.Rolloff, Loop: p.Loop})
+	m.dev.Start(i, clip, SourceParams{Pos: pos, Gain: devGain, RefDist: p.RefDist, MaxDist: p.MaxDist, Rolloff: p.Rolloff, Loop: p.Loop})
 	return slot
 }
 

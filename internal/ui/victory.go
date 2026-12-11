@@ -242,7 +242,7 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 		y := debRowY0 + debRowStep*i + sh
 		out.Sprite(7, TableDebrief, "largebar", debBarX, y)
 		out.BoxText(7, FontScreenLabel, a.String("OBJMENU", r.label), debBarX, y+2, debBarX+debBarW-1, y+14, White)
-		out.BoxText(7, FontScreenNumber, r.value, debBarX, y+13, debBarX+debBarW-1, y+30, White)
+		out.BoxText(7, FontDebriefNumber, r.value, debBarX, y+13, debBarX+debBarW-1, y+30, White)
 	}
 	out.Sprite(7, TableDebrief, "goldbar", 488, 327+sh)
 	small := [3]struct {
@@ -254,7 +254,7 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 		out.Sprite(7, TableDebrief, "smallbar", 484, r.y+sh)
 		out.Sprite(7, TableDebrief, "small_a", 488, r.y+12+sh)
 		out.TextBox(7, FontScreenSmall, a.String("OBJMENU", r.label), 504, r.y+sh+9, 340, AlignLeft, White)
-		out.Num(7, FontScreenNumber, strconv.Itoa(r.n), 854, r.y+2+sh, White)
+		out.Num(7, FontDebriefNumber, strconv.Itoa(r.n), 854, r.y+2+sh, White)
 	}
 	out.Sprite(7, TableDebrief, "goldbar", 488, 436+sh)
 	out.TextBox(7, FontScreenLabel, a.String("OBJMENU", 38), 568, 468+sh, 100, AlignLeft, White)
@@ -269,7 +269,7 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 		y := debRewardY + 56*i + sh
 		out.Sprite(7, TableObjMenu, "reward_b", debBarX, y)
 		out.Sprite(7, TableObjMenu, r.icon, debBarX+8, y+4)
-		out.Num(7, FontScreenNumber, Format(a.String("OBJMENU", 40), r.n), debBarX+debBarW+16, y+18, White)
+		out.Num(7, FontDebriefNumber, Format(a.String("OBJMENU", 40), r.n), debBarX+debBarW+16, y+18, White)
 	}
 	for _, b := range DebriefButtons(a, m) {
 		mbutton(out, 7, b, stateOf(b.ID, m.Hover, m.Pressed))

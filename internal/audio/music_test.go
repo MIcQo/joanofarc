@@ -199,8 +199,8 @@ func TestWonAndOtherSwitchesSkipTheHysteresis(t *testing.T) {
 	r := newMusicRig()
 	r.d.Update(10, Situation{Enabled: true, Scenario: 2, Battle: true})
 	r.d.Update(10, Situation{Enabled: true, Scenario: 2, Outcome: 1})
-	if fading, _ := r.d.Fading(); !fading {
-		t.Fatal("won did not start the fade immediately")
+	if fading, _ := r.d.Fading(); fading || r.code() != "WON" {
+		t.Fatalf("won must switch at once without a fade, got %q", r.code())
 	}
 }
 
@@ -342,5 +342,64 @@ func TestEnvIntervalFrameLengthIndependent(t *testing.T) {
 	a, b := start(2), start(33)
 	if a < 0 || b < 0 || b-a > 33 || a-b > 33 {
 		t.Fatalf("one-shot start %d ms (2 ms frames) vs %d ms (33 ms frames)", a, b)
+	}
+}
+
+func TestMusicWonSwitchesImmediately(t *testing.T) {
+	for _, dt := range []int{2, 33} {
+		r := newMusicRig()
+		sit := Situation{Enabled: true, Scenario: 2}
+		r.d.Update(dt, sit)
+		sit.Outcome = 1
+		r.d.Update(dt, sit)
+		if fading, _ := r.d.Fading(); fading || r.code() != "WON" {
+			t.Fatalf("dt %d: fading=%v code=%q, want immediate WON", dt, fading, r.code())
+		}
+	}
+}
+
+func TestEnvMissingLoopStopsChannelZeroAtOnce(t *testing.T) {
+	r := newMusicRig()
+	r.e.rows = r.e.rows[:0:0]             // no candidate rows
+	r.e.rows = append(r.e.rows, r.row[5]) // ENV_AFTERNOON only
+	sit := EnvSituation{Active: true, Minutes: 900, Scenario: 2}
+	r.e.Update(33, sit)
+	if row, _ := r.e.Channel(EnvLoopCh); row < 0 {
+		t.Fatal("afternoon loop did not start")
+	}
+	sit.Minutes = 100 // night: no row covers it
+	r.e.Update(33, sit)
+	if row, fading := r.e.Channel(EnvLoopCh); row >= 0 || fading {
+		t.Fatalf("row %d fading %v, want stopped immediately", row, fading)
+	}
+}
+
+func TestChooseTrackSideIgnoresScenario(t *testing.T) {
+	rows := []resources.MusicRow{{Type: "S", EType: "W", StartSce: 1, EndSce: 2}}
+	if _, ok := ChooseTrack(rows, TrackEnvSide, "W", 7, rng.New(1)); !ok {
+		t.Fatal("type-5 rows must not be filtered by scenario")
+	}
+	if _, ok := ChooseTrack(rows, TrackEnvSide, "", 1, rng.New(1)); ok {
+		t.Fatal("type-5 pick needs an E type")
+	}
+}
+
+func TestMusicFadeIsFrameLengthIndependent(t *testing.T) {
+	for _, dt := range []int{2, 33} {
+		r := newMusicRig()
+		sit := Situation{Enabled: true, Scenario: 2}
+		r.d.Update(dt, sit)
+		sit.Church = true // type change: fade starts
+		elapsed := 0
+		for r.code() != "MAIN" && r.code() != "" && elapsed < 20000 {
+			r.d.Update(dt, sit)
+			elapsed += dt
+			if fading, _ := r.d.Fading(); !fading {
+				break
+			}
+		}
+		if elapsed < MusicFadeMs-dt || elapsed > MusicFadeMs+2*dt {
+			t.Fatalf("dt %d: fade took %d ms, want about %d", dt, elapsed, MusicFadeMs)
+		}
 	}
 }
