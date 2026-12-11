@@ -23,18 +23,20 @@ type DifficultyMultipliers struct {
 }
 
 // ProjectileParams holds the {THROWI} parameters for one projectile family
-// (ARW, PROJ, EXPL, STM, STC, CAN; S07 §4.1).
+// (ARW, PROJ, EXPL, STM, STC, CAN; S07 §4.1, loader 0x5525B0). TL, DL, MXD,
+// MND and TR are parsed with atoi; MXD/MND/TR are converted to float when
+// copied into the record (0x498E90) [C i33 1].
 type ProjectileParams struct {
-	TL  int     // lifetime (ms)
-	DL  int     // removal delay (ms)
+	TL  int     // lifetime (ms): removed when launch + TL < clock (0x4913C0)
+	DL  int     // max travel distance (world units, planar) of the sweep 0x4913C0
 	M   float32 // mass
-	MXD float32 // max range
-	MND float32 // min range
+	MXD float32 // max range (atoi)
+	MND float32 // min range (atoi)
 	FC  float32 // launch force
-	TR  float32 // impact/blast radius
+	TR  float32 // impact/blast radius, event value of 0x514C40 (atoi)
 	AV  float32 // average launch speed (units/s)
 	GL  float32 // gravity multiplier (0 = straight flight)
-	ZE  float32 // launch Z offset
+	ZE  float32 // look-ahead height of the projectile object test (0x693750), not a launch offset
 }
 
 // GameplayConfig holds the typed effective constants loaded from
@@ -353,11 +355,11 @@ func (g *GameplayConfig) parseProjectileFamily(fam string) (ProjectileParams, bo
 		found = true
 	}
 	if v, ok := get("MXD"); ok {
-		p.MXD = cAtof32(v)
+		p.MXD = float32(cAtoi(v))
 		found = true
 	}
 	if v, ok := get("MND"); ok {
-		p.MND = cAtof32(v)
+		p.MND = float32(cAtoi(v))
 		found = true
 	}
 	if v, ok := get("FC"); ok {
@@ -365,7 +367,7 @@ func (g *GameplayConfig) parseProjectileFamily(fam string) (ProjectileParams, bo
 		found = true
 	}
 	if v, ok := get("TR"); ok {
-		p.TR = cAtof32(v)
+		p.TR = float32(cAtoi(v))
 		found = true
 	}
 	if v, ok := get("AV"); ok {

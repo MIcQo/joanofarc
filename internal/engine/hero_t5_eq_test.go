@@ -83,7 +83,7 @@ func TestRushChordWindowFrameLength(t *testing.T) {
 func TestArrowFlightFrameLengthEquivalence(t *testing.T) {
 	run := func(dt int) [][3]float32 {
 		cb, _, _ := synthetic(t)
-		cb.arw = resources.ProjectileParams{TL: 3000, DL: 100, M: 0.1, MXD: 5000, FC: 40, GL: 1, AV: 8000}
+		cb.arw = resources.ProjectileParams{TL: 3000, DL: 5000, M: 0.1, MXD: 5000, FC: 40, GL: 1, AV: 8000}
 		cb.shots = nil
 		cb.launchArrow(cb.units[cb.hero], [3]float32{0, 3000, 100})
 		if len(cb.shots) != 1 {

@@ -14,8 +14,12 @@ import (
 )
 
 const (
-	// CloudScrollSpeed matches CL_SPD = 0.01 (doc 06 §3, §5).
-	CloudScrollSpeed float32 = 0.01
+	// CloudLayer1VShift and CloudLayer2VShift are the texture-effect V shifts
+	// per second of cloud_layer_1 (sky01) and cloud_layer_2 (sky01a) in
+	// Resource\texteff.res; the U shift is 0. CL_SPD is dead in the original
+	// (i39 2.5).
+	CloudLayer1VShift float32 = -0.018
+	CloudLayer2VShift float32 = -0.012
 
 	// WaterReflectionSize is the Water Level 2 real-time reflection FBO size
 	// (doc 06 §2, §6: 1024x1024).
@@ -26,6 +30,23 @@ const (
 	SavePreviewWidth  = 512
 	SavePreviewHeight = 256
 )
+
+// AdvanceCloudScroll moves the two cloud layers' V offsets by dt seconds of
+// their texteff.res V shifts. Offsets wrap to [0,1) (the textures wrap) so
+// float32 precision does not decay over long sessions.
+func AdvanceCloudScroll(v [2]float32, dt float32) [2]float32 {
+	v[0] = wrapUnit(v[0] + dt*CloudLayer1VShift)
+	v[1] = wrapUnit(v[1] + dt*CloudLayer2VShift)
+	return v
+}
+
+func wrapUnit(x float32) float32 {
+	x -= float32(math.Floor(float64(x)))
+	if x >= 1 {
+		x = 0
+	}
+	return x
+}
 
 // PlaneType classifies a renderable mesh batch into the original engine's
 // plane types (doc 06 §3: wall | road | water | 2D | actor | billboard | particles | others).
@@ -129,11 +150,11 @@ type Scene struct {
 	ForcedLightStage string
 
 	// Skybox meshes + scrolling cloud textures (.day).
-	SkyMeshes   []RenderPlane
-	CloudTex1   platform.TextureID
-	CloudTex2   platform.TextureID
-	CloudScroll float32
-	WaterTime   float32
+	SkyMeshes []RenderPlane
+	CloudTex1 platform.TextureID
+	CloudTex2 platform.TextureID
+	CloudV    [2]float32 // V offsets of cloud layers 1 and 2, wrapped to [0,1)
+	WaterTime float32
 
 	// World geometry & visibility.
 	Terrain     *Terrain
@@ -257,7 +278,7 @@ func (s *Scene) renderToTarget(
 	}
 	cam.Aspect = float32(winW) / float32(winH)
 
-	s.CloudScroll += dt * CloudScrollSpeed
+	s.CloudV = AdvanceCloudScroll(s.CloudV, dt)
 	s.WaterTime += dt
 
 	dev := s.State.Device()
@@ -294,7 +315,7 @@ func (s *Scene) renderToTarget(
 	eye := cam.EyePosition()
 	clipOff := [4]float32{0, 0, 0, 1}
 
-	// Pass 1: Skybox + 2 scrolling cloud layers (CL_SPD = 0.01).
+	// Pass 1: Skybox + 2 scrolling cloud layers (texteff.res V shifts).
 	stats.PassOrder = append(stats.PassOrder, "skybox")
 	if err := s.renderSkybox(cam, light, false, clipOff); err != nil {
 		return stats, err
@@ -475,8 +496,8 @@ func (s *Scene) renderSkybox(cam Camera, light ActiveLightState, clip bool, clip
 		s.State.BindTexture(2, s.whiteTex)
 	}
 	dev.SetUniformInt(prog, "uHasClouds", hasClouds)
-	dev.SetUniformVec2(prog, "uCloudOffset1", [2]float32{s.CloudScroll, s.CloudScroll * 0.5})
-	dev.SetUniformVec2(prog, "uCloudOffset2", [2]float32{-s.CloudScroll * 0.7, s.CloudScroll * 0.3})
+	dev.SetUniformVec2(prog, "uCloudOffset1", [2]float32{0, s.CloudV[0]})
+	dev.SetUniformVec2(prog, "uCloudOffset2", [2]float32{0, s.CloudV[1]})
 
 	// Center sky dome on the camera eye so it surrounds the viewer.
 	skyModel := mgl32.Translate3D(eye[0], eye[1], eye[2])

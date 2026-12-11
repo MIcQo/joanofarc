@@ -252,18 +252,44 @@ type Projectile struct {
 	Velocity [3]float32 // m/s
 	AgeMs    int32
 	Landed   bool
+	// Launch is the planar launch position (rec+0x18; 0x5133E0 stores z = 0).
+	Launch [3]float32
+	// Removed: the sweep 0x4913C0 deleted the projectile without a hit
+	// (beyond DL or older than TL). Landed is set too.
+	Removed bool
 }
 
-// LaunchPoint raises a shooter position by the family's ZE launch-height
-// offset (20 for every family); solve and launch from this point.
-func LaunchPoint(p resources.ProjectileParams, from [3]float32) [3]float32 {
-	from[2] += p.ZE
+// LaunchHeight raises the shooter position to the launch point [H: stand-in
+// for the weapon socket the original spawns at (h2); it is not THROWI ZE,
+// which only feeds the loader's look-ahead pair (i33 1.5)].
+const LaunchHeight float32 = 20
+
+// LaunchPoint is the launch point of a shot from a shooter at from (raised by
+// LaunchHeight); solve and launch from this point. ZE is not used (i33 1).
+func LaunchPoint(_ resources.ProjectileParams, from [3]float32) [3]float32 {
+	from[2] += LaunchHeight
 	return from
 }
 
 // NewProjectile creates a projectile at from with a solved launch velocity.
 func NewProjectile(fam string, p resources.ProjectileParams, from [3]float32, l Launch) *Projectile {
-	return &Projectile{Family: fam, Params: p, Pos: from, Velocity: l.Velocity}
+	return &Projectile{Family: fam, Params: p, Pos: from, Velocity: l.Velocity, Launch: [3]float32{from[0], from[1], 0}}
+}
+
+// Swept is the removal test of the per-frame projectile sweep 0x4913C0, run
+// before the step: the planar distance from the launch point beyond DL (world
+// units; the launch z is stored as 0 and the current z is forced to 0), or the
+// lifetime TL (ms) passed. DL or TL of 0 is treated as no limit [H: guards
+// hand-built params; every shipped family sets both].
+func (pr *Projectile) Swept() bool {
+	if pr.Params.DL > 0 {
+		dx := float64(pr.Pos[0] - pr.Launch[0])
+		dy := float64(pr.Pos[1] - pr.Launch[1])
+		if float32(math.Hypot(dx, dy)) > float32(pr.Params.DL) {
+			return true
+		}
+	}
+	return pr.Params.TL > 0 && pr.AgeMs > int32(pr.Params.TL)
 }
 
 // Step advances the projectile by dtMs with constant gravity GL·9.81 and no
@@ -276,6 +302,10 @@ func (pr *Projectile) Step(dtMs int32, ground func(x, y float32) (float32, bool)
 	if pr.Landed {
 		return from, from
 	}
+	if pr.Swept() {
+		pr.Removed, pr.Landed = true, true
+		return from, from
+	}
 	pr.stepMicro(dtMs * 1000)
 	pr.AgeMs += dtMs
 	if ground != nil {
@@ -283,9 +313,6 @@ func (pr *Projectile) Step(dtMs int32, ground func(x, y float32) (float32, bool)
 			pr.Pos[2] = gz
 			pr.Landed = true
 		}
-	}
-	if pr.Params.TL > 0 && pr.AgeMs >= int32(pr.Params.TL) {
-		pr.Landed = true
 	}
 	return from, pr.Pos
 }

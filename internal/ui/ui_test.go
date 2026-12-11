@@ -174,7 +174,7 @@ func TestFormat(t *testing.T) {
 		{"%1s's Inventory", []any{"Joan"}, "Joan's Inventory"},
 		{" (Time left: %1d %1p{minute|minutes})", []any{1}, " (Time left: 1 minute)"},
 		{" (Time left: %1d %1p{minute|minutes})", []any{5}, " (Time left: 5 minutes)"},
-		{"%1,4d (rewarded)", []any{12}, "  12 (rewarded)"},
+		{"%1,4d (rewarded)", []any{12}, "12 (rewarded)"}, // style 4 = no grouping, no padding (i37 11.4)
 		{"100%% sure %3d", []any{1}, "100% sure %3d"},
 	}
 	for _, c := range cases {

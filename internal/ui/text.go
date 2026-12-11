@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -114,75 +115,329 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 	return out, true
 }
 
-// Format expands the printf-like codes of t_interf.txr strings [S]:
-// %Nd / %N,Wd integer argument N (1-based; ",W" zero-pads the original's
-// column width [C: i37 11.4, format modes 1 grouped, 2 $, 3 %, 4 plain]), %Ns string, %Np{one|many} plural of integer argument N
-// (one when it is 1), %% a percent sign. Unknown codes are kept verbatim.
+// Format is the .txr string formatter 0x5A31E0 [C i35 5, i37 11.4]. If the
+// template holds no %N code and no %%, it is returned unchanged. Otherwise:
+// %% -> %; % followed by a non-digit -> % and the next character is dropped;
+// %N[,S]T with argument N (1..9) and style S (0 = default):
+//
+//	d  integer FormatInt(v, S or 1): 1 grouped, 2 $, 3 %, 4 plain, (n) negatives
+//	z  as d, nothing when v == 0
+//	f  float FormatFloat(v, S or 1)
+//	r  roman numeral of v (N 1..8, nothing when v == 0)
+//	s  string argument
+//	j{a|b|..}  the v-th alternative (1-based), nothing out of range
+//	p{a|b}     a when v is 0 or 1, else b
+//	q{a|b|c}   0 -> a, 1 -> b, else c
+//	?{a|b}     a when v != 0, b when v == 0 (C ternary; decompile of the
+//	           0x5A31E0 '?' case: the zero branch seeks '|' first) [C]
+//
+// N outside 1..9 prints nothing (a selector skips its {...} group); an unknown
+// type letter prints nothing. Alternatives are copied without expansion.
+// [H] A code whose N (1..9) exceeds the Go arguments is copied verbatim (the
+// original reads past its argument list); this keeps two-pass strings such as
+// "Press %%1s" working when the first pass has fewer arguments.
 func Format(tmpl string, args ...any) string {
+	if !hasFormatCode(tmpl) {
+		return tmpl
+	}
 	var b strings.Builder
-	for i := 0; i < len(tmpl); i++ {
+	i := 0
+	for i < len(tmpl) {
 		if tmpl[i] != '%' {
 			b.WriteByte(tmpl[i])
+			i++
 			continue
 		}
-		j := i + 1
-		if j < len(tmpl) && tmpl[j] == '%' {
+		start := i
+		i++
+		if i >= len(tmpl) {
+			break
+		}
+		if tmpl[i] == '%' {
 			b.WriteByte('%')
-			i = j
+			i++
 			continue
 		}
-		k := j
-		for k < len(tmpl) && tmpl[k] >= '0' && tmpl[k] <= '9' {
-			k++
-		}
-		n, err := strconv.Atoi(tmpl[j:k])
-		if err != nil || n < 1 || n > len(args) {
+		if !isDigit(tmpl[i]) {
 			b.WriteByte('%')
+			i++ // the loop-end advance of 0x5A31E0 drops this character
+			continue
+		}
+		n := 0
+		for i < len(tmpl) && isDigit(tmpl[i]) {
+			n = min(n*10+int(tmpl[i]-'0'), 1<<20)
+			i++
+		}
+		if i >= len(tmpl) {
+			break
+		}
+		style := 0
+		if tmpl[i] == ',' {
+			i++
+			if i >= len(tmpl) {
+				break
+			}
+			for i < len(tmpl) && isDigit(tmpl[i]) {
+				style = min(style*10+int(tmpl[i]-'0'), 1<<20)
+				i++
+			}
+			if i >= len(tmpl) {
+				break
+			}
+		}
+		if style == 0 {
+			style = 1
+		}
+		code := tmpl[i]
+		i++
+		selector := code == 'j' || code == 'p' || code == 'q' || code == '?'
+		var alts []string
+		if selector {
+			alts, i = selectorGroup(tmpl, i, n >= 1 && n <= 9)
+		}
+		valid := n >= 1 && n <= 9
+		if valid && n > len(args) && strings.IndexByte("dzfrsjpq?", code) >= 0 {
+			b.WriteString(tmpl[start:i]) // [H] missing argument: keep the code
+			continue
+		}
+		if !valid {
 			continue
 		}
 		arg := args[n-1]
-		if k < len(tmpl) && tmpl[k] == ',' { // %1,4d
-			m := k + 1
-			for m < len(tmpl) && tmpl[m] >= '0' && tmpl[m] <= '9' {
-				m++
-			}
-			if m < len(tmpl) && tmpl[m] == 'd' {
-				w, _ := strconv.Atoi(tmpl[k+1 : m])
-				fmt.Fprintf(&b, "%*d", w, toInt(arg))
-				i = m
-				continue
-			}
-		}
-		if k >= len(tmpl) {
-			b.WriteByte('%')
-			continue
-		}
-		switch tmpl[k] {
+		switch code {
 		case 'd':
-			fmt.Fprintf(&b, "%d", toInt(arg))
-			i = k
+			b.WriteString(FormatInt(toInt(arg), style))
+		case 'z':
+			if v := toInt(arg); v != 0 {
+				b.WriteString(FormatInt(v, style))
+			}
+		case 'f':
+			b.WriteString(FormatFloat(toFloat(arg), style))
+		case 'r':
+			if n < 9 {
+				b.WriteString(Roman(toInt(arg)))
+			}
 		case 's':
 			fmt.Fprint(&b, arg)
-			i = k
-		case 'p':
-			if k+1 < len(tmpl) && tmpl[k+1] == '{' {
-				if end := strings.IndexByte(tmpl[k+1:], '}'); end > 0 {
-					one, many, _ := strings.Cut(tmpl[k+2:k+1+end], "|")
-					if toInt(arg) == 1 {
-						b.WriteString(one)
-					} else {
-						b.WriteString(many)
-					}
-					i = k + 1 + end
-					continue
-				}
+		case 'j':
+			if v := toInt(arg); v >= 1 && v <= len(alts) {
+				b.WriteString(alts[v-1])
 			}
-			b.WriteByte('%')
-		default:
-			b.WriteByte('%')
+		case 'p':
+			if v := toInt(arg); v == 0 || v == 1 {
+				b.WriteString(alt(alts, 0))
+			} else {
+				b.WriteString(alt(alts, 1))
+			}
+		case 'q':
+			switch toInt(arg) {
+			case 0:
+				b.WriteString(alt(alts, 0))
+			case 1:
+				b.WriteString(alt(alts, 1))
+			default:
+				b.WriteString(alt(alts, 2))
+			}
+		case '?':
+			if toInt(arg) != 0 {
+				b.WriteString(alt(alts, 0))
+			} else {
+				b.WriteString(alt(alts, 1))
+			}
 		}
 	}
 	return b.String()
+}
+
+// hasFormatCode is pass 1 of 0x5A31E0: a %% or a %N with N > 0.
+func hasFormatCode(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] != '%' {
+			continue
+		}
+		if s[i+1] == '%' {
+			return true
+		}
+		n, j := 0, i+1
+		for j < len(s) && isDigit(s[j]) {
+			n = min(n*10+int(s[j]-'0'), 1<<20)
+			j++
+		}
+		if n > 0 && j < len(s) {
+			return true
+		}
+		i = j - 1
+	}
+	return false
+}
+
+// selectorGroup reads the {a|b|...} group after a selector letter at i and
+// returns the alternatives and the index after the group. Without a '{' the
+// original's loop-end advance drops the next character. An invalid N skips to
+// the next '}' (anywhere in the string) without output.
+func selectorGroup(s string, i int, valid bool) ([]string, int) {
+	if !valid {
+		if k := strings.IndexByte(s[i:], '}'); k >= 0 {
+			return nil, i + k + 1
+		}
+		return nil, i
+	}
+	if i >= len(s) {
+		return nil, i
+	}
+	if s[i] != '{' {
+		return nil, i + 1
+	}
+	body := s[i+1:]
+	next := len(s)
+	if k := strings.IndexByte(body, '}'); k >= 0 {
+		body, next = body[:k], i+1+k+1
+	}
+	return strings.Split(body, "|"), next
+}
+
+func alt(alts []string, k int) string {
+	if k < len(alts) {
+		return alts[k]
+	}
+	return ""
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+
+// FormatInt is 0x5A2BF0: style 1 groups digits by ',' every three, 2 adds a
+// '$' prefix, 3 a '%' suffix, 4 prints no grouping (other styles group). A
+// negative value prints its absolute value as "(" [$] digits [%] ")".
+func FormatInt(v, style int) string {
+	x := int32(v)
+	neg := x < 0
+	var digits string
+	if neg {
+		digits = strconv.FormatInt(-int64(x), 10)
+		if x == -1<<31 {
+			digits = "-2147483648" // _itoa of the overflowed negation
+		}
+	} else {
+		digits = strconv.FormatInt(int64(x), 10)
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('(')
+	}
+	if style == 2 {
+		b.WriteByte('$')
+	}
+	writeGrouped(&b, digits, style != 4)
+	if style == 3 {
+		b.WriteByte('%')
+	}
+	if neg {
+		b.WriteByte(')')
+	}
+	return b.String()
+}
+
+func writeGrouped(b *strings.Builder, digits string, group bool) {
+	n := len(digits)
+	for k := 0; k < n; k++ {
+		left := n - k
+		if group && left%3 == 0 && left < n {
+			b.WriteByte(',')
+		}
+		b.WriteByte(digits[k])
+	}
+}
+
+// FormatFloat is 0x5A29A0: the _fcvt digits of v with two decimals, the
+// integer part always grouped by ',' ("0" when it is empty), ".dd" only when
+// -1000 < v < 1000, '$' for style 2, '%' for style 3, "(...)" for v < 0.
+func FormatFloat(v float64, style int) string {
+	digits, dec := fcvt2(math.Abs(v))
+	var b strings.Builder
+	if v < 0 {
+		b.WriteByte('(')
+	}
+	if style == 2 {
+		b.WriteByte('$')
+	}
+	if dec > 0 {
+		writeGrouped(&b, digits[:dec], true)
+		digits = digits[dec:]
+	} else {
+		b.WriteByte('0')
+	}
+	if v > -1000 && v < 1000 {
+		b.WriteByte('.')
+		if digits == "" || dec < 0 {
+			b.WriteByte('0')
+		} else {
+			b.WriteByte(digits[0])
+			digits = digits[1:]
+		}
+		if digits == "" {
+			b.WriteByte('0')
+		} else {
+			b.WriteByte(digits[0])
+		}
+	}
+	if style == 3 {
+		b.WriteByte('%')
+	}
+	if v < 0 {
+		b.WriteByte(')')
+	}
+	return b.String()
+}
+
+// fcvt2 mimics _fcvt(v, 2) for v >= 0: the digit string of v rounded to two
+// decimals without leading zeros, and the decimal point position (negative
+// when the first significant digit is after the first decimal).
+func fcvt2(v float64) (string, int) {
+	s := strconv.FormatFloat(v, 'f', 2, 64)
+	ip, fp, _ := strings.Cut(s, ".")
+	if ip != "0" {
+		return ip + fp, len(ip)
+	}
+	dec := 0
+	for fp != "" && fp[0] == '0' {
+		fp = fp[1:]
+		dec--
+	}
+	return fp, dec
+}
+
+var romanTables = [4][10]string{
+	{"", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"},
+	{"", "X", "XX", "XXX", "XL", "L", "LX", "LXX", "LXXX", "XC"},
+	{"", "C", "CC", "CCC", "CD", "D", "DC", "DCC", "DCCC", "CM"},
+	{"", "M", "MM", "MMM", "", "", "", "", "", ""},
+}
+
+// Roman is 0x5A2D70: each decimal digit looked up by its position from the
+// right (units .. thousands); digits beyond the fourth print nothing, as do
+// thousands digits above 3 and values below 1.
+func Roman(v int) string {
+	if v < 1 {
+		return ""
+	}
+	d := strconv.Itoa(v)
+	var b strings.Builder
+	for k := 0; k < len(d); k++ {
+		if pos := len(d) - k; pos <= 4 {
+			b.WriteString(romanTables[pos-1][d[k]-'0'])
+		}
+	}
+	return b.String()
+}
+
+func toFloat(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case float32:
+		return float64(x)
+	}
+	return float64(toInt(v))
 }
 
 func toInt(v any) int {

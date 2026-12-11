@@ -713,19 +713,67 @@ func attackAction(a int) bool {
 // knockBack is the launch force of 0x75D540 step 5: (cos(t)*F, sin(t)*F, V)
 // held 100 ms on a body of mass 60, so the horizontal speed is F/600 m/s
 // (F=3000 -> 5.0, V=500 -> 0.83 vertical). The victim must be alive and not an
-// AUTOBOW. i4 unresolved: the direction sign (kept: away from the source).
-// The vertical part is not applied (actors have no vertical body here).
+// AUTOBOW. t is the bearing from the source to the victim (away from the
+// source, i17 Q4.16), quantised to a byte angle. The vertical part is not
+// applied (actors have no vertical body here).
 func (cb *combatSim) knockBack(v *cunit, from [3]float32, f, vf float32, scale float32) {
+	p := cb.pos(v)
+	if p[0] == from[0] && p[1] == from[1] {
+		return
+	}
+	cb.knockBackDir(v, physics.HeadingTo(from, p), f, vf, scale)
+}
+
+// meleeKnockBack is the event-1 impulse of 0x75D540 (dis 0x75DAF4..0x75DC28,
+// i34 1.6). With rel = 0x505960(A, V) = A.heading - bearing(A -> V), the
+// ordinary direction is A.heading - rel (the bearing to the victim). The
+// side-on branch (H_RUN trample 0x46, or a mounted attack 0x49 with an event
+// item while the horse runs 0x0B) throws the victim sideways out of the
+// horse's path: A.heading + 90 when rel < 0, else A.heading - 90.
+func (cb *combatSim) meleeKnockBack(a, v *cunit, f, vf float32, scale float32) {
+	rel := cb.relAngle(a, v)
+	h := cb.heading(a)
+	dir := h - rel
+	if cb.sideKnock(a) {
+		if rel < 0 {
+			dir = h + 90
+		} else {
+			dir = h - 90
+		}
+	}
+	cb.knockBackDir(v, dir, f, vf, scale)
+}
+
+// sideKnock is the side-on branch condition of 0x75D540: the attacker is in
+// H_RUN (0x46), or it attacks (0x49) mounted with an event item
+// (event+0x10 != 0) while its horse runs (mount action 0x0B).
+// [H] the event item id is read as "the swing has an item hit script"
+// (sw.hit != nil), and the horse's action as the mount cunit's action (no
+// combat unit for the horse -> not running).
+func (cb *combatSim) sideKnock(a *cunit) bool {
+	if a.action == 0x46 {
+		return true
+	}
+	if a.action != 0x49 || a.sw == nil || a.sw.hit == nil || !cb.mounted(a) {
+		return false
+	}
+	r := cb.record(a)
+	if r == nil {
+		return false
+	}
+	m := cb.units[int(rdI16(r.Raw[:], unitOffMount))]
+	return m != nil && m != a && m.action == 0x0B
+}
+
+// knockBackDir applies the knock-back along dirDeg (0 = +X, CCW), converted
+// to a byte angle by 0x5762C0 (trunc(deg * 256/360), low byte) and looked up
+// in the 256-step cos/sin tables 0x576AC0 / 0x5768D0.
+func (cb *combatSim) knockBackDir(v *cunit, dirDeg, f, vf float32, scale float32) {
 	if !cb.alive(v) || strings.EqualFold(v.code, "AUTOBOW") {
 		return
 	}
-	p := cb.pos(v)
-	dx, dy := p[0]-from[0], p[1]-from[1]
-	d := float32(math.Hypot(float64(dx), float64(dy)))
-	if d == 0 {
-		return
-	}
-	v.knockDir = [2]float32{dx / d, dy / d}
+	b := knockByteAngle(dirDeg)
+	v.knockDir = [2]float32{byteCos(b), byteSin(b)}
 	vel := physics.ForceVelocity([3]float32{f * scale, 0, vf * scale}, rules.KnockMass, rules.KnockMs)
 	v.knock = physics.NewKnockSlot([2]float32{vel[0], 0}, rules.KnockMs)
 	cb.launchVertical(v, vel[2])
@@ -832,7 +880,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 		if sw.hit != nil {
 			f, vf = int(sw.hit.AttackForce), int(sw.hit.VerticalAttackForce)
 		}
-		cb.knockBack(v, cb.pos(a), float32(f), float32(vf), rules.KnockScale(v.action))
+		cb.meleeKnockBack(a, v, float32(f), float32(vf), rules.KnockScale(v.action))
 		return
 	}
 	cb.applyDamage(v, dmg)
@@ -865,7 +913,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 			cb.faceAttacker(v, a)
 		}
 	}
-	cb.knockBack(v, cb.pos(a), float32(f), float32(vf), rules.KnockScale(v.action))
+	cb.meleeKnockBack(a, v, float32(f), float32(vf), rules.KnockScale(v.action))
 }
 
 // unitOffIdleMode is the byte +0x2E1 "idle mode" flag of set_idle_mode: while
@@ -975,14 +1023,27 @@ func (cb *combatSim) shoot(shooter, target int) bool {
 	return true
 }
 
-// launchArrow fires an arrow from s toward the point to. The hero's shots use
-// the equipped ammo and the bow's RANGE_DISTANCE enhancer, which scales the
-// arrow's lifetime [H: 0x507FC0 scales a projectile field by q(0x10)/100; the
-// field is read as the flight time].
+// ArrowDistanceLimit is the 0x507FC0 rewrite of an arrow's DL from the
+// RANGE_DISTANCE fold rng: rng*dl/100, or dl unchanged when rng is 0 [H].
+func ArrowDistanceLimit(dl, rng int) int {
+	if rng == 0 {
+		return dl
+	}
+	return rng * dl / 100
+}
+
+// launchArrow fires an arrow from s toward the point to. For family 0,
+// 0x507FC0 scales the travel-distance limit by the shooter's RANGE_DISTANCE
+// fold: DL = 0x497E10(0x10) * DL / 100 (integer) [C i33 1.4]. A fold of 0 (no
+// bow effect 0x10) would remove the arrow on the first sweep; the port keeps
+// the plain DL then, and for unequipped shooters [H: shipped item.res gives
+// RANGE_DISTANCE 25/50/75 to the Rapid-Fire bow, Recurve bow and Long-Range
+// crossbow only; plain bows have none. Known hazard: a plain bow plus a range
+// gem (fold 20) gets DL 600, below the fallback 3000].
 func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 	prm := cb.arw
 	if cb.equipment(s) != nil {
-		prm.TL = prm.TL * (100 + cb.guarded(s, rules.EnhRange)) / 100
+		prm.DL = ArrowDistanceLimit(prm.DL, cb.guarded(s, rules.EnhRange))
 	}
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.ArrowLaunch(prm, from, to)
@@ -1010,6 +1071,10 @@ func (cb *combatSim) stepShots(dt int) {
 			continue
 		}
 		from, to := sh.pr.Step(int32(dt), ground)
+		if sh.pr.Removed { // swept (beyond DL or past TL) before the step
+			sh.dead = true
+			continue
+		}
 		bestT, best := float32(2), (*cunit)(nil)
 		for _, rec := range cb.order {
 			v := cb.units[rec]
