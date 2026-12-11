@@ -6,6 +6,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"time"
 
 	"joanofarc/internal/audio"
 	"joanofarc/internal/platform"
@@ -68,11 +69,11 @@ func (e *Engine) registerFrontEnd() {
 	e.Modes.Register(ModeScenarioLoad, fe.loading)
 	e.Modes.Register(ModeCredits, fe.credits)
 	// Mode 13 has no render and no update: its input loads mission+1 and
-	// requests mode 12 (0x755D80), a transition-kind load [C].
+	// requests mode 12 (0x755D80); kind 2 has no writer, so it is a normal load [C: i37 sec 5].
 	e.Modes.Register(ModeNextMissionHop, ModeFuncs{
 		OnRender: func(w platform.Window) { w.Clear(0, 0, 0, 1) },
 		OnEnter: func(Mode) {
-			fe.loadKind = ui.LoadKindTransition
+			fe.loadKind = ui.LoadKindNew
 			fe.loadSave = nil
 			e.Modes.Request(ModeScenarioLoad)
 		},
@@ -484,7 +485,7 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 	case ui.PageLoad:
 		id := hit(ui.SaveButtons(a, mm.sl))
 		mm.sl.Hover = id
-		if esc || (click && id != "" && ui.SaveClick(mm.sl, id)) {
+		if (esc && ui.SaveEsc(mm.sl)) || (click && id != "" && ui.SaveClickAt(mm.sl, id, time.Now().UnixMilli())) {
 			mm.closePage()
 		}
 	default:
@@ -751,6 +752,8 @@ func (f *missionFlow) update(dtMS int64) {
 	if ws.GameOverMsg != "" && f.over == nil {
 		// call_gameover_msg (0x65EBD0 -> 0x6B8AF0): the world pauses behind it.
 		f.over = ui.NewGameOver(ws.GameOverMsg)
+		f.over.Mission = fe.cur
+		f.over.Autosave = fe.cur != 6 || fe.autoSave(6) != nil // mission 6 restarts from its autosave only [C: i37 sec 4]
 		ws.GameOverMsg = ""
 		if f.pv.play != nil {
 			f.pv.play.gameOver()

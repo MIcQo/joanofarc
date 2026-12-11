@@ -84,19 +84,17 @@ func MenuActionOf(id string) MenuAction {
 	return MenuNone
 }
 
-// confirmRect is the confirmation popup: the original is the generic popup, flags 3, auto size, width 456 [C: i32 1.2];
-// Go keeps the 404x216 sprite centred on the canvas.
-func confirmRect(l Layout) Rect { return Rect{(l.W - 404) / 2, (l.H - 216) / 2, 404, 216} }
+// confirmPopup is the confirmation of 0x6F3C90: the generic popup, no title,
+// flags 3 (OK + Cancel), auto size, width 456 [C: i32 1.2, i37 sec 12].
+func confirmPopup(a Assets, m *MenuModel) *Popup {
+	return &Popup{Flags: 3, Body: confirmText(a, m.Confirm), Layer: 2, Hover: m.Hover, Pressed: m.Pressed != ""}
+}
 
 // MenuButtons are the hit rectangles in draw order. With a confirmation open
 // only its OK and Cancel are active.
 func MenuButtons(a Assets, l Layout, m *MenuModel) []Button {
 	if m.Confirm != MenuNone {
-		r := confirmRect(l)
-		return []Button{
-			{ID: MenuOK, Rect: Rect{r.X + 60, r.Y + 150, 110, 24}, Label: a.String("IGAMEMNU", 8)},
-			{ID: MenuCancel, Rect: Rect{r.X + 234, r.Y + 150, 110, 24}, Label: a.String("IGAMEMNU", 9)},
-		}
+		return PopupButtons(a, l, confirmPopup(a, m)) // ids ok / cancel = MenuOK / MenuCancel
 	}
 	var bs []Button
 	for i, e := range menuEntries {
@@ -184,13 +182,7 @@ func BuildMenu(a Assets, l Layout, m *MenuModel) *DrawList {
 	}
 	if m.Confirm != MenuNone {
 		out.Rect(2, 0, 0, l.W, l.H, dimBack)
-		r := confirmRect(l)
-		out.Sprite(2, TableCommon, "popup", r.X, r.Y)
-		out.TextBoxEx(2, FontScreenBody, confirmText(a, m.Confirm), r.X+24, r.Y+40, r.W-48, AlignCenter, White, 2, 0)
-		for _, b := range MenuButtons(a, l, m) {
-			out.Sprite(2, TableCommon, "cbut"+stateOf(b.ID, m.Hover, m.Pressed == b.ID).suffix(), b.Rect.X, b.Rect.Y)
-			out.BoxText(2, FontPopupButton, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
-		}
+		out.Append(BuildPopup(a, l, confirmPopup(a, m)))
 	}
 	return out
 }

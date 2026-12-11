@@ -66,8 +66,12 @@ type HeroSlot struct {
 	Squad      int  // follower count shown in the small box (0 hides it)
 	Controlled bool // the hero being played: no frame / base / morale (they are in the panel)
 	Active     bool // alive and not hidden: full alpha, else 0x80FFFFFF
-	Holding    bool // [H] shows the HOLD/RESUME button below the slot (unit idle, equipment present)
-	Paused     bool // [H] selects RESUME over HOLD
+	// OnHold selects the HOLD sprite set over RESUME: the unit has no task and a
+	// saved task exists (unit+0x2A5 == 0 && +0x2AA != 0); the button itself is
+	// drawn for every non-controlled slot [C: i37 sec 7].
+	OnHold bool
+	// Button is the hold button state: 0 out (_OT), 1 over (_OV), 2 down (_DW).
+	Button BtnState
 }
 
 // TargetInfo is the target panel at the top-left (0x6F9B60 first half).
@@ -235,13 +239,7 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 		x := tbl64C(i) + shift
 		if !s.Controlled {
 			out.SpriteTint(LayerHUD, TableMainGame, "HR_FRAME", x, H-0x5A, tint)
-			if s.Holding {
-				name := "HOLD_OT"
-				if s.Paused {
-					name = "RESUMEOT"
-				}
-				out.SpriteTint(LayerHUD, TableMainGame, name, x-0x31A+800, H-0x15, tint)
-			}
+			out.SpriteTint(LayerHUD, TableMainGame, holdSprite(s.OnHold, s.Button), x, H-90, tint)
 			out.SpriteTint(LayerHUD, TableMainGame, "CMBASE", x-0x31E+800, H-0x19, tint)
 			for pip := 0; pip < s.Morale*6/100 && pip < len(tbl6CC); pip++ {
 				out.SpriteTint(LayerHUD, TableMainGame, "CMORAL", tbl6CC[pip]+x, H-0xD, tint)
@@ -269,4 +267,20 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 		out.Append(BuildMinimap(a, l, m.Minimap))
 	}
 	return out
+}
+
+// holdSprite is the HOLD_xx / RESUMExx sprite of a slot's button by state [C: i37 sec 7].
+func holdSprite(onHold bool, st BtnState) string {
+	suffix := [...]string{"OT", "OV", "DW"}[max(0, min(2, int(st)))]
+	if onHold {
+		return "HOLD_" + suffix
+	}
+	return "RESUME" + suffix
+}
+
+// HoldButtonRect is the click rectangle of slot k's button for n strip heroes
+// (0x6FD670): the sprite is 24 x 28 at (slotX - 800 + W, H - 90).
+func HoldButtonRect(l Layout, n, k int) Rect {
+	i := maxHeroSlots - min(n, maxHeroSlots) + k
+	return Rect{tbl64C(i) + l.W - 800, l.H - 90, 24, 28}
 }

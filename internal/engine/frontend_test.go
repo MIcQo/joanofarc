@@ -161,7 +161,7 @@ func TestFrontEndNewGameQuitToMenuAndAgain(t *testing.T) {
 		return eng.Modes.Current() == ModeNextMissionHop || eng.Modes.Current() == ModeScenarioLoad
 	})
 	r.until("loading (next)", 5, r.mode(ModeScenarioLoad))
-	if eng.fe.loadKind != ui.LoadKindTransition || eng.fe.loadMission != 2 {
+	if eng.fe.loadKind != ui.LoadKindNew || eng.fe.loadMission != 2 {
 		t.Fatalf("next request: %d/%d", eng.fe.loadMission, eng.fe.loadKind)
 	}
 	start := eng.Clock.RealTimeMS

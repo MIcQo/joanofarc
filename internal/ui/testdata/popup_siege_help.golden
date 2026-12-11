@@ -1,0 +1,15 @@
+sprite L3 GPOPUP/frame_tl @208,238 dst 48x48
+sprite L3 GPOPUP/frame_t @256,238 dst 511x48
+sprite L3 GPOPUP/frame_tr @767,238 dst 48x48
+sprite L3 GPOPUP/frame_l @208,286 dst 48x195
+sprite L3 GPOPUP/frame_c @256,286 dst 511x195
+sprite L3 GPOPUP/frame_r @767,286 dst 48x195
+sprite L3 GPOPUP/frame_bl @208,481 dst 48x48
+sprite L3 GPOPUP/frame_b @256,481 dst 511x48
+sprite L3 GPOPUP/frame_br @767,481 dst 48x48
+text L3 "SIEGE WEAPONS HELP" font=goudy_bold_14 @256,262 box=512 align=1 vbox=20
+sprite L3 GPOPUP/goldbar @256,289
+text L3 "Siege operators are required to man and control siege weapons. Only Light Infantry units can operate siege machines. To assign operators, switch to RTS mode, select the required number of operators for the siege weapon, then right-click on the siege weapon. The Light Infantry units will automatically position themselves to operate the siege weapon.\r\n\r\nIn order to command a siege weapon, switch to RTS mode and left-click on the siege weapon to activate it. Right-click on the terrain for the siege weapon to move to that location or right-click on an enemy target to order the siege machine to attack it." font=Goudy12 Bold Black @256,301 box=511 align=0 gap=2
+sprite L3 GPOPUP/goldbar @256,457
+sprite L3 GPOPUP/b_ot @426,469
+text L3 "CLOSE" font=Goudy14(22) white @426,469 box=172 align=1 vbox=36

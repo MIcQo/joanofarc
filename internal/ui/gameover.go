@@ -25,10 +25,22 @@ type GameOverModel struct {
 	Text   string
 	TimeMS int64
 	Hover  string
+	// Mission is the running mission (0 = none: no restart button). In mission 6
+	// the restart reloads the autosave and is hidden unless that save exists
+	// (Autosave) [C: i37 sec 4].
+	Mission  int
+	Autosave bool
 }
 
-// NewGameOver starts the intro animation.
-func NewGameOver(text string) *GameOverModel { return &GameOverModel{Text: text} }
+// NewGameOver starts the intro animation for mission 1 (the engine sets Mission / Autosave).
+func NewGameOver(text string) *GameOverModel {
+	return &GameOverModel{Text: text, Mission: 1, Autosave: true}
+}
+
+// RestartShown is the row-480 rule: the mission is not 0, and mission 6 needs its autosave.
+func (g *GameOverModel) RestartShown() bool {
+	return g.Mission != 0 && (g.Mission != 6 || g.Autosave)
+}
 
 // Advance adds dtMS.
 func (g *GameOverModel) Advance(dtMS int64) { g.TimeMS += dtMS }
@@ -52,6 +64,9 @@ func GameOverButtons(a Assets, l Layout, g *GameOverModel) []Button {
 	ox, oy := goOrigin(l)
 	var bs []Button
 	for i, id := range []string{GOIDRestart, GOIDLoad, GOIDQuit} {
+		if i == 0 && !g.RestartShown() {
+			continue
+		}
 		bs = append(bs, Button{ID: id, Rect: Rect{ox + 300, oy + 480 + 40*i, 200, 24}, Label: a.String("GAMEOVER", i+1)})
 	}
 	return bs

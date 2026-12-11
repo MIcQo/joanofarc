@@ -111,7 +111,7 @@ func testHUD() *HUDModel {
 			Level: 4, XP: 1300, XPPrev: 1000, XPNext: 1600, Ammo: 2},
 		Slots: []HeroSlot{
 			{Portrait: "JOANC1", HP: 400, MaxHP: 500, Morale: 80, Squad: 6, Controlled: true, Active: true},
-			{Portrait: "alencoc1", HP: 100, MaxHP: 400, Morale: 100, Squad: 12, Active: true, Holding: true},
+			{Portrait: "alencoc1", HP: 100, MaxHP: 400, Morale: 100, Squad: 12, Active: true, OnHold: true},
 			{Portrait: "lahirec1", HP: 0, MaxHP: 400, Morale: 20, Squad: 0},
 		},
 		Target:   &TargetInfo{Icon: "", Name: "English Soldier", HP: 30, MaxHP: 100},

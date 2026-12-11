@@ -27,9 +27,18 @@ sprite L1 COMMELE2/cm_ot @256,590
 text L1 "Quit To Windows" font=Goudy12(18) black @256,590 box=512 align=1 vbox=64
 text L1 "BACK" font=Goudy12(18) black @462,712 box=100 align=1 vbox=30
 rect L2 @0,0 1024x768 rgba=0,0,0,150
-sprite L2 COMMELE/popup @310,276
-text L2 "Do you really want to quit?\n(you will lose all unsaved progress)" font=Goudy14(22) white @334,316 box=356 align=1 gap=2
-sprite L2 COMMELE/cbut_ot @370,426
-text L2 "OK" font=Goudy14(22) white @370,426 box=110 align=1 vbox=24
-sprite L2 COMMELE/cbut_ot @544,426
-text L2 "Cancel" font=Goudy14(22) white @544,426 box=110 align=1 vbox=24
+sprite L2 GPOPUP/frame_tl @284,315 dst 48x48
+sprite L2 GPOPUP/frame_t @332,315 dst 360x48
+sprite L2 GPOPUP/frame_tr @692,315 dst 48x48
+sprite L2 GPOPUP/frame_l @284,363 dst 48x42
+sprite L2 GPOPUP/frame_c @332,363 dst 360x42
+sprite L2 GPOPUP/frame_r @692,363 dst 48x42
+sprite L2 GPOPUP/frame_bl @284,405 dst 48x48
+sprite L2 GPOPUP/frame_b @332,405 dst 360x48
+sprite L2 GPOPUP/frame_br @692,405 dst 48x48
+text L2 "Do you really want to quit?\n(you will lose all unsaved progress)" font=Goudy14(22) white @332,339 box=360 align=0 gap=2
+sprite L2 GPOPUP/goldbar @332,381
+sprite L2 GPOPUP/b_ot @331,393
+text L2 "OK" font=Goudy14(22) white @331,393 box=172 align=1 vbox=36
+sprite L2 GPOPUP/b_ot @520,393
+text L2 "CANCEL" font=Goudy14(22) white @520,393 box=172 align=1 vbox=36

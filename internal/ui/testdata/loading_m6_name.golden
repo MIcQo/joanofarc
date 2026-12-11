@@ -2,5 +2,5 @@ rect L1 @0,0 1024x768 rgba=0,0,0,255
 sprite L5 M6/scr @0,194
 sprite L1 SL_BG1/bg @0,0
 sprite L5 M6/title @416,72
-sprite L5 M6/name @152,352
+sprite L5 M6/name @152,352 rgba=255,255,255,25
 rect L5 @0,194 1024x388 rgba=0,0,0,255

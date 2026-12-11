@@ -77,10 +77,17 @@ type SaveLoadModel struct {
 	// Selected is the slot index in the backend list (-1 none).
 	Selected int
 	Desc     string // description being typed (save mode)
-	Confirm  bool   // delete confirmation open
-	Err      string
-	Hover    string
-	Pressed  bool
+	Confirm  bool   // delete confirmation open (sub-state 1)
+	// Naming is sub-state 2 of the handler 0x74F230: the description entry is
+	// lifted and takes keys. NewSlot tells SAVE NEW (a new file) from SAVE on a
+	// selected row (overwrite) [C: i37 sec 9].
+	Naming  bool // [H] the entry is drawn only here and no buttons show; the spec only gives the 52 px lift
+	NewSlot bool
+	lastRow string // double click tracking
+	lastMs  int64
+	Err     string
+	Hover   string
+	Pressed bool
 }
 
 // NewSaveLoad creates the model; nothing is selected.
@@ -130,6 +137,9 @@ func SaveButtons(a Assets, m *SaveLoadModel) []Button {
 	y := saveBarBottomY + m.Shift
 	btn := func(id string, x, str int) Button {
 		return Button{ID: id, Rect: Rect{x, y, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", str)}
+	}
+	if m.Naming {
+		return nil // sub-state 2: only Enter / Esc
 	}
 	if m.Confirm {
 		return []Button{btn(SaveConfirm, saveConfirmOKX, 4), btn(SaveCancel, saveConfirmCancelX, 5)}
@@ -199,21 +209,14 @@ func SaveClick(m *SaveLoadModel, id string) (closed bool) {
 		}
 		m.Confirm, m.Selected = false, -1
 	case id == SaveNew:
-		if err := m.Backend.Save(-1, m.Desc); err != nil {
-			m.Err = err.Error()
-			return false
-		}
-		return true
+		m.Naming, m.NewSlot, m.Desc = true, true, "" // the entry lifts, empty buffer
 	case id == SaveAct:
 		if m.Selected < 0 {
 			return false
 		}
 		if m.Save {
-			if err := m.Backend.Save(m.Selected, m.Desc); err != nil {
-				m.Err = err.Error()
-				return false
-			}
-			return true
+			m.Naming, m.NewSlot, m.Desc = true, false, m.slot(m.Selected).Name // edit buffer = the row's description
+			return false
 		}
 		if err := m.Backend.Load(m.Selected); err != nil {
 			m.Err = err.Error()
@@ -224,9 +227,6 @@ func SaveClick(m *SaveLoadModel, id string) (closed bool) {
 		i, _ := strconv.Atoi(id[len(saveRow):])
 		if rows := m.rows(); i < len(rows) {
 			m.Selected = rows[i]
-			if m.Save {
-				m.Desc = m.slot(rows[i]).Name
-			}
 		} else {
 			m.Selected = -1 // a click past the last save deselects
 		}
@@ -234,9 +234,67 @@ func SaveClick(m *SaveLoadModel, id string) (closed bool) {
 	return false
 }
 
+// doubleClickMs is the double click interval [H: the Windows default; the
+// original asks the OS].
+const doubleClickMs = 500
+
+// SaveClickAt is SaveClick with the double click rule: a second click on the
+// same save row of the load page loads it at once (0x7563F0) [C: i37 sec 9].
+func SaveClickAt(m *SaveLoadModel, id string, nowMs int64) (closed bool) {
+	dbl := strings.HasPrefix(id, saveRow) && id == m.lastRow && nowMs-m.lastMs <= doubleClickMs
+	m.lastRow, m.lastMs = "", 0
+	if strings.HasPrefix(id, saveRow) {
+		m.lastRow, m.lastMs = id, nowMs
+	}
+	closed = SaveClick(m, id)
+	if dbl && !m.Save && m.Selected >= 0 && !closed {
+		m.lastRow = ""
+		return SaveClick(m, SaveAct)
+	}
+	return closed
+}
+
+// SaveEnter is the Enter key: it commits the name entry (a new file for SAVE
+// NEW, the selected record otherwise) or confirms a delete [C: i37 sec 9].
+func SaveEnter(m *SaveLoadModel) (closed bool) {
+	switch {
+	case m.Naming:
+		i := m.Selected
+		if m.NewSlot {
+			i = -1
+		}
+		if err := m.Backend.Save(i, m.Desc); err != nil {
+			m.Err = err.Error()
+			m.Naming = false
+			return false
+		}
+		m.Naming = false
+		return true
+	case m.Confirm:
+		SaveClick(m, SaveConfirm)
+	}
+	return false
+}
+
+// SaveEsc is Esc: sub-state 2 or 1 back to the list, a selected row is
+// deselected, otherwise the menu closes [C: i37 sec 9].
+func SaveEsc(m *SaveLoadModel) (closed bool) {
+	switch {
+	case m.Naming:
+		m.Naming = false
+	case m.Confirm:
+		m.Confirm = false
+	case m.Selected >= 0:
+		m.Selected = -1
+	default:
+		return true
+	}
+	return false
+}
+
 // TypeRune appends a typed character to the description (save mode).
 func (m *SaveLoadModel) TypeRune(r rune) {
-	if m.Save && r >= 32 && len([]rune(m.Desc)) < 40 {
+	if m.Save && m.Naming && r >= 32 && len([]rune(m.Desc)) < 40 {
 		m.Desc += string(r)
 	}
 }
@@ -311,7 +369,7 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 		out.TextBox(1, FontScreenBody, a.String("SAVEMENU", 21)+" "+missionName(a, s.Mission), saveInfoX, saveMissionY+sh, 300, AlignLeft, White)
 		out.TextBoxEx(1, FontScreenBody, s.Name, saveDescX1, saveDescY1+sh, saveDescX2-saveDescX1, AlignLeft, White, 2, 0)
 	}
-	if m.Save {
+	if m.Save && m.Naming {
 		out.Sprite(1, TableSaveMenu, "in_frame", saveInFrameX, saveInFrameY-saveEntryLift+sh)
 		out.Sprite(1, TableSaveMenu, "in_bg", saveInBgX, saveInBgY-saveEntryLift+sh)
 		text := m.Desc

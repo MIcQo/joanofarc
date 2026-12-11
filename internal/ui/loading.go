@@ -10,9 +10,8 @@ import (
 // phases advance on timestamps: 0 picture 3000 ms, 1 + title 1000, 2 + name
 // 1000, 3 fade-out 2000, 4 the LOADING frame 1000, 5 loader runs (progress bar,
 // ends when the load is done), 6 fade 2000, 7 hold 500, 8 -> setter(9). Load
-// kind 0 = new mission, 1 = load a save record, 2 = next-mission transition
-// (phase 4 waits 5000 ms, then phase 7) [C]. A transition starting in phase 4
-// is unreachable (no writer of kind 2) [S: i37 sec 5].
+// kind 0 = new mission, 1 = load a save record. Kind 2 (a transition that waits
+// 5000 ms in phase 4) has no writer in the executable and is not ported [S: i37 sec 5].
 
 // Loading phases.
 const (
@@ -29,15 +28,27 @@ const (
 
 // Load kinds (obj+0x8F).
 const (
-	LoadKindNew        = 0
-	LoadKindSave       = 1
-	LoadKindTransition = 2
+	LoadKindNew  = 0
+	LoadKindSave = 1
 )
 
 var loadPhaseMS = [...]int64{LoadPicture: 3000, LoadTitle: 1000, LoadName: 1000, LoadFadeOut: 2000,
 	LoadFrame: 1000, LoadFade: 2000, LoadHold: 500}
 
-const loadTransitionWaitMS = 5000
+// LoadProgress is the progress percentage of 0x75F3C0 (integer math): base,
+// steps, the current step (1-based), the sub-step count and current sub-step,
+// clamped to 0..100 [C: i36 sec 3.8].
+func LoadProgress(base, steps, step, subSteps, sub int) int {
+	pct := base
+	if steps != 0 {
+		rem := 100 - base
+		pct = base + rem*(step-1)/steps
+		if subSteps != 0 {
+			pct += ((rem / steps) * (sub - 1)) / subSteps
+		}
+	}
+	return max(0, min(100, pct))
+}
 
 // FontLoading is the font of the LOADING caption [C i22 B2: 0x75987D/0x75A86E/0x75B947].
 const FontLoading = "Goudy_bold_18"
@@ -56,20 +67,15 @@ type LoadingModel struct {
 
 // NewLoading returns the model at its first phase.
 func NewLoading(mission, kind int) *LoadingModel {
-	m := &LoadingModel{Mission: mission, Kind: kind}
-	if kind == LoadKindTransition {
-		m.Phase = LoadFrame
-	}
-	return m
+	return &LoadingModel{Mission: mission, Kind: kind}
 }
 
-// NeedsLoad reports that the loader must run now (once): phase 5, or phase 4 of
-// a transition (the original loaded it in mode 13's input already).
+// NeedsLoad reports that the loader must run now (once): phase 5.
 func (m *LoadingModel) NeedsLoad() bool {
 	if m.loaded {
 		return false
 	}
-	return m.Phase == LoadRun || (m.Kind == LoadKindTransition && m.Phase == LoadFrame)
+	return m.Phase == LoadRun
 }
 
 // Loaded records that the loader returned: the bar is full; phase 5 goes on to
@@ -90,13 +96,6 @@ func (m *LoadingModel) Advance(dtMS int64) {
 	switch m.Phase {
 	case LoadRun, LoadDone:
 		return
-	case LoadFrame:
-		if m.Kind == LoadKindTransition {
-			if m.loaded && m.PhaseMS >= loadTransitionWaitMS {
-				m.Phase, m.PhaseMS = LoadHold, 0
-			}
-			return
-		}
 	}
 	if m.PhaseMS >= loadPhaseMS[m.Phase] {
 		m.Phase, m.PhaseMS = m.Phase+1, 0
@@ -124,17 +123,24 @@ func BuildLoading(a Assets, l Layout, m *LoadingModel) *DrawList {
 	tbl := missionTable(m.Mission)
 	out.SpriteTint(5, tbl, "scr", 0, 194, White)
 	out.SpriteTint(1, "SL_BG1", "bg", 0, 0, White)
+	// title / name fade in over their own phase (alpha ftol(t/1000*255)), opaque after [C: i37 sec 5].
+	fade := func(phase int) color.NRGBA {
+		if m.Phase == phase {
+			return color.NRGBA{255, 255, 255, uint8(ramp(m.PhaseMS, 1000))}
+		}
+		return White
+	}
 	if m.Phase >= LoadTitle {
-		out.SpriteTint(5, tbl, "title", 416, 72, White)
+		out.SpriteTint(5, tbl, "title", 416, 72, fade(LoadTitle))
 	}
 	if m.Phase >= LoadName {
 		nx := 276
 		if m.Mission == 6 {
 			nx = 152
 		}
-		out.SpriteTint(5, tbl, "name", nx, 352, White)
+		out.SpriteTint(5, tbl, "name", nx, 352, fade(LoadName))
 		if m.Mission == 5 && m.S5Part > 0 {
-			out.SpriteTint(5, tbl, fmt.Sprintf("s5-part%d", m.S5Part), 320, 428, White)
+			out.SpriteTint(5, tbl, fmt.Sprintf("s5-part%d", m.S5Part), 320, 428, fade(LoadName))
 		}
 	}
 	// Black cover of the picture area (0,194)-(1023,581): opaque until phase 3.
@@ -148,19 +154,28 @@ func BuildLoading(a Assets, l Layout, m *LoadingModel) *DrawList {
 	if cover > 0 {
 		out.Rect(5, 0, 194, 1024, 388, color.NRGBA{0, 0, 0, uint8(cover)})
 	}
-	if m.Phase >= LoadFrame && m.Phase <= LoadFade {
-		c := White
-		if m.Phase == LoadFrame { // frame fades in over its 1000 ms [C: i37 sec 5]
+	if m.Phase >= LoadFrame && m.Phase <= LoadHold {
+		// Phase 4 fades bg, frame and caption in; phase 5 draws bg cropped to the
+		// progress; phase 6 fades only the caption; phase 7 has no caption [C: i37 sec 5].
+		c, cc := White, White
+		switch m.Phase {
+		case LoadFrame:
 			c = color.NRGBA{255, 255, 255, uint8(ramp(m.PhaseMS, 1000))}
+			cc = c
+		case LoadFade:
+			cc = color.NRGBA{255, 255, 255, uint8(255 - ramp(m.PhaseMS, 2000))}
 		}
-		if m.Phase == LoadFade {
-			c = color.NRGBA{255, 255, 255, uint8(255 - ramp(m.PhaseMS, 2000))}
+		if m.Phase == LoadRun {
+			out.SpriteCrop(5, "SL_COM", "bg", 408, 710, m.Progress*2+4, 28)
+		} else {
+			out.SpriteTint(5, "SL_COM", "bg", 408, 710, c)
 		}
-		out.SpriteTint(5, "SL_COM", "bg", 408, 710, c)
 		out.SpriteTint(5, "SL_COM", "frame", 410, 712, c)
-		out.Text(5, FontLoading, a.String("SCELOAD", 1), 450, 744, c)
-		if m.Phase >= LoadRun {
-			out.SpriteTint(5, "SL_COM", "bar", m.Progress*2+405, 708, c)
+		if m.Phase != LoadHold {
+			out.Text(5, FontLoading, a.String("SCELOAD", 1), 450, 744, cc)
+		}
+		if m.Phase == LoadRun {
+			out.SpriteTint(5, "SL_COM", "bar", m.Progress*2+405, 708, White)
 		}
 	}
 	if m.Phase == LoadHold {

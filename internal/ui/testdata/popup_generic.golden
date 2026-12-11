@@ -1,0 +1,15 @@
+sprite L2 GPOPUP/frame_tl @284,324 dst 48x48
+sprite L2 GPOPUP/frame_t @332,324 dst 360x48
+sprite L2 GPOPUP/frame_tr @692,324 dst 48x48
+sprite L2 GPOPUP/frame_l @284,372 dst 48x24
+sprite L2 GPOPUP/frame_c @332,372 dst 360x24
+sprite L2 GPOPUP/frame_r @692,372 dst 48x24
+sprite L2 GPOPUP/frame_bl @284,396 dst 48x48
+sprite L2 GPOPUP/frame_b @332,396 dst 360x48
+sprite L2 GPOPUP/frame_br @692,396 dst 48x48
+text L2 "Really quit?" font=Goudy14(22) white @332,348 box=360 align=0 gap=2
+sprite L2 GPOPUP/goldbar @332,372
+sprite L2 GPOPUP/b_ot @331,384
+text L2 "OK" font=Goudy14(22) white @331,384 box=172 align=1 vbox=36
+sprite L2 GPOPUP/b_ot @520,384
+text L2 "CANCEL" font=Goudy14(22) white @520,384 box=172 align=1 vbox=36

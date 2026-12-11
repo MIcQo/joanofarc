@@ -37,6 +37,26 @@ func TestRealBrief(t *testing.T) {
 	if s := l.String(); !strings.Contains(s, "Joan arrives at Chinon") || strings.Contains(s, "fancybar") {
 		t.Fatalf("background tab:\n%s", s)
 	}
+	// Reward hover panel: nothing without a hovered row, gold then experience rows with it.
+	m.Tab = TabObjectives
+	if strings.Contains(BuildBrief(a, Default, m).String(), "reward_b") {
+		t.Fatal("no rewards panel without a hover")
+	}
+	m.Objectives[0].Gold, m.Objectives[0].Exp = 500, 1000
+	m.Hover = "row0"
+	l = BuildBrief(a, Default, m)
+	checkResolved(t, a, l)
+	rs := l.String()
+	for _, want := range []string{"REWARDS:", "goldbar @616,474", "reward_b @602,482", "goldicon @614,486", "reward_b @602,534", "expicon @606,544", `"500"`, `"1000"`} {
+		if !strings.Contains(rs, want) {
+			t.Errorf("rewards panel lacks %q:\n%s", want, rs)
+		}
+	}
+	m.Objectives[0].Paid = true
+	if s := BuildBrief(a, Default, m).String(); !strings.Contains(s, "1000 (rewarded)") {
+		t.Error("paid reward reads (rewarded)")
+	}
+	m.Hover = ""
 	// The in-mission layout is the menu layout moved up 48 px [C h5 1.1].
 	m.Shift = 0
 	if s := BuildBrief(a, Default, m).String(); !strings.Contains(s, "COMMELE2/longbar @0,664") {
@@ -237,13 +257,14 @@ func testBuy() *BuyState {
 func TestRealBuy(t *testing.T) {
 	a := realAssets(t)
 	b := testBuy()
-	l := BuildBuy(a, Default, b, "")
+	b.MouseX, b.MouseY = 400, 200
+	l := BuildBuy(a, Default, b, BuyRowID(0, 0)) // hover tooltip of the first shelf item
 	checkResolved(t, a, l)
 	dump(t, a, "buy", l)
 	golden(t, "buy", l.String())
 	s := l.String()
 	for _, want := range []string{"The Seller's Inventory", "Joan of Arc's Inventory", "Cost: 100", "Quantity: 2", "coins1", "\"250\"", "Small Bread",
-		"image L6 item/fd_bread_S#M src 0,0 64x64 @369,141 40x40", "image L6 item/ARROW src 0,0 64x256", "image L6 item/Bkstar src 0,0 64x64 @680,141 40x40"} {
+		"image L6 item/fd_bread_S#M src 0,0 64x64 @368,140 40x40", "image L6 item/ARROW src 0,0 64x256", "image L6 item/Bkstar src 0,0 64x64 @680,140 40x40"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("buy lacks %q", want)
 		}
@@ -258,13 +279,25 @@ func TestRealBuy(t *testing.T) {
 
 func TestBuySellRules(t *testing.T) {
 	b := testBuy()
-	b.Click(0, 0)                    // already selected: acts
-	if b.Msg != 9 || b.Gold != 250 { // the bag holds 2 items only: nothing is paid
+	l := Default
+	ox, oy := l.Center800()
+	if !b.PickUp(0, 0) || b.PickUp(1, 0) || b.CanClose() {
+		t.Fatal("one item is carried at a time; nothing closes while carrying")
+	}
+	b.Drop(l, ox+10, oy+10) // dropped on nothing: back to the shelf
+	if b.Carry != nil || len(b.Bag.Items()) != 2 || b.Gold != 250 {
+		t.Fatal("a drop outside both grids does nothing")
+	}
+	b.PickUp(0, 0)
+	b.Drop(l, ox+buyBagX+20, oy+buyBagY+20) // drop on the bag grid: buy
+	if b.Msg != 9 || b.Gold != 250 {        // the bag holds 2 items only: nothing is paid
 		t.Fatalf("a full bag refuses: msg %d gold %d", b.Msg, b.Gold)
 	}
 	b.Msg = 0
 	b.Bag.(*bagFake).cap = 5
-	if !b.Buy(0) || b.Gold != 150 || b.Stock[0].Qty != 1 || len(b.Bag.Items()) != 3 {
+	b.PickUp(0, 0)
+	b.Drop(l, ox+buyBagX+20, oy+buyBagY+20)
+	if b.Gold != 150 || b.Stock[0].Qty != 1 || len(b.Bag.Items()) != 3 {
 		t.Fatalf("buy: gold %d qty %d bag %d", b.Gold, b.Stock[0].Qty, len(b.Bag.Items()))
 	}
 	if !b.Buy(0) || len(b.Stock) != 2 || b.Stock[0].Code != "ARROW" {
@@ -282,7 +315,9 @@ func TestBuySellRules(t *testing.T) {
 	}
 	b.Msg = 0
 	g := b.Gold
-	if !b.Sell(1) || b.Gold != g+40 { // 80 * 0.5
+	b.PickUp(1, 1)
+	b.Drop(l, ox+buyStockX+20, oy+buyStockY+20) // bag item dropped on the seller grid: sell
+	if b.Gold != g+40 {                         // 80 * 0.5
 		t.Fatalf("sell price: %d -> %d", g, b.Gold)
 	}
 	if b.SellPrice(101) != 50 {
@@ -292,6 +327,16 @@ func TestBuySellRules(t *testing.T) {
 	p := PackStock([]ShopItem{{W: 1, H: 1}, {W: 1, H: 4}, {W: 4, H: 4}, {W: 6, H: 13}})
 	if len(p) != 3 || p[0].Col != 0 || p[1].Col != 1 || p[1].Row != 0 || p[2].Col != 2 || p[2].Row != 0 {
 		t.Fatalf("pack: %+v", p)
+	}
+	// Drop cell (0x6C99E0): centred on the cursor, clamped, (-1,-1) outside.
+	if c, r := DropCell(l, 2, 2, ox+buyBagX+100, oy+buyBagY+100); c != 2 || r != 2 {
+		t.Fatalf("drop cell %d,%d", c, r)
+	}
+	if c, r := DropCell(l, 3, 3, ox+buyBagX+235, oy+buyBagY+235); c != 3 || r != 4 {
+		t.Fatalf("clamped drop cell %d,%d", c, r)
+	}
+	if c, r := DropCell(l, 1, 1, ox+buyBagX-1, oy+buyBagY); c != -1 || r != -1 {
+		t.Fatal("outside the bag")
 	}
 	// Row ids round-trip.
 	if s, i, ok := ParseBuyRow(BuyRowID(1, 7)); !ok || s != 1 || i != 7 {
@@ -494,6 +539,7 @@ func TestOptionsInteraction(t *testing.T) {
 type saveFake struct {
 	slots    []SaveSlot
 	saved    []string
+	savedAt  int
 	loaded   int
 	deleted  int
 	failLoad bool
@@ -501,6 +547,7 @@ type saveFake struct {
 
 func (s *saveFake) Slots() []SaveSlot { return s.slots }
 func (s *saveFake) Save(i int, d string) error {
+	s.savedAt = i
 	s.saved = append(s.saved, d)
 	return nil
 }
@@ -577,13 +624,43 @@ func TestSaveLoadFlow(t *testing.T) {
 	if len(want) != 0 {
 		t.Fatalf("missing buttons %v", want)
 	}
-	// SAVE NEW saves a new slot with the typed description.
+	// SAVE NEW enters the name sub-state; Enter saves a new slot with the typed description.
+	m.TypeRune('x') // keys are ignored until the entry is open
+	if m.Desc != "" {
+		t.Fatal("typing needs sub-state 2")
+	}
+	if SaveClick(m, SaveNew); !m.Naming || len(SaveButtons(a, m)) != 0 {
+		t.Fatal("SAVE NEW opens the entry")
+	}
 	for _, r := range "Camp" {
 		m.TypeRune(r)
 	}
 	m.Backspace()
-	if !SaveClick(m, SaveNew) || len(fb.saved) != 1 || fb.saved[0] != "Cam" {
+	if SaveEsc(m); m.Naming || len(fb.saved) != 0 {
+		t.Fatal("Esc leaves the entry")
+	}
+	SaveClick(m, SaveNew)
+	for _, r := range "Cam" {
+		m.TypeRune(r)
+	}
+	if !SaveEnter(m) || len(fb.saved) != 1 || fb.saved[0] != "Cam" || fb.savedAt != -1 {
 		t.Fatalf("save: %v", fb.saved)
+	}
+	// SAVE on a selected row overwrites it with the row's description as the starting buffer.
+	m = NewSaveLoad(true, 0, fb)
+	SaveClick(m, saveRow+"2")
+	SaveClick(m, SaveAct)
+	if !m.Naming || m.NewSlot || m.Desc != fb.slots[2].Name {
+		t.Fatalf("overwrite entry: %+v", m)
+	}
+	if !SaveEnter(m) || fb.savedAt != 2 {
+		t.Fatalf("overwrite slot %d", fb.savedAt)
+	}
+	// Esc: row selected -> deselect; nothing selected -> close.
+	m = NewSaveLoad(true, 0, fb)
+	SaveClick(m, saveRow+"1")
+	if SaveEsc(m) || m.Selected != -1 || !SaveEsc(m) {
+		t.Fatal("Esc ladder")
 	}
 	// No autosave protection: the autosave row selects, saves and deletes like any other [i37 sec 9].
 	m = NewSaveLoad(true, 0, fb)
@@ -646,6 +723,22 @@ func TestSaveLoadFlow(t *testing.T) {
 	if !SaveClick(NewSaveLoad(false, 0, testSaves()), SaveBack) {
 		t.Fatal("BACK")
 	}
+	// Double click on a save row of the load page loads it at once; slow clicks do not.
+	dl := NewSaveLoad(false, 0, testSaves())
+	if SaveClickAt(dl, saveRow+"3", 1000) || dl.Backend.(*saveFake).loaded != -9 {
+		t.Fatal("one click only selects")
+	}
+	if !SaveClickAt(dl, saveRow+"3", 1300) || dl.Backend.(*saveFake).loaded != 3 {
+		t.Fatal("double click loads")
+	}
+	dl = NewSaveLoad(false, 0, testSaves())
+	SaveClickAt(dl, saveRow+"3", 1000)
+	if SaveClickAt(dl, saveRow+"3", 1600) {
+		t.Fatal("slow second click is a single click")
+	}
+	if sv := NewSaveLoad(true, 0, testSaves()); SaveClickAt(sv, saveRow+"3", 0) || SaveClickAt(sv, saveRow+"3", 10) {
+		t.Fatal("no double click load on the save page")
+	}
 }
 
 // ---- RTS layer ----
@@ -653,14 +746,14 @@ func TestSaveLoadFlow(t *testing.T) {
 func TestRealRTS(t *testing.T) {
 	a := realAssets(t)
 	m := &RTSModel{Order: OrderAttack, Attack: AttackHeavy, CursorX: 400, CursorY: 300, ElapsedMs: 120,
-		Drag: DragRect(100, 100, 220, 180), Marks: []RTSMark{{300, 400, 18}}, Count: 7, Group: 2}
+		Drag: DragRect(100, 100, 220, 180)}
 	l := BuildRTS(a, Default, m)
 	checkResolved(t, a, l)
 	dump(t, a, "rts", l)
 	golden(t, "rts_layer", l.String())
 	s := l.String()
 	// The 64 px icons are centred on the pointer; frame = 120/50 = 2.
-	if !strings.Contains(s, "RTSICON/HvyAtt02 @368,268") || !strings.Contains(s, `"7  [2]"`) {
+	if !strings.Contains(s, "RTSICON/HvyAtt02 @368,268") || strings.Contains(s, "text") || !strings.Contains(s, "rgba=255,255,255,204") {
 		t.Fatalf("rts layer:\n%s", s)
 	}
 	idle := BuildRTS(a, Default, &RTSModel{CursorX: 10, CursorY: 20})
@@ -676,7 +769,7 @@ func TestCursorAnimation(t *testing.T) {
 		CursorSprite(a, OrderMove, 0, 50*10) != "MovTo10" || CursorSprite(a, OrderMove, 0, 50*11) != "MovTo00" {
 		t.Fatal("MovTo cycle")
 	}
-	for _, o := range []RTSOrder{OrderNone, OrderMove, OrderMoveCtrl, OrderRefused, OrderAttack, OrderFollow, OrderAssign, OrderAssignRefused, OrderBarracks, OrderWeapon, OrderIron, OrderWood} {
+	for _, o := range []RTSOrder{OrderNone, OrderMove, OrderMoveCtrl, OrderRefused, OrderAttack, OrderFollow, OrderAssignTo, OrderAssign, OrderAssignRefused, OrderBarracks, OrderWeapon, OrderIron, OrderWood} {
 		for c := AttackInfantry; c <= AttackArcher; c++ {
 			if _, ok := a.Sprite(TableRTSIcon, cursorSprite(o, c)); !ok {
 				t.Errorf("cursor sprite %q of order %d missing from RTSICON", cursorSprite(o, c), o)

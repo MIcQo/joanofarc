@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image/color"
+	"strconv"
 	"strings"
 )
 
@@ -43,6 +44,10 @@ type Objective struct {
 	Text  string
 	Kind  ObjKind
 	State ObjState
+	// Gold and Exp are the awards of the end-condition record (+0x11, +0x15);
+	// Paid is +0x19 (the amount then reads "(rewarded)") [C: i37 sec 3].
+	Gold, Exp int
+	Paid      bool
 }
 
 // BriefModel is the brief page state.
@@ -157,6 +162,7 @@ func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 	switch m.Tab {
 	case TabObjectives:
 		buildObjectives(out, a, m)
+		buildRewards(out, a, m)
 	case TabBattleground:
 		out.TextBoxEx(2, FontScreenBody, m.Title, briefBodyX, briefBodyY+sh, briefBodyW, AlignLeft, White, 2, 0)
 	default:
@@ -196,6 +202,56 @@ func buildObjectives(out *DrawList, a Assets, m *BriefModel) {
 		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 1), briefDetailX, briefDetailTop+briefDetailH+sh, briefDetailW, AlignLeft, White)
 	case ObjFailed:
 		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 2), briefDetailX, briefDetailTop+briefDetailH+sh, briefDetailW, AlignLeft, White)
+	}
+}
+
+// FontReward is the reward amount font (0x732C70, i28) [C].
+const FontReward = "goudy_bold_italic_24"
+
+// rewardRowY is the table 0x9DF47C: the second reward row sits lower when the first exists.
+var rewardRowY = [2]int{530, 582}
+
+// hoverRow is the objective row under the cursor (-1 none).
+func (m *BriefModel) hoverRow() int {
+	if m.Tab != TabObjectives || !strings.HasPrefix(m.Hover, briefRow) || len(m.Hover) != 4 {
+		return -1
+	}
+	if i := int(m.Hover[3] - '0'); i >= 0 && i < len(m.Objectives) && i < briefRowCount {
+		return i
+	}
+	return -1
+}
+
+// buildRewards is the hover panel of the objectives page (0x732C70): REWARDS:,
+// goldbar, then a reward_b row for gold and for experience. The unit picture
+// and SCR_FHBG of the original are not drawn (no unit reference in the model) [H].
+func buildRewards(out *DrawList, a Assets, m *BriefModel) {
+	i := m.hoverRow()
+	if i < 0 {
+		return
+	}
+	sh := m.Shift
+	o := m.Objectives[i]
+	amount := func(v int) string {
+		if o.Paid {
+			return Format(a.String("OBJMENU", 40), v)
+		}
+		return strconv.Itoa(v)
+	}
+	out.TextBox(2, FontScreenBody, a.String("OBJMENU", 39), 616, 496+sh, 200, AlignLeft, White)
+	out.Sprite(2, TableObjMenu, "goldbar", 616, 522+sh)
+	row := 0
+	if o.Gold != 0 {
+		out.Sprite(2, TableObjMenu, "reward_b", 602, 530+sh)
+		out.Sprite(2, TableObjMenu, "goldicon", 614, 534+sh)
+		out.Text(2, FontReward, amount(o.Gold), 742, 540+sh, White)
+		row = 1
+	}
+	if o.Exp != 0 {
+		y := rewardRowY[row] + sh
+		out.Sprite(2, TableObjMenu, "reward_b", 602, y)
+		out.Sprite(2, TableObjMenu, "expicon", 606, y+10)
+		out.Text(2, FontReward, amount(o.Exp), 742, y+10, White)
 	}
 }
 

@@ -3,7 +3,7 @@ sprite L5 M3/scr @0,194
 sprite L1 SL_BG1/bg @0,0
 sprite L5 M3/title @416,72
 sprite L5 M3/name @276,352
-sprite L5 SL_COM/bg @408,710
+sprite L5 SL_COM/bg @408,710 crop 84x28
 sprite L5 SL_COM/frame @410,712
 text L5 "LOADING" font=Goudy_bold_18 @450,744
 sprite L5 SL_COM/bar @485,708

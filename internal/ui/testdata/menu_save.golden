@@ -36,9 +36,6 @@ text L1 "SAVED TIME:" font=Goudy12 Bold Black @612,552 box=300 align=0
 text L1 "19:14" font=Goudy14(22) white @612,566 box=300 align=0
 text L1 "MISSION: Imperial Counterattack" font=Goudy14(22) white @612,592 box=300 align=0
 text L1 "Slot x" font=Goudy14(22) white @612,609 box=300 align=0 gap=2
-sprite L1 SAVEMENU/in_frame @228,612
-sprite L1 SAVEMENU/in_bg @286,622
-text L1 "Slot x" font=Goudy14(22) white @290,628 box=440 align=0
 sprite L1 COMMELE/mbut_ot @237,664
 text L1 "SAVE" font=Goudy12(18) black @237,664 box=150 align=1 vbox=30
 sprite L1 COMMELE/mbut_ot @437,664

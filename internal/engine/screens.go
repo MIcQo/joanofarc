@@ -399,7 +399,7 @@ func (h *hudRuntime) briefModel(ws *gscript.WorldState, debrief bool) *ui.BriefM
 		if !e.DescSet || e.Desc == "" {
 			continue
 		}
-		o := ui.Objective{Text: h.text(ws, e.Desc)}
+		o := ui.Objective{Text: h.text(ws, e.Desc), Gold: e.GoldAward, Exp: e.ExpAward, Paid: e.Paid}
 		switch e.Type {
 		case gscript.EndBonus:
 			o.Kind = ui.ObjSide
@@ -633,7 +633,18 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 		if in.IsKeyPressed(platform.KeyBackspace) && s.sl.Save {
 			s.sl.Backspace()
 		}
-		if click && id != "" && ui.SaveClick(s.sl, id) {
+		if esc {
+			esc = false
+			if ui.SaveEsc(s.sl) {
+				h.closePage()
+				return
+			}
+		}
+		if in.IsKeyPressed(platform.KeyEnter) && ui.SaveEnter(s.sl) {
+			h.closePage()
+			return
+		}
+		if click && id != "" && ui.SaveClickAt(s.sl, id, time.Now().UnixMilli()) {
 			h.closePage()
 		}
 	case ui.PageBrief:
@@ -720,21 +731,26 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 		}
 		id := hit(ui.BuyButtons(h.assets, ui.Default, s.buy))
 		s.hover = id
+		if ok {
+			s.buy.MouseX, s.buy.MouseY = int(x), int(y)
+		}
 		if click && id != "" {
 			if id == ui.BuyClose {
 				ws.CloseBuy()
 			} else if id == ui.BuyOK {
 				s.buy.DismissMessage()
 			} else if side, i, ok := ui.ParseBuyRow(id); ok {
-				s.buy.Click(side, i)
+				s.buy.PickUp(side, i) // drag and drop: the drop happens on release [C: i30d G2]
 			}
-			ws.Gold = s.buy.Gold
 		}
-		if esc {
+		if s.buy.Carry != nil && !in.MouseDown[platform.MouseLeft] {
+			s.buy.Drop(ui.Default, int(x), int(y))
+		}
+		ws.Gold = s.buy.Gold
+		if esc || in.IsKeyPressed(platform.KeyEnter) {
 			if s.buy.Msg != 0 {
 				s.buy.DismissMessage()
-			} else {
-				ws.Gold = s.buy.Gold
+			} else if s.buy.CanClose() { // Esc and Enter close only when nothing is carried
 				ws.CloseBuy()
 			}
 		}
@@ -881,18 +897,6 @@ func (h *hudRuntime) rtsModel(ps *playSession) *ui.RTSModel {
 			m.Drag = r
 		}
 	}
-	sel := map[int32]bool{}
-	for _, r := range ps.rts.Selection() {
-		sel[r] = true
-	}
-	for _, u := range ps.rtsUnits {
-		if sel[u.Recno] {
-			if x, y, ok := conv(u.X, u.Y); ok {
-				m.Marks = append(m.Marks, ui.RTSMark{X: x, Y: y, R: max(8, int(u.Radius*float32(ui.Default.H)/float32(fh)))})
-			}
-		}
-	}
-	m.Count, m.Group = len(sel), ps.rts.ActiveGroup
 	return m
 }
 

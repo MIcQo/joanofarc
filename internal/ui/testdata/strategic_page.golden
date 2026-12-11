@@ -1,0 +1,36 @@
+sprite L2 COMMELE2/longbar @0,84
+sprite L2 COMMELE2/longbar @0,616
+sprite L2 OBJMENU/txt_fv @25,136
+text L2 "Switching between Action and RTS modes" font=Goudy12 Bold Black @23,172 box=360 align=1 vbox=40
+rect L2 @23,212 360x40 rgba=200,170,80,70
+text L2 "Controlling the camera" font=Goudy12 Bold Black @23,212 box=360 align=1 vbox=40
+text L2 "Commanders and pre-assigned keys" font=Goudy12 Bold Black @23,252 box=360 align=1 vbox=40
+text L2 "Selecting units" font=Goudy12 Bold Black @23,292 box=360 align=1 vbox=40
+text L2 "Mobilizing selected groups of units" font=Goudy12 Bold Black @23,332 box=360 align=1 vbox=40
+text L2 "Defining, activating and selecting groups" font=Goudy12 Bold Black @23,372 box=360 align=1 vbox=40
+text L2 "Attacking enemies in RTS mode" font=Goudy12 Bold Black @23,412 box=360 align=1 vbox=40
+text L2 "Ordering commanders and units to hold and resume" font=Goudy12 Bold Black @23,452 box=360 align=1 vbox=40
+text L2 "Using the barracks to recruit additional units" font=Goudy12 Bold Black @23,492 box=360 align=1 vbox=40
+text L2 "Manning and operating siege weapons" font=Goudy12 Bold Black @23,532 box=360 align=1 vbox=40
+sprite L2 COMMELE2/aw_d_ot @169,572
+sprite L2 COMMELE/mbut_ot @462,616
+text L2 "BACK" font=Goudy12(18) black @462,616 box=100 align=1 vbox=30
+sprite L3 GPOPUP/frame_tl @388,184 dst 48x48
+sprite L3 GPOPUP/frame_t @436,184 dst 515x48
+sprite L3 GPOPUP/frame_tr @951,184 dst 48x48
+sprite L3 GPOPUP/frame_l @388,232 dst 48x372
+sprite L3 GPOPUP/frame_c @436,232 dst 515x372
+sprite L3 GPOPUP/frame_r @951,232 dst 48x372
+sprite L3 GPOPUP/frame_bl @388,604 dst 48x48
+sprite L3 GPOPUP/frame_b @436,604 dst 515x48
+sprite L3 GPOPUP/frame_br @951,604 dst 48x48
+text L3 "Controlling the camera" font=Goudy_bold_20 @432,196 box=523 align=1 vbox=77
+sprite L3 GPOPUP/goldbar @432,272 crop 523x0
+text L2 "Zooming the camera in or out" font=goudy_bold_14 @564,284 box=390 align=0 gap=2
+text L2 "There are two ways to zoom in or out. If your mouse has a mousewheel, you can either spin the mousewheel to zoom in or out, or if your mouse does not have a mousewheel, you can use the A and B keys to zoom in or out. " font=goudy_12 @564,303 box=390 align=0 gap=2
+text L2 "Moving the camera" font=goudy_bold_14 @564,409 box=390 align=0 gap=2
+text L2 "To move the camera and pan across the battlefield, move the cursor until it touches the screen edges." font=goudy_12 @564,428 box=390 align=0 gap=2
+text L2 "Rotating the camera" font=goudy_bold_14 @564,480 box=390 align=0 gap=2
+text L2 "There are two ways to rotate the camera. If your mouse has a mousewheel, hold the mousewheel down and move the mouse left or right to rotate the camera. If your mouse does not have a mousewheel, you can press the C and D keys to rotate the camera." font=goudy_12 @564,499 box=390 align=0 gap=2
+sprite L2 STRATEGY/ST2_1 @432,284
+sprite L2 STRATEGY/ST2_2 @432,416

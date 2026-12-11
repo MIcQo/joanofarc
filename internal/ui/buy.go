@@ -5,12 +5,14 @@ import "strconv"
 // Buy / shop window (start_buy_interface -> i_buy.cpp, ctor 0x6C2120, draw
 // 0x6C4070, portraits 0x6C3690) [C geometry: h5 sec 4.1 and sec 6 "buy"; the
 // two 40 px item grids are part of the "main" art, measured from it: the
-// seller's 6x13 grid at (+257,+57) and the bag's 6x8 grid at (+528,+57). The
+// seller's 6x13 grid at (+256,+56) and the bag's 6x8 grid at (+528,+56) [C: i30d G2]. The
 // item icons are the int8x6\item\<code>.dds textures (64 px per cell, drawn at
 // 40) -- the item records name them, the INTERFAC.SET tables do not; the
-// selected item shows its "#M" variant [C: i2 sec 3.2]. Where the detail text
-// goes: no text block, only the hover tooltip [C: i32 sec 2, i41]. The window pauses the game; it closes with the close button
-// or Esc.
+// selected item shows its "#M" variant [C: i2 sec 3.2]. The detail text is
+// the hover tooltip [C: i32 sec 2]. The window pauses the game; o_out, Enter and
+// Esc close it. Drag and drop: stock -> bag buys, bag -> seller grid sells [H:
+// selling path not re-read], bag -> bag moves through BagMover [H: no
+// implementation yet].
 
 // Geometry of the centred 800x600 panel (offsets from Center800) [C].
 const (
@@ -27,20 +29,16 @@ const (
 	buyTitleW, buyTitleH = 153, 41
 	buyCoinsX, buyCoinsY = 16, 464
 	buyGoldX, buyGoldY   = 201, 468 // NUM right edge
-	buyCloseX, buyCloseY = 103, 536 // c_out 104x32 [C i37 sec 8: o_out closes (Enter/Esc too), c_out unused]
+	buyCloseX, buyCloseY = 76, 536  // o_out is the only button that exists; Enter / Esc close too, c_out is never shown [C: i37 sec 8]
 
 	// Item grids, measured from the "main" art [C].
-	buyStockX, buyStockY, buyStockCols, buyStockRows = 257, 57, 6, 13
-	buyBagX, buyBagY, buyBagCols, buyBagRows         = 528, 57, 6, 8
+	// Grid origins and hit rects [C: i30d G2]: seller (256,56)-(496,576), bag (528,56)-(768,376).
+	buyStockX, buyStockY, buyStockCols, buyStockRows = 256, 56, 6, 13
+	buyBagX, buyBagY, buyBagCols, buyBagRows         = 528, 56, 6, 8
 	buyCell                                          = 40
-	// Detail text below the bag grid: the original has only the hover tooltip [C: i32 sec 2]; Go keeps the block.
-	buyDetailY  = 400
-	buyDetailX  = 528
-	buyDetailW  = 240
-	buyDetailLn = 18
-	buyPopupX   = 370 // message popup OK button
-	buyPopupY   = 330
-	buyPopupMsg = 250
+	buyPopupX                                        = 370 // message popup OK button
+	buyPopupY                                        = 330
+	buyPopupMsg                                      = 250
 )
 
 // ShopItem is one stock line of the seller.
@@ -91,6 +89,19 @@ type BuyState struct {
 	Side, Index int
 	// Msg is the BUY string index of the open message popup (8, 9, 10), 0 = none.
 	Msg int
+
+	// Carry is the item held by the mouse (state +0x231 == 2), nil = idle.
+	Carry *BuyCarry
+	// MouseX, MouseY are the canvas cursor for the carried icon and the tooltip.
+	MouseX, MouseY int
+}
+
+// BuyCarry is the picked-up item: the side it came from and its index there.
+type BuyCarry struct{ Side, Index int }
+
+// BagMover is implemented by an Inventory that can move an item to a cell.
+type BagMover interface {
+	Move(i, col, row int) bool
 }
 
 // NewBuyState starts with nothing selected.
@@ -154,22 +165,66 @@ func (b *BuyState) Sell(i int) bool {
 	return true
 }
 
-// Click selects a row, or performs the action (buy / sell) when the row is
-// already selected (original: drag and drop [C: i30d G2, i32 sec 2]; Go keeps click-to-select).
-func (b *BuyState) Click(side, i int) {
-	if b.Msg != 0 {
-		return
-	}
-	if b.Side == side && b.Index == i {
-		if side == 0 {
-			b.Buy(i)
-		} else {
-			b.Sell(i)
-		}
-		return
+// PickUp starts dragging item i of a side (mouse down on an item, nothing
+// carried, no popup) [C: i30d G2].
+func (b *BuyState) PickUp(side, i int) bool {
+	if b.Msg != 0 || b.Carry != nil {
+		return false
 	}
 	b.Side, b.Index = side, i
+	b.Carry = &BuyCarry{Side: side, Index: i}
+	return true
 }
+
+// buyRectOf returns the hit rectangles of the two grids (cols/rows in cells).
+func buyGridRect(ox, oy, gx, gy, cols, rows int) Rect {
+	return Rect{ox + gx, oy + gy, cols * buyCell, rows * buyCell}
+}
+
+// DropCell is 0x6C99E0: the bag cell of an item of w x h cells dropped at the
+// cursor, centred on it and clamped; (-1,-1) outside the bag rectangle.
+func DropCell(l Layout, w, h, mx, my int) (col, row int) {
+	ox, oy := l.Center800()
+	r := buyGridRect(ox, oy, buyBagX, buyBagY, buyBagCols, buyBagRows)
+	if mx < r.X || my < r.Y || mx >= r.X+r.W || my >= r.Y+r.H {
+		return -1, -1
+	}
+	w, h = max(1, w), max(1, h)
+	col = (mx - ((w-1)*buyCell)/2 - r.X) / buyCell
+	row = (my - ((h-1)*buyCell)/2 - r.Y) / buyCell
+	return max(0, min(col, buyBagCols-w)), max(0, min(row, buyBagRows-h))
+}
+
+// Drop releases the carried item at the cursor. Stock -> bag buys it (the
+// bag spot is searched, not the drop cell), bag -> seller grid sells one
+// unit, bag -> bag moves it to the drop cell when the bag supports that;
+// anything else puts it back.
+func (b *BuyState) Drop(l Layout, mx, my int) {
+	c := b.Carry
+	b.Carry = nil
+	if c == nil {
+		return
+	}
+	ox, oy := l.Center800()
+	inBag := mx >= ox+buyBagX && mx < ox+buyBagX+buyBagCols*buyCell && my >= oy+buyBagY && my < oy+buyBagY+buyBagRows*buyCell
+	inStock := mx >= ox+buyStockX && mx < ox+buyStockX+buyStockCols*buyCell && my >= oy+buyStockY && my < oy+buyStockY+buyStockRows*buyCell
+	switch {
+	case c.Side == 0 && inBag:
+		b.Buy(c.Index)
+	case c.Side == 1 && inStock:
+		b.Sell(c.Index)
+	case c.Side == 1 && inBag:
+		if mv, ok := b.Bag.(BagMover); ok && c.Index < len(b.Bag.Items()) {
+			it := b.Bag.Items()[c.Index]
+			if col, row := DropCell(l, it.W, it.H, mx, my); col >= 0 {
+				mv.Move(c.Index, col, row)
+			}
+		}
+	}
+}
+
+// CanClose reports that Enter / Esc / the close button act: nothing carried and no popup [C: i30d G2].
+func (b *BuyState) CanClose() bool { return b.Carry == nil && b.Msg == 0 }
 
 // DismissMessage closes the BUY 8/9/10 popup.
 func (b *BuyState) DismissMessage() { b.Msg = 0 }
@@ -252,7 +307,10 @@ func BuyButtons(a Assets, l Layout, b *BuyState) []Button {
 	if b.Msg != 0 {
 		return []Button{{ID: BuyOK, Rect: Rect{ox + buyPopupX, oy + buyPopupY, 60, 32}, Label: a.String("BUY", 7)}} // modal: only OK
 	}
-	bs := []Button{{ID: BuyClose, Rect: Rect{ox + buyCloseX, oy + buyCloseY, 104, 32}}}
+	var bs []Button
+	if b.CanClose() {
+		bs = append(bs, Button{ID: BuyClose, Rect: Rect{ox + buyCloseX, oy + buyCloseY, 104, 32}})
+	}
 	for i, it := range b.Stock {
 		bs = append(bs, Button{ID: BuyRowID(0, i), Rect: buyRect(ox, oy, buyStockX, buyStockY, it.Col, it.Row, it.W, it.H)})
 	}
@@ -318,29 +376,9 @@ func BuildBuy(a Assets, l Layout, b *BuyState, hover string) *DrawList {
 			out.Text(6, FontCardStack, strconv.Itoa(it.Stack), r.X, r.Y, White) // font_verdana_10_gold, as the inventory
 		}
 	}
-	// Detail of the selected item: name, then Cost / Quantity or Selling Price.
-	dx, dy := ox+buyDetailX, oy+buyDetailY
-	switch {
-	case b.Side == 0 && b.Index >= 0 && b.Index < len(b.Stock):
-		it := b.Stock[b.Index]
-		out.TextBox(6, FontBuyItem, it.Name, dx, dy, buyDetailW, AlignLeft, White)
-		out.TextBox(6, FontBuyItem, Format(a.String("BUY", 3), it.Price), dx, dy+buyDetailLn, buyDetailW, AlignLeft, White)
-		q := a.String("BUY", 4)
-		if it.Qty >= 0 {
-			q = Format(a.String("BUY", 5), it.Qty)
-		}
-		out.TextBox(6, FontBuyItem, q, dx, dy+2*buyDetailLn, buyDetailW, AlignLeft, White)
-	case b.Side == 1 && b.Index >= 0 && b.Index < len(items):
-		out.TextBox(6, FontBuyItem, items[b.Index].Name, dx, dy, buyDetailW, AlignLeft, White)
-		price := a.String("BUY", 10)
-		if items[b.Index].CanSell {
-			price = Format(a.String("BUY", 6), b.SellPrice(items[b.Index].Price))
-		}
-		out.TextBox(6, FontBuyItem, price, dx, dy+buyDetailLn, buyDetailW, AlignLeft, White)
-	}
-	sprite := "c_out"
+	sprite := "o_out"
 	if hover == BuyClose {
-		sprite = "c_over"
+		sprite = "o_over"
 	}
 	out.Sprite(6, TableBuy, sprite, ox+buyCloseX, oy+buyCloseY)
 	if b.Msg != 0 {
@@ -353,5 +391,42 @@ func BuildBuy(a Assets, l Layout, b *BuyState, hover string) *DrawList {
 		out.Sprite(6, TableBuy, o, ox+buyPopupX, oy+buyPopupY)
 		out.BoxText(6, FontBuyItem, a.String("BUY", 7), ox+buyPopupX, oy+buyPopupY, ox+buyPopupX+59, oy+buyPopupY+31, White)
 	}
+	if b.Carry == nil {
+		buyTooltip(out, a, l, b, items, hover)
+	} else if c := b.Carry; (c.Side == 0 && c.Index < len(b.Stock)) || (c.Side == 1 && c.Index < len(items)) {
+		// The carried icon follows the cursor, centred.
+		code, w, h := "", 1, 1
+		if c.Side == 0 {
+			code, w, h = b.Stock[c.Index].Code, max(1, b.Stock[c.Index].W), max(1, b.Stock[c.Index].H)
+		} else {
+			code, w, h = items[c.Index].Code, max(1, items[c.Index].W), max(1, items[c.Index].H)
+		}
+		rw, rh := w*buyCell, h*buyCell
+		itemIcon(out, a, code, false, Rect{b.MouseX - rw/2, b.MouseY - rh/2, rw, rh})
+	}
 	return out
+}
+
+// buyTooltip is the hover help 0x6B8DB0 (the original's "detail text"): the
+// item name as the title; Cost / Quantity or the selling price as the body.
+func buyTooltip(out *DrawList, a Assets, l Layout, b *BuyState, items []BagItem, hover string) {
+	side, i, ok := ParseBuyRow(hover)
+	if !ok || b.Msg != 0 {
+		return
+	}
+	switch {
+	case side == 0 && i < len(b.Stock):
+		it := b.Stock[i]
+		q := a.String("BUY", 4)
+		if it.Qty >= 0 {
+			q = Format(a.String("BUY", 5), it.Qty)
+		}
+		Tooltip(out, a, l, b.MouseX, b.MouseY, it.Name, Format(a.String("BUY", 3), it.Price)+"\n"+q)
+	case side == 1 && i < len(items):
+		price := a.String("BUY", 10)
+		if items[i].CanSell {
+			price = Format(a.String("BUY", 6), b.SellPrice(items[i].Price))
+		}
+		Tooltip(out, a, l, b.MouseX, b.MouseY, items[i].Name, price)
+	}
 }

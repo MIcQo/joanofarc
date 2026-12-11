@@ -238,23 +238,61 @@ func TestLoadingPhases(t *testing.T) {
 	}
 }
 
-func TestLoadingTransitionWaitsFiveSeconds(t *testing.T) {
-	m := NewLoading(2, LoadKindTransition)
-	if !m.NeedsLoad() || m.Phase != LoadFrame {
-		t.Fatalf("transition starts in phase 4 with the loader pending: %+v", m)
+func TestLoadProgress(t *testing.T) {
+	for _, c := range []struct{ base, steps, step, sub, subn, want int }{
+		{20, 0, 1, 0, 0, 20}, {0, 4, 3, 0, 0, 50}, {10, 3, 2, 0, 0, 40}, {0, 4, 2, 2, 2, 25 + 12}, {90, 1, 9, 0, 0, 100}, {0, 4, 0, 0, 0, 0},
+	} {
+		if g := LoadProgress(c.base, c.steps, c.step, c.sub, c.subn); g != c.want {
+			t.Errorf("%+v: got %d", c, g)
+		}
 	}
-	m.Loaded()
-	m.Advance(4999)
-	if m.Finished() || m.Phase != LoadFrame {
-		t.Fatal("kind 2 waits 5000 ms in phase 4")
+}
+
+func TestLoadingRamps(t *testing.T) {
+	a := realAssets(t)
+	alpha := func(m *LoadingModel, sprite string) uint8 {
+		for _, c := range BuildLoading(a, Default, m).Cmds {
+			if c.Sprite == sprite {
+				return c.Color.A
+			}
+		}
+		return 0
 	}
-	m.Advance(1)
-	if m.Phase != LoadHold {
-		t.Fatalf("phase %d, want hold", m.Phase)
+	m := NewLoading(1, LoadKindNew)
+	m.Phase, m.PhaseMS = LoadTitle, 500
+	if g := alpha(m, "title"); g != 127 {
+		t.Errorf("title alpha %d", g)
 	}
-	m.Advance(500)
-	if !m.Finished() {
-		t.Fatal("done")
+	m.Phase, m.PhaseMS = LoadName, 500
+	if alpha(m, "title") != 255 || alpha(m, "name") != 127 {
+		t.Error("name ramps, title opaque")
+	}
+	m.Phase, m.PhaseMS, m.Progress = LoadRun, 0, 40
+	for _, c := range BuildLoading(a, Default, m).Cmds {
+		if c.Sprite == "bg" && c.Table == "SL_COM" && (c.CropW != 84 || c.CropH != 28) {
+			t.Errorf("bar bg crop %dx%d", c.CropW, c.CropH)
+		}
+	}
+	m.Phase, m.PhaseMS = LoadFade, 1000
+	if alpha(m, "bg") != 255 || alpha(m, "frame") != 255 {
+		t.Error("phase 6 keeps bg and frame opaque")
+	}
+	m.Phase, m.PhaseMS = LoadHold, 0
+	for _, c := range BuildLoading(a, Default, m).Cmds {
+		if c.Kind == CmdText {
+			t.Error("phase 7 has no caption")
+		}
+	}
+	// 2 ms vs 33 ms steps reach the same phase at the same time.
+	run := func(step int64) int {
+		m := NewLoading(1, LoadKindNew)
+		for ms := int64(0); ms < 6000; ms += step {
+			m.Advance(step)
+		}
+		return m.Phase
+	}
+	if run(2) != run(33) {
+		t.Error("phase depends on frame length")
 	}
 }
 
@@ -360,6 +398,19 @@ func TestGameOverStagesAndButtons(t *testing.T) {
 	if m := g.Mask(); m != 0x10 {
 		t.Fatalf("idle mask %x", m)
 	}
+	g.Mission, g.Autosave = 6, false // mission 6 without its autosave: no restart button, rows keep their places
+	if bs := GameOverButtons(a, Default, g); len(bs) != 2 || bs[0].ID != GOIDLoad || bs[0].Rect.Y != 604 {
+		t.Fatalf("mission 6 without autosave: %+v", bs)
+	}
+	g.Autosave = true
+	if len(GameOverButtons(a, Default, g)) != 3 {
+		t.Fatal("mission 6 with autosave restarts")
+	}
+	g.Mission = 0
+	if len(GameOverButtons(a, Default, g)) != 2 {
+		t.Fatal("mission 0 has no restart")
+	}
+	g.Mission = 1
 	// No dim rectangle (i37 4); the title rings are stretched G100s.
 	for _, c := range BuildGameOver(a, Default, g).Cmds {
 		if c.Kind == CmdRect {
