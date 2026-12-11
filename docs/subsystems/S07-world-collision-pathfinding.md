@@ -39,7 +39,7 @@ scenario\scenario_0N.scr      (code, StepNo, WorldFileName, UnitFileName, Script
 | 10 | 0/1, rare (only on 256-sector maps) | [?] |
 | 5, 6, 12, 14, 15 | always 0 | [C] unused |
 
-- **`.PLN` cache:** per-sector meshes (`PMAT`/`PVTX`/`PTRI`/`PSTP`/`PEX1`/`PEX2`/`PEND`). Built from `.gri`: the heights match exactly in 2 of the 3 caches. `S3L1_2.PLN` does not match its `.gri` and is mostly non-grid-aligned (Q3.18). **The game rewrites `.PLN` files at run time** (all three have the date of the user's last session), so they are a cache and not shipped truth. The Go port builds terrain from `.gri` only.
+- **`.PLN` cache:** per-sector meshes (`PMAT`/`PVTX`/`PTRI`/`PSTP`/`PEX1`/`PEX2`/`PEND`). The three audited caches match their `.gri` heights exactly after the world-node origin is subtracted from the vertex coordinates. `S3L1_2` requires an origin of `(0, 14080)`, which accounts for the earlier mismatch. The game regenerates these caches and Go builds terrain from `.gri`. See [i20](../ghidra/i20-platform-save-open-questions.md) (Q3.18).
 
 ## 3. Walkability and path-finding [C] (Phase 4B, completed in M7)
 Read in M7 from the loader, the search and their helpers (addresses below); behaviour only, no code was copied.
