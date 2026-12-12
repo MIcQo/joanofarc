@@ -85,6 +85,36 @@ type ObjectType struct {
 	ItemType string
 	// Proto is the destructible level block and footprint (0x4A0160).
 	Proto ObjectProto
+	// Light2d is the HasLight2d block (0x4A0160, type +0x1B1..+0x1C1).
+	Light2d Light2d
+}
+
+// Light2d is the static glow of an object type (0x4A0160): HasLight2d
+// (+0x1B1, atoi), the billboard size (+0x1B2, atoi) and the offset X, Y, Z
+// (+0x1B6 / +0x1BA / +0x1BE, atof). The reader takes the four values after
+// the HasLight2d key positionally, skipping their label tokens unread.
+type Light2d struct {
+	Has     bool
+	Range   int
+	X, Y, Z float32
+}
+
+// parseLight2d reads the HasLight2d block of a .pro document.
+func parseLight2d(doc *text.KeyValueDoc) Light2d {
+	for i, p := range doc.Pairs {
+		if !strings.EqualFold(p.Key, "HasLight2d") {
+			continue
+		}
+		val := func(k int) string {
+			if i+k < len(doc.Pairs) {
+				return doc.Pairs[i+k].Value
+			}
+			return ""
+		}
+		return Light2d{Has: byte(cAtoi(p.Value)) != 0, Range: cAtoi(val(1)),
+			X: cAtof32(val(2)), Y: cAtof32(val(3)), Z: cAtof32(val(4))}
+	}
+	return Light2d{}
 }
 
 // ObjectTypes indexes the object table by code.
@@ -176,6 +206,7 @@ func LoadObjectTypes(fsys *vfs.FS) (*ObjectTypes, error) {
 			OpenWithInteract: kvBool(doc, "OpenWithInteract"), ModifyCamera: kvBool(doc, "ModifyCamera"),
 			CanTransparent: kvBool(doc, "CanTransparent"), ItemType: kvStr(doc, "ItemType")}
 		t.Proto = ParseObjectProto(doc, t.ItemClass)
+		t.Light2d = parseLight2d(doc)
 		ot.byCode[t.Code] = len(ot.Types)
 		ot.Types = append(ot.Types, t)
 	}

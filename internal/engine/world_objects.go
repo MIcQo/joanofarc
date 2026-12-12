@@ -143,6 +143,9 @@ func (wo *worldObjects) prewarm() {
 		if lt := wo.pv.play.lightning; lt != nil {
 			wo.boltArt(lt) // thunder bolt quad and textures (render_lightning.go)
 		}
+		if gs := wo.pv.play.glows; gs != nil {
+			wo.glowArt(gs) // glow billboard quad and texture (glow_play.go)
+		}
 	}
 }
 
@@ -161,6 +164,7 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	out = wo.fx.planes(out, wo.pv.cull.camera(wo.pv), &wo.pv.cull)
 	out = wo.selectionPlanes(out) // render_select.go
 	out = wo.lightningPlanes(out) // thunder bolts and flash (render_lightning.go)
+	out = wo.glowPlanes(out)      // object glows (glow_play.go)
 	out = wo.grassPlanes(out)
 	return out
 }

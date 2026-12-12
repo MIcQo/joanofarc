@@ -704,9 +704,10 @@ func (h *unitsHost) UnitTypeInfo(id int) gscript.UnitTypeInfo {
 // specialKind maps the unit.res Special key to the type record's +0x118 kind
 // (0x525080, h3 section 1 / i24 6: NORMAL 0, HORSE 2, ELEPHANT 3, CANNON 4,
 // FAUCONNEAU 5, CROSSBOW 6, ANIMAL 7, SEIGE_TOWER 8, BOMBARD 9, TREBUCHET 10,
-// BATTERING_RAM 11, AUTOBOW 12, any other key 13). MAIN 1 is [H]: the table
-// has no entry for it and the script only tests 0/1 together. The attach
-// built-ins switch on this value (0x657670).
+// BATTERING_RAM 11, AUTOBOW 12, any other key 13). MAIN is 1 and SPECIAL 14
+// (0x525080 l.105-200, i50); the original leaves +0x118 unchanged for any
+// other key, and has no SIEGE_TOWER alias, neither of which shipped data
+// reaches. The attach built-ins switch on this value (0x657670).
 func specialKind(s string) int {
 	k := strings.ToUpper(strings.TrimSpace(s))
 	for i, n := range []string{"NORMAL", "MAIN", "HORSE", "ELEPHANT", "CANNON", "FAUCONNEAU", "CROSSBOW", "ANIMAL", "SEIGE_TOWER", "BOMBARD", "TREBUCHET", "BATTERING_RAM", "AUTOBOW"} {

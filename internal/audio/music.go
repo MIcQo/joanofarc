@@ -66,57 +66,66 @@ func RowType(r resources.MusicRow) TrackType {
 }
 
 // ChooseTrack is 0x4B3940: a uniform random pick among the rows of type typ
-// whose scenario range contains scenario, filtered by eType when non-empty.
-// Scenario 0 (the front end: no mission loaded) disables the range test, as
-// the original's param_4 == 0 does [C]; the menu track MAIN_BACK (1..8) is
-// then found. [H] Rows with STARTSCE = ENDSCE = 0 (the environment rows) have
-// no scenario limit. Returns the row index.
+// whose scenario range contains scenario (STARTSCE <= scenario <= ENDSCE,
+// shorts +0x5C / +0x5E), filtered by eType when non-empty. Scenario 0 (the
+// front end: no mission loaded) disables the range test, as the original's
+// param_4 == 0 does [C]; the menu track MAIN_BACK (1..8) is then found. A row
+// with STARTSCE = ENDSCE = 0 therefore never matches in a mission (i50). The
+// type-5 arm ignores the scenario and needs an E type. random(count) is drawn
+// from r (the gameplay generator 0x590540) whenever a row matches, even for a
+// single row [C 0x4B3940]. Returns the row index.
 func ChooseTrack(rows []resources.MusicRow, typ TrackType, eType string, scenario int, r *rng.LCG) (int, bool) {
-	var match []int
 	if typ == TrackEnvSide {
 		// 0x4B3940 type-5 arm: an E type is required and the scenario argument
 		// is ignored (i19 Q1.22).
 		if eType == "" {
 			return 0, false
 		}
-		scenario = -1
+		scenario = 0
 	}
-	for i, row := range rows {
-		if RowType(row) != typ {
-			continue
+	match := func(row resources.MusicRow) bool {
+		if RowType(row) != typ || eType != "" && row.EType != eType {
+			return false
 		}
-		if eType != "" && row.EType != eType {
-			continue
-		}
-		if scenario > 0 && !(row.StartSce == 0 && row.EndSce == 0) && (scenario < row.StartSce || scenario > row.EndSce) {
-			continue
-		}
-		match = append(match, i)
+		return scenario == 0 || row.StartSce <= scenario && scenario <= row.EndSce
 	}
-	if len(match) == 0 {
+	n := 0
+	for _, row := range rows {
+		if match(row) {
+			n++
+		}
+	}
+	if n == 0 {
 		return 0, false
 	}
-	if len(match) == 1 || r == nil {
-		return match[0], true
+	k := 0
+	if r != nil {
+		k = int(r.Range(uint32(n)))
 	}
-	return match[r.Range(uint32(len(match)))], true
-}
-
-// ChooseEnvLoop is 0x4B3C70(4, clockMinutes): the E loop whose STARTMIN..ENDMIN
-// window contains the clock minute (wrapping past midnight when end <= start).
-// [H] Rain selects the E row with E_TYPE R (its window is 0..0).
-func ChooseEnvLoop(rows []resources.MusicRow, minutes float32, raining bool) (int, bool) {
 	for i, row := range rows {
-		if RowType(row) != TrackEnvLoop {
-			continue
-		}
-		if raining {
-			if row.EType == "R" {
+		if match(row) {
+			if k == 0 {
 				return i, true
 			}
-			continue
+			k--
 		}
-		if row.EType == "R" {
+	}
+	return 0, false
+}
+
+// ChooseEnvLoop is the base loop of an environment channel in 0x4E6FE0:
+// without rain 0x4B3C70(4, clockMinutes), the first E loop in table order
+// whose STARTMIN..ENDMIN window contains the clock minute; in rain
+// 0x4B3940(4, 4, 0), a uniform random pick among the type-4 rows with E_TYPE
+// R drawn from r even for one row (i50). [H] The port wraps an end <= start
+// window past midnight and skips the R rows without rain; 0x4B3C70 tests
+// m < start || m >= end there, which matches at every minute (FACTS l.781).
+func ChooseEnvLoop(rows []resources.MusicRow, minutes float32, raining bool, r *rng.LCG) (int, bool) {
+	if raining {
+		return ChooseTrack(rows, TrackEnvLoop, "R", 0, r)
+	}
+	for i, row := range rows {
+		if RowType(row) != TrackEnvLoop || row.EType == "R" {
 			continue
 		}
 		start, end := float32(row.StartMin), float32(row.EndMin)
@@ -220,8 +229,8 @@ type Director struct {
 // SetPrefetch installs the background loader started when a fade begins.
 func (d *Director) SetPrefetch(f func(resources.MusicRow)) { d.prefetch = f }
 
-// NewDirector builds a director. rnd must not be the simulation stream: track
-// picks must not shift combat determinism [H: the Cosmetic stream].
+// NewDirector builds a director. rnd is the gameplay generator 0xA45FA8: the
+// track picks of 0x4B3940 draw from 0x590540 (i50).
 func NewDirector(mix *platform.Mixer, rows []resources.MusicRow, load TrackLoader, rnd *rng.LCG, log *slog.Logger) *Director {
 	if log == nil {
 		log = slog.Default()
@@ -240,19 +249,23 @@ func (d *Director) Playing() (TrackType, int) {
 // Fading reports whether a fade-out is running and the milliseconds left.
 func (d *Director) Fading() (bool, int) { return d.state == musicFading, d.remaining }
 
-// Update runs one world update of dtMs.
+// Update runs one world update of dtMs. Every update with a wanted track
+// draws its row once (0x4E6FE0 calls 0x4B3940(type, 0, scenario) on every
+// call, menu and in mission alike, and that draw is what a start this update
+// plays); a type without a row draws nothing.
 func (d *Director) Update(dtMs int, sit Situation) {
 	desired := sit.Desired()
 	if desired == TrackNone {
 		d.stop()
 		return
 	}
+	pick, pickOK := ChooseTrack(d.rows, desired, "", sit.Scenario, d.rnd)
 	if sit.UIMenu && d.state != musicIdle && d.cur != TrackMenu {
 		d.stop() // 0x6E8D20: stop, then play type 3
 	}
 	switch d.state {
 	case musicIdle:
-		d.start(desired, sit.Scenario)
+		d.start(desired, pick, pickOK)
 	case musicPlaying:
 		if d.cur == desired {
 			d.calmCarry = 0
@@ -261,7 +274,7 @@ func (d *Director) Update(dtMs int, sit Situation) {
 		if d.cur == TrackBattle && desired == TrackNormal {
 			d.calmCarry += dtMs
 			if d.calmCarry > BattleCalmMs {
-				d.beginFade(desired, sit.Scenario)
+				d.beginFade(desired, pick, pickOK)
 			}
 			return
 		}
@@ -269,23 +282,21 @@ func (d *Director) Update(dtMs int, sit Situation) {
 			// 0x4E6FE0: current type 3, or desired 6/7, skips the fade: stop and
 			// start the new track at once (0x59AE60 calls 0x59AE00 first).
 			d.stop()
-			d.start(desired, sit.Scenario)
+			d.start(desired, pick, pickOK)
 			return
 		}
-		d.beginFade(desired, sit.Scenario) // other changes start the fade at once
+		d.beginFade(desired, pick, pickOK) // other changes start the fade at once
 	case musicFading:
-		d.stepFade(dtMs, desired, sit.Scenario)
+		d.stepFade(dtMs, desired, pick, pickOK)
 	}
 }
 
-func (d *Director) beginFade(next TrackType, scenario int) {
+func (d *Director) beginFade(next TrackType, row int, ok bool) {
 	d.state, d.remaining, d.calmCarry = musicFading, MusicFadeMs, 0
-	// [H] The original picks the new row at the fade end; the port picks it
-	// when the fade begins (same stream, same distribution) so the row can be
-	// decoded during the 8000 ms fade and an ambience draw in between cannot
-	// make the prefetched row a miss.
+	// [H] The original starts the row drawn on the update the fade ends; the
+	// port keeps the row drawn when the fade begins (the draw count per update
+	// is the original's) so it can be decoded during the 8000 ms fade.
 	d.nextOK = false
-	row, ok := ChooseTrack(d.rows, next, "", scenario, d.rnd)
 	if !ok {
 		return
 	}
@@ -297,7 +308,7 @@ func (d *Director) beginFade(next TrackType, scenario int) {
 
 // stepFade is 0x59B1C0: gain = vol*0.01*remaining/8000 then remaining -= dt;
 // at 0 the track counts as stopped and the director starts the new one.
-func (d *Director) stepFade(dtMs int, desired TrackType, scenario int) {
+func (d *Director) stepFade(dtMs int, desired TrackType, pick int, pickOK bool) {
 	d.mix.SetMusicFade(float32(d.remaining) / MusicFadeMs)
 	d.remaining -= dtMs
 	if d.remaining > 0 {
@@ -305,14 +316,16 @@ func (d *Director) stepFade(dtMs int, desired TrackType, scenario int) {
 	}
 	d.mix.StopMusic()
 	d.state = musicIdle
-	d.start(desired, scenario)
+	d.start(desired, pick, pickOK)
 }
 
-func (d *Director) start(typ TrackType, scenario int) {
+// start plays typ: the row prefetched at the fade start when it is of typ,
+// else this update's draw (pick).
+func (d *Director) start(typ TrackType, pick int, pickOK bool) {
 	row, ok := d.next, d.nextOK && d.nextType == typ
 	d.nextOK = false
 	if !ok {
-		row, ok = ChooseTrack(d.rows, typ, "", scenario, d.rnd)
+		row, ok = pick, pickOK
 	}
 	if !ok {
 		return

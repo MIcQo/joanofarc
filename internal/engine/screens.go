@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/platform"
@@ -73,7 +72,6 @@ type screens struct {
 	rtsAttack ui.AttackClass // last attack cursor family (type id 7 keeps it)
 	keys      keyTables
 	nav       briefNav // objective menu hub and sub pages (brief_nav.go)
-	dropRNG   *rng.LCG // ground-drop angle stream (ground_drop.go)
 }
 
 // ---- options store over CONFIG.DAT ----

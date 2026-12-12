@@ -3,9 +3,10 @@ package engine
 import (
 	"encoding/binary"
 	"math"
+	"strings"
 
-	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/ui"
 )
 
@@ -18,24 +19,28 @@ const (
 	itemDropRise = 0.2  // z = ground height + 0.2
 )
 
-// dropToGround is 0x512830 [C: i32 sec 3.3]: up to ten attempts, each putting
-// the item at -(unit radius + item radius + 15) from the hero, rotated by a
-// random whole angle (rand(360)) on top of the hero's heading; the first
-// position on the walk mesh wins and z is the ground height + 0.2. All ten
-// failing deletes the item and refuses the drop. The item radius is the
-// collision sphere of its world model (itemPickRadius) and the unit radius is
-// the cylinder radius [H]; the world item takes the type id and position
-// only (nation, heading, the 0x52 pickup record and the stack count are not
-// written [H]; the item cannot be picked up again yet). The tail record
-// (+0xA2) marks it as lying on the floor, which is what the world drawer
-// (world_objects.go) shows. The angle stream is private so the sim RNG order
-// is untouched [H].
+// dropToGround is 0x512830 [C: i32 sec 3.3, i50]: up to ten attempts, each
+// drawing random(360) from the gameplay generator (0x590540) and putting the
+// item at x = -(Ru + Ri + 15) (y and z from the zero vector 0xA69CD8 [H: 0])
+// rotated by that angle, then by the unit's heading; the first position on
+// the walk mesh wins and z is the ground height + 0.2. All ten failing deletes
+// the item and refuses the drop.
+//   - Ru by the unit type's CollisionType (+0x1C3, 0x527D20: Sphere 1, Box3d
+//     2, Cylinder 3): Sphere -> the radius (+0x1D3), Box3d -> -Box3dInfX
+//     (+0x1D7 taken as the offset itself), Cylinder -> CylinderRadius
+//     (+0x1FB), None -> 0; the values are atoi'd (0x525080).
+//   - Ri by the item model's collision kind (+0xB8): 0x41E850 sets kind 1
+//     (sphere, +0xC8) and no shipped .pro / item.res overrides it (+0x1E9),
+//     so Ri is the collision sphere radius (itemPickRadius).
+//
+// On success the world item takes the unit's nation (+8) and heading (+0x62
+// through 0x499FD0, radians), the 0x52 pick-up record is created and linked
+// at +0xA2 (the port's floor record: level and count of the entry), and the
+// model's collision kind is cleared (+0xB8 = 0: the port's ground items
+// have no collision body, so nothing else changes).
 func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil || ps.mp.stage.Nav == nil || e.ID <= 0 {
 		return false
-	}
-	if h.sc.dropRNG == nil {
-		h.sc.dropRNG = rng.New(h.e.RNG.Sim.Seed() ^ 0x44524F50)
 	}
 	nav := ps.mp.stage.Nav
 	o := ps.mp.stage.Origin
@@ -45,32 +50,36 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 		return false
 	}
 	pos := [3]float32{cu.X - o[0], cu.Y - o[1], cu.Z}
-	ru := float32(15)
-	if ps.hero != nil {
-		ru = radiusOf(ps.hero.unit)
-	}
-	d := float64(ru + ps.itemPickRadius(e.ID) + itemDropGap) // the item radius as the pick-up reach (ground_pickup.go)
+	rec0 := int(h.cardRec(ps))
+	ru := unitDropRadius(ps.unitDefOf(rec0))
+	d := float64(ru + ps.itemPickRadius(e.ID) + itemDropGap)
+	sim := h.e.RNG.Sim
 	for i := 0; i < itemDropTry; i++ {
-		a := float64(cu.Heading+float32(h.sc.dropRNG.Intn(360))) * math.Pi / 180
+		a := float64(cu.Heading+float32(sim.Range(360))) * math.Pi / 180
 		x := pos[0] + float32(-d*math.Cos(a))
 		y := pos[1] + float32(-d*math.Sin(a))
 		if nav.FindPolygon(x, y, pos[2], 0) == nil {
 			continue
 		}
 		z := nav.GroundHeight(x, y, pos[2]) + itemDropRise
-		var rec int32
+		world := [3]float32{o[0] + x, o[1] + y, z}
+		heading := float32(float64(cu.Heading) * math.Pi / 180)
 		if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
-			rec = int32(sc.unitsHost.NewItem(e.ID)) // class from the item def, like script items
+			rec := sc.spawnFloorItem(e.ID, e.Level, max(e.Count, 1), world, int(cu.NationID), rec0)
+			if it, ok := ps.mp.ents.Items.Get(int32(rec)); ok && rec != 0 {
+				binary.LittleEndian.PutUint32(it.Raw[itemOffYaw:], math.Float32bits(heading))
+				return true
+			}
 		}
-		if rec == 0 {
-			rec = ps.mp.ents.Items.Add(entities.Item{})
-		}
+		rec := ps.mp.ents.Items.Add(entities.Item{})
 		it, _ := ps.mp.ents.Items.Get(rec)
 		binary.LittleEndian.PutUint16(it.Raw[0:], uint16(rec))
 		binary.LittleEndian.PutUint16(it.Raw[0x0A:], uint16(e.ID))
-		for k, v := range [3]float32{o[0] + x, o[1] + y, z} {
+		binary.LittleEndian.PutUint16(it.Raw[itemOffNation:], uint16(cu.NationID))
+		for k, v := range world {
 			binary.LittleEndian.PutUint32(it.Raw[itemOffPos+4*k:], math.Float32bits(v))
 		}
+		binary.LittleEndian.PutUint32(it.Raw[itemOffYaw:], math.Float32bits(heading))
 		if it.Tail == nil {
 			it.Tail = new(uint16)
 			it.SyncToRaw()
@@ -78,4 +87,33 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 		return true
 	}
 	return false
+}
+
+// itemOffYaw is the world item heading (+0x62, radians; 0x499FD0 writes it).
+const itemOffYaw = 0x62
+
+// unitDropRadius is Ru of 0x512830 for a unit type (see dropToGround).
+func unitDropRadius(def resources.UnitDef) float32 {
+	at := func(k string) float32 { return float32(atoiC(strings.TrimSpace(def.Raw[k]))) }
+	switch strings.ToLower(strings.TrimSpace(def.Raw["collisiontype"])) {
+	case "sphere":
+		return at("sphereradius") // [H] key name: no shipped type uses Sphere
+	case "box3d":
+		return -at("box3dinfx")
+	case "cylinder":
+		return at("cylinderradius")
+	}
+	return 0
+}
+
+// unitDefOf is the unit.res type of unit record rec (the hero's, or a drawn
+// mission unit's); the zero type when neither.
+func (ps *playSession) unitDefOf(rec int) resources.UnitDef {
+	if rec == int(ps.recno) && ps.hero != nil {
+		return ps.hero.unit
+	}
+	if a := ps.mp.actorByRecno(int32(rec)); a != nil {
+		return a.unit
+	}
+	return resources.UnitDef{}
 }

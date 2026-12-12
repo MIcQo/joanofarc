@@ -128,7 +128,8 @@ func baseCorners(e *ParticleQuadEmitter, view *ParticleQuadView) [4]v3 {
 		e.Axis = dir // the original normalises E+0x6A in place
 		cr := vCross(v3{0, 0, 1}, dir)
 		if l := vLen(cr); float64(l) > 1e-5 {
-			// 0x7B2564 on |z x dir|: asin [H] (CRT helper not named), so
+			// 0x7B2564 on |z x dir|: asin (CRT: fpatan(x, sqrt((1-x)(1+x))),
+			// 0x7B2564, i50), so
 			// axes below the horizon tilt by less than 90 degrees.
 			ang := float32(math.Asin(float64(l)))
 			for i := range c {

@@ -40,6 +40,7 @@ type fakeWorld struct {
 	scenario   int
 	cut        bool
 	ended      []int
+	given      [][7]int // GiveTask calls: u, task, prio, p1, p2, p3, timeout
 	refilled   bool
 	projectile int
 	aim        float32
@@ -107,7 +108,13 @@ func (w *fakeWorld) Task(u int) int        { return w.units[u].task }
 func (w *fakeWorld) RawTask(u int) int     { return w.units[u].rawTask }
 func (w *fakeWorld) TaskPara(u, n int) int { return w.units[u].para[n] }
 func (w *fakeWorld) EndTask(u int)         { w.ended = append(w.ended, u); w.units[u].task = 0 }
-func (w *fakeWorld) Leader(u int) int      { return w.units[u].leader }
+func (w *fakeWorld) GiveTask(u, task, prio, p1, p2, p3, timeout int) {
+	w.given = append(w.given, [7]int{u, task, prio, p1, p2, p3, timeout})
+	f := w.units[u]
+	f.task, f.rawTask, f.para = task, task, [4]int{0, p1, p2, p3}
+	f.q.Clear() // 0x527FB0 drops the order queue (0x528300)
+}
+func (w *fakeWorld) Leader(u int) int { return w.units[u].leader }
 func (w *fakeWorld) TeamMembers(l int) []int {
 	var out []int
 	for id, f := range w.units {

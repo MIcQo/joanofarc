@@ -139,7 +139,7 @@ func (cb *combatSim) requirementsMet(cu *cunit, it equipItem) bool {
 		case 6:
 			cur, need = cb.effLead(cu), thr
 		case 0x12:
-			cur, need = cu.morale, thr // [H] 0x5103C0 (morale-base query)
+			cur, need = cb.teamMorale(cu.rec, 0), thr // 0x5103C0: team morale (i50)
 		default:
 			continue
 		}
@@ -152,6 +152,53 @@ func (cb *combatSim) requirementsMet(cu *cunit, it equipItem) bool {
 		}
 	}
 	return true
+}
+
+// teamMorale is 0x5103C0 for unit record rec: without a team (+0x31 == 0)
+// its own morale (+0x163); in a team without its own team object (+0x33 ==
+// 0, a member) the leader's 0x5103C0 (via 0x4216D0); a leader with members
+// averages its morale with every valid member's, integer division by
+// 1 + valid members; a leader with an empty list keeps its own. [H] An
+// invalid leader (the original would call through a null record) and a
+// leader chain deeper than 4 give the unit's own morale.
+func (cb *combatSim) teamMorale(rec, depth int) int {
+	morale := func(r int, ur *entities.Unit) int {
+		if cu := cb.units[r]; cu != nil {
+			return cu.morale
+		}
+		return int(ur.Morale)
+	}
+	units := cb.ps.mp.ents.Units
+	ur, ok := units.Get(int32(rec))
+	if !ok {
+		if cu := cb.units[rec]; cu != nil {
+			return cu.morale
+		}
+		return 0
+	}
+	own := morale(rec, ur)
+	if rdI16(ur.Raw[:], entities.UnitOffTeam) == 0 {
+		return own
+	}
+	if ur.Sub33 == nil {
+		l := rdI16(ur.Raw[:], entities.UnitOffLeader)
+		if _, ok := units.Get(int32(l)); !ok || l == 0 || depth >= 4 {
+			return own
+		}
+		return cb.teamMorale(l, depth+1)
+	}
+	list := teamList(ur.Sub33[:])
+	if len(list) == 0 {
+		return own
+	}
+	sum, n := own, 1
+	for _, m := range list {
+		if mr, ok := units.Get(int32(m)); ok && m != 0 {
+			sum += morale(m, mr)
+			n++
+		}
+	}
+	return sum / n
 }
 
 // guarded runs the fold of type t once per unit at a time; a re-entrant query

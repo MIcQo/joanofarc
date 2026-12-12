@@ -127,8 +127,10 @@ func OpenVoiceBank(fsys *vfs.FS, name string) (*VoiceBank, error) {
 	for _, e := range b.c.Entries {
 		v.recs = append(v.recs, voiceRec{hash: cAtoi(e.Name), name: e.Name})
 	}
-	// Ascending hash; equal hashes keep file order (the comparator at 0x40431d
-	// is assumed to be a plain integer compare [H]).
+	// Ascending hash; equal hashes keep file order. The comparator 0x40431D
+	// (0x6394B0) compares the bank name (one per bank) and then the int
+	// +0x8F = atoi(entry name) (0x6394B0, 0x639560 l.68-71, i50); qsort leaves
+	// duplicate names in no defined order, file order is kept here.
 	sort.SliceStable(v.recs, func(i, j int) bool { return v.recs[i].hash < v.recs[j].hash })
 	return v, nil
 }

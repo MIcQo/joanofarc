@@ -329,25 +329,38 @@ var voiceNames = map[string]string{
 	"ALENCON": "_ALENCON_", "ORLEAN": "_ORLEANS_", "ARTHUR_DE_RICHEMONT": "_RICHEMONT_",
 }
 
-// deathSound is item 1 of Q1.8: a tier >= 4 unit (not 1/-2 undying) plays
-// "RTS_OTHER" + voice name + a rand(3) variant ("010", "110", "210") at its
-// position. The variant roll uses the cosmetic stream, not the sim stream [H].
+// deathSound is item 1 of Q1.8: a tier >= 4 unit (+0x104 > 3, not 1/-2
+// undying) whose type has a voice name plays "RTS_OTHER" + voice name + a
+// variant "010", "011" or "012" (DAT_009D7C58 / 009D7C70 / 009D0044) at its
+// position. The variant is random(3) on the gameplay generator 0xA45FA8
+// (0x590540), drawn after the name lookup (0x7C6240 l.430-444, i50).
 func (cb *combatSim) deathSound(v *cunit, vr *entities.Unit) {
+	if code, ok := cb.deathVoice(v, vr); ok {
+		cb.ps.audio.playCodeAt(code, cb.pos(v))
+	}
+}
+
+// deathVoiceSuffix is the variant table of 0x7C6240.
+var deathVoiceSuffix = [...]string{"010", "011", "012"}
+
+// deathVoice rolls the death voice of v (the one random(3) draw) and returns
+// its sound code; false when v has none (no draw).
+func (cb *combatSim) deathVoice(v *cunit, vr *entities.Unit) (string, bool) {
 	if v.tier < 4 {
-		return
+		return "", false
 	}
 	if u := int32(binary.LittleEndian.Uint32(vr.Raw[unitOffNoDelete:])); u == 1 || u == -2 {
-		return
+		return "", false
 	}
 	name, ok := voiceNames[strings.ToUpper(v.code)]
 	if !ok {
-		return
+		return "", false
 	}
 	n := 0
-	if cb.cosmetic != nil {
-		n = int(cb.cosmetic.Range(3))
+	if cb.rng != nil {
+		n = int(cb.rng.Range(3))
 	}
-	cb.ps.audio.playCodeAt("RTS_OTHER"+name+[...]string{"010", "110", "210"}[n], cb.pos(v))
+	return "RTS_OTHER" + name + deathVoiceSuffix[n], true
 }
 
 func (cb *combatSim) rewardKiller(v, k *cunit, vr, kr *entities.Unit) {
@@ -396,20 +409,26 @@ func (cb *combatSim) rewardKiller(v, k *cunit, vr, kr *entities.Unit) {
 
 // moraleRipple is 0x7C6FD2..0x7C7147: every unit of the killer's team and
 // group gains d morale, else every unit of the victim's team and group loses
-// d, d = max(1, (w(V)+w2(K)) * MOR_CH_T), truncated per unit. No radius. Only
-// drawn units are visited [H]; leader MORALE_DROP/BASE equipment is not
-// consulted (no equipment in the combat sim) [H].
+// d, d = max(1, (w(V)+w2(K)) * MOR_CH_T), truncated per unit. No radius. The
+// loop visits every unit record from the highest recno down (0x417AD0 count,
+// 0x41B3F0), drawn or not, with no alive filter (0x7C6240 l.392-407, i50);
+// a drawn unit changes its combat copy, any other its record.
 func (cb *combatSim) moraleRipple(v, k *cunit, vr, kr *entities.Unit) {
 	s := rankWeight(v.ranking) + rankWeight2(k.ranking, k.code)
 	d := max(1, float32(s)*cb.kc.MorChT)
 	kTeam, vTeam := kr.NationID, vr.NationID
 	kGrp := rdI16(kr.Raw[:], entities.UnitOffTeam)
 	vGrp := rdI16(vr.Raw[:], entities.UnitOffTeam)
-	for _, rec := range cb.order {
-		u := cb.units[rec]
-		ur := cb.record(u)
-		if ur == nil {
+	units := cb.ps.mp.ents.Units
+	for rec := units.Slots(); rec >= 1; rec-- {
+		ur, ok := units.Get(int32(rec))
+		if !ok {
 			continue
+		}
+		u := cb.units[rec]
+		cur := int(ur.Morale)
+		if u != nil {
+			cur = u.morale
 		}
 		grp := rdI16(ur.Raw[:], entities.UnitOffTeam)
 		next := 0
@@ -418,16 +437,21 @@ func (cb *combatSim) moraleRipple(v, k *cunit, vr, kr *entities.Unit) {
 			if kGrp == 0 || grp != kGrp {
 				continue
 			}
-			next = int(float32(u.morale) + d)
+			next = int(float32(cur) + d)
 		case vTeam != 0 && ur.NationID == vTeam:
 			if vGrp == 0 || grp != vGrp {
 				continue
 			}
-			next = int(float32(u.morale) - d)
+			next = int(float32(cur) - d)
 		default:
 			continue
 		}
-		cb.setMorale(u, ur, next)
+		m := cb.moraleAfter(rec, ur, cur, next)
+		if u == nil {
+			ur.Morale = int16(m)
+			continue
+		}
+		u.morale = m
 		cb.syncRecord(u)
 	}
 }
@@ -484,22 +508,37 @@ func (cb *combatSim) reapCorpses() {
 	}
 }
 
-// setMorale is 0x4FE8C0: a drop of a unit in a group whose leader carries
-// equipment goes through the leader's MORALE_DROP / MORALE_BASE enhancers
-// (0x497E10 0x13 / 0x12). A leader the combat sim does not draw counts as
-// having no equipment [H].
-func (cb *combatSim) setMorale(u *cunit, ur *entities.Unit, next int) {
+// moraleAfter is 0x4FE8C0 for unit record rec (morale cur): a drop of a unit
+// in a group whose leader carries equipment goes through the leader's
+// MORALE_DROP / MORALE_BASE enhancers (0x497E10 0x13 / 0x12). The leader's
+// equipment is read from its unit record, drawn or not (i50).
+func (cb *combatSim) moraleAfter(rec int, ur *entities.Unit, cur, next int) int {
 	has, drop, base := false, 0, 0
-	if next < u.morale && rdI16(ur.Raw[:], entities.UnitOffTeam) != 0 {
-		lr := u.rec
+	if next < cur && rdI16(ur.Raw[:], entities.UnitOffTeam) != 0 {
+		lr := rec
 		if !teamLeader(ur) {
 			lr = rdI16(ur.Raw[:], entities.UnitOffLeader)
 		}
-		if l := cb.units[lr]; l != nil && cb.equipment(l) != nil {
+		if l := cb.statUnit(lr); l != nil && cb.equipment(l) != nil {
 			has, drop, base = true, cb.guarded(l, rules.EnhMoraleDrop), cb.guarded(l, rules.EnhMoraleBase)
 		}
 	}
-	u.morale = entities.SetMorale(u.morale, next, has, drop, base)
+	return entities.SetMorale(cur, next, has, drop, base)
+}
+
+// statUnit is the stat view of unit record rec for the enhancer folds: the
+// combat copy when the unit is drawn, else a copy built from its record
+// (strength and dexterity, which the record does not type, read 0 [H]).
+func (cb *combatSim) statUnit(rec int) *cunit {
+	if cu := cb.units[rec]; cu != nil {
+		return cu
+	}
+	r, ok := cb.ps.mp.ents.Units.Get(int32(rec))
+	if !ok || rec == 0 {
+		return nil
+	}
+	return &cunit{rec: rec, hp: int(r.HP), maxH: int(r.BaseMaxHP), ep: int(r.Energy), maxE: int(r.MaxEnergy),
+		def: int(r.Defense), lead: int(r.Leadership), morale: int(r.Morale)}
 }
 
 // leaveTeam is the leader bookkeeping of the record removal (0x5288F0 via

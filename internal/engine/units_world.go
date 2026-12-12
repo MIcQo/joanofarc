@@ -40,8 +40,9 @@ func (h *unitsHost) WorldUnitPos(u int) (x, y, z float64, ok bool) {
 	return float64(up.X), float64(up.Y), float64(up.Z), true
 }
 
-// WorldUnitDead is is_died (0x653C60): action +0x215 == 0x2A. A record whose
-// action field the sim has not refreshed is also dead at 0 hit points [H].
+// WorldUnitDead is is_died (0x653C60): action +0x215 == 0x2A, the only test
+// of the original (0x653C60, i50). The 0 hit points test is a port addition
+// for a record whose action field the sim has not refreshed.
 func (h *unitsHost) WorldUnitDead(u int) bool {
 	up, ok := h.ents.Units.Get(int32(u))
 	return ok && (up.ActionID == 0x2A || up.HP <= 0)

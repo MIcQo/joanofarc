@@ -149,16 +149,17 @@ func pig(w World, u int) int {
 // retreat is 0x545D50 (task 11) [C i31 3]: APPROACH_PLACE prio 99 with the
 // team flag set; at the place or with p3 < 1 the unit's effects are reset
 // (0x656410: actor fade and particle cleanup, not modelled), the unit stops
-// (0x657610) and the task ends.
+// (0x657610), the task ends (0x652370) and 0x6619D0(u, 11, 99, 0, 0, 0, 0)
+// gives RETREAT again with place 0 and p3 0 (0x545D50, i50). Every later
+// think queues APPROACH_PLACE(0), which the re-give then drops again, so the
+// unit stays in task 11 and stands still.
 func retreat(w World, u int) int {
 	p1, p3 := w.TaskPara(u, 1), w.TaskPara(u, 3)
 	teamOrder(w, u, OrderApproachPlace, 99, p1, 30000)
 	if w.PlaceReached(p1, u) || p3 < 1 {
 		w.StopUnit(u)
 		w.EndTask(u)
-		// 0x6619D0(u, 11, 99, ...) is give_task; Go keeps the earlier reading
-		// "IDLE at once": the queue empties so the unit thinks again next tick [H].
-		w.Queue(u).Clear()
+		w.GiveTask(u, TaskRetreat, 99, 0, 0, 0, 0)
 	}
 	return 1
 }

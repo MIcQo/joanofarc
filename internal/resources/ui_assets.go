@@ -264,8 +264,9 @@ func (a *UIAssets) Font(name string) (*UIFont, error) {
 // MeasureGridFont reproduces 0x623E90: cells are walked left to right
 // starting at (margin, margin) with step margin+cell, wrapping after PerRow
 // cells or when the next cell would leave the atlas; each glyph rectangle is
-// the tight box of non-transparent pixels (alpha != 0 [H]: the original tests
-// the surface alpha through 0x628940) inside its cell.
+// the tight box of non-transparent pixels (alpha != 0: 0x628490 tests
+// (char)0x628940(px, fmt) != 0, the A byte of an A8R8G8B8 surface; 0x628940,
+// 0x628490, i50) inside its cell.
 func MeasureGridFont(img *image.NRGBA, s GridFontSpec) *Font {
 	f := &Font{Name: s.Name, First: s.First, Last: s.Last, Spacing: s.Spacing}
 	n := s.Last - s.First + 1

@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"log/slog"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 
 	"joanofarc/internal/engine/rng"
+	"joanofarc/internal/rendering"
 )
 
 // Developer hook for checking particle effects in a -capture frame (no
@@ -176,4 +178,36 @@ func (wo *worldObjects) devHand(pivot [3]float32) {
 type devHandArrow struct {
 	rec int32
 	w   unitWeapon
+}
+
+// devCapture runs the hooks a -capture frame needs before it is drawn:
+// JOA_GLOW_MS=n steps the object glows n game ms at the capture camera
+// (glow_play.go); JOA_RTS_GHOST=1 runs the RTS translucency pass 0x452D20
+// for the capture camera (camera_collide.go). Developer hook only.
+func (ps *playSession) devCapture(cam rendering.Camera) {
+	if v, err := strconv.Atoi(os.Getenv("JOA_GLOW_MS")); err == nil && v > 0 && ps.glows != nil {
+		eye := cam.EyePosition()
+		now := uint32(ps.mm.clock)
+		for t := 0; t < v; t += 33 {
+			now += 33
+			ps.glows.update([3]float32{eye[0], eye[1], eye[2]}, now, func(g *glow) bool { return ps.glowHidden(g, eye) })
+		}
+		for _, g := range ps.glows.list {
+			slog.Info("JOA_GLOW_MS", "pos", g.pos, "alpha", g.alpha, "visible", g.visible)
+		}
+	}
+	if os.Getenv("JOA_RTS_GHOST") != "" && ps.camWorld != nil {
+		cw := ps.camWorld
+		if !cw.built {
+			cw.build(cw.e)
+		}
+		cw.rtsTranslucency(cam)
+		n := 0
+		for _, on := range cw.translucent {
+			if on {
+				n++
+			}
+		}
+		slog.Info("JOA_RTS_GHOST", "translucent", n)
+	}
 }

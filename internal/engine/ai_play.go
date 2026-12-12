@@ -1250,12 +1250,21 @@ func (rt *aiRuntime) Describe() string {
 }
 
 // onTaskSet is the tail of 0x527FB0 after a task was stored: the order queue
-// is dropped (0x528300) and LARGE_WEAPON_PUSH (15) thinks at once (+0x29D = 1
-// then 0x49D810; here the think is due on the next tick [H]).
+// is dropped (0x528300) and LARGE_WEAPON_PUSH (15) sets +0x29D = 1 and runs
+// the think cadence 0x49D810 synchronously (0x527FB0 l.65-67, i50): the
+// think happens inside the give_task call once 1 + interval < clock. [H] A
+// task given by the mission script reads the AI clock, which the world tick
+// advances after the script VM, so it is one tick behind the script's clock.
 func (rt *aiRuntime) onTaskSet(u, task int) {
 	rt.cancelOrders(u)
-	if en, ok := rt.ents[u]; ok && task == ai.TaskLargeWeaponPush {
-		en.think.NextThink = 1
+	en, ok := rt.ents[u]
+	if !ok || task != ai.TaskLargeWeaponPush {
+		return
+	}
+	en.think.NextThink = 1
+	if !en.dead && ai.Update(rt, u, &en.think, en.hasRow, en.aiID, en.interval, nil) {
+		rt.Thinks++
+		en.think.ForceThink = false
 	}
 }
 

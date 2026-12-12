@@ -242,21 +242,33 @@ func TestSummonCascade(t *testing.T) {
 	}
 }
 
-// The death voice rolls its variant on the cosmetic stream, never the sim one;
-// the dead main character that is not JOAN asks for a hero swap.
-func TestDeathVoiceUsesCosmeticStreamAndJoanSwap(t *testing.T) {
+// The death voice rolls its variant with one random(3) on the gameplay
+// stream (0x590540 in 0x7C6240, i50) and plays "010" / "011" / "012"; the
+// dead main character that is not JOAN asks for a hero swap.
+func TestDeathVoiceUsesSimStreamAndJoanSwap(t *testing.T) {
 	cb, _, v := synthetic(t)
 	v.tier, v.code = 4, "ALENCON"
-	cb.cosmetic = rng.New(5)
-	first := rng.New(5)
-	first.Range(3) // the one roll the death voice makes
-	simBefore := rng.New(7)
-	cb.onDeath(v, nil)
-	if cb.cosmetic.Range(100) != first.Range(100) {
-		t.Fatal("the cosmetic stream did not make exactly one roll")
+	want := rng.New(7)
+	vr := cb.record(v)
+	code, ok := cb.deathVoice(v, vr)
+	if n := want.Range(3); !ok || code != "RTS_OTHER_ALENCON_"+[...]string{"010", "011", "012"}[n] {
+		t.Fatalf("voice %q %v, want variant %d", code, ok, n)
 	}
-	if cb.rng.Range(100) != simBefore.Range(100) {
-		t.Fatal("the sim stream advanced")
+	if cb.rng.Range(100) != want.Range(100) {
+		t.Fatal("the death voice must make exactly one sim draw")
+	}
+	seen := map[string]bool{}
+	for i := 0; i < 64; i++ {
+		c, _ := cb.deathVoice(v, vr)
+		seen[c[len(c)-3:]] = true
+	}
+	if len(seen) != 3 || !seen["010"] || !seen["011"] || !seen["012"] {
+		t.Fatalf("suffixes %v", seen)
+	}
+	v.tier = 3
+	before := rng.New(cb.rng.Seed())
+	if _, ok := cb.deathVoice(v, vr); ok || cb.rng.Range(100) != before.Range(100) {
+		t.Fatal("tier 3: no voice, no draw")
 	}
 	h := cb.units[cb.hero]
 	h.code = "ALENCON"

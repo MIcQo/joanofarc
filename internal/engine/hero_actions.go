@@ -2,6 +2,7 @@ package engine
 
 import (
 	"joanofarc/internal/animation"
+	"joanofarc/internal/audio"
 	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/rules"
@@ -262,6 +263,9 @@ func (ps *playSession) gameOver() {
 	ps.bowLeave() // range mode ends: follow camera, hero shown (bow_aim.go)
 	ps.queued, ps.combo = 0, ""
 	ps.audio.gameOverMusic(ps.scenario)
+	if ps.audio == nil && ps.silent != nil {
+		ps.silent.music.Update(0, audio.Situation{Enabled: true, Outcome: 2, Scenario: ps.scenario}) // the same pick draw
+	}
 }
 
 // stepBodyAlone advances the hero's vertical body on ticks where locomotion

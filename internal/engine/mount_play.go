@@ -11,8 +11,11 @@ import (
 // 0x43C7D0 / 0x43C920 controller steps, 0x4FC220 mount / dismount, 0x42A4D0
 // gate, 0x482930 link).
 //
-// Mount: hero on foot, not airborne; the nearest unit of Special kind 2
-// (HORSE) within mountReach that is alive and has no rider (+0x1E6 == 0);
+// Mount: hero on foot, not airborne; 0x44F0B0(2) returns the first unit,
+// scanning recno from the highest down, other than the hero whose type kind
+// (+0x118) is 2 (HORSE) within a 3-D distance of 70 (150 for kind 3); the
+// mount goes on only when that unit is valid and has no rider (+0x1E6 == 0)
+// (0x43C7D0 l.16-20), no other unit is tried;
 // 0x4FC220(mount) asks 0x42A4D0 with the MOUNT's kind (dis 0x4FC6CB..0x4FC6FF:
 // the pushed argument is the mount type's +0x118, `this` the rider) [C]; then
 // rider +0x1E2 = mount, mount +0x1E6 = rider, rider +0x1EA = 0xFF, and the
@@ -23,7 +26,7 @@ import (
 // when that spot is blocked (refused when both are), clip H_DMNT_L (0x51) /
 // H_DMNT_R (0x52), and clears the links.
 //
-// [H] 0x44F0B0's search radius is not read (mountReach); the gate's rider
+// [H] The gate's rider
 // fields +0x173 / +0x17B are never written by the port, so a rider whose
 // action table has an H_IDLE row counts as having the horse set; the rider
 // snaps onto the horse at once (the mounting clip plays over it); the side
@@ -31,17 +34,18 @@ import (
 // plus the structure blockers as the collision test 0x693170.
 
 const (
-	unitOffRider      = 0x1E6 // mount: rider recno
-	unitOffMountFlag  = 0x1EA // rider: mounted flag (0xFF on, 0 off)
-	unitOffHorseSet   = 0x173 // rider: horse animation set (gate kind 2)
-	unitOffElephSet   = 0x17B // rider: elephant animation set (gate kind 3)
-	mountReach        = 100   // [H] 0x43C210(100)
-	actHMntL          = 0x4F
-	actHMntR          = 0x50
-	actHDmntL         = 0x51
-	actHDmntR         = 0x52
-	dismountSide      = 30.0 // 0x41F00000
-	dismountSideWider = 45.0 // 0x42340000 (LAHIRE, ALENCON)
+	unitOffRider       = 0x1E6 // mount: rider recno
+	unitOffMountFlag   = 0x1EA // rider: mounted flag (0xFF on, 0 off)
+	unitOffHorseSet    = 0x173 // rider: horse animation set (gate kind 2)
+	unitOffElephSet    = 0x17B // rider: elephant animation set (gate kind 3)
+	mountReachHorse    = 70.0  // 0x44F0B0: local_c = 70.0 for kind 2
+	mountReachElephant = 150.0 // 0x44F0B0: 150.0 for kind 3 (no caller passes 3 for the hero's mount)
+	actHMntL           = 0x4F
+	actHMntR           = 0x50
+	actHDmntL          = 0x51
+	actHDmntR          = 0x52
+	dismountSide       = 30.0 // 0x41F00000
+	dismountSideWider  = 45.0 // 0x42340000 (LAHIRE, ALENCON)
 )
 
 // mountStats counts mount / dismount results (tests).
@@ -62,27 +66,43 @@ func (ps *playSession) mountGateFor(rider int, mountKind int) bool {
 	return physics.MountAllowed(false, mountKind, horse, eleph)
 }
 
-// mountCandidate is 0x44F0B0(2): the nearest free, live HORSE unit.
+// mountCandidate is 0x43C7D0's use of 0x44F0B0(2): records from the highest
+// recno down, skipping the hero (and records with byte +0x3C0 == 0: set to 1
+// at unit creation, 0x4F8550 l.309, and only cleared by a script built-in the
+// port does not run [S]), the first one whose type kind is 2 within a 3-D
+// distance of 70 is the answer; no alive or rider filter applies inside the
+// search. 0x43C7D0 then refuses the mount when that unit has a rider
+// (+0x1E6 != 0) instead of trying the next one. [H] A dead first hit is
+// refused as well (0x4FC220's checks on a dead mount were not traced), and
+// records without a combat unit (no type known to the port) are skipped.
 func (ps *playSession) mountCandidate() int {
-	if ps.cb == nil {
+	if ps.cb == nil || ps.mp == nil || ps.mp.ents == nil {
 		return 0
 	}
-	best, bestD := 0, float32(mountReach)
-	for _, rec := range ps.cb.order {
-		cu := ps.cb.units[rec]
-		if cu == nil || cu.hero || specialKind(cu.special) != 2 || !ps.cb.alive(cu) {
+	units := ps.mp.ents.Units
+	for rec := units.Slots(); rec >= 1; rec-- {
+		if rec == int(ps.recno) {
 			continue
 		}
-		if u, ok := ps.mp.ents.Units.Get(int32(rec)); !ok || rdI16(u.Raw[:], unitOffRider) != 0 {
+		u, ok := units.Get(int32(rec))
+		if !ok {
+			continue
+		}
+		cu := ps.cb.units[rec]
+		if cu == nil || specialKind(cu.special) != 2 {
 			continue
 		}
 		p := ps.cb.pos(cu)
-		d := float32(math.Hypot(float64(p[0]-ps.pos[0]), float64(p[1]-ps.pos[1])))
-		if d <= bestD {
-			best, bestD = rec, d
+		dx, dy, dz := float64(p[0]-ps.pos[0]), float64(p[1]-ps.pos[1]), float64(p[2]-ps.pos[2])
+		if float32(math.Sqrt(dx*dx+dy*dy+dz*dz)) > mountReachHorse {
+			continue
 		}
+		if rdI16(u.Raw[:], unitOffRider) != 0 || !ps.cb.alive(cu) {
+			return 0 // 0x43C7D0: the first hit decides
+		}
+		return rec
 	}
-	return best
+	return 0
 }
 
 // mountInteract is the mount / dismount step of the INTERACT chain; true when

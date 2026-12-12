@@ -122,12 +122,12 @@ func TestChooseTrackIsUniformAndDeterministic(t *testing.T) {
 func TestEnvLoopWindowsWrapMidnight(t *testing.T) {
 	rows := musicRows()
 	for min, want := range map[float32]string{400: "ENV_MORNING", 790: "ENV_AFTERNOON", 1399: "ENV_AFTERNOON", 1400: "ENV_NIGHT", 100: "ENV_NIGHT", 359: "ENV_NIGHT"} {
-		idx, ok := ChooseEnvLoop(rows, min, false)
+		idx, ok := ChooseEnvLoop(rows, min, false, nil)
 		if !ok || rows[idx].Code != want {
 			t.Fatalf("minute %v -> %v, want %s", min, rows[idx].Code, want)
 		}
 	}
-	if idx, _ := ChooseEnvLoop(rows, 500, true); rows[idx].Code != "ENV_RAIN" {
+	if idx, _ := ChooseEnvLoop(rows, 500, true, nil); rows[idx].Code != "ENV_RAIN" {
 		t.Fatal("rain must select the R loop")
 	}
 }
@@ -266,16 +266,21 @@ func TestEnvLoopFadesFiveSecondsOnClockChange(t *testing.T) {
 func TestEnvOneShotsWaitTheirCooldownAndStopWhenInactive(t *testing.T) {
 	r := newMusicRig()
 	sit := EnvSituation{Active: true, Minutes: 100, Scenario: 2, SideEnv: true} // night, outside a city
+	// 0xA5CD90 starts at 0 (i50): the first update is already due.
 	r.e.Update(1000, sit)
-	if row, _ := r.e.Channel(EnvBattleCh); row >= 0 {
-		t.Fatal("one-shot started before its 30 s interval")
-	}
-	for i := 0; i < 61; i++ {
-		r.e.Update(1000, sit)
-	}
 	row, _ := r.e.Channel(EnvBattleCh)
 	if row < 0 || r.row[row].Code != "ENV_NIGHT_SIDE1" {
-		t.Fatalf("channel 2 plays no base-E-type side sound after 61 s (row %d)", row)
+		t.Fatalf("channel 2 plays no base-E-type side sound on the first update (row %d)", row)
+	}
+	if r.e.interval < envOutsideBase || r.e.interval >= envOutsideBase+2*envCooldownRand {
+		t.Fatalf("outside interval %d not 60000 + 2*rng(30000)", r.e.interval)
+	}
+	first := r.e.last[EnvBattleCh]
+	for i := 0; i < 59; i++ {
+		r.e.Update(1000, sit)
+	}
+	if r.e.last[EnvBattleCh] != first {
+		t.Fatal("a second one-shot started inside the 60 s interval")
 	}
 	if r.dev.StartsOf(platform.EnvSource0 + EnvBattleCh)[0].Params.Loop {
 		t.Fatal("side sounds are one-shots")

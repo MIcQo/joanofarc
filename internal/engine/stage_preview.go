@@ -405,6 +405,9 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				}
 			}
 			cam := rendering.NewCamera(pv.pose, w, h)
+			if pv.play != nil {
+				pv.play.devCapture(cam) // JOA_GLOW_MS / JOA_RTS_GHOST (particles_dev.go)
+			}
 			pv.refreshActorsFor(cam, w, h) // the frame's cull, as in play
 			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.renderMinute(), pv.weather, e.Rules)
 			if err != nil {

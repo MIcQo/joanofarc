@@ -109,9 +109,9 @@ func (e *Engine) initAudio(std *resources.STDSet) {
 func (e *Engine) initAudioOn(std *resources.STDSet, bank *resources.SoundBank, dev platform.Device) {
 	opt := e.loadAudioOptions()
 	mix := platform.NewMixer(dev, opt.Sound3D)
-	// Music and ambience picks use their own stream so they never shift the
-	// simulation or cosmetic sequences [H].
-	rnd := rng.New(e.RNG.Cosmetic.Seed() ^ 0x4D555349)
+	// Music and ambience picks draw from the gameplay generator 0xA45FA8:
+	// 0x4B3940 and the 0x4E6FE0 intervals call 0x590540 (i50).
+	rnd := e.RNG.Sim
 	a := newAudioRuntime(mix, std, std.Music, bank, nil, rnd, e.Logger)
 	a.Std, a.Bank = std, bank
 	mc := newMusicCache(e.FS, mix)

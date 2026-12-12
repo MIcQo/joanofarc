@@ -20,7 +20,11 @@ type World interface {
 	Task(u int) int    // get_curr_task: own task, else leader's (0x6520D0)
 	RawTask(u int) int // unit +0x2A5
 	TaskPara(u, n int) int
-	EndTask(u int)    // 0x652370
+	EndTask(u int) // 0x652370
+	// GiveTask is give_task 0x6619D0(u, task, prio, p1, p2, p3, timeout ms):
+	// stored through 0x527FB0 when 0x527F10 accepts it (the order queue is
+	// dropped on acceptance).
+	GiveTask(u, task, prio, p1, p2, p3, timeoutMs int)
 	Leader(u int) int // 0x4216D0 (0 none)
 	TeamMembers(leader int) []int
 	Target(u int) int

@@ -85,7 +85,6 @@ type combatSim struct {
 	// controls one hero per session, so it is only counted by SwapRequests).
 	cancelOrders func(rec int)
 	switchHero   func(dead *cunit)
-	cosmetic     *rng.LCG
 	SwapRequests int
 	inDanger     float32
 	Reaped       int
@@ -237,7 +236,6 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	cb.jumpMaxD = gp.JumpMaxD
 	cb.minDexS, cb.maxDexS = gp.MinDexS, gp.MaxDexS
 	cb.items = items
-	cb.cosmetic = rng.New(e.RNG.Cosmetic.Seed() ^ 0x44454154) // death voice variants [H]
 	cb.aim = rules.AimConsts{R: gp.AimR, MaxDist: gp.AimMxD, HalfAngle: gp.AimHA}
 	cb.kc = killConstsOf(gp)
 	cb.inDanger = gp.InDanger
@@ -1225,7 +1223,8 @@ func (cb *combatSim) tick(dt int) {
 }
 
 // regen is 0x52C490 phase 1: every RECOV_HP ms a living unit gains
-// max(1.0, defense*DEF_HP_R) HP (truncated to whole points [H]) and every
+// max(1.0, defense*DEF_HP_R) HP (hp = __ftol(hp + gain), the sum truncated:
+// dis 0x52CEBB-0x52CF26, i50) and every
 // RECOV_T ms RECOV_MP energy. The stamps advance by whole intervals (the
 // original stamps the clock, which drifts by up to one frame), so the totals do
 // not depend on the frame length.

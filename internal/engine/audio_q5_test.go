@@ -64,7 +64,7 @@ func TestBattleNowUsesBattleRange(t *testing.T) {
 	for _, c := range cases {
 		ps.audio.BattleR = c.r
 		a.act.pos = [3]float32{c.x, 0, 0}
-		if got := ps.battleNow(); got != c.want {
+		if got := ps.battleNow(ps.audio.BattleR); got != c.want {
 			t.Fatalf("enemy at %v, BATTLE_R %d: battle %v, want %v", c.x, c.r, got, c.want)
 		}
 	}
@@ -75,19 +75,19 @@ func TestBattleNowUsesBattleRange(t *testing.T) {
 		want bool
 	}{{1250, true}, {1260, false}} {
 		a.act.pos = [3]float32{c.x, 0, 0}
-		if got := ps.battleNow(); got != c.want {
+		if got := ps.battleNow(ps.audio.BattleR); got != c.want {
 			t.Fatalf("citizen at %v: battle %v, want %v", c.x, got, c.want)
 		}
 	}
 	a.act.pos = [3]float32{5000, 0, 0}
 	v.act.pos = [3]float32{10, 0, 0} // friendly
 	cb.units[cb.hero].action = 0x23
-	if ps.battleNow() {
+	if ps.battleNow(ps.audio.BattleR) {
 		t.Fatal("friendly unit or hero hit action must not start battle music")
 	}
 	a.act.pos = [3]float32{10, 0, 0}
 	a.hp = 0
-	if ps.battleNow() {
+	if ps.battleNow(ps.audio.BattleR) {
 		t.Fatal("a dead enemy must not count")
 	}
 }

@@ -58,13 +58,17 @@ func NewEnvDirector(mix *platform.Mixer, rows []resources.MusicRow, load TrackLo
 	if log == nil {
 		log = slog.Default()
 	}
-	e := &EnvDirector{mix: mix, rows: rows, load: load, rnd: rnd, log: log}
-	e.interval = e.nextCooldown() // initial value of 0xA5CD90 [H]
-	return e
+	// 0xA5CD90 starts at 0 (.bss, written only by 0x4E6FE0): the first
+	// one-shot test is due on the first update (i50).
+	return &EnvDirector{mix: mix, rows: rows, load: load, rnd: rnd, log: log}
 }
 
-func (e *EnvDirector) nextCooldown() int {
-	return envCooldownBase + int(e.rnd.Range(envCooldownRand))
+// draw is 0x590540(n) on the gameplay generator (0 without one).
+func (e *EnvDirector) draw(n uint32) int {
+	if e.rnd == nil {
+		return 0
+	}
+	return int(e.rnd.Range(n))
 }
 
 // Channel reports a channel's row (-1 idle) and whether it is fading out.
@@ -75,7 +79,12 @@ func (e *EnvDirector) Channel(c int) (row int, fading bool) {
 	return e.ch[c].row, e.ch[c].state == musicFading
 }
 
-// Update runs dtMs of ambience.
+// Update runs dtMs of ambience: the channel loop of 0x4E6FE0. Each channel
+// looks up its base loop (in rain a gameplay draw per channel, so three per
+// update); channel 1 and 2, once their last start plus the shared interval
+// is passed, draw their one-shot row and then the new interval, both on
+// every due update until a one-shot actually starts (the start stamp is
+// only written by the stream start 0x586210, i50).
 func (e *EnvDirector) Update(dtMs int, sit EnvSituation) {
 	if !sit.Active {
 		for c := range e.ch {
@@ -84,20 +93,20 @@ func (e *EnvDirector) Update(dtMs int, sit EnvSituation) {
 		return
 	}
 	e.clock += dtMs
-	// Channel 0: E loop for the clock minute or rain, switched through a fade.
-	want, ok := ChooseEnvLoop(e.rows, sit.Minutes, sit.Raining)
-	e.drive(EnvLoopCh, dtMs, want, ok, true)
+	var base [3]int
+	var ok [3]bool
+	for c := range base {
+		base[c], ok[c] = ChooseEnvLoop(e.rows, sit.Minutes, sit.Raining, e.rnd)
+	}
+	// Channel 0: the base loop, switched through a fade.
+	e.drive(EnvLoopCh, dtMs, base[0], ok[0], true)
 	// Finished one-shots free their channels.
 	e.drive(EnvSideCh, dtMs, e.ch[EnvSideCh].row, e.ch[EnvSideCh].state != musicIdle, false)
 	e.drive(EnvBattleCh, dtMs, e.ch[EnvBattleCh].row, e.ch[EnvBattleCh].state != musicIdle, false)
-	if !ok {
-		return // a missing base loop gives channels 1 and 2 no candidate
-	}
-	base := e.rows[want].EType
 	due := func(c int) bool { return e.clock-e.last[c] > e.interval } // strict expiry
 
 	// Channel 1: city battle I, city peace C, battle outside a city W.
-	if due(EnvSideCh) {
+	if ok[EnvSideCh] && due(EnvSideCh) {
 		et := ""
 		switch {
 		case sit.City && sit.Battle:
@@ -108,36 +117,36 @@ func (e *EnvDirector) Update(dtMs int, sit EnvSituation) {
 			et = "W"
 		}
 		if et != "" {
-			e.interval = envCooldownBase + int(e.rnd.Range(envCooldownRand))
-			e.last[EnvSideCh] = e.clock
-			e.startOneShot(EnvSideCh, et, sit.Scenario)
+			row, found := ChooseTrack(e.rows, TrackEnvSide, et, 0, e.rnd)
+			e.interval = envCooldownBase + e.draw(envCooldownRand)
+			e.startOneShot(EnvSideCh, row, found)
 		}
 	}
 	// Channel 2: bells (B) in a city; otherwise, with the script flag, a type-5
-	// row of the base loop's E type on the 60 s + 2*rng interval.
-	if due(EnvBattleCh) {
+	// row of the channel's base loop E type on the 60 s + 2*rng interval.
+	if ok[EnvBattleCh] && due(EnvBattleCh) {
 		switch {
 		case sit.City:
-			e.interval = envCooldownBase + int(e.rnd.Range(envCooldownRand))
-			e.last[EnvBattleCh] = e.clock
-			e.startOneShot(EnvBattleCh, "B", sit.Scenario)
+			row, found := ChooseTrack(e.rows, TrackEnvSide, "B", 0, e.rnd)
+			e.interval = envCooldownBase + e.draw(envCooldownRand)
+			e.startOneShot(EnvBattleCh, row, found)
 		case sit.SideEnv:
-			e.interval = envOutsideBase + 2*int(e.rnd.Range(envCooldownRand))
-			e.last[EnvBattleCh] = e.clock
-			e.startOneShot(EnvBattleCh, base, sit.Scenario)
+			row, found := ChooseTrack(e.rows, TrackEnvSide, e.rows[base[EnvBattleCh]].EType, 0, e.rnd)
+			e.interval = envOutsideBase + 2*e.draw(envCooldownRand)
+			e.startOneShot(EnvBattleCh, row, found)
 		}
 	}
 }
 
-// startOneShot picks a type-5 row of eType for channel c; an active one-shot is
-// left to finish and a missing row plays nothing (the interval was spent).
-func (e *EnvDirector) startOneShot(c int, eType string, scenario int) {
-	if e.ch[c].state != musicIdle {
+// startOneShot starts the drawn type-5 row on channel c when the channel is
+// free (0x5864F0 == 0) and stamps the start (0x586210 writes 0xA5CD98 +
+// 4*c); a busy channel or a missing row starts nothing and keeps the stamp.
+func (e *EnvDirector) startOneShot(c, row int, found bool) {
+	if !found || e.ch[c].state != musicIdle {
 		return
 	}
-	if row, ok := ChooseTrack(e.rows, TrackEnvSide, eType, scenario, e.rnd); ok {
-		e.begin(c, row, false)
-	}
+	e.last[c] = e.clock
+	e.begin(c, row, false)
 }
 
 // drive advances channel c towards (want, ok): a different row fades the
@@ -194,7 +203,7 @@ func (e *EnvDirector) Prefetch(minutes float32, raining bool) {
 	if e == nil || e.load == nil {
 		return
 	}
-	if row, ok := ChooseEnvLoop(e.rows, minutes, raining); ok {
+	if row, ok := ChooseEnvLoop(e.rows, minutes, raining, nil); ok {
 		_, _ = e.load(e.rows[row])
 	}
 }

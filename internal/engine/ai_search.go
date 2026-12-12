@@ -52,9 +52,9 @@ func (rt *aiRuntime) searchCentre(me *aiEnt, fromLeader int) ([3]float32, bool) 
 }
 
 // searchElevation is 0x505B50 -> 0x505BA0: the pitch from u to c in degrees,
-// 90 when c is straight above or below (planar distance 0). The original
-// measures from the unit's anchor point (0x4FEDB0); the stage position is
-// used here [H].
+// 90 when c is straight above or below (planar distance 0). Both ends are
+// the unit positions: 0x4FEDB0 copies unit +0xE/+0x12/+0x16 and 0x505B50
+// passes the target's +0xE (0x505B50, 0x505BA0, 0x4FEDB0, i50).
 func searchElevation(a, b [3]float32) float64 {
 	h := math.Hypot(float64(b[0]-a[0]), float64(b[1]-a[1]))
 	if h == 0 {

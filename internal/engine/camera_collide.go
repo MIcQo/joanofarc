@@ -5,8 +5,11 @@ import (
 	"path"
 	"strings"
 
+	"github.com/go-gl/mathgl/mgl32"
+
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/input"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 )
 
@@ -43,11 +46,17 @@ type boomMesh struct {
 	// type: the ray does not stop on it, it turns translucent instead.
 	prop   int
 	transp bool
+	// hc / hr are the RTS translucency sphere of 0x452D20: the model's
+	// bounding centre (model +0x34..+0x3C) plus the object position, and
+	// the radius trunc(model +0x40 * scale) (__ftol at 0x453254).
+	hc [3]float32
+	hr float32
 }
 
 // cameraWorld is the CPU-side collision geometry of the shown stage.
 type cameraWorld struct {
 	ps     *playSession
+	e      *Engine
 	meshes []boomMesh
 	built  bool
 	// translucent is the stage scene's TranslucentProps (by .stg index).
@@ -64,7 +73,8 @@ func (cw *cameraWorld) markTranslucent(i int) {
 // installCameraLimits wires the follow camera's boom collision and terrain
 // pitch floor to the play session.
 func (ps *playSession) installCameraLimits(e *Engine) {
-	cw := &cameraWorld{ps: ps}
+	cw := &cameraWorld{ps: ps, e: e}
+	ps.camWorld = cw
 	ps.cam.Ground = cw.ground
 	ps.cam.Boom = func(p input.Pose) input.Pose {
 		if !cw.built {
@@ -108,7 +118,10 @@ func (cw *cameraWorld) build(e *Engine) {
 	model := e.stagePropModel()
 	types, _ := loadObjectTypes(e.FS)
 	stageDir := path.Dir(strings.ReplaceAll(pv.stage.Prefix, "\\", "/"))
-	type smoTris struct{ v [][3]float32 }
+	type smoTris struct {
+		v      [][3]float32
+		sphere [4]float32
+	}
 	cache := map[string]*smoTris{}
 	for pi, prop := range pv.stage.Stage.Props {
 		transp := stagePropTransparent(types, prop)
@@ -136,6 +149,7 @@ func (cw *cameraWorld) build(e *Engine) {
 		if !ok {
 			st = &smoTris{}
 			if smo, _, err := resources.LoadSMO(e.FS, file, dirs...); err == nil {
+				st.sphere = smo.Sphere
 				for _, o := range smo.Objects {
 					for i := 0; i+2 < len(o.Triangles); i += 3 {
 						for _, ix := range o.Triangles[i : i+3] {
@@ -169,6 +183,12 @@ func (cw *cameraWorld) build(e *Engine) {
 			}
 		}
 		bm := boomMesh{c: [3]float32{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2}, prop: pi, transp: transp}
+		sc := prop.Scale
+		if sc <= 0 {
+			sc = 1
+		}
+		bm.hc = [3]float32{prop.X + st.sphere[0], prop.Y + st.sphere[1], prop.Z + st.sphere[2]}
+		bm.hr = float32(int32(st.sphere[3] * sc))
 		bm.r = float32(math.Sqrt(float64(sq(hi[0]-lo[0])+sq(hi[1]-lo[1])+sq(hi[2]-lo[2])))) / 2
 		for i := 0; i+2 < len(w); i += 3 {
 			e1, e2 := sub3f(w[i+1], w[i]), sub3f(w[i+2], w[i])
@@ -368,4 +388,94 @@ func boomAdjust(p input.Pose, fwd [3]float32, l float32, n [3]float32, world boo
 	p.Dist = float32(max(nd, 0)) // [H] the original does not clamp
 	p.Z += lift * float32(t)
 	return p
+}
+
+// RTS camera translucency 0x452D20 (i50 2(a)): while the camera slot is the
+// RTS one (0x563DC0() == 4) every CanTransparent object whose sphere touches
+// the central half of the view frustum turns translucent (0x5AE590(1),
+// alpha 0x60); the objects no longer touched turn opaque again (0x4258F0).
+// The volume: hx = P._34/P._11 * 0.5, hy = P._34/P._22 * 0.5, near = the
+// camera near (4.0), far = the active far clip +0x48, which 0x6141A0 copies
+// from +0x4C; the RTS entry 0x43F940 sets the view distance to 8000.0 and the
+// fog clamp off (0x6169D0(0)), so 0x5634E0 sets +0x4C = 8000.
+// [H] The sector-cell pre-cull (0x5EF610 cells against the six planes) is
+// left out: a body is tested by its own sphere only. Only the static stage
+// objects are tested (the port's TranslucentProps); script-created world
+// items with CanTransparent are not.
+const (
+	rtsTranslucentNear float32 = 4    // cam +0x44 in a mission
+	rtsTranslucentFar  float32 = 8000 // 0x43F940: DAT_00A48CD4 = 8000.0 (0x45FA0000)
+)
+
+// rtsFrustumPlanes is the six planes of 0x452D20's volume for cam (inside
+// when n.p + d >= 0, unit normals).
+func rtsFrustumPlanes(cam rendering.Camera) [6][4]float32 {
+	fov := cam.FOVDeg
+	if fov <= 1 || fov >= 179 {
+		fov = rendering.DefaultFOVDeg
+	}
+	aspect := cam.Aspect
+	if aspect <= 0 {
+		aspect = 4.0 / 3.0
+	}
+	t := float32(math.Tan(float64(fov) * math.Pi / 360))
+	hx, hy := 0.5*t*aspect, 0.5*t // 0.5/P11, 0.5/P22 with P34 = 1
+	e, f, u := cam.EyePosition(), cam.Forward(), cam.Up()
+	r := f.Cross(u).Normalize()
+	plane := func(n, p mgl32.Vec3) [4]float32 {
+		n = n.Normalize()
+		return [4]float32{n[0], n[1], n[2], -n.Dot(p)}
+	}
+	return [6][4]float32{
+		plane(f, e.Add(f.Mul(rtsTranslucentNear))),
+		plane(f.Mul(-1), e.Add(f.Mul(rtsTranslucentFar))),
+		plane(f.Mul(hx).Sub(r), e),
+		plane(f.Mul(hx).Add(r), e),
+		plane(f.Mul(hy).Sub(u), e),
+		plane(f.Mul(hy).Add(u), e),
+	}
+}
+
+// stepRTSTranslucency runs 0x452D20 when the camera is the RTS camera (the
+// RTS controller update 0x442EF0 calls it each frame).
+func (ps *playSession) stepRTSTranslucency() {
+	cw := ps.camWorld
+	if cw == nil || ps.cam.Mode != input.CameraRTS || ps.pv == nil {
+		return
+	}
+	if !cw.built {
+		cw.build(cw.e)
+	}
+	w, h := ps.fbW, ps.fbH
+	if w <= 0 || h <= 0 {
+		w, h = 1024, 768
+	}
+	cw.rtsTranslucency(rendering.NewCamera(ps.pv.pose, w, h))
+}
+
+// rtsTranslucency is the 0x452D20 pass for the camera cam.
+func (cw *cameraWorld) rtsTranslucency(cam rendering.Camera) {
+	if len(cw.translucent) == 0 {
+		return
+	}
+	for i := range cw.translucent {
+		cw.translucent[i] = false
+	}
+	pl := rtsFrustumPlanes(cam)
+	for i := range cw.meshes {
+		m := &cw.meshes[i]
+		if !m.transp {
+			continue
+		}
+		in := true
+		for _, p := range pl {
+			if p[0]*m.hc[0]+p[1]*m.hc[1]+p[2]*m.hc[2]+p[3] < -m.hr {
+				in = false
+				break
+			}
+		}
+		if in {
+			cw.markTranslucent(m.prop)
+		}
+	}
 }

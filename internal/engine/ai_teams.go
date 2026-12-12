@@ -231,6 +231,29 @@ func (rt *aiRuntime) EndTask(u int) {
 	}
 }
 
+// GiveTask is give_task 0x6619D0 for the AI handlers (RETREAT's re-give in
+// 0x545D50): the script host's path (0x527F10 validator, 0x527FB0 store,
+// onTaskSet) when a mission script runs; otherwise the task is stored when
+// the unit has none or a lower priority, and its orders are dropped
+// (0x528300).
+func (rt *aiRuntime) GiveTask(u, task, prio, p1, p2, p3, timeoutMs int) {
+	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.script != nil && rt.ps.mp.script.unitsHost != nil {
+		rt.ps.mp.script.unitsHost.GiveTask(u, task, [5]int{prio, p1, p2, p3, timeoutMs}, false)
+		return
+	}
+	if id, _ := rt.taskOf(u); id != 0 {
+		if r := rt.rec(u); r == nil || int8(r.Raw[unitOffTaskPrio]) >= int8(prio) {
+			return
+		}
+	}
+	dl := 0
+	if timeoutMs != 0 {
+		dl = int(rt.clock) + timeoutMs
+	}
+	rt.cancelOrders(u)
+	rt.setTask(u, task, prio, [4]int{p1, p2, p3, dl})
+}
+
 // ---- formation ----------------------------------------------------------------
 
 // worldPos / worldHeadingRad give a unit's world position and heading (radians).

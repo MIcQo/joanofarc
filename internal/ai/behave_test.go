@@ -551,8 +551,20 @@ func TestSharedHandlers(t *testing.T) {
 	}
 	w.reached = true
 	Dispatch(w, AIHumanLightInfantry, 1)
-	if len(w.ended) != 1 || u.q.Len() != 0 { // IDLE executes at once, not queued
-		t.Error("arrived: end task, queue emptied (IDLE not queued)")
+	// 0x545D50: stop, end, then give_task(u, RETREAT, 99, 0, 0, 0, 0); the
+	// accepted task drops the queue (0x528300).
+	if len(w.ended) != 1 || len(w.stopped) != 1 || u.q.Len() != 0 {
+		t.Errorf("arrived: stop + end task, queue dropped: ended %v stopped %v queue %d", w.ended, w.stopped, u.q.Len())
+	}
+	if len(w.given) != 1 || w.given[0] != [7]int{1, TaskRetreat, 99, 0, 0, 0, 0} || u.task != TaskRetreat {
+		t.Errorf("arrived: RETREAT re-given with prio 99 and zero params: %v task %d", w.given, u.task)
+	}
+	// The next think (place 0, p3 0) queues APPROACH_PLACE(0) and drops it at
+	// once by the same stop / end / re-give: the unit stays put in task 11.
+	w.reached = false
+	Dispatch(w, AIHumanLightInfantry, 1)
+	if len(w.ended) != 2 || len(w.stopped) != 2 || len(w.given) != 2 || u.q.Len() != 0 || u.task != TaskRetreat {
+		t.Errorf("re-given RETREAT: ended %v stopped %v given %v queue %d task %d", w.ended, w.stopped, w.given, u.q.Len(), u.task)
 	}
 	// APPROACH_PLACE prio 1
 	w = newFake()

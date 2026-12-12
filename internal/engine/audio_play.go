@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"io/fs"
 	"log/slog"
 	"math"
 	"path"
@@ -9,6 +10,7 @@ import (
 
 	"joanofarc/internal/audio"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/world"
@@ -22,6 +24,7 @@ const scenarioBattleMode = 3
 // becomes the main character and the stage's sound triggers are registered.
 func (ps *playSession) attachAudio(e *Engine, opts BootOptions) {
 	if e.Audio == nil {
+		ps.attachSilentDirectors(e)
 		return
 	}
 	a := e.Audio
@@ -74,6 +77,12 @@ func (ps *playSession) updateAudio(dtMs int) { ps.stepAudio(dtMs, true) }
 func (ps *playSession) stepAudio(dtMs int, footsteps bool) {
 	a := ps.audio
 	if a == nil {
+		if sd := ps.silent; sd != nil {
+			sit, env := ps.audioSituation(sd.battleR)
+			sit.Enabled, env.Active = true, true
+			sd.music.Update(dtMs, sit)
+			sd.env.Update(dtMs, env)
+		}
 		return
 	}
 	// 0x50DB80: footsteps only while the controller mode DAT_00A5B9F8 != 4 (RTS).
@@ -86,7 +95,17 @@ func (ps *playSession) stepAudio(dtMs int, footsteps bool) {
 		Target: [3]float32{p.X, p.Y, p.Z}, Dist: p.Dist,
 		Yaw: p.HDir * rad, Pitch: p.VDir * rad, // pitch sign convention [H]
 	}
-	sit := audio.Situation{Scenario: ps.scenario, Battle: ps.battleNow()}
+	sit, env := ps.audioSituation(a.BattleR)
+	a.Update(dtMs, cam, sit, env)
+	if footsteps && ps.cb != nil {
+		a.syncShotSounds(ps.cb.shots) // after the projectile step of this tick
+	}
+}
+
+// audioSituation is the world state 0x4E6FE0 reads for the music and the
+// ambience directors (battleR is BATTLE_R).
+func (ps *playSession) audioSituation(battleR int) (audio.Situation, audio.EnvSituation) {
+	sit := audio.Situation{Scenario: ps.scenario, Battle: ps.battleNow(battleR)}
 	church, city := ps.heroPlaceAudio()
 	sit.Church = church
 	env := audio.EnvSituation{Battle: sit.Battle, Scenario: ps.scenario, Minutes: ps.pv.minute,
@@ -94,10 +113,37 @@ func (ps *playSession) stepAudio(dtMs int, footsteps bool) {
 	if host := ps.scriptHost(); host != nil && host.State() != nil {
 		env.SideEnv = host.State().MusicSideEnv // set_music_side_environment_enable
 	}
-	a.Update(dtMs, cam, sit, env)
-	if footsteps && ps.cb != nil {
-		a.syncShotSounds(ps.cb.shots) // after the projectile step of this tick
+	return sit, env
+}
+
+// silentDirectors are the music and ambience directors of a play session
+// without an audio device (headless runs and captures). They make the same
+// gameplay-generator draws as the audible ones (0x4E6FE0 runs whether or not
+// sound plays), so a headless run keeps the interactive sim sequence; they
+// load and play nothing. [H] The headless front end has no menu-track
+// director, so its draws before the mission are not made.
+type silentDirectors struct {
+	music   *audio.Director
+	env     *audio.EnvDirector
+	battleR int
+}
+
+// attachSilentDirectors builds the headless directors on a null mixer.
+func (ps *playSession) attachSilentDirectors(e *Engine) {
+	if ps.mp == nil || len(ps.mp.music) == 0 || e.RNG == nil {
+		return
 	}
+	mix := platform.NewMixer(&platform.NullDevice{}, true)
+	load := func(resources.MusicRow) (platform.ClipID, error) { return 0, fs.ErrNotExist }
+	log := slog.New(slog.DiscardHandler)
+	sd := &silentDirectors{
+		music: audio.NewDirector(mix, ps.mp.music, load, e.RNG.Sim, log),
+		env:   audio.NewEnvDirector(mix, ps.mp.music, load, e.RNG.Sim, log),
+	}
+	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
+		sd.battleR = battleRange(gp.Raw["BATTLE_R"])
+	}
+	ps.silent = sd
 }
 
 // battleRange is BATTLE_R as 0x472EE0 stores it: atof then __ftol (1500.0 in
@@ -118,7 +164,7 @@ func battleRange(v string) int {
 // DAT_00A39180), or the hero stands in a territory (+0x47) whose owner is
 // hostile to the hero's nation (0x509590) or which is intruded (+0x46).
 // The original has no hit-action term (an earlier port rule, dropped).
-func (ps *playSession) battleNow() bool {
+func (ps *playSession) battleNow(battleR int) bool {
 	if host := ps.scriptHost(); host != nil && host.driver.VM != nil && host.driver.VM.State() != nil && host.driver.VM.State().Mode == scenarioBattleMode {
 		return true
 	}
@@ -129,11 +175,7 @@ func (ps *playSession) battleNow() bool {
 	if hero == nil { // 0x428B70: no valid main character
 		return false
 	}
-	r := 0
-	if ps.audio != nil {
-		r = ps.audio.BattleR
-	}
-	if ps.enemyInBattleRange(hero, searchRange(r)) {
+	if ps.enemyInBattleRange(hero, searchRange(battleR)) {
 		return true
 	}
 	_, _, war := ps.heroPlace()
@@ -283,7 +325,10 @@ func (ps *playSession) heroPlace() (church, city, war bool) {
 		return false, false, false
 	}
 	defs := ps.mp.world.Territories
-	order := territoryOrderOf(defs)
+	if len(ps.terrOrder) != len(defs) {
+		ps.terrOrder = territoryOrderOf(defs)
+	}
+	order := ps.terrOrder
 	var side *gscript.SideState
 	if ps.mp.script != nil {
 		side = ps.mp.script.Side()

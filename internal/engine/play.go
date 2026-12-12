@@ -82,6 +82,15 @@ type playSession struct {
 	cb *combatSim
 	// audio is the M10 sound runtime (nil = silent).
 	audio *AudioRuntime
+	// silent are the device-less music / ambience directors (audio_play.go).
+	silent *silentDirectors
+	// camWorld is the camera collision geometry (camera_collide.go).
+	camWorld *cameraWorld
+	// glows are the static object glows (glow_play.go).
+	glows *glowSet
+	// terrOrder caches territoryOrderOf for the audio place query (the
+	// mission's territory list does not change during play).
+	terrOrder []resources.TerritoryDef
 	// cmd are the command points: +XP of the controlled hero, capped at MAX_COM.
 	cmd rules.CommandPoints
 	// body is the hero's vertical state (physics.Body, metres) over the nav
@@ -182,6 +191,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps.cam.ShiftCentre = scheme != input.SchemeFPS
 	ps.cam.ResetPose(scheme == input.SchemeFPS)
 	ps.installCameraLimits(e) // boom collision and pitch floor (camera_collide.go)
+	ps.initGlows(e)           // 0x49C710 object glows (glow_play.go)
 	// RESOURCE\rts.cm holds the RTS entry/exit camera tracks (h4); without
 	// them mode switches are instant.
 	if tracks, err := resources.LoadCM(e.FS, "resource/rts.cm"); err == nil {
@@ -498,6 +508,8 @@ func (ps *playSession) tick(dtMs int) {
 	ps.terrainFX()     // 0x416680 terrain emitter (particles_hooks.go)
 	ps.pickupScan()    // 0x49DA30 walk-over pick-up (ground_pickup.go)
 	ps.syncPose()
+	ps.stepRTSTranslucency()  // 0x452D20 in camera slot 4 (camera_collide.go)
+	ps.stepGlows()            // 0x487960 glow fades (glow_play.go)
 	ps.updateHandArrows()     // shot arrow in the hand, 0x7C7AB0 (hero_shot_swap.go)
 	ps.tickWorldObjects(dtMs) // grass, weather and bolts, particles (world_objects.go)
 	ps.updateCapture()

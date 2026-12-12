@@ -84,6 +84,9 @@ func (a *missionActor) place() {
 // from their .uni files on the rendered stage, plus an optional -actor that
 // walks a path-found route (-walk-to).
 type missionPreview struct {
+	// music is the STD.SET MUSIC table (the headless directors read it,
+	// audio_play.go).
+	music  []resources.MusicRow
 	world  *world.World
 	stage  *world.Stage
 	ents   *entities.WorldEntities
@@ -200,7 +203,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		return nil, err
 	}
 	assets := animation.NewAssets(e.FS, std, scripts)
-	mp := &missionPreview{world: w, stage: st, script: scenario}
+	mp := &missionPreview{world: w, stage: st, script: scenario, music: std.Music}
 	if scenario != nil {
 		mp.ents = scenario.ents
 	} else {
