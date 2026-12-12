@@ -305,12 +305,12 @@ func (rt *aiRuntime) nation(unit *aiEnt) int16 {
 // second letters are ignored. Letters F, O and the catch-all are not
 // implemented and find nothing.
 //
-// "E": range 0 means 1600; candidates are capped by range (<200:2, <1000:5,
-// <2000:10, <3000:20, else 100: the nearest ones are kept [H]); the current
-// target is kept with 96% when still hostile, alive and in range; otherwise
-// the unit's behaviour string picks among the candidates (iterated in recno
-// order as a stand-in for the original's grid order [H]) with the 51% / 81%
-// re-roll rules.
+// "E": range 0 means 1600. The search writes the unit's target itself
+// (i44 Q2): a keep pre-pass returns the current target 96% of the time when
+// it is alive, in range and in sight, and clears it otherwise; the scan then
+// visits at most cap+1 accepted candidates (cap 2/5/10/20/100 by range) in
+// recno order as a stand-in for the grid order [H], and a final 51% roll
+// writes the result (possibly 0) to the target. See searchEnemy.
 func (rt *aiRuntime) Search(u int, filter string, r int) int {
 	me := rt.get(u)
 	if filter == "" {
@@ -381,14 +381,6 @@ func behaviourMode(b string) int {
 		return selRanking
 	}
 	return selNearest
-}
-
-type candidate struct {
-	ent  *aiEnt
-	d    float32
-	hp   int
-	tier int
-	cls  int
 }
 
 func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.ClassCrossbow }

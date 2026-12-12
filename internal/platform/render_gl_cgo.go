@@ -39,6 +39,7 @@ type glDevice struct {
 	uniforms map[ProgramID]map[string]*glUniform
 	curProg  ProgramID                       // the program of the last UseProgram
 	blocks   map[ProgramID]map[string]uint32 // uniform block index, or gl.INVALID_INDEX
+	uboSize  map[UniformBufferID]int         // CreateUniformBuffer sizes (orphaning)
 
 	clearSet     bool
 	clearDepth   float32
@@ -51,6 +52,7 @@ func newGLDevice() *glDevice {
 		targets:  make(map[FramebufferID]*glRenderTarget),
 		uniforms: make(map[ProgramID]map[string]*glUniform),
 		blocks:   make(map[ProgramID]map[string]uint32),
+		uboSize:  make(map[UniformBufferID]int),
 	}
 	var numExt int32
 	gl.GetIntegerv(gl.NUM_EXTENSIONS, &numExt)
@@ -246,6 +248,7 @@ func (d *glDevice) CreateUniformBuffer(size int) UniformBufferID {
 	gl.BindBuffer(gl.UNIFORM_BUFFER, ubo)
 	gl.BufferData(gl.UNIFORM_BUFFER, size, nil, gl.DYNAMIC_DRAW)
 	gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
+	d.uboSize[UniformBufferID(ubo)] = size
 	return UniformBufferID(ubo)
 }
 
@@ -254,6 +257,13 @@ func (d *glDevice) UpdateUniformBuffer(id UniformBufferID, data []byte) {
 		return
 	}
 	gl.BindBuffer(gl.UNIFORM_BUFFER, uint32(id))
+	// Orphan the store first: a buffer an earlier draw of the frame still
+	// reads is then never rewritten in place. [H] Without it, on macOS, the
+	// pixels of an on-screen unit depended on whether an off-screen skinned
+	// draw preceded it (seen in captures; the driver mechanism is inferred).
+	if n := d.uboSize[id]; n >= len(data) {
+		gl.BufferData(gl.UNIFORM_BUFFER, n, nil, gl.DYNAMIC_DRAW)
+	}
 	gl.BufferSubData(gl.UNIFORM_BUFFER, 0, len(data), gl.Ptr(data))
 	gl.BindBuffer(gl.UNIFORM_BUFFER, 0)
 }
@@ -284,6 +294,7 @@ func (d *glDevice) DeleteUniformBuffer(id UniformBufferID) {
 	}
 	ubo := uint32(id)
 	gl.DeleteBuffers(1, &ubo)
+	delete(d.uboSize, id)
 }
 
 func (d *glDevice) CreateMesh(verts []byte, layout VertexLayout, indices []uint32, dynamic bool) MeshID {

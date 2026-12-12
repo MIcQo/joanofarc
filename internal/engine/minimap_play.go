@@ -38,6 +38,7 @@ type minimapState struct {
 	fogBuilt bool
 
 	pings territoryPings
+	units []fogUnit // fill's per-frame scratch
 	// clock is the game clock of the play session (sum of the simulation
 	// tick lengths): the ping stamps and the fog rebuild cadence use it.
 	clock int64
@@ -184,8 +185,8 @@ func (m *minimapState) fill(ps *playSession, mm *ui.MinimapModel, a ui.Assets) {
 	mm.HeroNation = heroNation
 	allied := func(n int) bool { return relationStatus(sc, n, heroNation) == 4 }
 
-	units := ps.fogUnits(sc, ox, oy)
-	mm.FogUnits = revealers(units, heroNation, allied)
+	m.units = ps.fogUnits(m.units[:0], sc, ox, oy) // scratch: revealers copies what it keeps
+	mm.FogUnits = revealers(m.units, heroNation, allied)
 	var shapes []minimap.Shape
 	if ps.mp.world != nil {
 		side := sc.Side()
@@ -227,10 +228,9 @@ func relationStatus(sc *missionScript, a, b int) int {
 	return int(n.Raw[0x55+(b-1)*0xF4+3])
 }
 
-// fogUnits lists the live unit records in recno order, in the minimap frame
+// fogUnits appends to out the live unit records in recno order, in the minimap frame
 // (entity world position minus the stage origin, the frame of ps.pos).
-func (ps *playSession) fogUnits(sc *missionScript, ox, oy float32) []fogUnit {
-	var out []fogUnit
+func (ps *playSession) fogUnits(out []fogUnit, sc *missionScript, ox, oy float32) []fogUnit {
 	heroNation := ps.heroNation()
 	for rec := int32(1); int(rec) <= sc.ents.Units.Slots(); rec++ {
 		u, ok := sc.ents.Units.Get(rec)

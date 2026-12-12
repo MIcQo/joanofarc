@@ -105,13 +105,18 @@ func (wo *worldObjects) propPlanes(out []rendering.RenderPlane) []rendering.Rend
 	if set, _ := wo.structureSet(); set != nil {
 		clock = set.Clock
 	}
+	cull := &wo.pv.cull
 	for _, d := range wo.props {
-		if a := wo.anims[d.m]; a != nil && d.m.skinned != nil {
-			pal := append([][16]float32(nil), a.palette(structure.View{Clip: "default"}, clock)...)
-			out = append(out, d.m.skinned.Planes("prop", d.mat, pal)...)
+		a := wo.anims[d.m]
+		if !cull.model(d.m, a, d.mat, &cull.props) {
 			continue
 		}
-		out = append(out, d.m.planes("prop", d.mat)...)
+		if a != nil && d.m.skinned != nil {
+			pal := wo.framePalette(a.palette(structure.View{Clip: "default"}, clock))
+			out = d.m.skinned.AppendPlanes(out, "prop", d.mat, pal)
+			continue
+		}
+		out = d.m.appendPlanes(out, "prop", d.mat)
 	}
 	return out
 }

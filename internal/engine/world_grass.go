@@ -38,7 +38,14 @@ type grassPart struct {
 	mesh platform.MeshID
 	tex  platform.TextureID
 	diff [4]float32
+	// min/max bound the rest vertices (stage-local); sway bounds the wind
+	// weight 1 - w0 of any vertex (a vertex moves by at most sway * |W|).
+	min, max [3]float32
+	sway     float32
 }
+
+// grassMeshPool caps the freed patch meshes kept for reuse.
+const grassMeshPool = 256
 
 // initGrass builds the field when CONFIG enables grass (+0x9F); the stage's
 // blade-grass placeholder is dropped then, so only one grass is drawn.
@@ -142,19 +149,29 @@ func (wo *worldObjects) tickGrass(ps *playSession, dtMs int) {
 	eye := rendering.NewCamera(ps.pv.pose, w, h).EyePosition()
 	o := ps.mp.stage.Origin
 	f.Tick(eye[0]+o[0], eye[1]+o[1], eye[2], dtMs)
-	live := grassLivePool.Get().(map[*world.GrassPatch]bool)
-	defer func() { clear(live); grassLivePool.Put(live) }()
-	for _, p := range f.Patches() {
-		live[p] = true
+	patches := f.Patches()
+	for _, p := range patches {
 		if _, ok := wo.grassMeshes[p]; !ok {
 			wo.grassMeshes[p] = wo.buildPatch(p, o)
 		}
+	}
+	if len(wo.grassMeshes) == len(patches) {
+		return // every mesh belongs to a live patch: nothing to free
+	}
+	live := grassLivePool.Get().(map[*world.GrassPatch]bool)
+	defer func() { clear(live); grassLivePool.Put(live) }()
+	for _, p := range patches {
+		live[p] = true
 	}
 	dev := wo.pv.stage.Scene.State.Device()
 	for p, parts := range wo.grassMeshes {
 		if !live[p] {
 			for _, gp := range parts {
-				dev.DeleteMesh(gp.mesh)
+				if len(wo.grassFree) < grassMeshPool {
+					wo.grassFree = append(wo.grassFree, gp.mesh) // rewritten by the next build
+				} else {
+					dev.DeleteMesh(gp.mesh)
+				}
 			}
 			delete(wo.grassMeshes, p)
 		}
@@ -168,6 +185,7 @@ type grassBuild struct {
 	index  map[[2]int]int // (model, object) -> groups index
 	models map[string]int
 	bytes  []byte
+	box    []grassPart // bounds per group (min, max, sway only)
 }
 
 type grassGroup struct {
@@ -193,6 +211,7 @@ func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []gra
 	defer grassBuildPool.Put(b)
 	clear(b.index)
 	clear(b.models)
+	b.box = b.box[:0]
 	n := 0 // groups in use, in first-seen order
 	for _, in := range p.Instances {
 		m := wo.grassModel(in.Model)
@@ -222,6 +241,8 @@ func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []gra
 				b.index[k] = gi
 				g := &b.groups[gi]
 				g.verts, g.idx, g.tex, g.diff = g.verts[:0], g.idx[:0], m.tex[oi], m.diff[oi]
+				inf := float32(math.Inf(1))
+				b.box = append(b.box, grassPart{min: [3]float32{inf, inf, inf}, max: [3]float32{-inf, -inf, -inf}})
 			}
 			g := &b.groups[gi]
 			base := uint32(len(g.verts) / rendering.SkinnedVertexFloats)
@@ -229,6 +250,11 @@ func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []gra
 				pp := mat.Mul4x1(mgl32.Vec4{v.Position[0], v.Position[1], v.Position[2], 1})
 				nn := mat.Mul4x1(mgl32.Vec4{v.Normal[0], v.Normal[1], v.Normal[2], 0})
 				w0 := world.SwayWeight(v.Position[2], m.h)
+				bx := &b.box[gi]
+				for i := 0; i < 3; i++ {
+					bx.min[i], bx.max[i] = min(bx.min[i], pp[i]), max(bx.max[i], pp[i])
+				}
+				bx.sway = max(bx.sway, float32(math.Abs(float64(1-w0))))
 				g.verts = append(g.verts,
 					pp[0], pp[1], pp[2], nn[0], nn[1], nn[2], v.UV[0], v.UV[1],
 					0, 1, 0, 0, // bones
@@ -247,8 +273,16 @@ func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []gra
 	for gi := 0; gi < n; gi++ {
 		g := &b.groups[gi]
 		b.bytes = appendF32Bytes(b.bytes[:0], g.verts)
-		id := dev.CreateMesh(b.bytes, rendering.SkinnedVertexLayout, g.idx, false)
-		out = append(out, grassPart{mesh: id, tex: g.tex, diff: g.diff})
+		var id platform.MeshID
+		if k := len(wo.grassFree); k > 0 && len(g.idx) > 0 {
+			id = wo.grassFree[k-1]
+			wo.grassFree = wo.grassFree[:k-1]
+			dev.UpdateMesh(id, b.bytes, g.idx)
+		} else {
+			id = dev.CreateMesh(b.bytes, rendering.SkinnedVertexLayout, g.idx, false)
+		}
+		bx := b.box[gi]
+		out = append(out, grassPart{mesh: id, tex: g.tex, diff: g.diff, min: bx.min, max: bx.max, sway: bx.sway})
 	}
 	return out
 }
@@ -269,12 +303,22 @@ func (wo *worldObjects) grassPlanes(out []rendering.RenderPlane) []rendering.Ren
 		return out
 	}
 	w := f.Wind()
-	pal := [][16]float32{animation.Identity.Mat4(), [16]float32(mgl32.Translate3D(w[0], w[1], w[2]))}
+	wo.grassPal[0], wo.grassPal[1] = animation.Identity.Mat4(), [16]float32(mgl32.Translate3D(w[0], w[1], w[2]))
+	pal := wo.grassPal[:] // every patch shares the frame's wind palette
+	wind := mgl32.Vec3{w[0], w[1], w[2]}.Len()
+	cull := &wo.pv.cull
 	for _, p := range f.Patches() {
 		if !p.Visible {
 			continue
 		}
 		for _, gp := range wo.grassMeshes[p] {
+			if cull.on {
+				e := gp.sway*wind*1.01 + 1
+				if !cull.box([3]float32{gp.min[0] - e, gp.min[1] - e, gp.min[2] - e}, [3]float32{gp.max[0] + e, gp.max[1] + e, gp.max[2] + e}) {
+					cull.grass++
+					continue
+				}
+			}
 			d := gp.diff
 			d[3] *= float32(p.Alpha) / 255
 			out = append(out, rendering.RenderPlane{

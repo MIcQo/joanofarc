@@ -23,7 +23,7 @@ import (
 // searches run too. BenchmarkPlayFrame also reports the p99 and the worst
 // frame (stutter) of the timed frames.
 
-func bootBenchPlay(b *testing.B) (*Engine, *platform.HeadlessWindow) {
+func bootBenchPlay(b testing.TB) (*Engine, *platform.HeadlessWindow) {
 	b.Helper()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
@@ -82,8 +82,12 @@ func benchFrame(eng *Engine, win *platform.HeadlessWindow, i int) {
 func BenchmarkPlayFrame(b *testing.B) {
 	eng, win := bootBenchPlay(b)
 	dev := win.NullDevice()
+	pv := eng.preview
 	dur := make([]time.Duration, 0, b.N)
 	draws, texUp, meshUp, created, bytes := dev.DrawCalls, dev.TextureUpdates, dev.MeshUpdates, dev.Created(), dev.UploadBytes
+	var culled [6]int // units, structures, props, grass, static planes, sectors
+	var ms0, ms1 runtime.MemStats
+	runtime.ReadMemStats(&ms0)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -91,9 +95,19 @@ func BenchmarkPlayFrame(b *testing.B) {
 		t0 := time.Now()
 		benchFrame(eng, win, i)
 		dur = append(dur, time.Since(t0))
+		c, st := pv.cull, pv.stage.Scene.LastStats
+		for k, v := range [6]int{c.units, c.structures, c.props, c.grass, st.PlanesCulled, st.FrustumCulled + st.AntiPortalCulled} {
+			culled[k] += v
+		}
 	}
 	b.StopTimer()
+	runtime.ReadMemStats(&ms1)
 	n := float64(b.N)
+	for k, name := range []string{"cull-units/op", "cull-structs/op", "cull-props/op", "cull-grass/op", "cull-static/op", "cull-sectors/op"} {
+		b.ReportMetric(float64(culled[k])/n, name)
+	}
+	b.ReportMetric(float64(ms1.NumGC-ms0.NumGC), "gc-total")
+	b.ReportMetric(float64(ms1.PauseTotalNs-ms0.PauseTotalNs)/n, "gcpause-ns/op")
 	b.ReportMetric(float64(dev.DrawCalls-draws)/n, "draws/op")
 	b.ReportMetric(float64(dev.TextureUpdates-texUp)/n, "texupd/op")
 	b.ReportMetric(float64(dev.MeshUpdates-meshUp)/n, "meshupd/op")

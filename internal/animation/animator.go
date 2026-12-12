@@ -41,13 +41,17 @@ type Animator struct {
 
 	pose, scratch []Affine
 	sc            sampleScratch
+
+	// fromReach/fromScale bound the pose captured in from (see Reach).
+	fromReach, fromScale float32
+	fromReachOK          bool
 }
 
 // NewAnimator creates an animator for rig. Until a clip plays, the pose is
 // Identity for every bone.
 func NewAnimator(rig *Rig) *Animator {
 	n := rig.Bones()
-	a := &Animator{rig: rig, from: make([]Affine, n), pose: make([]Affine, n), scratch: make([]Affine, n)}
+	a := &Animator{rig: rig, from: make([]Affine, n), pose: make([]Affine, n), scratch: make([]Affine, n), fromScale: 1, fromReachOK: true}
 	for i := range a.pose {
 		a.pose[i] = Identity
 	}
@@ -60,7 +64,9 @@ func (a *Animator) Rig() *Rig { return a.rig }
 // Play starts clip of lib from its beginning.
 func (a *Animator) Play(lib *Library, clip Clip, opts PlayOptions) {
 	if a.playing && opts.BlendMs > 0 {
+		r, sc, ok := a.Reach()
 		copy(a.from, a.Pose())
+		a.fromReach, a.fromScale, a.fromReachOK = r, sc, ok
 		a.blendMs, a.blendElapsed = opts.BlendMs, 0
 	} else {
 		a.blendMs, a.blendElapsed = 0, 0

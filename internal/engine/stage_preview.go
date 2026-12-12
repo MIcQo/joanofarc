@@ -34,15 +34,31 @@ type stagePreview struct {
 	hud     *hudRuntime   // M11 in-mission UI (-hud, default on for windowed play)
 	flow    *missionFlow  // game over, ending, quit fade and the front-end hooks
 	objs    *worldObjects // structures, ground items, grass (world_objects.go)
+	// cull is the frame's view-frustum cull of the actor planes (render_cull.go);
+	// off unless refreshActorsFor armed it for the frame's camera.
+	cull viewCull
 }
 
-// refreshActors hands the populated units and the -actor to the scene.
+// refreshActors hands the populated units and the -actor to the scene, all
+// of them (captures and previews whose camera differs from the window's).
 func (pv *stagePreview) refreshActors() {
+	pv.cull.reset(false, rendering.Camera{}, 0, 0)
+	pv.buildActors()
+}
+
+// refreshActorsFor is refreshActors for a frame rendered with cam into a
+// winW x winH target: actors outside its view frustum are not posed or drawn.
+func (pv *stagePreview) refreshActorsFor(cam rendering.Camera, winW, winH int) {
+	pv.cull.reset(true, cam, winW, winH)
+	pv.buildActors()
+}
+
+func (pv *stagePreview) buildActors() {
 	// The list is rebuilt every frame into last frame's backing array: the
 	// scene reads it only while drawing that frame.
 	planes := pv.stage.Scene.Actors[:0]
 	if pv.mission != nil {
-		planes = pv.mission.planes(planes)
+		planes = pv.mission.culledPlanes(planes, &pv.cull)
 	}
 	if pv.actor != nil {
 		planes = pv.actor.planes(planes)
@@ -307,6 +323,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			if pv.hud != nil {
 				pv.hud.scenario = ps.scenario
 				e.wireFrontEndHooks(pv.hud)
+				warmHUDText(pv.hud.assets)
 			}
 			if pv.mission != nil && pv.mission.script != nil {
 				ps.wireProgress(pv.mission.script, pv.hud)
@@ -345,6 +362,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 		if opts.CaptureOut != "" {
 			w, h := e.Window.FramebufferSize()
 			cam := rendering.NewCamera(pv.pose, w, h)
+			pv.refreshActorsFor(cam, w, h) // the frame's cull, as in play
 			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.minute, pv.weather, e.Rules)
 			if err != nil {
 				return fmt.Errorf("engine: capture %s: %w", opts.CaptureOut, err)
@@ -359,6 +377,8 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				"opaque_draws", stats.OpaqueDraws,
 				"actor_draws", stats.ActorDraws,
 				"grass_draws", stats.GrassDraws,
+				"planes_culled", stats.PlanesCulled,
+				"units_culled", pv.cull.units,
 			)
 			e.QuitRequested = true
 			e.Window.SetShouldClose(true)
@@ -424,8 +444,9 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				pv.advanceActors(int(dtMS))
 			},
 			OnRender: func(w platform.Window) {
-				pv.refreshActors()
 				fbW, fbH := w.FramebufferSize()
+				culledPose := pv.pose
+				pv.refreshActorsFor(rendering.NewCamera(culledPose, fbW, fbH), fbW, fbH)
 				if pv.play != nil {
 					pv.play.fbW, pv.play.fbH = fbW, fbH
 				}
@@ -437,6 +458,9 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				}
 				if pv.flow != nil {
 					pv.flow.overlay() // game over panel, quit fade: over the HUD
+				}
+				if pv.pose != culledPose {
+					pv.refreshActors() // the camera moved since the cull: draw every actor
 				}
 				cam := rendering.NewCamera(pv.pose, fbW, fbH)
 				if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.minute, pv.weather, e.Rules); err != nil {
@@ -538,6 +562,7 @@ func (pv *stagePreview) updateCamera(dt float32, in platform.InputSnapshot, e *E
 		pv.minute = 1400
 		pv.stage.Scene.ForcedLightStage = ""
 	case in.IsKeyPressed(platform.KeyF12):
+		pv.refreshActors() // the last frame's list is culled for the window's aspect
 		cam := rendering.NewCamera(pv.pose, rendering.SavePreviewWidth, rendering.SavePreviewHeight)
 		bmp, err := pv.stage.Scene.RenderSavePreviewBMP(cam, pv.minute, pv.weather, e.Rules)
 		if err == nil {

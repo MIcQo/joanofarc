@@ -310,6 +310,7 @@ func (l *Library) EnableParentSpace() {
 		l.local[b] = QuatTrack(&l.Tracks[b])
 	}
 	RebaseTracks(l.local, l.Skeleton.Parents)
+	l.computeReach()
 }
 
 // ParentSpace reports whether EnableParentSpace ran.

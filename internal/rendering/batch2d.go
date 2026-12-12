@@ -71,6 +71,7 @@ type Batch2D struct {
 	verts   []float32
 	indices []uint32
 	runs    []quadRun
+	vbytes  []byte // reused vertex upload buffer (the device copies it)
 }
 
 // NewBatch2D constructs a Batch2D with its own dynamic GPU mesh and 1x1 white texture.
@@ -189,7 +190,8 @@ func (b *Batch2D) Flush(state *StateCache, shaders *ShaderCache, winW, winH int,
 	dev.SetUniformVec2(prog, "uCanvasSize", [2]float32{VirtualWidth, VirtualHeight})
 	dev.SetUniformInt(prog, "uTex0", 0)
 
-	dev.UpdateMesh(b.mesh, floatsToBytes(b.verts), b.indices)
+	b.vbytes = appendFloatBytes(b.vbytes[:0], b.verts)
+	dev.UpdateMesh(b.mesh, b.vbytes, b.indices)
 	draws := 0
 	for _, run := range b.runs {
 		state.BindTexture(0, run.tex)

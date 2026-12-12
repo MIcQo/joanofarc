@@ -3,6 +3,7 @@ package rendering
 import (
 	"encoding/binary"
 	"math"
+	"slices"
 
 	"github.com/go-gl/mathgl/mgl32"
 
@@ -452,6 +453,16 @@ func (gs *GrassSystem) Destroy(dev platform.RenderDevice) {
 		}
 	}
 	gs.Patches = nil
+}
+
+// appendFloatBytes appends the little-endian bytes of fs to dst.
+func appendFloatBytes(dst []byte, fs []float32) []byte {
+	n := len(dst)
+	dst = slices.Grow(dst, len(fs)*4)[:n+len(fs)*4]
+	for i, f := range fs {
+		binary.LittleEndian.PutUint32(dst[n+i*4:], math.Float32bits(f))
+	}
+	return dst
 }
 
 func floatsToBytes(fs []float32) []byte {

@@ -2,6 +2,7 @@ package animation
 
 import (
 	"math"
+	"strings"
 
 	"joanofarc/internal/resources"
 )
@@ -69,4 +70,6 @@ func Attachment(rig *Rig, pose []Affine, boneName string) (Affine, bool) {
 	return pose[i], true
 }
 
-func equalFoldTrim(a, b string) bool { return boneKey(a) == boneKey(b) }
+func equalFoldTrim(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}

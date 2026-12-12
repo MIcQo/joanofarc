@@ -378,9 +378,17 @@ func (mp *missionPreview) advance(dtMs int) {
 
 // planes returns the draw planes of every populated unit.
 func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.RenderPlane {
+	return mp.culledPlanes(out, nil)
+}
+
+// culledPlanes is planes without the units cull reports off screen.
+func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCull) []rendering.RenderPlane {
 	for _, a := range mp.actors {
 		if mp.modelHidden != nil && mp.modelHidden(int(a.recno)) {
 			continue
+		}
+		if !cull.unit(a) {
+			continue // off screen: not posed (nothing in play reads the pose)
 		}
 		pose := a.anim.Pose() // sampled once per frame for the skin and the weapons
 		a.palette = animation.Palette(pose, a.palette)
@@ -414,7 +422,7 @@ func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animati
 	}
 	for _, w := range a.weapons {
 		if m, ok := animation.Attachment(a.char.Rig, pose, w.bone); ok {
-			out = append(out, w.mesh.planes("weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))...)
+			out = w.mesh.appendPlanes(out, "weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))
 		}
 	}
 	return out

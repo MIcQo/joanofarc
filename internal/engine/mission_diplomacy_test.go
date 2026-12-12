@@ -52,6 +52,12 @@ func TestMissionDiplomacyUpdatesCombatAndTargeting(t *testing.T) {
 			wantTarget = defender.rec
 		}
 		for _, filter := range []string{ai.FilterEnemy, ai.FilterTarget} {
+			if filter == ai.FilterEnemy {
+				// The 'E' keep pre-pass does not re-check hostility (i44 Q2/Q5),
+				// so the scan's hostility test is exercised from no target; the
+				// search then writes its result to the target "T" reads.
+				attackerAI.target = 0
+			}
 			if got := rt.Search(attacker.rec, filter, 100); got != wantTarget {
 				t.Errorf("AI filter %s: got %d, want %d", filter, got, wantTarget)
 			}

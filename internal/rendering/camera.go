@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 
+	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 )
 
@@ -250,6 +251,22 @@ func ExtractFrustum(vp mgl32.Mat4) Frustum {
 			f.Planes[i] = p.Mul(1.0 / l)
 		}
 	}
+	return f
+}
+
+// SideFrustum is the frustum of a frame rendered with c into a winW x winH
+// target (the aspect renderToTarget uses) with only its four side planes:
+// the near and far planes, which the frame's fog may move, never cull.
+func (c Camera) SideFrustum(winW, winH int) Frustum {
+	if winW <= 0 {
+		winW = platform.DefaultWidth
+	}
+	if winH <= 0 {
+		winH = platform.DefaultHeight
+	}
+	c.Aspect = float32(winW) / float32(winH)
+	f := ExtractFrustum(c.ViewProj())
+	f.Planes[4], f.Planes[5] = mgl32.Vec4{}, mgl32.Vec4{}
 	return f
 }
 

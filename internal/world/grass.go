@@ -109,7 +109,8 @@ type GrassField struct {
 
 	defs    map[string][]GrassModelDef // lower-cased record code
 	patches []*GrassPatch
-	built   int // patches generated so far (tests)
+	spare   []*GrassPatch // the previous tick's patch array, reused by Tick
+	built   int           // patches generated so far (tests)
 
 	w, v, g [3]float32 // wind offset +0x1A9, velocity +0x1B5, gust +0x1C1
 	t       float32    // gust timer +0x1CD
@@ -203,7 +204,7 @@ func (f *GrassField) Tick(cx, cy, cz float32, dtMs int) {
 		q := float64(R)/GrassPatchSize*2 + 2
 		budget = int(q * q)
 	}
-	var next []*GrassPatch
+	next := f.spare[:0]
 	for gx := x0; gx <= x1; gx += 3 {
 		for gy := y0; gy <= y1; gy += 3 {
 			if i := f.find(gx, gy); i >= 0 {
@@ -221,7 +222,9 @@ func (f *GrassField) Tick(cx, cy, cz float32, dtMs int) {
 			next = append(next, p)
 		}
 	}
-	f.patches = next
+	old := f.patches
+	clear(old[:cap(old)]) // dropped patches are not kept alive
+	f.patches, f.spare = next, old[:0]
 	f.wind(dtMs)
 	for _, p := range f.patches {
 		if !p.HasActor() {

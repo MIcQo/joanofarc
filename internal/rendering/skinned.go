@@ -1,6 +1,7 @@
 package rendering
 
 import (
+	"math"
 	"sort"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -112,6 +113,20 @@ type SkinnedMesh struct {
 	Parts   []SkinnedPart
 	Bones   int
 	Reduced int // vertices reduced to MaxGPUInfluences
+	// MaxOffset is the largest bone-local influence offset and MaxWeight the
+	// largest per-vertex weight sum: a skinned vertex lies within
+	// MaxWeight * (|bone translation| + boneScale * MaxOffset) of the model
+	// origin (Reach).
+	MaxOffset, MaxWeight float32
+	// MaxBone is the largest influence bone index (-1: none).
+	MaxBone int
+}
+
+// Reach bounds the distance of every skinned vertex from the model origin
+// when no bone of the palette sits farther than boneReach from it and no bone
+// matrix scales by more than boneScale.
+func (sm *SkinnedMesh) Reach(boneReach, boneScale float32) float32 {
+	return max(sm.MaxWeight, 1) * (boneReach + boneScale*sm.MaxOffset)
 }
 
 // SkinnedPart is one uploaded .AM1 object.
@@ -125,7 +140,7 @@ type SkinnedPart struct {
 // UploadSkinnedModel uploads every object of m. The scene owns the meshes
 // (and resolveTex the textures; it may be nil).
 func UploadSkinnedModel(dev platform.RenderDevice, scene *Scene, m *resources.SkinnedModel, resolveTex func(name string, extraDirs ...string) platform.TextureID) *SkinnedMesh {
-	sm := &SkinnedMesh{Bones: m.Mesh.Bones}
+	sm := &SkinnedMesh{Bones: m.Mesh.Bones, MaxBone: -1}
 	texIDs := make([]platform.TextureID, len(m.Mesh.Textures))
 	for i, t := range m.Mesh.Textures {
 		if len(t.Embedded) > 0 {
@@ -145,6 +160,15 @@ func UploadSkinnedModel(dev platform.RenderDevice, scene *Scene, m *resources.Sk
 		if len(obj.Vertices) == 0 || len(obj.Triangles) == 0 {
 			continue
 		}
+		for vi := range obj.Vertices {
+			var w float32
+			for _, in := range obj.Vertices[vi].Influences {
+				w += float32(math.Abs(float64(in.Weight)))
+				sm.MaxOffset = max(sm.MaxOffset, vec3Len(in.Position))
+				sm.MaxBone = max(sm.MaxBone, int(in.Bone))
+			}
+			sm.MaxWeight = max(sm.MaxWeight, w)
+		}
 		b := BuildSkinnedVertices(obj)
 		sm.Reduced += b.Reduced
 		id := dev.CreateMesh(floatsToBytes(b.Vertices), SkinnedVertexLayout, b.Indices, false)
@@ -163,19 +187,40 @@ func UploadSkinnedModel(dev platform.RenderDevice, scene *Scene, m *resources.Sk
 // attached to a bone (S05 §3c: item.res AttachBoneName).
 type RigidMesh struct {
 	planes []RenderPlane
+	// Radius is the largest vertex distance from the model origin.
+	Radius float32
 }
 
 // UploadRigidModel uploads smo as actor planes; the scene owns the meshes.
 func UploadRigidModel(dev platform.RenderDevice, scene *Scene, smo *resources.SMO, resolveTex func(name string, extraDirs ...string) platform.TextureID) *RigidMesh {
-	return &RigidMesh{planes: uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), PlaneActor, resolveTex)}
+	return &RigidMesh{planes: uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), PlaneActor, resolveTex), Radius: SMORadius(smo)}
+}
+
+// SMORadius is the largest vertex distance of smo from its origin.
+func SMORadius(smo *resources.SMO) float32 {
+	var r float32
+	for oi := range smo.Objects {
+		for _, v := range smo.Objects[oi].Vertices {
+			r = max(r, vec3Len(v.Position))
+		}
+	}
+	return r
+}
+
+func vec3Len(v [3]float32) float32 {
+	return float32(math.Sqrt(float64(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])))
 }
 
 // Planes returns the mesh's planes placed at model.
 func (rm *RigidMesh) Planes(name string, model mgl32.Mat4) []RenderPlane {
-	out := make([]RenderPlane, len(rm.planes))
-	for i, p := range rm.planes {
+	return rm.AppendPlanes(make([]RenderPlane, 0, len(rm.planes)), name, model)
+}
+
+// AppendPlanes appends the Planes of the mesh to out.
+func (rm *RigidMesh) AppendPlanes(out []RenderPlane, name string, model mgl32.Mat4) []RenderPlane {
+	for _, p := range rm.planes {
 		p.Name, p.Model = name, model
-		out[i] = p
+		out = append(out, p)
 	}
 	return out
 }

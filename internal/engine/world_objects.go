@@ -64,6 +64,22 @@ type worldObjects struct {
 	grassModels map[string]*grassModel
 	grassMeshes map[*world.GrassPatch][]grassPart
 	objTypes    *resources.ObjectTypes
+
+	// palArena holds this frame's copied bone palettes (framePalette).
+	palArena [][16]float32
+	// grassFree are freed patch meshes reused by buildPatch; grassPal is the
+	// frame's wind palette.
+	grassFree []platform.MeshID
+	grassPal  [2][16]float32
+}
+
+// framePalette copies pal into the frame's palette arena: the planes keep the
+// slice until the frame is drawn, and the next frame reuses the arena (a
+// grown arena leaves the earlier slices on the old array, still intact).
+func (wo *worldObjects) framePalette(pal [][16]float32) [][16]float32 {
+	n := len(wo.palArena)
+	wo.palArena = append(wo.palArena, pal...)
+	return wo.palArena[n:len(wo.palArena):len(wo.palArena)]
 }
 
 // structDraw is one structure drawn by the port, matched to its .stg prop.
@@ -124,6 +140,7 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	if wo == nil || wo.pv == nil || wo.pv.stage == nil {
 		return out
 	}
+	wo.palArena = wo.palArena[:0]
 	out = wo.structurePlanes(out)
 	out = wo.propPlanes(out)
 	out = wo.groundItemPlanes(out)
@@ -154,6 +171,10 @@ func (wo *worldObjects) close() {
 		}
 		delete(wo.grassMeshes, p)
 	}
+	for _, id := range wo.grassFree {
+		dev.DeleteMesh(id)
+	}
+	wo.grassFree = nil
 }
 
 // ---- models -----------------------------------------------------------------
@@ -307,6 +328,7 @@ func (wo *worldObjects) structurePlanes(out []rendering.RenderPlane) []rendering
 	if set == nil {
 		return out
 	}
+	cull := &wo.pv.cull
 	for _, d := range wo.structs {
 		wo.views = d.s.Views(set.Clock, wo.views[:0])
 		mat := structMatrix(cb.structLocal(d.s.Pos), d)
@@ -315,14 +337,18 @@ func (wo *worldObjects) structurePlanes(out []rendering.RenderPlane) []rendering
 			if m == nil {
 				continue
 			}
+			a := wo.anims[m]
+			if !cull.model(m, a, mat, &cull.structures) {
+				continue
+			}
 			first := len(out)
-			if a := wo.anims[m]; a != nil && m.skinned != nil {
+			if a != nil && m.skinned != nil {
 				// The palette is copied: the planes keep the slice and every
 				// structure of the model shares the clip library's buffer.
-				pal := append([][16]float32(nil), a.palette(v, set.Clock)...)
-				out = append(out, m.skinned.Planes("structure", mat, pal)...)
+				pal := wo.framePalette(a.palette(v, set.Clock))
+				out = m.skinned.AppendPlanes(out, "structure", mat, pal)
 			} else {
-				out = append(out, m.planes("structure", mat)...)
+				out = m.appendPlanes(out, "structure", mat)
 			}
 			fadePlanes(out[first:], v.Alpha)
 		}

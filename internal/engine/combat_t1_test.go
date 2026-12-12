@@ -265,11 +265,14 @@ func TestSearchRangeCapAndFilters(t *testing.T) {
 			t.Fatalf("%s: %d", f, got)
 		}
 	}
-	if rt.Search(me.rec, "EP", 500) != 0 {
-		t.Fatal("place filter without places")
+	// i44 Q2 / section 6: the 'P' place test applies only when the place
+	// exists; place 0 does not, so "EP" searches like "E" (was: finds nothing).
+	if rt.Search(me.rec, "EP", 500) == 0 {
+		t.Fatal("EP with a missing place must ignore the place")
 	}
 	w.cb.units[101].class = rules.ClassSiege
 	rt.ents[101].class = rules.ClassSiege
+	me.target = 0 // the keep pre-pass does not re-check class 8 (i44 Q2)
 	if got := rt.Search(me.rec, "E", 130); got == 101 {
 		t.Fatal("siege class is not an enemy target")
 	}
@@ -285,32 +288,52 @@ func TestSearchLOSBlocks(t *testing.T) {
 
 func TestSearchStickiness96(t *testing.T) {
 	w, me := newPolicyWorld(t, []int{50, 50}, []float32{300, 100})
-	me.target = 100 // farther than 101 but still valid
 	keep := 0
 	const n = 4000
 	for i := 0; i < n; i++ {
-		if w.rt.Search(me.rec, "E", 1000) == 100 {
+		// i44 section 6: the search clears and rewrites +0x2D7 itself, so the
+		// target is set before every call (it was set once, which measured a
+		// drifting target instead of the 96% keep).
+		me.target = 100 // farther than 101 but still valid
+		got := w.rt.Search(me.rec, "E", 1000)
+		if got == 100 {
 			keep++
 		}
+		if got != 100 || me.target != 100 {
+			if me.target != 0 && me.target != got {
+				t.Fatalf("after a miss target %d, want 0 or best %d", me.target, got)
+			}
+		}
 	}
-	// 96% sticky + the remaining 4% fall to the candidate pass (which can also pick 100).
-	if f := float64(keep) / n; f < 0.94 || f > 0.985 {
+	// i44 section 6: 0.96 + 0.04*P(scan returns 100) = 0.96 + 0.04*0.49 =
+	// 0.9796 with recno iteration order (was [0.94, 0.985]).
+	if f := float64(keep) / n; f < 0.965 || f > 0.995 {
 		t.Fatalf("sticky fraction %.3f", f)
 	}
+	me.target = 100
 	w.cb.units[100].hp = 0 // dead target is dropped
 	w.rt.ents[100].dead = true
 	if got := w.rt.Search(me.rec, "E", 1000); got != 101 {
 		t.Fatalf("dead target kept: %d", got)
 	}
+	if me.target != 0 && me.target != 101 {
+		t.Fatalf("dead target replaced by %d", me.target)
+	}
 }
 
 func TestSearchBehaviourPolicies(t *testing.T) {
+	// The search keeps and writes +0x2D7 (i44 Q2); each call starts without a
+	// target so only the selection modes are under test.
+	search := func(rt *aiRuntime, me *aiEnt) int {
+		me.target = 0
+		return rt.Search(me.rec, "E", 1000)
+	}
 	// Candidates iterate by recno: the first is taken, a later better one wins
 	// with 51%. WEAKEST with the weak unit first is deterministic.
 	w, me := newPolicyWorld(t, []int{10, 90}, []float32{400, 100})
 	me.behaviour = ai.BehaviourWeakest
 	for i := 0; i < 50; i++ {
-		if w.rt.Search(me.rec, "E", 1000) != 100 {
+		if search(w.rt, me) != 100 {
 			t.Fatal("WEAKEST must keep the weakest first candidate")
 		}
 	}
@@ -318,7 +341,7 @@ func TestSearchBehaviourPolicies(t *testing.T) {
 	me.behaviour = ai.BehaviourWeakest
 	weak := 0
 	for i := 0; i < 2000; i++ {
-		if w.rt.Search(me.rec, "E", 1000) == 101 {
+		if search(w.rt, me) == 101 {
 			weak++
 		}
 	}
@@ -327,7 +350,7 @@ func TestSearchBehaviourPolicies(t *testing.T) {
 	}
 	me.behaviour = ai.BehaviourNearest // the nearer one is first: always kept
 	for i := 0; i < 50; i++ {
-		if w.rt.Search(me.rec, "E", 1000) != 100 {
+		if search(w.rt, me) != 100 {
 			t.Fatal("NEAREST must keep the nearer first candidate")
 		}
 	}

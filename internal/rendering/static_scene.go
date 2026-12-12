@@ -252,6 +252,9 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 						planes[i].Type = PlaneOther
 					}
 				}
+				for i := range planes {
+					planes[i].Cull[3] = smoObjectRadius(smo, i)
+				}
 				entry = &cachedSMO{planes: planes, radius: smo.Sphere[3]}
 				smoCache[cacheKey] = entry
 			}
@@ -265,10 +268,17 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 			if rad <= 0 {
 				rad = 64
 			}
+			cullScale := prop.Scale // propModelMatrix: T * Rz * Ry * S
+			if cullScale <= 0 {
+				cullScale = 1
+			}
 			for _, tpl := range entry.planes {
 				inst := tpl
 				inst.Name = prop.ObjectName
 				inst.Model = model
+				if inst.Cull[3] > 0 {
+					inst.Cull = [4]float32{prop.X, prop.Y, prop.Z, inst.Cull[3]*cullScale*cullSlack + 1}
+				}
 				inst.HasBounds = true
 				inst.Min = [3]float32{prop.X - rad, prop.Y - rad, prop.Z - rad}
 				inst.Max = [3]float32{prop.X + rad, prop.Y + rad, prop.Z + rad}
@@ -496,4 +506,27 @@ func maxF32(a, b float32) float32 {
 		return a
 	}
 	return b
+}
+
+// cullSlack widens the cull spheres against float rounding.
+const cullSlack = 1.01
+
+// smoObjectRadius is the vertex radius (from the model origin) of the i-th
+// non-empty object of smo, i.e. of uploadSMOPlanes' plane i.
+func smoObjectRadius(smo *resources.SMO, i int) float32 {
+	for oi := range smo.Objects {
+		obj := &smo.Objects[oi]
+		if len(obj.Vertices) == 0 || len(obj.Triangles) == 0 {
+			continue
+		}
+		if i == 0 {
+			var r float32
+			for _, v := range obj.Vertices {
+				r = max(r, vec3Len(v.Position))
+			}
+			return r
+		}
+		i--
+	}
+	return 0
 }

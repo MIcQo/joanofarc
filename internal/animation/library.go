@@ -42,14 +42,38 @@ func (s *Skeleton) index() {
 // BoneIndex finds a bone by name, ignoring case and surrounding blanks
 // (item.res writes "bip01 R Hand" for the skeleton's "Bip01 R Hand").
 func (s *Skeleton) BoneIndex(name string) (int, bool) {
-	i, ok := s.byName[boneKey(name)]
-	return i, ok
+	return lookupBone(s.byName, name)
 }
 
 // Len returns the bone count.
 func (s *Skeleton) Len() int { return len(s.Names) }
 
 func boneKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+
+// lookupBone is byName[boneKey(name)] without allocating for short names
+// (the per-frame attachment and root-bone lookups).
+func lookupBone(byName map[string]int, name string) (int, bool) {
+	name = strings.TrimSpace(name)
+	var buf [64]byte
+	if len(name) > len(buf) {
+		i, ok := byName[strings.ToLower(name)]
+		return i, ok
+	}
+	b := buf[:len(name)]
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 0x80 {
+			i, ok := byName[strings.ToLower(name)]
+			return i, ok
+		}
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		b[i] = c
+	}
+	i, ok := byName[string(b)]
+	return i, ok
+}
 
 // Clip is a named window of a library's timeline.
 type Clip struct {
@@ -84,6 +108,11 @@ type Library struct {
 	// local are the parent-space runtime keys (rebase.go); nil while the
 	// library evaluates its Affine Tracks in model space.
 	local [][]QuatKey
+	// reach bounds the bone distance from the model origin over every pose,
+	// rootReach the root bone's key translations, maxScale the bone matrix
+	// scale (bounds.go); reachOK once computed.
+	reach, rootReach, maxScale float32
+	reachOK                    bool
 }
 
 // NewLibrary builds a Library from a loaded clip library.

@@ -41,6 +41,17 @@ func (w *weaponModel) planes(name string, model mgl32.Mat4) []rendering.RenderPl
 	return w.skinned.Planes(name, model, w.palette)
 }
 
+// appendPlanes is planes appended to out.
+func (w *weaponModel) appendPlanes(out []rendering.RenderPlane, name string, model mgl32.Mat4) []rendering.RenderPlane {
+	if w == nil {
+		return out
+	}
+	if w.rigid != nil {
+		return w.rigid.AppendPlanes(out, name, model)
+	}
+	return w.skinned.AppendPlanes(out, name, model, w.palette)
+}
+
 // weaponCache uploads each item model once per stage.
 type weaponCache struct {
 	e  *Engine

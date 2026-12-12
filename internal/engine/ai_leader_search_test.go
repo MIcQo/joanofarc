@@ -45,7 +45,9 @@ func TestPlayGroupedEnemiesEngage(t *testing.T) {
 			a.mover = nil
 			a.place()
 		}
-		runTicks(ps, 900)
+		// i44 section 6: engaged at any tick, not "target != 0 at the last
+		// tick", which the original does not hold.
+		seen := runTicksEngaged(ps, group, 900)
 		// Only members whose leader was placed with them count: a member whose
 		// leader stayed farther than 1000 follows formation instead (see
 		// TestPlaySearchLeaderRange).
@@ -59,8 +61,7 @@ func TestPlayGroupedEnemiesEngage(t *testing.T) {
 				continue
 			}
 			want++
-			en := ps.ai.ents[int(a.recno)]
-			if en == nil || en.target != 0 {
+			if seen[int(a.recno)] {
 				engaged++
 			}
 		}

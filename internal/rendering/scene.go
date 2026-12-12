@@ -86,6 +86,10 @@ type RenderPlane struct {
 	OrderKey    int32         // sorting key for late RenderOrder queue
 	Min, Max    [3]float32
 	HasBounds   bool
+	// Cull is a bounding sphere (x, y, z, radius) of everything the plane
+	// draws; radius 0 means none. A static plane whose sphere is outside this
+	// frame's view frustum is skipped: it would draw no pixel.
+	Cull [4]float32
 }
 
 // Sector groups static and dynamic RenderPlanes within a 1024-unit map sector
@@ -134,6 +138,7 @@ type FrameStats struct {
 	ActorDraws        int
 	TransparentDraws  int
 	GrassDraws        int
+	PlanesCulled      int // static sector planes skipped by their Cull sphere
 	ShadowVolumeDraws int
 	OrderedDraws      int
 	UI2DDraws         int
@@ -195,6 +200,9 @@ type Scene struct {
 	// Per-frame scratch of renderToTarget.
 	transScratch, shadowScratch []RenderPlane
 	transKeys                   []float32
+
+	// LastStats are the FrameStats of the last RenderFrame (diagnostics).
+	LastStats FrameStats
 }
 
 // byDistDesc sorts planes by a parallel distance key, farthest first.
@@ -285,7 +293,9 @@ func (s *Scene) AddOrdered(p RenderPlane) {
 // RenderFrame renders one complete frame following the exact pass order from
 // docs/06-rendering-pipeline.md §3.
 func (s *Scene) RenderFrame(cam Camera, winW, winH int, dt, minute float32, weather WeatherOverride, r rules.Rules) (FrameStats, error) {
-	return s.renderToTarget(0, cam, winW, winH, dt, minute, weather, r, true)
+	st, err := s.renderToTarget(0, cam, winW, winH, dt, minute, weather, r, true)
+	s.LastStats = st
+	return st, err
 }
 
 func (s *Scene) renderToTarget(
@@ -362,6 +372,7 @@ func (s *Scene) renderToTarget(
 		return stats, err
 	}
 	// Per-frame lists reuse the previous frame's backing arrays.
+	frustum := ExtractFrustum(vp)
 	transparents := s.transScratch[:0]
 	shadowCasters := s.shadowScratch[:0]
 	defer func() { s.transScratch, s.shadowScratch = transparents[:0], shadowCasters[:0] }()
@@ -376,6 +387,10 @@ func (s *Scene) renderToTarget(
 				}
 				if p.ShadowMesh != 0 {
 					shadowCasters = append(shadowCasters, p)
+				}
+				if p.Cull[3] > 0 && !frustum.IntersectsSphere([3]float32{p.Cull[0], p.Cull[1], p.Cull[2]}, p.Cull[3]) {
+					stats.PlanesCulled++
+					continue
 				}
 				if p.Transparent && p.Type != PlaneWater {
 					transparents = append(transparents, p)
@@ -782,9 +797,13 @@ func (s *Scene) renderWaterReflection(cam Camera, light ActiveLightState) error 
 	if err := s.renderTerrain(reflVP, reflEye, light, true, clipPlane, &reflDraws); err != nil {
 		return err
 	}
+	reflFrustum := ExtractFrustum(reflVP)
 	for _, sec := range s.Sectors {
 		for _, p := range sec.Planes {
 			if p.Type == PlaneWater || p.Transparent {
+				continue
+			}
+			if p.Cull[3] > 0 && !reflFrustum.IntersectsSphere([3]float32{p.Cull[0], p.Cull[1], p.Cull[2]}, p.Cull[3]) {
 				continue
 			}
 			if err := s.renderStandardPlane(p, reflCam, reflVP, reflEye, light, true, clipPlane); err != nil {

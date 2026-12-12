@@ -42,6 +42,38 @@ func runTicks(ps *playSession, n int) {
 	}
 }
 
+// aiEngaged is the "engaged" criterion of i44 section 6: the unit has a
+// target, is in ATTACK mode, runs APPROACH_ENEMY / COMBO_ATTACK / TURN, or
+// is gone or dead (it fought and died).
+func aiEngaged(ps *playSession, rec int) bool {
+	en := ps.ai.ents[rec]
+	if en == nil || en.dead || en.target != 0 || en.mode == ai.ModeAttack {
+		return true
+	}
+	if en.cur != nil {
+		switch en.cur.ID {
+		case ai.OrderApproachEnemy, ai.OrderComboAttack, ai.OrderTurn:
+			return true
+		}
+	}
+	return false
+}
+
+// runTicksEngaged runs n ticks like runTicks and reports which of the
+// actors were engaged at any tick (aiEngaged).
+func runTicksEngaged(ps *playSession, group []*missionActor, n int) map[int]bool {
+	seen := map[int]bool{}
+	for i := 0; i < n; i++ {
+		runTicks(ps, 1)
+		for _, a := range group {
+			if aiEngaged(ps, int(a.recno)) {
+				seen[int(a.recno)] = true
+			}
+		}
+	}
+	return seen
+}
+
 // aiDigest fingerprints the population (positions, headings, modes).
 func aiDigest(ps *playSession) string {
 	h := uint64(14695981039346656037)
@@ -297,16 +329,16 @@ func TestPlayAIManyEngageHero(t *testing.T) {
 			t.Logf("mission %d: only %d hostile AI units", m, len(group))
 			continue
 		}
-		runTicks(ps, 900)
+		// i44 section 6: "target != 0 at the last tick" is not an invariant of
+		// the original (each think can end with the target cleared), so a unit
+		// counts as engaged when it engaged at any tick of the run.
+		seen := runTicksEngaged(ps, group, 900)
 		engaged := 0
 		for _, a := range group {
-			en := ps.ai.ents[int(a.recno)]
-			if en == nil { // removed from the world: it fought and died
-				engaged++
-				continue
+			if en := ps.ai.ents[int(a.recno)]; en != nil {
+				t.Logf("mission %d %s ai %d target %d mode %d queue %d", m, en.typeName, en.aiID, en.target, en.mode, en.queue.Len())
 			}
-			t.Logf("mission %d %s ai %d target %d mode %d queue %d", m, en.typeName, en.aiID, en.target, en.mode, en.queue.Len())
-			if en.target != 0 {
+			if seen[int(a.recno)] {
 				engaged++
 			}
 		}
