@@ -31,6 +31,10 @@ type StaticStageOptions struct {
 	// SetTextureQuality is true; otherwise High as before.
 	TextureQuality    resources.TextureQuality
 	SetTextureQuality bool
+	// PropModel resolves a .stg object to the model file the original loads
+	// and the VFS directory to load it from (the object type's .pro Model in
+	// item\<type dir>). An empty file keeps the ObjectFile lookup.
+	PropModel func(p resources.StageProp) (file, dir string)
 }
 
 // StaticStage holds a loaded static stage (terrain, sectors, props, sky,
@@ -211,23 +215,43 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 			if fileRef == "" {
 				continue
 			}
-			// Skip skeletal models (.am1/.am2/.am3) and scripts in M2 static captures.
+			// The object models live under item\ (item\Object\...): the .stg
+			// Path is relative to it.
+			propDir := strings.ReplaceAll(prop.Path, "\\", "/")
+			dirs := []string{path.Join("item", propDir), propDir, stageDir}
+			if opts.PropModel != nil {
+				if f, d := opts.PropModel(prop); f != "" {
+					fileRef, dirs = f, []string{d}
+				}
+			}
+			// Skip skeletal models (.am1/.am2/.am3) and scripts: the engine's
+			// world object drawer shows the skinned ones.
 			ext := strings.ToLower(path.Ext(fileRef))
 			if ext != "" && ext != ".smo" {
 				continue
 			}
 
-			cacheKey := strings.ToLower(strings.TrimSpace(fileRef))
+			cacheKey := strings.ToLower(dirs[0] + "|" + strings.TrimSpace(fileRef))
 			entry, cached := smoCache[cacheKey]
 			if !cached {
-				smo, _, err := resources.LoadSMO(fsys, fileRef, prop.Path, stageDir)
+				smo, _, err := resources.LoadSMO(fsys, fileRef, dirs...)
 				if err != nil {
 					smoCache[cacheKey] = nil
 					ss.PropsMissing++
 					continue
 				}
-				pt := classifyPropType(prop.Kind, fileRef)
+				// [H] the folder (Vegetation\Trees\...) classifies the
+				// alpha-tested props as well as the file name.
+				pt := classifyPropType(prop.Kind, prop.Path+prop.ObjectFile)
 				planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), pt, resolveTex)
+				if pt == PlaneBillboard {
+					// [H] tree props are 3D meshes in the object frame: keep the
+					// alpha test and two sides of the billboard class but not
+					// the camera-facing rotation.
+					for i := range planes {
+						planes[i].Type = PlaneOther
+					}
+				}
 				entry = &cachedSMO{planes: planes, radius: smo.Sphere[3]}
 				smoCache[cacheKey] = entry
 			}

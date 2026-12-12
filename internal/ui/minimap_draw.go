@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 
 	"joanofarc/internal/ui/minimap"
@@ -90,11 +91,19 @@ func minimapWindow(a Assets, m *MinimapModel) (view minimap.View, ex, ey int, ok
 // every revealer circle, then every shape (owned territories, then the ten
 // reveal slots, in the caller's order). nil when the minimap has no window.
 func MinimapFog(a Assets, m *MinimapModel) *minimap.Fog {
+	return MinimapFogInto(a, m, nil)
+}
+
+// MinimapFogInto is MinimapFog rebuilt into f (nil allocates a new mask).
+func MinimapFogInto(a Assets, m *MinimapModel, f *minimap.Fog) *minimap.Fog {
 	view, ex, ey, ok := minimapWindow(a, m)
 	if !ok {
 		return nil
 	}
-	f := minimap.NewFog(view, ex, ey, minimap.FogN, minimap.FogN)
+	if f == nil {
+		f = &minimap.Fog{}
+	}
+	f.Reset(view, ex, ey, minimap.FogN, minimap.FogN)
 	for _, u := range m.FogUnits {
 		f.RevealUnit(u.X, u.Y, u.R)
 	}
@@ -151,7 +160,7 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 		out.Append(markers(a, l, m, view))
 		out.Append(minimapGold(l, m, view))
 		out.Append(minimapPings(a, l, m, view, ex))
-		out.Append(minimapFogOverlay(l, m))
+		appendMinimapFogOverlay(out, l, m)
 	}
 	out.Sprite(LayerHUD, TableMapIcon, "FRAME", l.W-minimapFrameInX, minimapFrameY)
 	return out
@@ -340,23 +349,27 @@ func minimapPings(a Assets, l Layout, m *MinimapModel, view minimap.View, ex flo
 	return out
 }
 
-// minimapFogOverlay draws the hidden cells of the mask as black alpha-0x80
+// appendMinimapFogOverlay draws the hidden cells of the mask as black alpha-0x80
 // rectangles over the 199x199 panel, turned with the minimap rotation (the
 // overlay quad of 0x70E500, layer 9). One run of hidden cells in a mask row
 // is one rectangle. [H] the 200-texel mask maps 1:1 to panel pixels (the
 // quad shows texels 0..199 in 199 pixels; the last column is clipped).
-func minimapFogOverlay(l Layout, m *MinimapModel) *DrawList {
-	out := &DrawList{}
+// appendMinimapFogOverlay appends the rectangles to out (they are many: no
+// intermediate list).
+func appendMinimapFogOverlay(out *DrawList, l Layout, m *MinimapModel) {
 	if m.Fog == nil {
-		return out
+		return
 	}
 	left, top := l.W-int(minimap.PanelRightIn), int(minimap.PanelTop)
 	const n = int(minimap.PanelSize) // 199
 	rot := ((m.Rotation % 4) + 4) % 4
-	for _, r := range m.Fog.HiddenRuns() {
-		row, c0, c1 := r[0], r[1], min(r[2], n-1)
+	runs := 0
+	m.Fog.EachHiddenRun(func(int, int, int) { runs++ })
+	out.Cmds = slices.Grow(out.Cmds, runs)
+	m.Fog.EachHiddenRun(func(row, c0, c1 int) {
+		c1 = min(c1, n-1)
 		if row >= n || c0 > c1 {
-			continue
+			return
 		}
 		w := c1 - c0 + 1
 		var x, y, rw, rh int
@@ -371,6 +384,5 @@ func minimapFogOverlay(l Layout, m *MinimapModel) *DrawList {
 			x, y, rw, rh = left+n-1-row, top+c0, 1, w
 		}
 		out.Rect(LayerHUD, x, y, rw, rh, minimapFogTint)
-	}
-	return out
+	})
 }

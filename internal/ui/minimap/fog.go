@@ -29,14 +29,21 @@ type Fog struct {
 // NewFog starts a cleared mask for the window v (ex, ey the integer zoom
 // extents) with a panelW x panelH minimap sprite.
 func NewFog(v View, ex, ey, panelW, panelH int) *Fog {
-	f := &Fog{X0: v.X0, YTop: v.YTop, Ex: ex, Ey: ey}
+	f := &Fog{}
+	f.Reset(v, ex, ey, panelW, panelH)
+	return f
+}
+
+// Reset turns f into NewFog(v, ex, ey, panelW, panelH) in place (the rebuild
+// every game tick reuses the 40000-cell mask instead of allocating one).
+func (f *Fog) Reset(v View, ex, ey, panelW, panelH int) {
+	*f = Fog{X0: v.X0, YTop: v.YTop, Ex: ex, Ey: ey}
 	if ex > 0 {
 		f.Kx = float32(panelW) / float32(ex)
 	}
 	if ey > 0 {
 		f.Ky = float32(panelH) / float32(ey)
 	}
-	return f
 }
 
 // Clear is the memset(mask, 0, 40000) at the start of a rebuild.
@@ -200,21 +207,28 @@ func (f *Fog) Reveal(s Shape) {
 // overlay texels 0x80000000), for drawing the dim layer as rectangles.
 func (f *Fog) HiddenRuns() [][3]int {
 	var out [][3]int
+	f.EachHiddenRun(func(row, c0, c1 int) { out = append(out, [3]int{row, c0, c1}) })
+	return out
+}
+
+// EachHiddenRun calls fn for every HiddenRuns entry, in the same order,
+// without building the list.
+func (f *Fog) EachHiddenRun(fn func(row, c0, c1 int)) {
 	for row := 0; row < FogN; row++ {
+		cells := f.cells[row*FogN : (row+1)*FogN]
 		c := 0
 		for c < FogN {
-			if f.cells[row*FogN+c] {
+			if cells[c] {
 				c++
 				continue
 			}
 			s := c
-			for c < FogN && !f.cells[row*FogN+c] {
+			for c < FogN && !cells[c] {
 				c++
 			}
-			out = append(out, [3]int{row, s, c - 1})
+			fn(row, s, c-1)
 		}
 	}
-	return out
 }
 
 // RevealSlots are the ten script / console vision areas: ids 1..10, index =

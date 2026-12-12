@@ -40,6 +40,7 @@ type Animator struct {
 	blendElapsed int
 
 	pose, scratch []Affine
+	sc            sampleScratch
 }
 
 // NewAnimator creates an animator for rig. Until a clip plays, the pose is
@@ -144,7 +145,7 @@ func (a *Animator) Pose() []Affine {
 	if !a.playing {
 		return a.pose
 	}
-	a.rig.SampleClip(a.lib, a.clip, a.LocalMs(), a.scratch)
+	a.rig.sampleClip(a.lib, a.clip, a.LocalMs(), a.scratch, &a.sc)
 	if a.pinRoot {
 		if dx, dy := a.RootOffset(a.LocalMs()); dx != 0 || dy != 0 {
 			for i := range a.scratch {

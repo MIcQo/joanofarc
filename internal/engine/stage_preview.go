@@ -38,7 +38,9 @@ type stagePreview struct {
 
 // refreshActors hands the populated units and the -actor to the scene.
 func (pv *stagePreview) refreshActors() {
-	var planes []rendering.RenderPlane
+	// The list is rebuilt every frame into last frame's backing array: the
+	// scene reads it only while drawing that frame.
+	planes := pv.stage.Scene.Actors[:0]
 	if pv.mission != nil {
 		planes = pv.mission.planes(planes)
 	}
@@ -183,6 +185,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			ShadowLevel:    opts.ShadowLevel,
 			EnableGrass:    true,
 			TextureQuality: e.textureQuality(), SetTextureQuality: true,
+			PropModel: e.stagePropModel(), // world_props.go
 		})
 		if err != nil {
 			return err

@@ -161,6 +161,9 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		ps.cb.heal = rt.autoHeal
 		ps.cb.cancelOrders = rt.cancelOrders
 	}
+	if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
+		sc.unitsHost.TaskSet = rt.onTaskSet
+	}
 	for _, a := range ps.mp.actors {
 		rt.addActor(a)
 	}
@@ -635,6 +638,12 @@ func (rt *aiRuntime) tick(dtMs int) {
 			if en.cur != nil {
 				en.queue.Remove(en.cur.ID)
 				en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
+			}
+			// The think cadence 0x49D810 still runs: the melee preamble's
+			// hit test (an IDLE task with p1 0 ends when hit) needs it [C].
+			if ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil) {
+				rt.Thinks++
+				en.think.ForceThink = false
 			}
 			continue
 		}
@@ -1140,6 +1149,16 @@ func (rt *aiRuntime) syncRecords() {
 // Describe summarises the AI state for logs.
 func (rt *aiRuntime) Describe() string {
 	return fmt.Sprintf("ai units=%d thinks=%d executed=%v", len(rt.order), rt.Thinks, rt.Executed)
+}
+
+// onTaskSet is the tail of 0x527FB0 after a task was stored: the order queue
+// is dropped (0x528300) and LARGE_WEAPON_PUSH (15) thinks at once (+0x29D = 1
+// then 0x49D810; here the think is due on the next tick [H]).
+func (rt *aiRuntime) onTaskSet(u, task int) {
+	rt.cancelOrders(u)
+	if en, ok := rt.ents[u]; ok && task == ai.TaskLargeWeaponPush {
+		en.think.NextThink = 1
+	}
 }
 
 // cancelOrders is 0x528300: the unit's order queue and running order are

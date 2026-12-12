@@ -212,6 +212,9 @@ func (q Quad) String() string {
 // draw order. Names that cannot be resolved are returned in missing (and
 // skipped), so tests can assert a screen uses only real sprites and fonts.
 func (l *DrawList) Expand(a Assets) (quads []Quad, missing []string) {
+	if len(l.Cmds) > 0 {
+		quads = make([]Quad, 0, len(l.Cmds)) // one quad per command except text
+	}
 	for _, c := range l.Cmds {
 		switch c.Kind {
 		case CmdRect:

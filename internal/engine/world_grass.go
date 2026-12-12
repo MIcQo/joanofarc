@@ -1,8 +1,12 @@
 package engine
 
 import (
+	"encoding/binary"
+	"math"
 	"path"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/go-gl/mathgl/mgl32"
 
@@ -138,7 +142,8 @@ func (wo *worldObjects) tickGrass(ps *playSession, dtMs int) {
 	eye := rendering.NewCamera(ps.pv.pose, w, h).EyePosition()
 	o := ps.mp.stage.Origin
 	f.Tick(eye[0]+o[0], eye[1]+o[1], eye[2], dtMs)
-	live := map[*world.GrassPatch]bool{}
+	live := grassLivePool.Get().(map[*world.GrassPatch]bool)
+	defer func() { clear(live); grassLivePool.Put(live) }()
 	for _, p := range f.Patches() {
 		live[p] = true
 		if _, ok := wo.grassMeshes[p]; !ok {
@@ -156,30 +161,48 @@ func (wo *worldObjects) tickGrass(ps *playSession, dtMs int) {
 	}
 }
 
+// grassBuild is the reusable scratch of buildPatch (patches are rebuilt as
+// the camera moves; pooled so a build does not allocate its vertex arrays).
+type grassBuild struct {
+	groups []grassGroup
+	index  map[[2]int]int // (model, object) -> groups index
+	models map[string]int
+	bytes  []byte
+}
+
+type grassGroup struct {
+	verts []float32
+	idx   []uint32
+	tex   platform.TextureID
+	diff  [4]float32
+}
+
+var grassLivePool = sync.Pool{New: func() any { return map[*world.GrassPatch]bool{} }}
+
+var grassBuildPool = sync.Pool{New: func() any {
+	return &grassBuild{index: map[[2]int]int{}, models: map[string]int{}}
+}}
+
 // buildPatch merges the patch instances into skinned meshes in stage-local
 // coordinates (0x466560), one per (model, object).
 func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []grassPart {
 	if !p.HasActor() {
 		return nil
 	}
-	type group struct {
-		verts []float32
-		idx   []uint32
-		tex   platform.TextureID
-		diff  [4]float32
-	}
-	groups := map[[2]int]*group{}
-	var order [][2]int
-	modelIdx := map[string]int{}
+	b := grassBuildPool.Get().(*grassBuild)
+	defer grassBuildPool.Put(b)
+	clear(b.index)
+	clear(b.models)
+	n := 0 // groups in use, in first-seen order
 	for _, in := range p.Instances {
 		m := wo.grassModel(in.Model)
 		if m == nil {
 			continue
 		}
-		mi, ok := modelIdx[in.Model]
+		mi, ok := b.models[in.Model]
 		if !ok {
-			mi = len(modelIdx)
-			modelIdx[in.Model] = mi
+			mi = len(b.models)
+			b.models[in.Model] = mi
 		}
 		// 0x60BF40(yaw, tilt) [S: about Z, then the local X axis].
 		mat := mgl32.Translate3D(in.Pos[0]-origin[0], in.Pos[1]-origin[1], in.Pos[2]).
@@ -189,12 +212,18 @@ func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []gra
 				continue
 			}
 			k := [2]int{mi, oi}
-			g := groups[k]
-			if g == nil {
-				g = &group{tex: m.tex[oi], diff: m.diff[oi]}
-				groups[k] = g
-				order = append(order, k)
+			gi, ok := b.index[k]
+			if !ok {
+				if n == len(b.groups) {
+					b.groups = append(b.groups, grassGroup{})
+				}
+				gi = n
+				n++
+				b.index[k] = gi
+				g := &b.groups[gi]
+				g.verts, g.idx, g.tex, g.diff = g.verts[:0], g.idx[:0], m.tex[oi], m.diff[oi]
 			}
+			g := &b.groups[gi]
 			base := uint32(len(g.verts) / rendering.SkinnedVertexFloats)
 			for _, v := range o.Vertices {
 				pp := mat.Mul4x1(mgl32.Vec4{v.Position[0], v.Position[1], v.Position[2], 1})
@@ -215,12 +244,22 @@ func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []gra
 	}
 	dev := wo.pv.stage.Scene.State.Device()
 	var out []grassPart
-	for _, k := range order {
-		g := groups[k]
-		id := dev.CreateMesh(f32Bytes(g.verts), rendering.SkinnedVertexLayout, g.idx, false)
+	for gi := 0; gi < n; gi++ {
+		g := &b.groups[gi]
+		b.bytes = appendF32Bytes(b.bytes[:0], g.verts)
+		id := dev.CreateMesh(b.bytes, rendering.SkinnedVertexLayout, g.idx, false)
 		out = append(out, grassPart{mesh: id, tex: g.tex, diff: g.diff})
 	}
 	return out
+}
+
+// appendF32Bytes is f32Bytes into dst (the device copies the vertex data).
+func appendF32Bytes(dst []byte, v []float32) []byte {
+	dst = slices.Grow(dst, 4*len(v))
+	for _, f := range v {
+		dst = binary.LittleEndian.AppendUint32(dst, math.Float32bits(f))
+	}
+	return dst
 }
 
 // grassPlanes draws the visible patches with the shared wind palette.

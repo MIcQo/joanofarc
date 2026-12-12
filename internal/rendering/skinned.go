@@ -183,7 +183,12 @@ func (rm *RigidMesh) Planes(name string, model mgl32.Mat4) []RenderPlane {
 // Planes returns the actor planes of the mesh at model with the bone palette
 // bones (one column-major matrix per mesh bone), ready for Scene.Actors.
 func (sm *SkinnedMesh) Planes(name string, model mgl32.Mat4, bones [][16]float32) []RenderPlane {
-	out := make([]RenderPlane, 0, len(sm.Parts))
+	return sm.AppendPlanes(make([]RenderPlane, 0, len(sm.Parts)), name, model, bones)
+}
+
+// AppendPlanes appends the Planes of the mesh to out (no allocation once out
+// has room; the per-frame actor list reuses its backing array).
+func (sm *SkinnedMesh) AppendPlanes(out []RenderPlane, name string, model mgl32.Mat4, bones [][16]float32) []RenderPlane {
 	for _, p := range sm.Parts {
 		out = append(out, RenderPlane{
 			Name:        name,

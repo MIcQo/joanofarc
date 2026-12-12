@@ -132,6 +132,10 @@ func meleeFamily(w World, aiID, u int) int {
 	switch task {
 	case TaskRTSAttackUnit, TaskRTSAttackItem:
 		return rtsAttack(w, aiID, u, task)
+	case TaskFollowUnit, TaskDefendUnit:
+		if aiID == AISpecialGeneral {
+			return sgFollow(w, u) // 0x5392D0 [C]
+		}
 	}
 	// TODO(ghidra h3 2.3): task 6/10/18/19 bodies are "type 1's with the circling
 	// block removed"; routed to the engage handler of the family.
@@ -160,7 +164,11 @@ func type12Task(w World, aiID, u, task int) int {
 	case TaskLargeWeaponPush:
 		return largeWeaponPush(w, u)
 	case TaskFollowUnit:
-		// TODO(ghidra g5 0x5377B0): follow-unit distance preamble not implemented.
+		// 0x531F90: without a leader (0x4216D0 == 0) task 10 runs 0x5377B0,
+		// the body type 2 shares (t2Follow); with one it runs 0x534090.
+		if w.Leader(u) == 0 {
+			return t2Follow(w, u)
+		}
 		return engage(w, aiID, u, task)
 	}
 	return engage(w, aiID, u, task)

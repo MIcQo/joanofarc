@@ -1,6 +1,7 @@
 package rendering
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -188,6 +189,25 @@ type Scene struct {
 	ownedTextures  []platform.TextureID
 	boneUBO        platform.UniformBufferID
 	boneBytes      []byte
+	boneLast       []byte // the bytes last written to boneUBO (valid when boneValid)
+	boneValid      bool
+
+	// Per-frame scratch of renderToTarget.
+	transScratch, shadowScratch []RenderPlane
+	transKeys                   []float32
+}
+
+// byDistDesc sorts planes by a parallel distance key, farthest first.
+type byDistDesc struct {
+	d []float32
+	p []RenderPlane
+}
+
+func (b byDistDesc) Len() int           { return len(b.d) }
+func (b byDistDesc) Less(i, j int) bool { return b.d[i] > b.d[j] }
+func (b byDistDesc) Swap(i, j int) {
+	b.d[i], b.d[j] = b.d[j], b.d[i]
+	b.p[i], b.p[j] = b.p[j], b.p[i]
 }
 
 // bindBones uploads a skinning palette into the shared bone uniform buffer
@@ -198,6 +218,7 @@ func (s *Scene) bindBones(prog platform.ProgramID, bones [][16]float32) {
 	if s.boneUBO == 0 {
 		s.boneUBO = dev.CreateUniformBuffer(BoneBlockSize)
 		s.boneBytes = make([]byte, BoneBlockSize)
+		s.boneValid = false
 	}
 	if len(bones) > MaxSkinBones {
 		bones = bones[:MaxSkinBones]
@@ -209,7 +230,14 @@ func (s *Scene) bindBones(prog platform.ProgramID, bones [][16]float32) {
 			n += 4
 		}
 	}
-	dev.UpdateUniformBuffer(s.boneUBO, s.boneBytes[:n])
+	// Planes that share a palette (every grass patch, a unit's parts) skip
+	// the re-upload: rewriting a buffer the GPU still reads stalls the GL
+	// driver.
+	if !s.boneValid || !bytes.Equal(s.boneLast, s.boneBytes[:n]) {
+		dev.UpdateUniformBuffer(s.boneUBO, s.boneBytes[:n])
+		s.boneLast = append(s.boneLast[:0], s.boneBytes[:n]...)
+		s.boneValid = true
+	}
 	dev.BindUniformBlock(prog, BoneBlockName, BoneBlockBinding, s.boneUBO)
 }
 
@@ -333,8 +361,10 @@ func (s *Scene) renderToTarget(
 	if err := s.renderTerrain(vp, eye, light, false, clipOff, &stats.OpaqueDraws); err != nil {
 		return stats, err
 	}
-	var transparents []RenderPlane
-	var shadowCasters []RenderPlane
+	// Per-frame lists reuse the previous frame's backing arrays.
+	transparents := s.transScratch[:0]
+	shadowCasters := s.shadowScratch[:0]
+	defer func() { s.transScratch, s.shadowScratch = transparents[:0], shadowCasters[:0] }()
 	for _, sec := range visibleSectors {
 		// Group opaque planes in doc 06 §3 PlaneType order:
 		// Wall, Road, Water, Plane2D, Actor, Billboard, Particles, Other.
@@ -398,11 +428,13 @@ func (s *Scene) renderToTarget(
 	// Pass 5: Render transparent geometry back-to-front + dynamic grass with distance alpha.
 	stats.PassOrder = append(stats.PassOrder, "transparent_back_to_front")
 	if len(transparents) > 1 {
-		sort.SliceStable(transparents, func(i, j int) bool {
-			di := planeCenter(transparents[i]).Sub(eye).LenSqr()
-			dj := planeCenter(transparents[j]).Sub(eye).LenSqr()
-			return di > dj
-		})
+		// Farthest first, stable; the distances are computed once per plane.
+		keys := s.transKeys[:0]
+		for i := range transparents {
+			keys = append(keys, planeCenter(transparents[i]).Sub(eye).LenSqr())
+		}
+		sort.Stable(byDistDesc{keys, transparents})
+		s.transKeys = keys[:0]
 	}
 	for _, p := range transparents {
 		if err := s.renderStandardPlane(p, cam, vp, eye, light, false, clipOff); err != nil {

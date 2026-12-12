@@ -382,10 +382,11 @@ func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.Render
 		if mp.modelHidden != nil && mp.modelHidden(int(a.recno)) {
 			continue
 		}
-		a.palette = animation.Palette(a.anim.Pose(), a.palette)
+		pose := a.anim.Pose() // sampled once per frame for the skin and the weapons
+		a.palette = animation.Palette(pose, a.palette)
 		first := len(out)
-		out = append(out, a.mesh.Planes("unit", a.model, a.palette)...)
-		out = a.appendWeapons(out)
+		out = a.mesh.AppendPlanes(out, "unit", a.model, a.palette)
+		out = a.appendWeapons(out, pose)
 		if mp.corpseAlpha != nil {
 			if al := mp.corpseAlpha(int(a.recno)); al < 255 {
 				// Fading corpse: vertex alpha scales the diffuse; the alpha test
@@ -405,12 +406,12 @@ func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.Render
 	return out
 }
 
-// appendWeapons adds the attached weapon planes at the bone pose.
-func (a *missionActor) appendWeapons(out []rendering.RenderPlane) []rendering.RenderPlane {
+// appendWeapons adds the attached weapon planes at the bone pose (the
+// actor's current Animator.Pose).
+func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animation.Affine) []rendering.RenderPlane {
 	if len(a.weapons) == 0 {
 		return out
 	}
-	pose := a.anim.Pose()
 	for _, w := range a.weapons {
 		if m, ok := animation.Attachment(a.char.Rig, pose, w.bone); ok {
 			out = append(out, w.mesh.planes("weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))...)

@@ -315,11 +315,37 @@ func (l *Library) EnableParentSpace() {
 // ParentSpace reports whether EnableParentSpace ran.
 func (l *Library) ParentSpace() bool { return l.local != nil }
 
+// maxStackBones is the bone count the samplers handle without a heap buffer.
+const maxStackBones = 64
+
+// sampleScratch holds an owner's (Animator's) sampling buffers so per-frame
+// sampling neither allocates nor clears a stack buffer.
+type sampleScratch struct {
+	model []Affine
+	world []d3dMat
+}
+
+func (sc *sampleScratch) buffers(n int) ([]Affine, []d3dMat) {
+	if cap(sc.model) < n {
+		sc.model, sc.world = make([]Affine, n), make([]d3dMat, n)
+	}
+	return sc.model[:n], sc.world[:n]
+}
+
 // SampleModel evaluates every library bone at library time t into model
 // space (len(out) == bone count): parent-space keys composed world = local *
 // parent.world, parents first (.AM3 order guarantees parent < child).
 func (l *Library) SampleModel(t float32, out []Affine) {
-	world := make([]d3dMat, len(l.local))
+	var buf [maxStackBones]d3dMat
+	world := buf[:]
+	if len(l.local) > len(buf) {
+		world = make([]d3dMat, len(l.local))
+	}
+	l.sampleModel(t, out, world)
+}
+
+// sampleModel is SampleModel with the caller's world buffer (len >= bones).
+func (l *Library) sampleModel(t float32, out []Affine, world []d3dMat) {
 	parents := l.Skeleton.Parents
 	for b := range l.local {
 		k := sampleQuat(l.local[b], t)

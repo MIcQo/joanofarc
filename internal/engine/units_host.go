@@ -42,6 +42,9 @@ type unitsHost struct {
 	// set_idle's 0x508B90 body.
 	SearchRand func(n int) int
 	IdleHook   func(u int)
+	// TaskSet runs after a task was stored (0x527FB0 tail: order queue
+	// dropped, task 15 forces a think); the AI runtime installs it.
+	TaskSet func(u, task int)
 
 	// main is the controlled hero as the play session selected it; the script's
 	// set_main_character (DAT_00A47C36, WorldState.Main[1]) takes precedence.
@@ -223,39 +226,79 @@ func (h *unitsHost) SeedMission(w *world.World) {
 			h.Placed[int(sp.Recno)] = PlacedTask{Task: t, Name: sp.Placement.Task, Range: sp.Placement.Range}
 			// 0x558A60 (i16 Q3.5): TOWER_ATTACK (8) takes only the Range; every
 			// other task takes the spawn point (ftol X, Y) and the Range.
-			p := [5]int{int(u.X), int(u.Y), sp.Placement.Range}
+			p := [3]int{int(u.X), int(u.Y), sp.Placement.Range}
 			if t == 8 {
-				p = [5]int{sp.Placement.Range}
+				p = [3]int{sp.Placement.Range}
 			}
-			h.GiveTask(int(sp.Recno), t, p, false)
+			h.storeTask(int(sp.Recno), t, 1, p, 0) // priority 1 [H], no deadline
 		}
 	}
 	flush()
 	h.seedPlaces(w)
 }
 
-// GiveTask stores a task in the unit record (0x527FB0): id +0x2A5, priority 1
-// (+0x2A9), params p1..p4 (+0x2AA..+0x2B6). A team task is stored on the
-// unit's leader, which the members inherit [H: the original validator
-// 0x527F10 may reject it; the script path always overwrites here].
+// GiveTask is the script verb give_task 0x6619D0 / give_team_task 0x661B40:
+// the arguments after the task name are (priority, p1, p2, p3, timeout ms)
+// [C: 0x4E4520 builds id, prio byte, p1, p2, p3, deadline]. The task goes to
+// the unit through 0x527FB0; give_team_task, and RETREAT (11) with p2 == 1,
+// also give it to every member of the unit's leader's team.
 func (h *unitsHost) GiveTask(u, task int, p [5]int, team bool) {
-	if team {
-		if l, ok := h.ents.Units.Get(int32(u)); ok && l.Sub33 == nil {
-			if lead := int(int16(binary.LittleEndian.Uint16(l.Raw[entities.UnitOffLeader:]))); lead != 0 {
-				u = lead
-			}
-		}
+	deadline := 0
+	if p[4] != 0 {
+		deadline = int(h.Now) + p[4]
+	}
+	params := [3]int{p[1], p[2], p[3]}
+	if !h.storeTask(u, task, p[0], params, deadline) {
+		return
+	}
+	if !team && !(task == 11 && p[2] == 1) {
+		return
 	}
 	up, ok := h.ents.Units.Get(int32(u))
 	if !ok {
 		return
 	}
+	lead := up
+	if up.Sub33 == nil {
+		l := int(int16(binary.LittleEndian.Uint16(up.Raw[entities.UnitOffLeader:])))
+		if lead, ok = h.ents.Units.Get(int32(l)); l == 0 || !ok || lead.Sub33 == nil {
+			return
+		}
+	}
+	list := teamList(lead.Sub33[:])
+	for i := len(list) - 1; i >= 0; i-- { // 0x6619D0 walks the list backwards
+		h.storeTask(list[i], task, p[0], params, deadline)
+	}
+}
+
+// storeTask is 0x527FB0: the validator 0x527F10 accepts the task when the
+// unit has none, its current priority (signed byte +0x2A9) is lower, or its
+// current deadline (+0x2B6) passed; the order queue is then dropped (0x528300)
+// and the task stored: id +0x2A5, priority, p1..p3 +0x2AA..+0x2B2, deadline
+// +0x2B6. The +0x2E1 gate of 0x432B90 is not modelled [H]. TaskSet runs the
+// AI side (order cancel, task 15 forced think).
+func (h *unitsHost) storeTask(u, task, prio int, p [3]int, deadline int) bool {
+	up, ok := h.ents.Units.Get(int32(u))
+	if !ok {
+		return false
+	}
 	b := up.Raw[:]
+	if cur := rdI32(b, entities.UnitOffTask); cur != 0 {
+		dl := uint32(rdI32(b, unitOffTaskP4))
+		if !(int8(b[unitOffTaskPrio]) < int8(prio) || (dl != 0 && dl < uint32(h.Now))) {
+			return false
+		}
+	}
 	putU32(b, entities.UnitOffTask, uint32(int32(task)))
-	b[unitOffTaskPrio] = 1
-	for i, off := range []int{entities.UnitOffTaskP1, entities.UnitOffTaskP2, entities.UnitOffTaskP3, unitOffTaskP4} {
+	b[unitOffTaskPrio] = byte(prio)
+	for i, off := range []int{entities.UnitOffTaskP1, entities.UnitOffTaskP2, entities.UnitOffTaskP3} {
 		putU32(b, off, uint32(int32(p[i])))
 	}
+	putU32(b, unitOffTaskP4, uint32(int32(deadline)))
+	if h.TaskSet != nil {
+		h.TaskSet(u, task)
+	}
+	return true
 }
 
 // CurrTaskPara is get_curr_task_para 0x652190: parameter n of the unit's task,

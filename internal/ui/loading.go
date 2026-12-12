@@ -98,6 +98,9 @@ func (m *LoadingModel) Advance(dtMS int64) {
 		return
 	}
 	if m.PhaseMS >= loadPhaseMS[m.Phase] {
+		if m.Phase == LoadFrame {
+			m.Progress = 0 // phase 4 ends by zeroing +0x6D, +0x71, +0x8A [C: i37 sec 5]
+		}
 		m.Phase, m.PhaseMS = m.Phase+1, 0
 	}
 }
@@ -165,8 +168,12 @@ func BuildLoading(a Assets, l Layout, m *LoadingModel) *DrawList {
 		case LoadFade:
 			cc = color.NRGBA{255, 255, 255, uint8(255 - ramp(m.PhaseMS, 2000))}
 		}
-		if m.Phase == LoadRun {
+		// Phases 4 and 5 crop bg to the progress (ftol(p/100*200+4) x 28,
+		// 0x759235 and 0x75974A both push the crop): the bar fades in empty
+		// in phase 4 instead of showing full and resetting at phase 5.
+		if m.Phase == LoadFrame || m.Phase == LoadRun {
 			out.SpriteCrop(5, "SL_COM", "bg", 408, 710, m.Progress*2+4, 28)
+			out.Cmds[len(out.Cmds)-1].Color = c
 		} else {
 			out.SpriteTint(5, "SL_COM", "bg", 408, 710, c)
 		}

@@ -61,10 +61,28 @@ func (r *Rig) Unbound(lib *Library) []int {
 // SampleClip evaluates clip of lib at clip-local time localMs (clamped to the
 // clip) into pose, indexed by rig bone. Unbound bones get Identity.
 func (r *Rig) SampleClip(lib *Library, clip Clip, localMs float32, pose []Affine) {
+	r.sampleClip(lib, clip, localMs, pose, nil)
+}
+
+// sampleClip is SampleClip with optional reusable buffers (nil: a stack
+// buffer, or the heap for very large skeletons).
+func (r *Rig) sampleClip(lib *Library, clip Clip, localMs float32, pose []Affine, sc *sampleScratch) {
 	t := clip.StartMs + clampF(localMs, 0, clip.DurationMs())
 	if lib.ParentSpace() {
-		model := make([]Affine, len(lib.Tracks))
-		lib.SampleModel(t, model)
+		n := len(lib.Tracks)
+		var model []Affine
+		var world []d3dMat
+		if sc != nil {
+			model, world = sc.buffers(max(n, len(lib.local)))
+			lib.sampleModel(t, model[:n], world)
+		} else {
+			var buf [maxStackBones]Affine
+			model = buf[:]
+			if n > len(buf) {
+				model = make([]Affine, n)
+			}
+			lib.SampleModel(t, model[:n])
+		}
 		for i, j := range r.Binding(lib) {
 			if j < 0 {
 				pose[i] = Identity

@@ -4,6 +4,7 @@ package platform
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"unsafe"
 
@@ -35,7 +36,8 @@ type glDevice struct {
 	hasS3TC  bool
 	meshes   map[MeshID]*glMesh
 	targets  map[FramebufferID]*glRenderTarget
-	uniforms map[ProgramID]map[string]int32
+	uniforms map[ProgramID]map[string]*glUniform
+	curProg  ProgramID                       // the program of the last UseProgram
 	blocks   map[ProgramID]map[string]uint32 // uniform block index, or gl.INVALID_INDEX
 
 	clearSet     bool
@@ -47,7 +49,7 @@ func newGLDevice() *glDevice {
 	d := &glDevice{
 		meshes:   make(map[MeshID]*glMesh),
 		targets:  make(map[FramebufferID]*glRenderTarget),
-		uniforms: make(map[ProgramID]map[string]int32),
+		uniforms: make(map[ProgramID]map[string]*glUniform),
 		blocks:   make(map[ProgramID]map[string]uint32),
 	}
 	var numExt int32
@@ -111,7 +113,7 @@ func (d *glDevice) CreateProgram(vertSrc, fragSrc string) (ProgramID, error) {
 		return 0, fmt.Errorf("platform/gl: link program: %s", strings.TrimRight(msg, "\x00"))
 	}
 	id := ProgramID(prog)
-	d.uniforms[id] = make(map[string]int32)
+	d.uniforms[id] = make(map[string]*glUniform)
 	return id, nil
 }
 
@@ -121,60 +123,105 @@ func (d *glDevice) DeleteProgram(id ProgramID) {
 	}
 	delete(d.uniforms, id)
 	delete(d.blocks, id)
+	if d.curProg == id {
+		d.curProg = 0
+	}
 	gl.DeleteProgram(uint32(id))
 }
 
 func (d *glDevice) UseProgram(id ProgramID) {
 	gl.UseProgram(uint32(id))
+	d.curProg = id
 }
 
-func (d *glDevice) uniformLoc(prog ProgramID, name string) int32 {
+// glUniform is a uniform location with the last value written to it. Uniform
+// values are program state that survives UseProgram switches, so a setter
+// whose value equals the cached one skips the GL call (every plane re-sends
+// the frame's camera and light uniforms; each glUniform is a cgo call).
+type glUniform struct {
+	loc  int32
+	set  bool
+	n    int
+	bits [16]uint32
+}
+
+func (d *glDevice) uniform(prog ProgramID, name string) *glUniform {
 	m := d.uniforms[prog]
 	if m == nil {
-		m = make(map[string]int32)
+		m = make(map[string]*glUniform)
 		d.uniforms[prog] = m
 	}
-	if loc, ok := m[name]; ok {
-		return loc
+	if u, ok := m[name]; ok {
+		return u
 	}
-	loc := gl.GetUniformLocation(uint32(prog), gl.Str(name+"\x00"))
-	m[name] = loc
-	return loc
+	u := &glUniform{loc: gl.GetUniformLocation(uint32(prog), gl.Str(name+"\x00"))}
+	m[name] = u
+	return u
+}
+
+// stale reports whether u (of prog) must be written with v, and records v as
+// the program's value. glUniform* writes the bound program: a write while
+// another program is bound drops that program's cache instead.
+func (d *glDevice) stale(prog ProgramID, u *glUniform, v []float32) bool {
+	if prog != d.curProg {
+		for _, o := range d.uniforms[d.curProg] {
+			o.set = false
+		}
+		u.set = false
+		return true
+	}
+	if u.set && u.n == len(v) {
+		same := true
+		for i, f := range v {
+			if math.Float32bits(f) != u.bits[i] {
+				same = false
+				break
+			}
+		}
+		if same {
+			return false
+		}
+	}
+	u.set, u.n = true, len(v)
+	for i, f := range v {
+		u.bits[i] = math.Float32bits(f)
+	}
+	return true
 }
 
 func (d *glDevice) SetUniformInt(prog ProgramID, name string, v int32) {
-	if loc := d.uniformLoc(prog, name); loc >= 0 {
-		gl.Uniform1i(loc, v)
+	if u := d.uniform(prog, name); u.loc >= 0 && d.stale(prog, u, []float32{math.Float32frombits(uint32(v))}) {
+		gl.Uniform1i(u.loc, v)
 	}
 }
 
 func (d *glDevice) SetUniformFloat(prog ProgramID, name string, v float32) {
-	if loc := d.uniformLoc(prog, name); loc >= 0 {
-		gl.Uniform1f(loc, v)
+	if u := d.uniform(prog, name); u.loc >= 0 && d.stale(prog, u, []float32{v}) {
+		gl.Uniform1f(u.loc, v)
 	}
 }
 
 func (d *glDevice) SetUniformVec2(prog ProgramID, name string, v [2]float32) {
-	if loc := d.uniformLoc(prog, name); loc >= 0 {
-		gl.Uniform2f(loc, v[0], v[1])
+	if u := d.uniform(prog, name); u.loc >= 0 && d.stale(prog, u, v[:]) {
+		gl.Uniform2f(u.loc, v[0], v[1])
 	}
 }
 
 func (d *glDevice) SetUniformVec3(prog ProgramID, name string, v [3]float32) {
-	if loc := d.uniformLoc(prog, name); loc >= 0 {
-		gl.Uniform3f(loc, v[0], v[1], v[2])
+	if u := d.uniform(prog, name); u.loc >= 0 && d.stale(prog, u, v[:]) {
+		gl.Uniform3f(u.loc, v[0], v[1], v[2])
 	}
 }
 
 func (d *glDevice) SetUniformVec4(prog ProgramID, name string, v [4]float32) {
-	if loc := d.uniformLoc(prog, name); loc >= 0 {
-		gl.Uniform4f(loc, v[0], v[1], v[2], v[3])
+	if u := d.uniform(prog, name); u.loc >= 0 && d.stale(prog, u, v[:]) {
+		gl.Uniform4f(u.loc, v[0], v[1], v[2], v[3])
 	}
 }
 
 func (d *glDevice) SetUniformMat4(prog ProgramID, name string, m [16]float32) {
-	if loc := d.uniformLoc(prog, name); loc >= 0 {
-		gl.UniformMatrix4fv(loc, 1, false, &m[0])
+	if u := d.uniform(prog, name); u.loc >= 0 && d.stale(prog, u, m[:]) {
+		gl.UniformMatrix4fv(u.loc, 1, false, &m[0])
 	}
 }
 
@@ -182,8 +229,14 @@ func (d *glDevice) SetUniformMat4Array(prog ProgramID, name string, mats [][16]f
 	if len(mats) == 0 {
 		return
 	}
-	if loc := d.uniformLoc(prog, name); loc >= 0 {
-		gl.UniformMatrix4fv(loc, int32(len(mats)), false, &mats[0][0])
+	if u := d.uniform(prog, name); u.loc >= 0 {
+		if prog != d.curProg {
+			for _, o := range d.uniforms[d.curProg] {
+				o.set = false
+			}
+		}
+		u.set = false // arrays are not cached
+		gl.UniformMatrix4fv(u.loc, int32(len(mats)), false, &mats[0][0])
 	}
 }
 

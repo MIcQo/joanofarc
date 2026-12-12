@@ -208,7 +208,7 @@ func (m *minimapState) fill(ps *playSession, mm *ui.MinimapModel, a ui.Assets) {
 		ps.mp.modelHidden = ps.rtsFogHidden
 	}
 	if !m.fogBuilt || clock > m.fogStamp {
-		m.fog = ui.MinimapFog(a, mm)
+		m.fog = ui.MinimapFogInto(a, mm, m.fog) // the mask is rebuilt in place
 		m.fogStamp, m.fogBuilt = clock, true
 	}
 	mm.Fog = m.fog

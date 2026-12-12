@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"math"
 	"strings"
 
 	"joanofarc/internal/rules"
@@ -205,6 +206,79 @@ func idleSG(w World, u, t, task int) int {
 			teamOrder(w, u, OrderApproachPlace, 0, w.TaskPara(u, 1), 30000)
 		}
 	}
+	return 1
+}
+
+// sgFollow is FOLLOW_UNIT / DEFEND_UNIT 0x5392D0 of type 3 (tasks 10, 18):
+// the type-1 body 0x5377B0 without circling, with the special-general block
+// and attack. f = task_para(1), fd = task_para(2) (180 when 0); beyond
+// FollowRadius(f) + 200 (planar) the unit queues FOLLOW_UNIT prio 0 team 1
+// (f, fd, r) 5000 ms and clears its target [C 0x5392D0].
+func sgFollow(w World, u int) int {
+	f, fd := w.TaskPara(u, 1), w.TaskPara(u, 2)
+	if fd == 0 {
+		fd = 180
+	}
+	d := 0
+	if f != 0 && !w.Dead(f) {
+		ux, uy, _ := w.Pos(u)
+		fx, fy, _ := w.Pos(f)
+		dx, dy := float64(ux-fx), float64(uy-fy)
+		d = int(math.Sqrt(dx*dx + dy*dy))
+	}
+	if r := w.FollowRadius(f); d > r+200 {
+		teamOrder(w, u, OrderFollowUnit, 0, f, fd, r, 0, 5000)
+		w.SetTarget(u, 0)
+		return 1
+	}
+	t := w.Search(u, FilterTarget, 0)
+	e := w.Search(u, FilterEnemy, 150)
+	if e == 0 {
+		w.SetMode(u, ModeActive)
+		e = w.Search(u, FilterEnemy, 200)
+		if r := w.Rand(50); e != 0 && r == 0 {
+			w.SetMode(u, ModeAttack)
+		}
+	} else {
+		w.SetMode(u, ModeAttack)
+	}
+	if isAttack(w, u) {
+		if e == 0 {
+			return 1
+		}
+		if defend(w, AISpecialGeneral, u, e) {
+			return 1
+		}
+		turn(w, u, e, 3)
+		return attackSG(w, u)
+	}
+	if w.Mode(u) != ModeActive {
+		return 1
+	}
+	if p := w.NearestHostileProjectile(u, w.Range(u, 2)); p != 0 && !w.InAttackAction(u) && w.Rand(100) <= w.DefChance(u) {
+		turn(w, u, p, 1)
+		order(w, u, OrderBlock, 1, 0, 0, 0, 0, 2000)
+	}
+	fT := 0
+	if f != 0 {
+		fT = w.Search(f, FilterTarget, 0) // the followed unit's target
+	}
+	if a := w.SearchEx(u, FilterEnemy, w.Range(u, 1), 1, 0, 0, 0); a != 0 {
+		approach(w, u, a, 70, 70, 1, false)
+		return 1
+	}
+	if fT != 0 {
+		w.SetBehaviour(u, BehaviourNearestHigh)
+		if e2 := w.SearchEx(u, FilterEnemy, w.Range(u, 2), 0, 0, 0, 0); e2 > 0 {
+			approach(w, u, e2, 70, 70, 1, true)
+			return 1
+		}
+		if t != 0 {
+			approach(w, u, t, 70, 70, 1, true)
+			return 1
+		}
+	}
+	w.SetMode(u, ModeIdle)
 	return 1
 }
 

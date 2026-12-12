@@ -14,6 +14,11 @@ type NullRenderDevice struct {
 	StateChanges int
 	// TextureUpdates counts UpdateTexture2D calls.
 	TextureUpdates int
+	// UploadBytes sums the vertex, index and level-0 texel bytes handed to
+	// CreateMesh, UpdateMesh, CreateTexture2D and UpdateTexture2D (per-frame
+	// GPU traffic in the play benchmarks); MeshUpdates counts UpdateMesh calls.
+	UploadBytes int64
+	MeshUpdates int
 	// DrawTex records the texture bound on unit 0 at every DrawMeshRange.
 	DrawTex []TextureID
 	// UnbindOnUpload emulates the pre-fix GL device, whose Create/UpdateTexture2D
@@ -115,13 +120,16 @@ func (n *NullRenderDevice) DeleteUniformBuffer(id UniformBufferID) {
 	delete(n.UniformBuffers, id)
 }
 
-func (n *NullRenderDevice) CreateMesh(_ []byte, _ VertexLayout, indices []uint32, _ bool) MeshID {
+func (n *NullRenderDevice) CreateMesh(verts []byte, _ VertexLayout, indices []uint32, _ bool) MeshID {
+	n.UploadBytes += int64(len(verts) + 4*len(indices))
 	id := MeshID(n.allocID())
 	n.Meshes[id] = len(indices)
 	return id
 }
 
-func (n *NullRenderDevice) UpdateMesh(id MeshID, _ []byte, indices []uint32) {
+func (n *NullRenderDevice) UpdateMesh(id MeshID, verts []byte, indices []uint32) {
+	n.UploadBytes += int64(len(verts) + 4*len(indices))
+	n.MeshUpdates++
 	n.Meshes[id] = len(indices)
 }
 
@@ -143,6 +151,9 @@ func (n *NullRenderDevice) DeleteMesh(id MeshID) {
 }
 
 func (n *NullRenderDevice) CreateTexture2D(up TextureUpload) TextureID {
+	if len(up.Mips) > 0 {
+		n.UploadBytes += int64(len(up.Mips[0].Data))
+	}
 	id := TextureID(n.allocID())
 	n.Textures[id] = up
 	return id
@@ -159,6 +170,7 @@ func (n *NullRenderDevice) UpdateTexture2D(id TextureID, width, height int, rgba
 	up.Mips = []TextureMip{{Width: width, Height: height, Data: append([]byte(nil), rgba[:width*height*4]...)}}
 	n.Textures[id] = up
 	n.TextureUpdates++
+	n.UploadBytes += int64(width * height * 4)
 	if n.UnbindOnUpload {
 		n.BoundTex[0] = 0
 	}

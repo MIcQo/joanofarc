@@ -41,6 +41,12 @@ type worldObjects struct {
 	structsReady bool
 	structs      []*structDraw
 	views        []structure.View
+	// structProps are the .stg prop indices drawn as structures.
+	structProps map[int]bool
+	// props are the skinned (.AM1) stage objects that are not structures
+	// (tents, flags): the static bake draws .SMO models only.
+	propsReady bool
+	props      []propDraw
 
 	items       *resources.ItemCatalogue
 	itemsLoaded bool
@@ -88,6 +94,7 @@ func (wo *worldObjects) prewarm() {
 		return
 	}
 	wo.matchStructures()
+	wo.matchProps()
 	fire := false
 	for _, d := range wo.structs {
 		p := d.s.Proto
@@ -118,6 +125,7 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 		return out
 	}
 	out = wo.structurePlanes(out)
+	out = wo.propPlanes(out)
 	out = wo.groundItemPlanes(out)
 	out = wo.firePlanes(out)
 	out = wo.grassPlanes(out)
@@ -245,10 +253,14 @@ func (wo *worldObjects) matchStructures() {
 	}
 	for _, s := range set.All() {
 		l := cb.structLocal(s.Pos)
-		for _, p := range ss.Stage.Props {
-			if !strings.EqualFold(p.ObjectName, s.Name) || absf(p.X-l[0]) > 1 || absf(p.Y-l[1]) > 1 {
+		for i, p := range ss.Stage.Props {
+			if !strings.EqualFold(p.ObjectName, s.Name) || absf(p.X-l[0]) > 1 || absf(p.Y-l[1]) > 1 || wo.structProps[i] {
 				continue
 			}
+			if wo.structProps == nil {
+				wo.structProps = map[int]bool{}
+			}
+			wo.structProps[i] = true
 			wo.structs = append(wo.structs, &structDraw{s: s, prop: p})
 			removeBakedProp(ss.Scene, p)
 			break
@@ -305,7 +317,10 @@ func (wo *worldObjects) structurePlanes(out []rendering.RenderPlane) []rendering
 			}
 			first := len(out)
 			if a := wo.anims[m]; a != nil && m.skinned != nil {
-				out = append(out, m.skinned.Planes("structure", mat, a.palette(v, set.Clock))...)
+				// The palette is copied: the planes keep the slice and every
+				// structure of the model shares the clip library's buffer.
+				pal := append([][16]float32(nil), a.palette(v, set.Clock)...)
+				out = append(out, m.skinned.Planes("structure", mat, pal)...)
 			} else {
 				out = append(out, m.planes("structure", mat)...)
 			}
