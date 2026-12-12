@@ -22,6 +22,9 @@ import (
 // through the DEFAULTK bindings, the follow camera, F2 RTS mode with
 // selection and path-found move orders, and optional .cm track playback.
 type playSession struct {
+	// devHand is the JOA_HAND developer override (particles_dev.go).
+	devHand *devHandArrow
+
 	pv     *stagePreview
 	mp     *missionPreview
 	hero   *actorPreview

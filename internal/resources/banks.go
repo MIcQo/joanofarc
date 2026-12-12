@@ -65,6 +65,12 @@ type ItemDef struct {
 	Effects      []ItemEffect
 	Requirements []ItemRequirement
 
+	// ModelNames are the ModelName lines in file order: the level models of
+	// a WEAPON type (0x4A0160 class 6 stores them at T+0x77 + 4*i), level L
+	// using ModelNames[L-1] and level 0 (or an empty entry) the base Model
+	// (0x4A3F20). Raw keeps only the last one.
+	ModelNames []string
+
 	// Raw preserves all Key : value fields (lowercased key -> value) for
 	// item-class-specific properties not promoted to top-level fields yet.
 	Raw map[string]string
@@ -204,6 +210,7 @@ func ParseItemDef(fallbackCode string, b []byte) (ItemDef, error) {
 		AdditionalEffectIncValue:  kvInt(doc, "AdditionalEffectIncValue"),
 		EffectiveRequirementType:  kvStr(doc, "EffectiveRequirementType"),
 		EffectiveRequirementValue: kvInt(doc, "EffectiveRequirementValue"),
+		ModelNames:                kvAll(doc, "ModelName"),
 		Raw:                       raw,
 	}, nil
 }
@@ -577,6 +584,17 @@ func kvMap(doc *text.KeyValueDoc) map[string]string {
 func kvStr(doc *text.KeyValueDoc, key string) string {
 	v, _ := doc.Get(key)
 	return v
+}
+
+// kvAll returns the values of every key line, in file order.
+func kvAll(doc *text.KeyValueDoc, key string) []string {
+	var out []string
+	for _, kv := range doc.Pairs {
+		if strings.EqualFold(kv.Key, key) {
+			out = append(out, strings.TrimSpace(kv.Value))
+		}
+	}
+	return out
 }
 
 func kvInt(doc *text.KeyValueDoc, key string) int {

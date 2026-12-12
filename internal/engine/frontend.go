@@ -119,6 +119,7 @@ type canvas struct {
 	failed bool
 	scene  *rendering.Scene
 	r      *ui.Renderer
+	ramp   rendering.GammaRamp // the screen gamma ramp of this frame
 }
 
 // ui returns the asset source (an empty one without game data).
@@ -167,7 +168,13 @@ func (c *canvas) flush(w platform.Window) {
 		return
 	}
 	fw, fh := w.FramebufferSize()
-	if _, err := c.scene.UI2D.Flush(c.scene.State, c.scene.Shaders, fw, fh, c.e.Rules.WidescreenUI); err != nil {
+	// The CONFIG gamma ramp is on from start-up (0x748B10 -> 0x602CD0) and
+	// the video page changes it live (0x74A700), so the front end reads it
+	// every frame.
+	b, ct, g := c.e.configDat().Gamma()
+	c.ramp = rendering.ConfigGammaRamp(b, ct, g)
+	c.scene.Ramp = &c.ramp
+	if _, err := c.scene.FlushUI(fw, fh, c.e.Rules.WidescreenUI); err != nil {
 		c.e.Logger.Warn("front end render failed", "err", err)
 	}
 }

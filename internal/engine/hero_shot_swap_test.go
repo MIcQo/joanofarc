@@ -3,11 +3,16 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"joanofarc/internal/animation"
+	"joanofarc/internal/format/res"
+	"joanofarc/internal/format/text"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/ui"
 )
 
@@ -123,16 +128,18 @@ func TestHandArrowModelsPrewarmed(t *testing.T) {
 		if !ui.IsAmmo(ui.ItemTypeID(it.ItemType)) {
 			continue
 		}
-		_, model, ok := attachedModel(it)
-		if !ok {
-			continue
+		for _, loaded := range [...]bool{false, true} {
+			model, _, ok := shotHandModel(it, loaded)
+			if !ok {
+				continue
+			}
+			before := dev.Created()
+			cache.load(model)
+			if dev.Created() != before {
+				t.Fatalf("ammo %s model %s not prewarmed", it.Code, model)
+			}
+			n++
 		}
-		before := dev.Created()
-		cache.load(model)
-		if dev.Created() != before {
-			t.Fatalf("ammo %s model %s not prewarmed", it.Code, model)
-		}
-		n++
 	}
 	if n == 0 {
 		t.Fatal("no ammunition item with a hand model")
@@ -140,5 +147,99 @@ func TestHandArrowModelsPrewarmed(t *testing.T) {
 	// The thunder bolt art is loaded with the world objects too.
 	if lt := eng.preview.play.lightning; lt == nil || !lt.art.ready {
 		t.Fatal("thunder bolt art not loaded at mission load")
+	}
+}
+
+// TestShotHandModelLevels: the SHTLOAD nock is level 1 (the first ModelName)
+// on the item's attach bone; a bolt loaded on a crossbow is level 3 (the
+// third ModelName) on bone tag 3, the left hand (0x4F1760, 0x4A3F20,
+// 0x50A9E0, table 0x9F7488); a missing level falls back to the base Model.
+func TestShotHandModelLevels(t *testing.T) {
+	bolt := resources.ItemDef{Code: "CROSSBOW_ARROW", AttachBoneName: "bip01 R Hand",
+		ModelNames: []string{"crossbow_arrow.smo", "crossbow_arrow_shootout.smo", "crossbow_arrow_loaded.smo"},
+		Raw:        map[string]string{"model": "arrow_on_floor.smo"}}
+	if m, b, ok := shotHandModel(bolt, false); !ok || m != "crossbow_arrow.smo" || b != "bip01 R Hand" {
+		t.Fatalf("nock: %q %q %v", m, b, ok)
+	}
+	if m, b, ok := shotHandModel(bolt, true); !ok || m != "crossbow_arrow_loaded.smo" || b != "bip01 L Hand" {
+		t.Fatalf("loaded: %q %q %v", m, b, ok)
+	}
+	arrow := resources.ItemDef{AttachBoneName: "bip01 R Hand", ModelNames: []string{"arrow01.smo", "arrow01_hold.smo"},
+		Raw: map[string]string{"model": "arrow.AM1"}}
+	if m, _, _ := shotHandModel(arrow, false); m != "arrow01.smo" {
+		t.Fatalf("arrow nock %q", m)
+	}
+	if m, _, _ := shotHandModel(arrow, true); m != "arrow.AM1" {
+		t.Fatalf("arrow level 3 falls back to the base model, got %q", m)
+	}
+	if _, _, ok := shotHandModel(resources.ItemDef{AttachBoneName: "NONE"}, false); ok {
+		t.Fatal("no attach bone: no hand model")
+	}
+	if !crossbowLoaded("SHTLOAD2", true) || !crossbowLoaded("SHTOUT", true) || crossbowLoaded("SHTLOAD", true) ||
+		crossbowLoaded("SHTOUT", false) {
+		t.Fatal("crossbow load window")
+	}
+	if !aiArrowInHand("SHTLOAD2", 0, 1300) {
+		t.Fatal("SHTLOAD2 keeps the bolt")
+	}
+}
+
+// TestWeaponModelLevelsPositional: 0x4A0160 reads the ModelLevel count of a
+// WEAPON type and then takes that many following lines as the level models
+// by position; in the shipped item.res those lines are all ModelName keys, so
+// ItemDef.ModelNames (every ModelName line in order) is the same list.
+func TestWeaponModelLevelsPositional(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	fs, err := vfs.OpenDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := fs.ReadFile("item/item.res")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := res.Parse(b, res.RES38)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range c.Entries {
+		pl, err := c.Payload(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := text.ParseKeyValue(pl)
+		if err != nil {
+			continue
+		}
+		if cls, _ := doc.Get("ItemClass"); !strings.EqualFold(strings.TrimSpace(cls), "WEAPON") {
+			continue
+		}
+		def, err := resources.ParseItemDef(e.Name, pl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, kv := range doc.Pairs {
+			if !strings.EqualFold(kv.Key, "ModelLevel") {
+				continue
+			}
+			lv, _ := strconv.Atoi(strings.TrimSpace(kv.Value))
+			for k := 1; k <= lv; k++ {
+				if i+k >= len(doc.Pairs) || !strings.EqualFold(doc.Pairs[i+k].Key, "ModelName") {
+					t.Fatalf("%s: line %d after ModelLevel %d is not ModelName", e.Name, k, lv)
+				}
+				if got := strings.TrimSpace(doc.Pairs[i+k].Value); k > len(def.ModelNames) || def.ModelNames[k-1] != got {
+					t.Fatalf("%s: level %d model %q, ModelNames %v", e.Name, k, got, def.ModelNames)
+				}
+			}
+			n++
+			break
+		}
+	}
+	if n == 0 {
+		t.Fatal("no WEAPON type with ModelLevel")
 	}
 }

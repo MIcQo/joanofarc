@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"joanofarc/internal/animation"
+	"joanofarc/internal/resources"
 )
 
 // Shot swap: the arrow in the hand while a unit shoots, from the per-frame
@@ -18,14 +19,72 @@ import (
 //   - cases 0x36 / 0x39 (SHTIDLE / SHTIDLEH): the arrow stays;
 //   - cases 0x33 / 0x38 (SHTOUT / SHTOUTH): once the remaining clip time is
 //     at most the release time (releaseLeftMs) the arrow is launched
-//     (0x431480), slot A is cleared and the hand item deleted (0x49F370).
+//     (0x431480), slot A is cleared and the hand item deleted (0x49F370);
+//   - crossbows: at the end of SHTLOAD a non-hero unit whose slot B type
+//     is 0xC (crossbow) sets the hand item to level 3 (vtable +0x18 =
+//     0x4F1760) and moves it to bone tag 3 (0x50A9E0(item, 1)), then plays
+//     SHTLOAD2 (0x32); the bolt stays there through SHTIDLE and SHTOUT until
+//     the release. The controlled hero returns before that check, so the
+//     hero's crossbow bolt stays in the right hand at level 1.
 //
-// The port draws that hand arrow: the ammo item's attach bone and model.
-// [H] the model is the item's last ModelName (ARROW: arrow01_hold.smo); the
-// selection by the item's vtable +0x18(1) was not read. [H] Crossbows
-// (SHTLOAD2, 0x50A9E0) show no hand bolt. [H] The port's AI SHOOT order
-// plays SHTOUT without SHTLOAD / SHTIDLE, so an AI arrow shows from the
-// SHTOUT start until its release.
+// The item's level picks its model (0x4F1760 -> 0x4A3F20): level 0 is the
+// base Model, level L the L-th ModelName line (WEAPON types, 0x4A0160 class
+// 6, T+0x73+4L), an empty entry the base Model. SHTLOAD sets level 1 (ARROW:
+// arrow01.smo), the crossbow load level 3 (CROSSBOW_ARROW:
+// crossbow_arrow_loaded.smo). Bone tags are the fixed table 0x9F7488 (1
+// "bip01 head", 2 "bip01 R Hand", 3 "bip01 L Hand", 4 "bip01 Pelvis", ...)
+// matched to skeleton bones by name (0x5B9AF0 / 0x5BA160); tag 3 is the
+// left hand that holds the crossbow. [H] The port's AI SHOOT order plays
+// SHTOUT without SHTLOAD / SHTLOAD2 / SHTIDLE, so an AI arrow or bolt shows
+// from the SHTOUT start until its release (a crossbow bolt already on the
+// crossbow, as the original's state at SHTOUT).
+
+// crossbowBoneTag3 is entry 3 of the bone tag table 0x9F7488, the bone
+// 0x50A9E0(item, 1) attaches the loaded bolt to.
+const crossbowBoneTag3 = "bip01 L Hand"
+
+// Hand item levels set through vtable +0x18 in 0x7C7AB0.
+const (
+	shotLevelNock     = 1 // case 0x30: the arrow taken from the quiver
+	shotLevelCrossbow = 3 // case 0x30 end, slot B type 0xC: the bolt on the crossbow
+)
+
+// itemLevelModel is 0x4A3F20 for a WEAPON type: level 0 or an empty level
+// entry gives the base Model, level L the L-th ModelName.
+func itemLevelModel(it resources.ItemDef, level int) string {
+	if level >= 1 && level <= len(it.ModelNames) {
+		if m := strings.TrimSpace(it.ModelNames[level-1]); m != "" && !strings.EqualFold(m, "none") {
+			return m
+		}
+	}
+	return strings.TrimSpace(it.Raw["model"])
+}
+
+// shotHandModel returns the model and bone of an ammo item in the hand: the
+// nock (level 1 on the item's attach bone) or the crossbow load (level 3 on
+// bone tag 3). ok is false for an item without an attach bone or model.
+func shotHandModel(it resources.ItemDef, loaded bool) (model, bone string, ok bool) {
+	bone = strings.TrimSpace(it.AttachBoneName)
+	if bone == "" || strings.EqualFold(bone, "none") {
+		return "", "", false
+	}
+	level := shotLevelNock
+	if loaded {
+		level, bone = shotLevelCrossbow, crossbowBoneTag3
+	}
+	model = itemLevelModel(it, level)
+	if model == "" || strings.EqualFold(model, "none") {
+		return "", "", false
+	}
+	return model, bone, true
+}
+
+// crossbowLoaded reports whether a non-hero crossbow unit holds its bolt on
+// the crossbow (level 3, tag 3) during the shot action move: from the end of
+// SHTLOAD (SHTLOAD2, SHTIDLE, SHTIDLEH, SHTOUT, SHTOUTH).
+func crossbowLoaded(move string, crossbow bool) bool {
+	return crossbow && move != "SHTLOAD"
+}
 
 // aiNockLeftMs is _DAT_009D7488 (850.0): the remaining SHTLOAD time at which
 // a non-hero unit takes the arrow in hand.
@@ -52,7 +111,7 @@ func aiArrowInHand(move string, leftMs, releaseMs int) bool {
 	switch move {
 	case "SHTLOAD":
 		return leftMs <= aiNockLeftMs
-	case "SHTIDLE", "SHTIDLEH":
+	case "SHTLOAD2", "SHTIDLE", "SHTIDLEH":
 		return true
 	case "SHTOUT", "SHTOUTH":
 		return leftMs > releaseMs
@@ -66,9 +125,9 @@ func heroArrowInHand(b *heroBow) bool {
 	return b.phase == bowReady || b.phase == bowShoot && !b.launched
 }
 
-// handArrow returns the hand model and bone of cu's ammo item, nil when the
-// unit has no ammo item or no model loader.
-func (ps *playSession) handArrow(cu *cunit) (*weaponModel, string) {
+// handArrow returns the hand model and bone of cu's ammo item (loaded: on
+// the crossbow), nil when the unit has no ammo item or no model loader.
+func (ps *playSession) handArrow(cu *cunit, loaded bool) (*weaponModel, string) {
 	if ps.ai == nil || ps.ai.handModel == nil {
 		return nil, ""
 	}
@@ -76,7 +135,7 @@ func (ps *playSession) handArrow(cu *cunit) (*weaponModel, string) {
 	if !ok || it.count <= 0 {
 		return nil, ""
 	}
-	bone, name, ok := attachedModel(it.def)
+	name, bone, ok := shotHandModel(it.def, loaded)
 	if !ok {
 		return nil, ""
 	}
@@ -93,7 +152,7 @@ func (ps *playSession) updateHandArrows() {
 	if h := ps.hero; h != nil {
 		h.hand, h.handBone = nil, ""
 		if cu := ps.cb.get(int(ps.recno)); cu != nil && heroArrowInHand(&ps.bow) {
-			h.hand, h.handBone = ps.handArrow(cu)
+			h.hand, h.handBone = ps.handArrow(cu, false) // the hero never loads the crossbow
 		}
 	}
 	if ps.mp == nil || ps.ai == nil {
@@ -116,14 +175,19 @@ func (ps *playSession) updateHandArrows() {
 		if !aiArrowInHand(move, left, releaseLeftMs(specialKind(cu.special), false, xbow)) {
 			continue
 		}
-		if m, bone := ps.handArrow(cu); m != nil {
+		if m, bone := ps.handArrow(cu, crossbowLoaded(move, xbow)); m != nil {
 			a.hand = &unitWeapon{mesh: m, bone: bone}
+		}
+	}
+	if d := ps.devHand; d != nil { // JOA_HAND (particles_dev.go)
+		if a := ps.mp.actorByRecno(d.rec); a != nil {
+			a.hand = &d.w
 		}
 	}
 }
 
 // shotMoves are the shot actions of the swap, in lookup order.
-var shotMoves = [...]string{"SHTLOAD", "SHTIDLE", "SHTIDLEH", "SHTOUT", "SHTOUTH"}
+var shotMoves = [...]string{"SHTLOAD", "SHTLOAD2", "SHTIDLE", "SHTIDLEH", "SHTOUT", "SHTOUTH"}
 
 // shotClipIndex maps a clip name of an action set to its shot action. It is
 // built once per action set (at mission load for the placed actors, see

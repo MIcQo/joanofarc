@@ -178,6 +178,11 @@ type cunit struct {
 	diedAt uint32
 	// shape is the type's CollisionType block (shot_hits.go), read once.
 	shape *unitShape
+	// ghost is the translucent mode of a mount after H_DROP (+0x1EC), until
+	// ghostAt (+0x1ED) and a free place; ghosted stays set once it has been
+	// (unit_ghost.go).
+	ghost, ghosted bool
+	ghostAt        uint32
 }
 
 type shot struct {
@@ -304,6 +309,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	cb.addUnit(int(ps.recno), nil, ps.hero.unit, true, ps.heroNation())
 	sortInts(cb.order)
 	ps.mp.corpseAlpha = func(rec int) int { return cb.corpseAlpha(cb.units[rec]) }
+	ps.mp.ghost = cb.ghostState // unit_ghost.go
 	return cb, nil
 }
 
@@ -681,6 +687,7 @@ func (cb *combatSim) hDrop(v *cunit) {
 	if cb.play(v, "H_DROP", false) == nil {
 		cb.play(v, "DNATKED", false)
 	}
+	cb.ghostMount(v) // 0x48B460 action 0x4E: the mount turns translucent (unit_ghost.go)
 }
 
 // clearGround is the probe 0x693170: a ground polygon under the model (the
@@ -1254,6 +1261,7 @@ func (cb *combatSim) regen(u *cunit) {
 
 func (cb *combatSim) updateUnit(u *cunit, dt int) {
 	cb.regen(u)
+	cb.stepGhost(u) // 0x5174E0 (unit_ghost.go)
 	u.invinc = rules.TickInvincibility(u.invinc, int32(dt))
 	if rules.StabilityRegenDue(u.stability, u.stabStamp, cb.clock) {
 		u.stability = rules.StabilityRegen(cb.cc, u.stability, u.action == 0x40 || u.action == 0x41 || u.action == 0x42 || u.action == 0x29, cb.effDef(u))

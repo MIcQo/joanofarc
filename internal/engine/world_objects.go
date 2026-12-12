@@ -114,6 +114,8 @@ func (e *Engine) newWorldObjects(pv *stagePreview) *worldObjects {
 		wo.fx.devSpawn(pivot) // JOA_FX (particles_dev.go)
 		wo.devSelect(pivot)   // JOA_SELECT (particles_dev.go)
 		wo.devBolt()          // JOA_BOLT (particles_dev.go)
+		wo.devGhost(pivot)    // JOA_GHOST (particles_dev.go)
+		wo.devHand(pivot)     // JOA_HAND (particles_dev.go)
 	}
 	return wo
 }

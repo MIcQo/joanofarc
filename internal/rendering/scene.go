@@ -413,22 +413,9 @@ func (s *Scene) renderToTarget(
 	// With a gamma ramp the frame is drawn into an offscreen target and
 	// mapped through the ramp at the end (renderGammaRamp).
 	target := fbo
-	ramp := s.Ramp != nil && !s.rampIdentity(*s.Ramp) && s.shadowQuadMesh != 0
+	ramp := s.rampTarget(winW, winH)
 	if ramp {
-		if s.rampRT.FBO == 0 || s.rampRT.Width != winW || s.rampRT.Height != winH {
-			if s.rampRT.FBO != 0 {
-				dev.DeleteRenderTarget(s.rampRT)
-				s.rampRT = platform.RenderTarget{}
-			}
-			if rt, err := dev.CreateRenderTarget(winW, winH, true); err == nil {
-				s.rampRT = rt
-			}
-		}
-		if s.rampRT.FBO != 0 {
-			fbo = s.rampRT.FBO
-		} else {
-			ramp = false
-		}
+		fbo = s.rampRT.FBO
 	}
 
 	// Bind target framebuffer and clear color/depth/stencil.
@@ -601,6 +588,52 @@ func (s *Scene) renderToTarget(
 	}
 
 	return stats, nil
+}
+
+// rampTarget reports whether the frame goes through the gamma ramp (a ramp
+// that changes the picture and a render target of the window size, made or
+// resized here).
+func (s *Scene) rampTarget(winW, winH int) bool {
+	if s.Ramp == nil || s.shadowQuadMesh == 0 || s.rampIdentity(*s.Ramp) {
+		return false
+	}
+	dev := s.State.Device()
+	if s.rampRT.FBO == 0 || s.rampRT.Width != winW || s.rampRT.Height != winH {
+		if s.rampRT.FBO != 0 {
+			dev.DeleteRenderTarget(s.rampRT)
+			s.rampRT = platform.RenderTarget{}
+		}
+		if rt, err := dev.CreateRenderTarget(winW, winH, true); err == nil {
+			s.rampRT = rt
+		}
+	}
+	return s.rampRT.FBO != 0
+}
+
+// FlushUI draws the queued 2-D batch into the window framebuffer, through
+// the gamma ramp when Ramp is set: the original's SetGammaRamp (0x602CD0)
+// is a device state, so the front end, the loading screen and the credits
+// are mapped by it as well as the mission. Behind the batch the frame is
+// black, ramped like the rest. It returns the draw count.
+func (s *Scene) FlushUI(winW, winH int, widescreen bool) (int, error) {
+	if winW <= 0 {
+		winW = platform.DefaultWidth
+	}
+	if winH <= 0 {
+		winH = platform.DefaultHeight
+	}
+	ramp := s.rampTarget(winW, winH)
+	if ramp {
+		s.State.BindFramebuffer(s.rampRT.FBO)
+		s.State.SetViewport(0, 0, winW, winH)
+		s.State.SetColorMask(true, true, true, true)
+		s.State.Device().Clear(true, true, true, [4]float32{0, 0, 0, 1})
+	}
+	n, err := s.UI2D.Flush(s.State, s.Shaders, winW, winH, widescreen)
+	if err != nil || !ramp {
+		return n, err
+	}
+	return n, s.renderGammaRamp(0, winW, winH)
 }
 
 // renderGammaRamp draws the offscreen frame into target through the gamma

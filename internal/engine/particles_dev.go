@@ -99,3 +99,81 @@ func (wo *worldObjects) devBolt() {
 	lt.l.Burst(now, 1, lightningCamera(wo.pv.pose), rng.New(7))
 	lt.Visible = lt.l.Draw(now, lt.Visible[:0])
 }
+
+// devGhost (JOA_GHOST=n): the n mission units nearest the camera pivot draw
+// in the unit ghost mode (unit_ghost.go), so a -capture frame shows it.
+// Developer hook only: the combat state is not touched.
+func (wo *worldObjects) devGhost(pivot [3]float32) {
+	n, err := strconv.Atoi(os.Getenv("JOA_GHOST"))
+	mp := wo.pv.mission
+	if err != nil || n <= 0 || mp == nil {
+		return
+	}
+	type cand struct {
+		rec int32
+		d   float32
+	}
+	var cs []cand
+	for _, a := range mp.actors {
+		dx, dy := a.pos[0]-pivot[0], a.pos[1]-pivot[1]
+		cs = append(cs, cand{a.recno, dx*dx + dy*dy})
+	}
+	sort.Slice(cs, func(i, j int) bool { return cs[i].d < cs[j].d })
+	set := map[int]bool{}
+	for i := 0; i < n && i < len(cs); i++ {
+		set[int(cs[i].rec)] = true
+	}
+	prev := mp.ghost
+	mp.ghost = func(rec int) (bool, bool) {
+		if set[rec] {
+			return true, true
+		}
+		if prev != nil {
+			return prev(rec)
+		}
+		return false, false
+	}
+}
+
+// devHand (JOA_HAND="CODE[:loaded]"): the mission unit nearest the camera
+// pivot holds item CODE as the shot arrow, at the nock (level 1, attach
+// bone) or loaded on a crossbow (level 3, left hand), so a -capture frame
+// shows the shot swap models (hero_shot_swap.go). Developer hook only.
+func (wo *worldObjects) devHand(pivot [3]float32) {
+	spec := os.Getenv("JOA_HAND")
+	ps, mp := wo.pv.play, wo.pv.mission
+	if spec == "" || ps == nil || mp == nil || ps.cb == nil || ps.cb.items == nil || ps.ai == nil || ps.ai.handModel == nil {
+		return
+	}
+	code, mode, _ := strings.Cut(spec, ":")
+	it, ok := ps.cb.items.ByCode(code)
+	if !ok {
+		return
+	}
+	model, bone, ok := shotHandModel(it, mode == "loaded")
+	if !ok {
+		return
+	}
+	var best *missionActor
+	bd := float32(0)
+	for _, a := range mp.actors {
+		dx, dy := a.pos[0]-pivot[0], a.pos[1]-pivot[1]
+		if d := dx*dx + dy*dy; best == nil || d < bd {
+			best, bd = a, d
+		}
+	}
+	if best == nil {
+		return
+	}
+	ps.devHand = &devHandArrow{rec: best.recno, w: unitWeapon{mesh: ps.ai.handModel(model), bone: bone}}
+	best.hand = &ps.devHand.w // a -capture frame runs no tick
+	if wo.e != nil && wo.e.Logger != nil {
+		wo.e.Logger.Info("JOA_HAND", "rec", best.recno, "model", model, "bone", bone)
+	}
+}
+
+// devHandArrow is the JOA_HAND override of one unit's hand arrow.
+type devHandArrow struct {
+	rec int32
+	w   unitWeapon
+}

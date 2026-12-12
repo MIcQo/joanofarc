@@ -106,3 +106,22 @@ func TestFramePacerFrameLengthEquivalence(t *testing.T) {
 		t.Fatalf("2 ms x 495 = %d, 33 ms x 30 = %d, want 990 both", a, b)
 	}
 }
+
+// TestFramePacerSpread reports the raw and fed frame-time spread of the
+// recorded windowed run (the JOA_PACE_LOG figures of a live run come from the
+// same paceStats).
+func TestFramePacerSpread(t *testing.T) {
+	var p framePacer
+	var st paceStats
+	for i, raw := range recordedSwapDeltas {
+		out := p.next(raw)
+		if i >= paceWindow {
+			st.add(raw, out)
+		}
+	}
+	rm, rsd, fm, fsd := st.spread()
+	t.Logf("raw %.2f +- %.2f ms, fed %.2f +- %.2f ms over %d frames", rm, rsd, fm, fsd, st.n)
+	if fsd*3 > rsd || rm-fm > 0.5 || fm-rm > 0.5 {
+		t.Fatalf("raw %.2f +- %.2f, fed %.2f +- %.2f", rm, rsd, fm, fsd)
+	}
+}

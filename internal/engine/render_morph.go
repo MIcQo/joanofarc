@@ -3,7 +3,9 @@ package engine
 import (
 	"encoding/binary"
 	"math"
+	"os"
 	"path"
+	"strconv"
 	"strings"
 
 	"joanofarc/internal/animation"
@@ -24,6 +26,16 @@ import (
 // each sector's .MA at the sector actor's creation; all are created at the
 // stage load, so the phases agree].
 
+// Stage objects of any other class get the morphs of the STD.SET MORPH
+// table (i49 2): the model resource loader 0x4B18D0 lists the rows whose
+// MODEL_NAME is the model's name, 0x4B0F40 loads <model dir>\<MORPH_FILE>.MDA
+// (0x5C6820) and ANIM\<MORPH_ANIM>.MA (0x5CAE80) into the row, and the item
+// actor builder 0x42F210 copies each into the actor (0x5AE0C0 -> 0x5C7370:
+// the .MA restarts at the actor's creation, looping). Shipped rows:
+// english_flag -> eng_flag, french_flag -> Fre_flag (the stage flags of S2,
+// S3, S4, S5 and S6). [H] The row is matched on the SMO file name (the
+// model code of a stage object is its file name in the shipped data).
+
 // decorMorph is one morphing SMO object.
 type decorMorph struct {
 	m     *animation.Morph
@@ -42,15 +54,17 @@ func (wo *worldObjects) setupDecorMorphs() {
 		return
 	}
 	model := wo.e.stagePropModel()
+	rows := wo.e.morphRows()
 	byKey := map[string][]*decorMorph{}
 	dev := ss.Scene.State.Device()
 	for _, sec := range ss.Scene.Sectors {
 		for i := 0; i < len(sec.Planes); {
 			p := &sec.Planes[i]
-			if !p.Decor || p.Prop <= 0 || int(p.Prop) > len(ss.Stage.Props) {
+			if p.Prop <= 0 || int(p.Prop) > len(ss.Stage.Props) {
 				i++
 				continue
 			}
+			decor := p.Decor
 			// The planes of one prop are consecutive, one per non-empty object.
 			j := i
 			for j < len(sec.Planes) && sec.Planes[j].Prop == p.Prop {
@@ -63,10 +77,19 @@ func (wo *worldObjects) setupDecorMorphs() {
 					file, dir = f, d
 				}
 			}
+			row, hasRow := rows[strings.ToLower(strings.TrimSuffix(path.Base(strings.ReplaceAll(file, "\\", "/")), path.Ext(file)))]
+			if !decor && !hasRow {
+				i = j
+				continue
+			}
 			key := strings.ToLower(dir + "|" + file)
 			objs, ok := byKey[key]
 			if !ok {
-				objs = wo.loadDecorMorph(file, dir, dev)
+				src := morphSource{}
+				if !decor {
+					src = morphSource{mda: row.MorphFile, ma: row.MorphAnim}
+				}
+				objs = wo.loadDecorMorph(file, dir, src, dev)
 				byKey[key] = objs
 				for _, o := range objs {
 					if o != nil {
@@ -82,22 +105,59 @@ func (wo *worldObjects) setupDecorMorphs() {
 			i = j
 		}
 	}
+	// Developer hook (no original counterpart): JOA_MORPH_MS starts the
+	// preview's morph clock there, so -capture frames show other poses.
+	if v, err := strconv.Atoi(os.Getenv("JOA_MORPH_MS")); err == nil && v > 0 {
+		wo.morphMs = float64(v)
+	}
 	if len(wo.morphs) > 0 && wo.e.Logger != nil {
 		wo.e.Logger.Debug("decoration morphs", "objects", len(wo.morphs), "models", len(byKey))
 	}
 }
 
+// morphSource names the .MDA and .MA of a morph model; empty names are the
+// model's own (class 6 decorations: <model>.MDA, anim\<model>.MA).
+type morphSource struct{ mda, ma string }
+
+// morphRows indexes the STD.SET MORPH rows by lower-case model name (nil
+// without data); the first row of a model wins [H: no shipped model has two].
+func (e *Engine) morphRows() map[string]resources.MorphRow {
+	if e == nil || e.FS == nil {
+		return nil
+	}
+	std, err := resources.LoadSTDSet(e.FS)
+	if err != nil {
+		return nil
+	}
+	out := map[string]resources.MorphRow{}
+	for _, r := range std.Morph {
+		k := strings.ToLower(strings.TrimSpace(r.ModelName))
+		if _, dup := out[k]; !dup && k != "" {
+			out[k] = r
+		}
+	}
+	return out
+}
+
 // loadDecorMorph returns, per non-empty SMO object of file, its morph (nil
 // for an object without morph vertices); nil when the model has no .MDA or
 // .MA.
-func (wo *worldObjects) loadDecorMorph(file, dir string, dev platform.RenderDevice) []*decorMorph {
+func (wo *worldObjects) loadDecorMorph(file, dir string, src morphSource, dev platform.RenderDevice) []*decorMorph {
 	fs := wo.e.FS
 	smo, smoPath, err := resources.LoadSMO(fs, file, dir)
 	if err != nil {
 		return nil
 	}
 	base := strings.TrimSuffix(smoPath, path.Ext(smoPath))
-	mb, err := fs.ReadFile(base + ".MDA")
+	mdaPath := base + ".MDA"
+	maPath := path.Join(path.Dir(smoPath), "anim", path.Base(base)+".MA")
+	if src.mda != "" {
+		mdaPath = path.Join(path.Dir(smoPath), strings.TrimSpace(src.mda)+".MDA")
+	}
+	if src.ma != "" {
+		maPath = path.Join(path.Dir(smoPath), "anim", strings.TrimSpace(src.ma)+".MA")
+	}
+	mb, err := fs.ReadFile(mdaPath)
 	if err != nil {
 		return nil
 	}
@@ -105,7 +165,7 @@ func (wo *worldObjects) loadDecorMorph(file, dir string, dev platform.RenderDevi
 	if err != nil {
 		return nil
 	}
-	ab, err := fs.ReadFile(path.Join(path.Dir(smoPath), "anim", path.Base(base)+".MA"))
+	ab, err := fs.ReadFile(maPath)
 	if err != nil {
 		return nil
 	}

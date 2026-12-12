@@ -175,15 +175,17 @@ func (e *Engine) prewarmWeaponModels() error {
 		warm(pv.actor.unit.Code)
 	}
 	// Ammunition: the shot arrow drawn in the hand (hero_shot_swap.go) is
-	// the ammo slot item's model, and any ammo item can reach that slot
+	// the ammo slot item's level 1 model (level 3 when loaded on a crossbow), and any ammo item can reach that slot
 	// (spawn srangeweaponid, pick-ups, the inventory), so all of them load
 	// here rather than on the first shot.
 	for _, it := range items.Items {
 		if !ui.IsAmmo(ui.ItemTypeID(it.ItemType)) {
 			continue
 		}
-		if _, model, ok := attachedModel(it); ok {
-			c.load(model)
+		for _, loaded := range [...]bool{false, true} { // nock and crossbow load models
+			if model, _, ok := shotHandModel(it, loaded); ok {
+				c.load(model)
+			}
 		}
 	}
 	return nil

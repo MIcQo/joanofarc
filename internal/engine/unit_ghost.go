@@ -1,0 +1,121 @@
+package engine
+
+import (
+	"joanofarc/internal/rendering"
+)
+
+// Unit ghosts: the translucent actor mode 0x5AE590 on units (i30c Gap 3,
+// i39 2.6, i49 1). Its nine call sites are the camera collision (0x424010,
+// 0x4258F0: CanTransparent props, camera_collide.go), the RTS camera frustum
+// pass 0x452D20 (CanTransparent props in camera mode 4), the item preview
+// actor 0x681070, the UI model preview 0x6BA4B0, and the two unit sites
+// below; nothing in the image draws a unit translucent behind geometry, near
+// the camera, for stealth or for selection, and the corpse fade is the
+// separate dead-unit alpha (combat_kill.go).
+//
+//   - 0x48B460, action 0x4E (H_DROP, the rider knocked off): the mount
+//     (rider +0x1E2, when it exists) is unhooked from the rider (0x482930(0):
+//     mount +0x1E6 = 0, +0x102 = 1), its body collision is switched off
+//     (actor +0xB8 = 0), its actor goes translucent (0x5AE590(1): every
+//     material in the transparent pass with the soft alpha reference,
+//     attachments alpha 0x60) with the body colour alpha 0xAA (0x5E95B0),
+//     and mount +0x1ED = game clock + 3000, +0x1EC = 1.
+//   - 0x5174E0, the per-unit tick, for body shape 2 (HORSE) with +0x1EC set
+//     and +0x1ED < game clock: collision back on, then 0x693170 (ground under
+//     the actor and no other body overlapping it, clearGround): blocked keeps
+//     the ghost (alpha 0xAA again, collision off), free ends it (0x5AE590(0),
+//     +0x1EC = +0x1ED = 0).
+//
+// 0x5AE590(0) restores RS and pass key only: the soft alpha reference stays
+// on the actor's materials for the rest of its life, as here.
+//
+// [H] The port keeps the mount's rider link (+0x1E6) and its collision: the
+// port's mount code reads +0x1E6 to find a free horse and its rider still
+// holds +0x1E2 (hDrop), and unit bodies do not block each other in the port.
+
+const (
+	ghostMs        = 3000 // 0x48B460: +0x1ED = clock + 3000
+	ghostBodyAlpha = 0xAA // 0x48B460 / 0x5174E0 body colour alpha
+	horseShape     = 2    // type +0x118 tested by 0x5174E0
+)
+
+// ghostMount is the 0x4E branch of 0x48B460 for rider v.
+func (cb *combatSim) ghostMount(v *cunit) {
+	r := cb.record(v)
+	if r == nil {
+		return
+	}
+	m := cb.units[int(rdI16(r.Raw[:], unitOffMount))]
+	if m == nil || m == v {
+		return
+	}
+	m.ghost, m.ghosted = true, true
+	m.ghostAt = cb.clock + ghostMs
+}
+
+// stepGhost is the 0x5174E0 check for u: the ghost of a body shape 2 unit
+// ends once its timer has run out and its place is free.
+func (cb *combatSim) stepGhost(u *cunit) {
+	if !u.ghost || specialKind(u.special) != horseShape || u.ghostAt >= cb.clock {
+		return
+	}
+	if cb.ghostClear(u) {
+		u.ghost, u.ghostAt = false, 0
+	}
+}
+
+// ghostClear is clearGround for a ghosted mount, leaving out the units whose
+// mount (+0x1E2) is u. [H] The original unhooks the rider (0x482930(0)), so
+// only other bodies can block; the port keeps the link, and a rider still on
+// the horse's spot would otherwise keep it translucent for ever.
+func (cb *combatSim) ghostClear(u *cunit) bool {
+	p := cb.pos(u)
+	for _, o := range cb.units {
+		if o == u || !cb.alive(o) {
+			continue
+		}
+		if r := cb.record(o); r != nil && int(rdI16(r.Raw[:], unitOffMount)) == u.rec {
+			continue
+		}
+		q := cb.pos(o)
+		dx, dy := p[0]-q[0], p[1]-q[1]
+		if r := u.radius + o.radius; dx*dx+dy*dy < r*r {
+			return false
+		}
+	}
+	return true
+}
+
+// ghostState reports the draw state of unit rec: on while translucent,
+// ghosted once it has ever been (the sticky soft alpha reference).
+func (cb *combatSim) ghostState(rec int) (on, ghosted bool) {
+	if u := cb.units[rec]; u != nil {
+		return u.ghost, u.ghosted
+	}
+	return false, false
+}
+
+// applyGhost rewrites the planes of one unit (body planes first, weapon
+// planes from weapons on) for the translucent mode: body alpha 0xAA,
+// attachments 0x60, transparent pass, soft alpha reference. Off but ghosted
+// before, only the soft alpha reference stays.
+func applyGhost(planes []rendering.RenderPlane, weapons int, on bool) {
+	soft := rendering.AlphaRef(rendering.FlagSoftAlpha)
+	for i := range planes {
+		p := &planes[i]
+		p.AlphaRef = soft
+		if !on {
+			continue
+		}
+		a := float32(ghostBodyAlpha) / 255
+		if i >= weapons {
+			a = float32(rendering.TranslucentAlpha) / 255
+		}
+		d := p.Diffuse
+		if d == ([4]float32{}) {
+			d = [4]float32{1, 1, 1, 1}
+		}
+		d[3] *= a
+		p.Diffuse, p.Transparent = d, true
+	}
+}

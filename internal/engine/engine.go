@@ -9,11 +9,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
 	"time"
 
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
@@ -313,6 +315,9 @@ func (e *Engine) StepFrame(dt time.Duration) {
 		}
 		if e.MaxTicks > 0 && e.Clock.Tick >= e.MaxTicks {
 			e.QuitRequested = true
+			if rendered {
+				e.devShot() // JOA_SHOT: the last presented frame, any mode
+			}
 		}
 		if rendered {
 			e.Window.SwapBuffers()
@@ -413,6 +418,8 @@ func (e *Engine) Run(ctx context.Context) error {
 	monoMS := func(t time.Time) int64 { return baseMS + t.Sub(start).Milliseconds() }
 	prevMS := baseMS
 	var pace framePacer
+	var stats paceStats
+	paceLog := os.Getenv("JOA_PACE_LOG") != "" // raw vs fed frame time at exit
 	if e.OriginalLoop {
 		if e.Clock.Tick == 0 {
 			e.Clock.Seed(baseMS)
@@ -446,9 +453,15 @@ func (e *Engine) Run(ctx context.Context) error {
 			nowMS = monoMS(now)
 			dt = time.Duration(nowMS-prevMS) * time.Millisecond
 			prevMS = nowMS
-			if !synthetic {
-				// Even out the swap jitter of the real clock (loop_pace.go).
-				dt = time.Duration(pace.next(dt.Milliseconds())) * time.Millisecond
+			if !synthetic && e.Config.Window.VSync {
+				// Even out the swap jitter of a synchronised swap
+				// (loop_pace.go); unsynchronised, dt stays raw as in the
+				// original.
+				raw := dt.Milliseconds()
+				dt = time.Duration(pace.next(raw)) * time.Millisecond
+				if paceLog {
+					stats.add(raw, dt.Milliseconds())
+				}
 			}
 		} else {
 			dt = now.Sub(last)
@@ -472,6 +485,10 @@ func (e *Engine) Run(ctx context.Context) error {
 		}
 	}
 
+	if paceLog {
+		rm, rsd, fm, fsd := stats.spread()
+		e.Logger.Info("frame pacing", "frames", stats.n, "stalls", stats.hitches, "raw_mean_ms", rm, "raw_sd_ms", rsd, "fed_mean_ms", fm, "fed_sd_ms", fsd)
+	}
 	e.Logger.Info("engine stopped",
 		"ticks", e.Clock.Tick,
 		"logic_frames", e.LogicFrames,
@@ -504,4 +521,20 @@ func (e *Engine) LevelTable() *entities.LevelTable {
 		}
 	}
 	return e.levels
+}
+
+// devShot (JOA_SHOT=out.png) writes the window framebuffer of the frame
+// about to be presented, so a -ticks run captures any mode (front end,
+// loading, mission with its HUD). Developer hook only.
+func (e *Engine) devShot() {
+	out := os.Getenv("JOA_SHOT")
+	if out == "" || e.Window == nil || e.Window.RenderDevice() == nil {
+		return
+	}
+	w, h := e.Window.FramebufferSize()
+	dev := e.Window.RenderDevice()
+	dev.BindFramebuffer(0)
+	if err := rendering.WriteCaptureFile(out, w, h, dev.ReadPixelsRGBA(0, 0, w, h)); err != nil {
+		e.Logger.Warn("JOA_SHOT", "err", err)
+	}
 }

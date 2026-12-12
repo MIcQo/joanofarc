@@ -96,6 +96,8 @@ type missionPreview struct {
 	// corpseAlpha is the combat sim's fade of a dead unit (0..255, 255 =
 	// opaque); nil draws every actor opaque.
 	corpseAlpha func(rec int) int
+	// ghost is the combat sim's translucent mode of a unit (unit_ghost.go).
+	ghost func(rec int) (on, ghosted bool)
 	// modelHidden is the RTS fog gate 0x7190B0 (minimap_play.go); nil hides
 	// nothing.
 	modelHidden func(rec int) bool
@@ -402,7 +404,13 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 		a.palette = animation.Palette(pose, a.palette)
 		first := len(out)
 		out = a.mesh.AppendPlanes(out, "unit", a.model, a.palette)
+		body := len(out) - first
 		out = a.appendWeapons(out, pose)
+		if mp.ghost != nil {
+			if on, ghosted := mp.ghost(int(a.recno)); ghosted {
+				applyGhost(out[first:], body, on)
+			}
+		}
 		if mp.corpseAlpha != nil {
 			if al := mp.corpseAlpha(int(a.recno)); al < 255 {
 				// Fading corpse: vertex alpha scales the diffuse; the alpha test

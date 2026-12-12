@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -176,16 +175,110 @@ func (b *saveDirBackend) refresh() {
 
 // sortSaveItems is the save list order of 0x4770A0: entries are read in
 // reverse directory order (the loop runs from the last file found down) and
-// sorted by the comparator 0x477BD0, descending on the 64-bit header FILETIME
-// UTC at slot +0x108 (high dword +0x10C first), ties -1. The key is the full
-// 100 ns value, not the local time in seconds. [H] Ties keep the reverse
-// directory order (the CRT qsort order of tied entries was not reproduced;
-// two saves with the same 100 ns stamp do not occur in practice).
+// sorted by the CRT qsort 0x7B2D55 (via 0x5850B0) with the comparator
+// 0x477BD0: descending on the 64-bit header FILETIME UTC at slot +0x108
+// (high dword +0x10C first), and -1 (never 0) for equal stamps. The key is
+// the full 100 ns value, not the local time in seconds. Because the
+// comparator never reports a tie, the order of equal stamps is the one the
+// MSVC qsort produces, so the sort itself is reproduced (msvcQsort).
 func sortSaveItems[T any](items []T, key func(i int) uint64) {
 	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
 		items[i], items[j] = items[j], items[i]
 	}
-	sort.SliceStable(items, func(a, b int) bool { return key(a) > key(b) })
+	keys := make([]uint64, len(items))
+	for i := range items {
+		keys[i] = key(i)
+	}
+	idx := make([]int, len(items))
+	for i := range idx {
+		idx[i] = i
+	}
+	msvcQsort(idx, func(a, b int) int { return saveCompare(keys[a], keys[b]) })
+	out := make([]T, len(items))
+	for i, k := range idx {
+		out[i] = items[k]
+	}
+	copy(items, out)
+}
+
+// saveCompare is 0x477BD0 on two FILETIME keys: -1 when a is newer, 1 when
+// older, -1 when equal.
+func saveCompare(a, b uint64) int {
+	if a > b {
+		return -1
+	}
+	if a < b {
+		return 1
+	}
+	return -1
+}
+
+// msvcQsort is the MSVC CRT qsort of the original (0x7B2D55, shortsort
+// 0x7B2EA9, swap 0x7B2EF7), step for step, so elements the comparator does
+// not separate end up where the original puts them: partitions of at most
+// 8 elements are selection-sorted by moving the maximum (first one found
+// with cmp > 0) to the end; larger ones swap the middle element to the
+// front as pivot, scan up while cmp(x, pivot) <= 0 and down while
+// cmp(x, pivot) >= 0, then push the larger side and loop on the smaller.
+func msvcQsort[T any](a []T, cmp func(x, y T) int) {
+	if len(a) < 2 {
+		return
+	}
+	var loStk, hiStk [30]int
+	sp := 0
+	lo, hi := 0, len(a)-1
+	for {
+		if n := hi - lo + 1; n <= 8 {
+			for h := hi; h > lo; h-- { // shortsort 0x7B2EA9
+				m := lo
+				for p := lo + 1; p <= h; p++ {
+					if cmp(a[p], a[m]) > 0 {
+						m = p
+					}
+				}
+				a[m], a[h] = a[h], a[m]
+			}
+		} else {
+			mid := lo + n/2
+			a[mid], a[lo] = a[lo], a[mid]
+			loguy, higuy := lo, hi+1
+			for {
+				for loguy++; loguy <= hi && cmp(a[loguy], a[lo]) <= 0; loguy++ {
+				}
+				for higuy--; higuy > lo && cmp(a[higuy], a[lo]) >= 0; higuy-- {
+				}
+				if higuy < loguy {
+					break
+				}
+				a[loguy], a[higuy] = a[higuy], a[loguy]
+			}
+			a[lo], a[higuy] = a[higuy], a[lo]
+			if higuy-1-lo >= hi-loguy {
+				if lo+1 < higuy {
+					loStk[sp], hiStk[sp] = lo, higuy-1
+					sp++
+				}
+				if loguy < hi {
+					lo = loguy
+					continue
+				}
+			} else {
+				if loguy < hi {
+					loStk[sp], hiStk[sp] = loguy, hi
+					sp++
+				}
+				if lo+1 < higuy {
+					hi = higuy - 1
+					continue
+				}
+			}
+		}
+		sp--
+		if sp < 0 {
+			return
+		}
+		lo, hi = loStk[sp], hiStk[sp]
+	}
 }
 
 func (b *saveDirBackend) Slots() []ui.SaveSlot { return b.slots }
@@ -455,6 +548,9 @@ func (h *hudRuntime) buyState(sc *missionScript, ps *playSession) *ui.BuyState {
 				if !ok {
 					continue
 				}
+				if sc.unitsHost != nil && shopSkipsUnique(sc.unitsHost, sc.items.IDByCode(e.Code)) {
+					continue
+				}
 				stock = append(stock, ui.ShopItem{Code: d.Code, Name: itemName(d), Price: d.Price, Qty: e.Quantity,
 					Level: e.Level, W: max(1, d.Width), H: max(1, d.Height), Stack: max(1, d.Quantity)})
 			}
@@ -466,6 +562,18 @@ func (h *hudRuntime) buyState(sc *missionScript, ps *playSession) *ui.BuyState {
 		h.sc.buyBag = bag
 	}
 	return b
+}
+
+// shopSkipsUnique is the stock filter of 0x4697C0 (shop_set_sell_item_list
+// 0x654E30) and of the hourly restock 0x4699F0: a list entry whose item type
+// is unique (+0x25B) and already handed out (0x472740, unique_drop.go) is not
+// stocked. [H] The original filters when the list is set and at each restock
+// (every 3,600,000 ms of game time while the shop may regenerate) and keeps
+// the stock between visits; the port rebuilds the stock from the list each
+// time the buy screen opens, so it filters at every opening. Buying does not
+// register a unique (0x495F40 has no buy-screen caller, i48 4).
+func shopSkipsUnique(h *unitsHost, id int) bool {
+	return h.uniqueItem(id) && h.uniqueHandedOut(id)
 }
 
 func (h *hudRuntime) letterModel(sc *missionScript) *ui.LetterModel {
