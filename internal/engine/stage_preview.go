@@ -37,6 +37,10 @@ type stagePreview struct {
 	// cull is the frame's view-frustum cull of the actor planes (render_cull.go);
 	// off unless refreshActorsFor armed it for the frame's camera.
 	cull viewCull
+	// day is the mission time of day (daytime.go); nil in a plain stage
+	// preview. lightOverride: -light-stage pins the scene's stage.
+	day           *dayClock
+	lightOverride bool
 }
 
 // refreshActors hands the populated units and the -actor to the scene, all
@@ -247,10 +251,34 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			minute = 720 // noon
 		}
 		pv = &stagePreview{
-			stage:   ss,
-			pose:    pose,
-			minute:  minute,
-			weather: rendering.WeatherNone,
+			stage:         ss,
+			pose:          pose,
+			minute:        minute,
+			weather:       rendering.WeatherNone,
+			lightOverride: opts.LightStage != "",
+		}
+		if mw != nil {
+			// A mission runs the time of day from set_game_start_date
+			// (0x659550 -> 0x4A5630 snap; daytime.go).
+			var ws *gscript.WorldState
+			if scenario != nil {
+				ws = scenario.State()
+				if opts.Minute <= 0 {
+					minute = worldDayMinute(ws)
+				}
+			}
+			var sched *resources.DaySchedule
+			if ss.Scene.Lights != nil {
+				sched = ss.Scene.Lights.Schedule
+			}
+			pv.day = newDayClock(sched, minute)
+			if ws != nil {
+				ws.DaySnap = false
+				if ws.DayClock {
+					ws.DayMinute = minute
+				}
+			}
+			pv.syncDayLight(ws)
 		}
 		e.preview = pv
 		return nil
@@ -377,7 +405,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			}
 			cam := rendering.NewCamera(pv.pose, w, h)
 			pv.refreshActorsFor(cam, w, h) // the frame's cull, as in play
-			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.minute, pv.weather, e.Rules)
+			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.renderMinute(), pv.weather, e.Rules)
 			if err != nil {
 				return fmt.Errorf("engine: capture %s: %w", opts.CaptureOut, err)
 			}
@@ -477,7 +505,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					pv.refreshActors() // the camera moved since the cull: draw every actor
 				}
 				cam := rendering.NewCamera(pv.pose, fbW, fbH)
-				if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.minute, pv.weather, e.Rules); err != nil {
+				if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.renderMinute(), pv.weather, e.Rules); err != nil {
 					e.Logger.Error("stage render error", "err", err)
 				}
 			},
@@ -566,19 +594,23 @@ func (pv *stagePreview) updateCamera(dt float32, in platform.InputSnapshot, e *E
 	case in.IsKeyPressed(platform.Key1):
 		pv.minute = 360
 		pv.stage.Scene.ForcedLightStage = ""
+		pv.jumpDay()
 	case in.IsKeyPressed(platform.Key2):
 		pv.minute = 720
 		pv.stage.Scene.ForcedLightStage = ""
+		pv.jumpDay()
 	case in.IsKeyPressed(platform.Key3):
 		pv.minute = 1080
 		pv.stage.Scene.ForcedLightStage = ""
+		pv.jumpDay()
 	case in.IsKeyPressed(platform.Key4):
 		pv.minute = 1400
 		pv.stage.Scene.ForcedLightStage = ""
+		pv.jumpDay()
 	case in.IsKeyPressed(platform.KeyF12):
 		pv.refreshActors() // the last frame's list is culled for the window's aspect
 		cam := rendering.NewCamera(pv.pose, rendering.SavePreviewWidth, rendering.SavePreviewHeight)
-		bmp, err := pv.stage.Scene.RenderSavePreviewBMP(cam, pv.minute, pv.weather, e.Rules)
+		bmp, err := pv.stage.Scene.RenderSavePreviewBMP(cam, pv.renderMinute(), pv.weather, e.Rules)
 		if err == nil {
 			out := filepath.Join(e.Config.SaveDir, "preview.bmp")
 			_ = os.MkdirAll(e.Config.SaveDir, 0o755)

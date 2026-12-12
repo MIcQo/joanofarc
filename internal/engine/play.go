@@ -37,6 +37,8 @@ type playSession struct {
 	cam            *input.Camera
 	cutCam         *cutCamera             // script cut-scene camera blend, nil when cut or idle
 	cutTpl         *resources.CameraTrack // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
+	cutSaved       input.Pose             // gameplay camera pose when the cut scene took the camera (slot +0x30)
+	cutSavedOK     bool
 	rts            *input.RTS
 	crit           *criticalStrip // CRITICAL combo strip (critical_play.go)
 	// rtsUnits, rtsPick and rtsCur are the last RTS frame's projected units, pick
@@ -385,12 +387,17 @@ func (ps *playSession) tick(dtMs int) {
 			ps.stepAudio(dtMs, false) // directors and fades keep running in the pause
 			return
 		}
+		ps.pv.stepDayClock(sc.State(), dtMs) // 0x476BB0 runs before the script VM
 		if err := ps.runMissionScript(sc, dtMs); err != nil {
 			sc.failure = err
 			sc.log.Error("mission script stopped", "err", err)
 			return
 		}
+		ps.pv.syncDayLight(sc.State()) // 0x4A7F70 in the camera update
 		ps.stepCutCamera(sc, dtMs)
+	} else if ps.pv != nil {
+		ps.pv.stepDayClock(nil, dtMs)
+		ps.pv.syncDayLight(nil)
 	}
 	ps.Ticks++
 	if ps.ai != nil {

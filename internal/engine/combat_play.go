@@ -513,6 +513,7 @@ func (cb *combatSim) beginSwing(rec, action int, act *animation.Action) {
 		sw.light = cu.hero && sw.letter == 'A'
 	}
 	cu.sw, cu.action = sw, action
+	cb.actionStartFX(cu, act) // emitter slots 0 and 1 (particles_hooks.go)
 }
 
 func (cb *combatSim) endAttack(rec int) {
@@ -855,8 +856,10 @@ func (cb *combatSim) melee(a, v *cunit) {
 		cb.Blocks++
 		cb.ps.audio.playCodeAt("GUARD", cb.pos(v)) // 0x504E68 (i17 Q1.21)
 		cb.blockSound(v)
+		cb.blockFX(v) // DEFEND slot 5 (particles_hooks.go)
 		return
 	}
+	cb.hitFX(a, v) // attacker script slot 4 on the victim, 0x5048B0 (particles_hooks.go)
 	rolled := 0
 	if sw.action == 0x22 {
 		rolled = 50 + int(cb.rng.Range(51)) // random(50..100) pierce of a DOWN attack

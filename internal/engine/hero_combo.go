@@ -73,3 +73,53 @@ func (ps *playSession) comboLearned(combo string) bool {
 	})
 	return found
 }
+
+// UPITEM skill kinds of the special attacks (0x531BA0).
+const (
+	skillJumpAttackB  = 0xA
+	skillDownAttack   = 0xB
+	skillRushAttack   = 0xC
+	skillEnergyAttack = 0xD
+	skillHorseAttackB = 0x10
+)
+
+// skillTakenAny is 0x50D320(kind): some entry of the kind has taken > 0.
+func (ps *playSession) skillTakenAny(kind int) bool {
+	found := false
+	ps.playerSkills(func(e entities.SkillEntry, r resources.UpItemRow) bool {
+		found = upKind(r.Type) == kind && e.Taken > 0
+		return found
+	})
+	return found
+}
+
+// energySkillTaken is 0x50D4B0: the taken count of the last ENERGY_ATTACK
+// entry (0 when none).
+func (ps *playSession) energySkillTaken() int {
+	n := 0
+	ps.playerSkills(func(e entities.SkillEntry, r resources.UpItemRow) bool {
+		if upKind(r.Type) == skillEnergyAttack {
+			n = e.Taken
+			return true
+		}
+		return false
+	})
+	return n
+}
+
+// skillValue is 0x50D3D0(kind, 0): the learned count of the last entry of the
+// kind with taken == slots (0 when none). [H] JUMP_ATTACK_B and
+// HORSE_ATTACK_B are not UPITEM rows, so the original appends a junk entry
+// (item 0) whose kind is read from before the table [U i24]; the port never
+// creates it, so those two skills are never learned.
+func (ps *playSession) skillValue(kind int) int {
+	v := 0
+	ps.playerSkills(func(e entities.SkillEntry, r resources.UpItemRow) bool {
+		if upKind(r.Type) == kind && e.Taken == e.Slots {
+			v = e.Learned
+			return true
+		}
+		return false
+	})
+	return v
+}

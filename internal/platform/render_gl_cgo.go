@@ -620,6 +620,8 @@ func glBlend(f BlendFactor) uint32 {
 		return gl.DST_ALPHA
 	case BlendOneMinusDstAlpha:
 		return gl.ONE_MINUS_DST_ALPHA
+	case BlendDstColor:
+		return gl.DST_COLOR
 	default:
 		return gl.ONE
 	}

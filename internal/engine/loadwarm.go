@@ -162,7 +162,7 @@ func (e *Engine) warmGPU() error {
 		pv.hud.draw(pv.play, pv.mission.script, 0) // dt 0: queues the HUD batch only
 	}
 	cam := rendering.NewCamera(pv.pose, fbW, fbH)
-	return pv.stage.Scene.PrewarmFrame(cam, fbW, fbH, pv.minute, pv.weather, e.Rules)
+	return pv.stage.Scene.PrewarmFrame(cam, fbW, fbH, pv.renderMinute(), pv.weather, e.Rules)
 }
 
 // warmSaveData builds what the mission-start auto-save reads (object type

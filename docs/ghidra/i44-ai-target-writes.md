@@ -116,7 +116,7 @@ return best
 
 **Selection modes** (`u+0x16B`, set by `set_unit_attack_behaviour`):
 All of this happens after the first gate `d2(centre) <= bestD` (line 346). `bestD` (local_68) starts at `r*r`. Modes 1, 4 and 5 overwrite it with the chosen candidate's distance; modes 2 and 3 never touch it, so their gate stays `r*r`.
-- **1 NEAREST.** With fromLeader, `d2` is **recomputed from u's own position** (`0x60CC90(u+0xE, c+0xE)`) after the range gates. Quirk: `bestD` then holds a self-distance, while the next candidate's first gate compares its centre-distance against it. The first accepted candidate is taken when `rc*rc <= bestD`, which is true while `bestD` is still `r*r`. For a class-0 candidate with `r >= 400`, `rc*rc < r*r`, so it is not auto-taken. Then `d2 < bestD && rand(100) < 51` replaces. Equal distance never replaces.
+- **1 NEAREST.** With fromLeader, `d2` is **recomputed from u's own position** (`0x60CC90(u+0xE, c+0xE)`) after the range gates. Quirk: `bestD` then holds a self-distance, while the next candidate's first gate compares its centre-distance against it. The first accepted candidate is taken when `rc*rc <= bestD`, which is true while `bestD` is still `r*r`. The comparison uses `r*r` (`param_3 * param_3`), not `rc*rc`, so a class-0 candidate with `r >= 400` is also auto-taken (corrected 2026-12-12, see the note below). Then `d2 < bestD && rand(100) < 51` replaces. Equal distance never replaces.
 - **2 WEAKEST.** `hp + extra*maxHP`. The first is taken; strictly lower and `rand < 51` replaces.
 - **3 tier** `+0x104`. The first is taken; strictly higher and `rand < 51` replaces.
 - **4 class priority.** Archer classes 5/6 are preferred. The first candidate is taken (`bestD == r*r` or `best == 0`). After that:
@@ -176,6 +176,8 @@ LOS runs from `(u.x, u.y, u.z + eye)` to the candidate's feet. It uses `0x560D80
 - `"T"`: return the target when the record exists, even if dead.
 
 ---
+
+> **Correction (2026-12-12):** the earlier wording of Q2 mode 1 said class-0 candidates at `r >= 400` are not auto-taken. The decompile of `0x54B480` (dq.py f, line 483) reads `if ((float)(param_3 * param_3) <= local_68) { local_68 = local_ac; local_78 = recno; }`. The left side is the unreduced `r*r`, never `rc*rc` (`rc = trunc(r/1.2)` is used only by the range gate `d2 > rc*rc` before the selection). While `bestD` is still `r*r` the first accepted candidate is therefore taken for every class. Checked against the dump on this date. The Go port should not skip the auto-take for class 0.
 
 ## Q3. Formation slot vs own target for a team member
 

@@ -502,6 +502,9 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	if sd := ws.StartDate; sd != [6]int{} {
 		minute = float32(sd[3]) // headless: the clock stays at set_game_start_date's minute
 	}
+	if ws.DayClock {
+		minute = ws.DayMinute // the live clock (daytime.go)
+	}
 	if s.minute != nil {
 		minute = s.minute()
 	}
@@ -736,6 +739,7 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 			ws := m.State()
 			ws.StartDate[0], ws.StartDate[1], ws.StartDate[2] = int(c.Year), int(c.Month), int(c.Day)
 			ws.StartDate[3] = int(c.Minutes)
+			ws.DayMinute, ws.DayClock = c.Minutes, true
 			if s.setMinute != nil {
 				s.setMinute(c.Minutes)
 			}

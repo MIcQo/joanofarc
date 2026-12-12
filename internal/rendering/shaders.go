@@ -39,6 +39,7 @@ type ShaderKey struct {
 	ClipPlane   bool
 	AlphaTest   bool
 	VertexColor bool
+	Unlit       bool  // light 0: the fragment is texture x material x vertex colour
 	WaterLevel  uint8 // 0 = static, 1 = env-map, 2 = planar reflection
 	WaterEMBM   bool
 }
@@ -276,6 +277,9 @@ out vec4 FragColor;
 `)
 	if key.VertexColor {
 		fb.WriteString("    matCol *= vColor;\n")
+	}
+	if key.Unlit {
+		fb.WriteString("    lit = vec3(1.0);\n")
 	}
 	fb.WriteString(`
     vec3 rgb = tex.rgb * matCol.rgb * lit;

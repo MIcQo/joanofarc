@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
 
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
@@ -121,5 +123,75 @@ func TestM5LaHireSpeechBriefNotBlack(t *testing.T) {
 	eng.Modes.Handler().Render(eng.Window)
 	if dev.DrawCalls-before < 100 {
 		t.Fatalf("scene did not draw behind the brief: %d draw calls", dev.DrawCalls-before)
+	}
+}
+
+// end_cut_scene(1) on the live mission-1 session: the camera glides from the
+// cut-scene pose back to the gameplay pose saved when the cut scene took the
+// camera, over the 5200 ms cut_scene_move track, with the controls locked
+// until the glide ends; 2 ms and 33 ms frames give the same path.
+func TestCutSceneEndGlidesBackToGameplayPose(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	dir := t.TempDir()
+	eng, err := Boot(BootOptions{DataDir: root, Override: dir, ConfigPath: filepath.Join(dir, "joa.toml"),
+		Headless: true, Mission: 1, Play: true, NoAI: true, FixedTick: true,
+		Time: NewSyntheticTime(), MaxTicks: 2, SimSeed: 1, CosmeticSeed: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Close()
+	if err := eng.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ps := eng.preview.play
+	sc := ps.mp.script
+	ws := sc.State()
+	if ps.cutTpl == nil {
+		t.Fatal("no cut_scene_move template")
+	}
+	o := ps.mp.stage.Origin
+	run := func(step int) (mid, last input.Pose, lockedAt3s bool) {
+		ps.cam.SetMode(input.CameraFollow)
+		ps.cam.Pose = input.Pose{X: ps.pos[0], Y: ps.pos[1], Z: ps.pos[2] + 50, HDir: 30, VDir: 11, Dist: 187.5}
+		saved := ps.cam.Pose
+		now := int64(1_000_000)
+		ws.Cut = gscript.CutScene{Busy: true, Active: true, State: 2, Clock: now}
+		ws.Camera = append(ws.Camera, gscript.CameraCmd{HasPose: true,
+			Pose: [6]float64{float64(o[0] + ps.pos[0] + 300), float64(o[1] + ps.pos[1]), float64(ps.pos[2] + 100), 500, 120, 30}})
+		ps.stepCutCamera(sc, step)
+		if ps.cam.Mode != input.CameraScript || ps.cutSaved != saved {
+			t.Fatalf("cut camera not taken: mode %v saved %+v", ps.cam.Mode, ps.cutSaved)
+		}
+		// end_cut_scene(1): state 4, +0x13, track queued.
+		ws.Cut.State, ws.Cut.Alpha, ws.Cut.Ending, ws.Cut.CamMove, ws.Cut.Until = 4, 255, true, true, now+gscript.DefaultCutMoveMs
+		ws.Camera = append(ws.Camera, gscript.CameraCmd{Move: true, Return: true})
+		for el := 0; el < 6000 && ps.cam.Mode == input.CameraScript; el += step {
+			now += int64(step)
+			ws.CutStateAt(now)
+			ps.stepCutCamera(sc, step)
+			last = ps.cam.Pose
+			if el <= 3000 && el+step > 3000 {
+				mid, lockedAt3s = ps.cam.Pose, ps.cutActive()
+			}
+		}
+		if ps.cam.Mode != input.CameraFollow || ps.cutActive() {
+			t.Fatalf("step %d: glide did not end: mode %v cut %+v", step, ps.cam.Mode, ws.Cut)
+		}
+		d := func(a, b float32) float64 { return math.Abs(float64(a - b)) }
+		if d(last.X, saved.X) > 1 || d(last.Y, saved.Y) > 1 || d(last.Dist, saved.Dist) > 1 || d(last.VDir, saved.VDir) > 0.5 {
+			t.Fatalf("step %d: glide ends at %+v, want %+v", step, last, saved)
+		}
+		return mid, last, lockedAt3s
+	}
+	m2, _, l2 := run(2)
+	m33, _, l33 := run(33)
+	if !l2 || !l33 {
+		t.Fatalf("controls not locked mid glide (fade alone ends at 2 s)")
+	}
+	if math.Abs(float64(m2.X-m33.X)) > 2 || math.Abs(float64(m2.HDir-m33.HDir)) > 0.5 {
+		t.Fatalf("2 ms %+v vs 33 ms %+v at 3 s", m2, m33)
 	}
 }

@@ -56,15 +56,18 @@ func (ps *playSession) heroStart(a *animation.Action, action int) {
 }
 
 // heroEnergyAttack is 0x437910: cost EP = ftol(epConsume * (maxEP*EGATK_MP)/100
-// /100) and HP = ftol(maxHP*EGATK_HP/100); EP >= cost and HP > cost; starts
-// action 0x1E (ENGATK) and stamps the EP regen clock.
+// /100) and HP = ftol(maxHP*EGATK_HP/100); EP >= cost and HP > cost; the
+// skill gate is 0x500D40(0x1E) (a player unit needs the ENGATK row's
+// COMBOAVAIL 'Y') or 0x50D4B0 (the ENERGY_ATTACK skill taken); starts action
+// 0x1E (ENGATK) and stamps the EP regen clock. JOAN's ENGATK row is 'N' and
+// ENERGY_ATTACK_UP unlocks at level 19, so mission 1 has no energy attack.
 func (ps *playSession) heroEnergyAttack() bool {
 	cb, cu := ps.cb, ps.heroCU()
 	if !ps.heroCanAct() || ps.jumpPhase {
 		return false
 	}
 	row := ps.heroRow(animation.ActionKey{Position: "STAND", Movement: "ENGATK"})
-	if row == nil {
+	if row == nil || !rowAvailable(row) && ps.energySkillTaken() == 0 {
 		return false
 	}
 	ep, hp := rules.EnergyAttackCost(cb.cc, cb.effMaxE(cu), cb.effMaxH(cu), cb.epConsume(cu))
@@ -80,10 +83,15 @@ func (ps *playSession) heroEnergyAttack() bool {
 	return true
 }
 
-// heroRush is the rush chord of 0x4367C0 (action 0x53): the row's ENERGY_PT
-// scaled by epConsume for a unit with equipment; cost <= EP and the row's
-// ENERGY_PT strictly below EP.
-func (ps *playSession) heroRush() bool {
+// heroRush is the rush of 0x4367C0 (action 0x53, param 4 = the forward
+// double tap). The first block needs 0x500D40(0x53): the row's ENERGY_PT
+// strictly below EP and, for a player unit, COMBOAVAIL 'Y' or the
+// RUSH_ATTACK skill taken (0x50D320(0xC)); it costs ENERGY_PT scaled by
+// epConsume for a unit with equipment, cost <= EP. When that fails, a light
+// press reaches the second block, which has NO skill gate: ENERGY_PT <= EP,
+// unscaled cost [C 0x4367C0; quirk: the light-key rush is open before
+// RUSH_ATTACK is learned].
+func (ps *playSession) heroRush(light bool) bool {
 	cb, cu := ps.cb, ps.heroCU()
 	if !ps.heroCanAct() || ps.jumpPhase {
 		return false
@@ -93,7 +101,11 @@ func (ps *playSession) heroRush() bool {
 		return false
 	}
 	cost := rules.RushCost(row.Row.EnergyPt, cb.epConsume(cu), cb.equipment(cu) != nil)
-	if !rules.CanRush(cu.ep, cost, row.Row.EnergyPt) {
+	switch {
+	case (rowAvailable(row) || ps.skillTakenAny(skillRushAttack)) && rules.CanRush(cu.ep, cost, row.Row.EnergyPt):
+	case light && row.Row.EnergyPt <= cu.ep:
+		cost = row.Row.EnergyPt
+	default:
 		return false
 	}
 	cu.ep -= cost
@@ -137,7 +149,8 @@ func (ps *playSession) heroJumpAttack(heavy bool) bool {
 		return true
 	}
 	row := ps.heroRow(animation.ActionKey{Position: "JUMP", Movement: "JATTACKB", Combo: "E"})
-	if row == nil {
+	// 0x416ED0 (COMBOAVAIL 'Y') or the JUMP_ATTACK_B skill 0x50D3D0(10, 0).
+	if row == nil || !rowAvailable(row) && ps.skillValue(skillJumpAttackB) == 0 {
 		return false
 	}
 	cost := row.Row.EnergyPt * cb.epConsume(cu) / 100
@@ -173,11 +186,15 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		}
 		return light || heavy
 	}
-	// Forward double-tap arms the rush chord (tap == 4) for rushTapMs [H: the
-	// original recognises it on the edge frame only].
+	// Forward double tap: 0x430480 passes local_60 == 4 to 0x4367C0 only on
+	// the frame of the second forward press within 300 ms (ctl+0x82/+0x86
+	// and the key's press edge 0x4CB820(3, key)) [C]. [H] the port tracks the
+	// forward key alone (the original's +0x82 is the last of keys 4..7).
+	tap := false
 	if f.IsPressed(input.ActMoveForward) {
 		if ps.fwdEdgeAt != 0 && cb.clock-ps.fwdEdgeAt < rushTapMs {
 			ps.rushUntil = cb.clock + rushTapMs
+			tap = true
 		}
 		ps.fwdEdgeAt = cb.clock
 	}
@@ -207,8 +224,10 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		}
 		return false
 	}
-	if (light || heavy) && cb.clock < ps.rushUntil && ps.cb.heroSwing() == nil {
-		if ps.heroRush() {
+	// On that frame the skill-gated rush needs no attack key; the ungated one
+	// needs the light key pressed on the same frame (heroRush).
+	if tap && ps.cb.heroSwing() == nil {
+		if ps.heroRush(light) {
 			ps.rushUntil = 0
 			return true
 		}

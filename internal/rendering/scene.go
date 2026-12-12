@@ -90,6 +90,19 @@ type RenderPlane struct {
 	// draws; radius 0 means none. A static plane whose sphere is outside this
 	// frame's view frustum is skipped: it would draw no pixel.
 	Cull [4]float32
+	// Blend is a D3DBLEND source / destination pair overriding the default
+	// alpha blend of a transparent plane (custom-blend RS 0x1000N, e.g. the
+	// particle quads of 0x67FAF0); zero keeps the default.
+	Blend [2]uint8
+	// Unlit draws with light 0 (the RS light bit off): no sun, ambient or
+	// point light term.
+	Unlit bool
+	// WorldQuads marks a particle plane whose vertices are already built
+	// facing the camera (BuildParticleQuads): no billboard matrix.
+	WorldQuads bool
+	// NoDepth draws without the depth test (RS 0x11 Z disable, e.g. the
+	// thunder bolt billboards of 0x68BBB0).
+	NoDepth bool
 }
 
 // Sector groups static and dynamic RenderPlanes within a 1024-unit map sector
@@ -154,6 +167,10 @@ type Scene struct {
 
 	// Optional forced light stage name (e.g. CLI --light-stage override).
 	ForcedLightStage string
+
+	// GammaFlash is the thunder flash gamma of this frame (LG_G while a bolt
+	// flashes); 0 or 1 = no flash (renderGammaFlash).
+	GammaFlash float32
 
 	// Skybox meshes + scrolling cloud textures (.day).
 	SkyMeshes []RenderPlane
@@ -485,8 +502,36 @@ func (s *Scene) renderToTarget(
 		}
 		stats.UI2DDraws = n
 	}
+	if err := s.renderGammaFlash(); err != nil {
+		return stats, err
+	}
 
 	return stats, nil
+}
+
+// renderGammaFlash approximates the thunder flash gamma ramp (0x68C440 sets
+// the screen gamma to LG_G while a bolt flashes; D3D applies it to the whole
+// output, UI included): the frame is scaled by 2^(1 - 1/g), the gamma curve's
+// gain at mid grey, through a full-screen DstColor/One quad [H: linear
+// approximation, the original ramp formula of DAT_00A52717 was not read].
+func (s *Scene) renderGammaFlash() error {
+	g := s.GammaFlash
+	if g <= 1 || s.shadowQuadMesh == 0 {
+		return nil
+	}
+	prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowQuad})
+	if err != nil {
+		return err
+	}
+	k := float32(math.Pow(2, 1-1/float64(g))) - 1
+	s.State.SetDepthState(false, false, platform.CompareAlways)
+	s.State.SetCullState(platform.CullNone)
+	s.State.SetStencilState(platform.StencilState{Enabled: false})
+	s.State.SetBlendState(true, platform.BlendDstColor, platform.BlendOne)
+	s.State.UseProgram(prog)
+	s.State.Device().SetUniformVec4(prog, "uShadowColor", [4]float32{k, k, k, 1})
+	s.State.Device().DrawMesh(s.shadowQuadMesh)
+	return nil
 }
 
 func (s *Scene) resolveActiveLight(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
@@ -645,6 +690,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 		ClipPlane:   clip,
 		AlphaTest:   p.AlphaTest,
 		VertexColor: p.Type == PlaneBillboard || p.Type == PlaneParticles,
+		Unlit:       p.Unlit,
 	}
 	prog, err := s.Shaders.Get(key)
 	if err != nil {
@@ -653,8 +699,12 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 	dev := s.State.Device()
 
 	if p.Transparent {
-		s.State.SetDepthState(true, false, platform.CompareLessEqual)
-		s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
+		s.State.SetDepthState(!p.NoDepth, false, platform.CompareLessEqual)
+		if p.Blend != ([2]uint8{}) {
+			s.State.SetBlendState(true, GLBlendFactor(int(p.Blend[0])), GLBlendFactor(int(p.Blend[1])))
+		} else {
+			s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
+		}
 	} else {
 		s.State.SetDepthState(true, true, platform.CompareLessEqual)
 		s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
@@ -667,7 +717,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 
 	s.State.UseProgram(prog)
 	model := p.Model
-	if p.Billboard || p.Type == PlaneBillboard || p.Type == PlaneParticles {
+	if (p.Billboard || p.Type == PlaneBillboard || p.Type == PlaneParticles) && !p.WorldQuads {
 		model = billboardMatrix(p.Model, eye, cam.Up())
 	}
 	dev.SetUniformMat4(prog, "uModel", model)
@@ -1110,7 +1160,19 @@ func (s *Scene) PrewarmFrame(cam Camera, width, height int, minute float32, weat
 		dev.DeleteRenderTarget(rt)
 	}()
 	_, err = s.renderToTarget(rt.FBO, cam, width, height, 0, minute, weather, r, true)
-	return err
+	if err != nil {
+		return err
+	}
+	// Particle and thunder planes (Unlit, vertex colour) appear only once an
+	// effect runs: compile their variants now so the first one does not.
+	for _, fog := range [...]FogMode{FogNone, FogLinear, FogHeight} {
+		for _, at := range [...]bool{false, true} {
+			if _, err := s.Shaders.Get(ShaderKey{Kind: ShaderStandard, Fog: fog, AlphaTest: at, VertexColor: true, Unlit: true}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Close releases all GPU resources owned by the Scene.

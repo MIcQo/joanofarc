@@ -4,19 +4,18 @@ import (
 	"encoding/binary"
 	"math"
 	"path"
+	"strconv"
 	"strings"
 
 	"github.com/go-gl/mathgl/mgl32"
 
 	"joanofarc/internal/animation"
-	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
-	"joanofarc/internal/world/particles"
 )
 
 // worldObjects draws the live world objects the static stage bake does not:
@@ -54,11 +53,9 @@ type worldObjects struct {
 	// the stage bake already draws them [H].
 	initialItems map[int32][3]float32
 
-	psDefs map[string]*resources.ParticleSystem
-	fires  map[int][]*particles.System
-	cos    *rng.LCG
-	quads  map[[2]int]platform.MeshID
-	bbs    []particles.Billboard
+	// fx runs and draws every particle emitter (particles.go); tower fire
+	// emitters carry the tag "fire:<structure id>".
+	fx *particleFX
 
 	grass       *world.GrassField
 	grassModels map[string]*grassModel
@@ -90,15 +87,22 @@ type structDraw struct {
 
 // newWorldObjects makes the drawer of a mission preview.
 func (e *Engine) newWorldObjects(pv *stagePreview) *worldObjects {
-	wo := &worldObjects{e: e, pv: pv, models: map[string]*weaponModel{}, fires: map[int][]*particles.System{},
-		quads: map[[2]int]platform.MeshID{}, grassModels: map[string]*grassModel{}, grassMeshes: map[*world.GrassPatch][]grassPart{}}
+	wo := &worldObjects{e: e, pv: pv, models: map[string]*weaponModel{},
+		grassModels: map[string]*grassModel{}, grassMeshes: map[*world.GrassPatch][]grassPart{}}
+	var seed uint32
 	if e.RNG != nil {
-		wo.cos = rng.New(e.RNG.Cosmetic.Seed() ^ 0x46495245) // tower fire particles [H] private cosmetic stream
-	} else {
-		wo.cos = rng.New(0x46495245)
+		seed = e.RNG.Cosmetic.Seed()
 	}
+	wo.fx = newParticleFX(wo, seed)
+	wo.stageFX() // stage CreateParticle emitters (particles_hooks.go)
 	wo.initGrass()
 	wo.prewarm()
+	if pv != nil {
+		pivot := [3]float32{pv.pose.PivotX, pv.pose.PivotY, pv.pose.PivotZ}
+		wo.fx.devSpawn(pivot) // JOA_FX (particles_dev.go)
+		wo.devSelect(pivot)   // JOA_SELECT (particles_dev.go)
+		wo.devBolt()          // JOA_BOLT (particles_dev.go)
+	}
 	return wo
 }
 
@@ -111,24 +115,16 @@ func (wo *worldObjects) prewarm() {
 	}
 	wo.matchStructures()
 	wo.matchProps()
-	fire := false
 	for _, d := range wo.structs {
 		p := d.s.Proto
 		for l := 0; l <= len(p.Levels); l++ {
 			wo.model(p.ModelAt(l), p.Dir)
 		}
-		fire = fire || p.Struction == structure.StructTower
 	}
-	if !fire || wo.pv.stage.ResolveTexture == nil {
-		return
-	}
-	for _, n := range [...]string{structure.FireEmitter, structure.SmokeEmitter} {
-		if def := wo.particleDef(n); def != nil {
-			for _, q := range def.Sequences {
-				if q.IsSmo == 0 && q.Texture != "" {
-					wo.pv.stage.ResolveTexture(q.Texture, "texture/particle", "TEXTURE")
-				}
-			}
+	wo.fx.prewarm()
+	if wo.pv.play != nil {
+		for _, n := range [...]string{"select", "select2", "select3", "select4"} {
+			wo.model(n+".SMO", "model") // RTS selection indicators (render_select.go)
 		}
 	}
 }
@@ -144,7 +140,9 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	out = wo.structurePlanes(out)
 	out = wo.propPlanes(out)
 	out = wo.groundItemPlanes(out)
-	out = wo.firePlanes(out)
+	out = wo.fx.planes(out, wo.pv.cull.camera(wo.pv), &wo.pv.cull)
+	out = wo.selectionPlanes(out) // render_select.go
+	out = wo.lightningPlanes(out) // thunder bolts and flash (render_lightning.go)
 	out = wo.grassPlanes(out)
 	return out
 }
@@ -358,113 +356,30 @@ func (wo *worldObjects) structurePlanes(out []rendering.RenderPlane) []rendering
 
 // ---- tower fire ---------------------------------------------------------------
 
-func (wo *worldObjects) particleDef(name string) *resources.ParticleSystem {
-	if wo.psDefs == nil {
-		wo.psDefs = map[string]*resources.ParticleSystem{}
-		if wo.e != nil && wo.e.FS != nil {
-			if m, err := resources.LoadParticleSystems(wo.e.FS); err == nil {
-				wo.psDefs = m
-			}
-		}
-	}
-	return wo.psDefs[strings.ToUpper(name)]
-}
-
 // tickFires starts the tower fire emitters of burning towers once (0x490110:
-// towerfire.txt and towerfiresmoke.txt at the item position; nothing removes
-// them) and steps every running system by dtMs.
+// towerfire.txt and towerfiresmoke.txt at the item position, no end time;
+// nothing removes them) and steps every particle emitter by dtMs.
 func (wo *worldObjects) tickFires(ps *playSession, dtMs int) {
-	set, cb := wo.structureSet()
-	if set == nil {
-		return
-	}
-	for _, d := range wo.structs {
-		s := d.s
-		if !s.Fire || wo.fires[s.ID] != nil {
-			continue
-		}
-		l := cb.structLocal(s.Pos)
-		var sys []*particles.System
-		for _, n := range [...]string{structure.FireEmitter, structure.SmokeEmitter} {
-			if def := wo.particleDef(n); def != nil {
-				sys = append(sys, particles.New(def, l)) // [H] the script offsets are not rotated by the item yaw
+	if set, cb := wo.structureSet(); set != nil {
+		for _, d := range wo.structs {
+			s := d.s
+			if !s.Fire {
+				continue
 			}
-		}
-		wo.fires[s.ID] = sys
-	}
-	dt := float32(dtMs) / 1000
-	for _, sys := range wo.fires {
-		for _, p := range sys {
-			p.Step(dt, wo.cos)
-		}
-	}
-}
-
-// quad returns the particle quad mesh showing frame of an n-frame horizontal
-// strip texture [H: strip layout read from fireseq, 2560 x 256 = 10 frames].
-func (wo *worldObjects) quad(n, frame int) platform.MeshID {
-	if n < 1 {
-		n, frame = 1, 0
-	}
-	k := [2]int{n, frame}
-	if id, ok := wo.quads[k]; ok {
-		return id
-	}
-	u0, u1 := float32(frame)/float32(n), float32(frame+1)/float32(n)
-	v := []float32{
-		-0.5, -0.5, 0, 0, 0, 1, u0, 1, 1, 1, 1, 1,
-		0.5, -0.5, 0, 0, 0, 1, u1, 1, 1, 1, 1, 1,
-		0.5, 0.5, 0, 0, 0, 1, u1, 0, 1, 1, 1, 1,
-		-0.5, 0.5, 0, 0, 0, 1, u0, 0, 1, 1, 1, 1,
-	}
-	sc := wo.pv.stage.Scene
-	id := sc.State.Device().CreateMesh(f32Bytes(v), rendering.StandardVertexLayout, []uint32{0, 1, 2, 0, 2, 3}, false)
-	sc.TrackMesh(id)
-	wo.quads[k] = id
-	return id
-}
-
-func f32Bytes(v []float32) []byte {
-	b := make([]byte, 4*len(v))
-	for i, f := range v {
-		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
-	}
-	return b
-}
-
-// firePlanes draws the live fire particles as camera-facing quads [H:
-// FollowCamera modes and the additive blend of the scripts are not modelled;
-// plain alpha blending].
-func (wo *worldObjects) firePlanes(out []rendering.RenderPlane) []rendering.RenderPlane {
-	ss := wo.pv.stage
-	for _, sys := range wo.fires {
-		for _, p := range sys {
-			wo.bbs = p.Billboards(wo.bbs[:0])
-			n := 1
-			for _, q := range p.Def.Sequences {
-				n = max(n, q.TextureNumber)
+			tag := "fire:" + strconv.Itoa(s.ID)
+			if wo.fx.tagged(tag) {
+				continue
 			}
-			for _, b := range wo.bbs {
-				if b.Model || b.Size <= 0 {
-					continue
+			l := cb.structLocal(s.Pos)
+			for _, n := range [...]string{structure.FireEmitter, structure.SmokeEmitter} {
+				// [H] the script offsets are not rotated by the item yaw.
+				if f := wo.fx.spawn(n, l, [3]float32{}, 0, 0, 0, 0); f != nil {
+					f.tag = tag
 				}
-				var tex platform.TextureID
-				if ss.ResolveTexture != nil {
-					tex = ss.ResolveTexture(b.Texture, "texture/particle", "TEXTURE")
-				}
-				out = append(out, rendering.RenderPlane{
-					Name: "particle", Type: rendering.PlaneParticles, Billboard: true,
-					Mesh:        wo.quad(n, b.Frame%n),
-					Model:       mgl32.Translate3D(b.Pos[0], b.Pos[1], b.Pos[2]).Mul4(mgl32.Scale3D(b.Size, b.Size, b.Size)),
-					Diffuse:     b.Color,
-					Tex0:        tex,
-					Transparent: true,
-					Fog:         rendering.FogLinear,
-				})
 			}
 		}
 	}
-	return out
+	wo.fx.tick(dtMs)
 }
 
 // ---- ground items -------------------------------------------------------------
@@ -534,6 +449,7 @@ func itemPos(it *entities.Item) [3]float32 {
 // tickWorldObjects is the play tick hook (nil-safe without a preview).
 func (ps *playSession) tickWorldObjects(dtMs int) {
 	if ps.pv != nil {
+		ps.weatherFX() // rain / snow emitters (particles_hooks.go)
 		ps.pv.objs.tick(ps, dtMs)
 	}
 }

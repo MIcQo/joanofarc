@@ -319,6 +319,9 @@ func gregorian(y, m, d int) int {
 }
 
 func (w *WorldState) gameMinutes() float64 {
+	if w.DayClock { // the live clock DAT_00A47BB4 (advanced by the engine)
+		return float64(w.DayMinute)
+	}
 	s := w.StartDate
 	lo, hi, x := float64(s[4]), float64(s[5]), float64(s[3])
 	switch { // 0x590B00 clamp
@@ -372,8 +375,8 @@ func registerM8b(r Registry) {
 		return Int(gregorian(w.StartDate[0], w.StartDate[1], w.StartDate[2]))
 	})
 	// The time of day (DAT_00A47BB4, minutes) is set by set_game_start_date
-	// (clamped to its min/max, 0x590B00); the time-of-day system that advances it
-	// (0x41EA60) is not modelled, so it stays at the start value.
+	// (clamped to its min/max, 0x590B00) and advanced by the engine (0x476BB0,
+	// engine/daytime.go).
 	date("get_game_hour", func(w *WorldState) Value { return Float(w.gameMinutes() / 60) }) // 0x659740: minutes / 60.0 (float)
 	date("get_game_minute", func(w *WorldState) Value {                                     // 0x659790: ftol(fmod(minutes, 60)) stored into the float slot
 		return bitsAsFloat(ftol(math.Mod(w.gameMinutes(), 60)))

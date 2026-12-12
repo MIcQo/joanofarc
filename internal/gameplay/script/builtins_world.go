@@ -109,6 +109,13 @@ type CameraCmd struct {
 	HasPose bool
 	Pose    [6]float64
 	Move    bool
+	// Return is end_cut_scene's camera flag (0x6CC6A0 param 4): the camera
+	// glides back over the cut_scene_move track from the cut-scene pose to
+	// the pose of the camera slot saved at start_cut_scene (+0x30).
+	Return bool
+	// Wipe: the cut scene ends with the wipe (the gameplay slot is restored
+	// in the black, 0x6CA660 state 7 -> 6).
+	Wipe bool
 }
 
 // UIEvent is a UI/sound request for the future UI subsystem.
@@ -154,6 +161,7 @@ type CutScene struct {
 	TexW       int     // width of the wipe texture (+0x3C), WipeTexW
 	StateStart int64   // +0x36: clock when state 7 began
 	moveMs     int64   // camera track length captured at start
+	Ending     bool    // +0x40: end_cut_scene ran (a second end is ignored unless state 2)
 	Clock      int64   // clock up to which the machine has run
 }
 
@@ -270,24 +278,30 @@ type WorldState struct {
 	MissionOver                               bool  // 0x6E7900 ran (mission-win sequence started)
 	GoldPaid, XPPaid                          int   // totals of the end-condition rewards paid
 	StartDate                                 [6]int
-	Fog                                       int
-	DelayBeforeWin                            int
-	EndCutSceneType                           int
-	CharMoveDetectBlock                       bool
-	ScenarioName, ScenarioDesc                string
-	MusicSideEnv                              bool
-	Main                                      [3]int  // set_main_character (1 = player hero, 2 = second)
-	PlayerNation                              int     // DAT_A57FAE: nation slot of the main character
-	CameraHeading                             float64 // camera slot 0 heading (radians) set by set_main_character
-	Ending                                    int     // show_ending, -1 none
-	GameOverMsg                               string
-	InGame                                    bool
-	LetterReadOnce                            bool
-	ObjectiveMenuOpen                         bool
-	ObjectivesShown                           int
-	PartInterface                             int
-	KillIface                                 [2]int // start_kill_interface(_2): 0 closed, else arg+1
-	GoldRealConverted                         bool
+	// DayMinute is the time of day DAT_00A47BB4 (game minutes, float32),
+	// valid once DayClock is set by set_game_start_date; the engine advances
+	// it (0x476BB0, 0.4 game minutes per second). DaySnap asks the engine to
+	// re-snap the light stage (0x659550 calls 0x4A5630).
+	DayMinute                  float32
+	DayClock, DaySnap          bool
+	Fog                        int
+	DelayBeforeWin             int
+	EndCutSceneType            int
+	CharMoveDetectBlock        bool
+	ScenarioName, ScenarioDesc string
+	MusicSideEnv               bool
+	Main                       [3]int  // set_main_character (1 = player hero, 2 = second)
+	PlayerNation               int     // DAT_A57FAE: nation slot of the main character
+	CameraHeading              float64 // camera slot 0 heading (radians) set by set_main_character
+	Ending                     int     // show_ending, -1 none
+	GameOverMsg                string
+	InGame                     bool
+	LetterReadOnce             bool
+	ObjectiveMenuOpen          bool
+	ObjectivesShown            int
+	PartInterface              int
+	KillIface                  [2]int // start_kill_interface(_2): 0 closed, else arg+1
+	GoldRealConverted          bool
 
 	MinimapRotation int
 	MinimapGold     int
@@ -516,9 +530,10 @@ func (c *CutScene) step(dt int) {
 			d = 30
 		}
 		c.Alpha -= float64(d) * FadeRate / 1000
-		if c.Alpha <= 0 {
+		if c.Alpha <= 0 && (!c.CamMove || c.Clock >= c.Until) { // 0x428AA0: no camera track playing
 			*c = CutScene{Skip: c.Skip, Aux: c.Aux, CameraEnd: c.CameraEnd}
 		}
+		c.Alpha = max(c.Alpha, 0)
 	case 6, 8:
 		move := int(uint32((c.TexW+WipeWidth)*dt) / WipeDivisor)
 		if c.Closing {
@@ -534,6 +549,10 @@ func (c *CutScene) step(dt int) {
 			c.finishOpen()
 		case !c.Closing && c.WipeOffset >= WipeWidth && c.State == 8: // state 8 counted up to W: state 7 with alpha 0 (i8)
 			c.State, c.StateStart, c.Alpha = 7, c.Clock, 0
+		case !c.Closing && c.WipeOffset >= WipeWidth && c.CamMove && c.Clock < c.Until:
+			// +0x13: state 1 with alpha 0 until the camera track ends (0x6CA660);
+			// the port waits in state 4 (same end test).
+			c.State, c.Alpha = 4, 0
 		case !c.Closing && c.WipeOffset >= WipeWidth: // state 6 opened: the cut scene is over
 			*c = CutScene{Skip: c.Skip, Aux: c.Aux, CameraEnd: c.CameraEnd}
 		}
@@ -601,16 +620,30 @@ func (w *WorldState) startCut(now int64, move, wipe bool) bool {
 	return true
 }
 
-// endCut is 0x6CC6A0: needs a running cut scene. With the wipe flag it wipes
-// to black (state 8 rising), holds (7), then opens (6) and the cut scene is
-// over; otherwise it fades out at 128 alpha/s (state 4).
-func (w *WorldState) endCut(now int64, wipe bool) bool {
+// endCut is 0x6CC6A0 without the camera flag.
+func (w *WorldState) endCut(now int64, wipe bool) bool { return w.endCutCam(now, false, wipe) }
+
+// endCutCam is 0x6CC6A0: needs a running cut scene (+4; false otherwise). A
+// second call while ending is ignored (returns true) unless the state is 2
+// (+0x40). With the camera flag the cut_scene_play track back to the saved
+// gameplay slot starts now (+0x13 = 1, state 4) and the cut scene, with its
+// control lock (ctl+0x744), lasts until the bars have faded AND the track
+// has finished (0x6CA660 default branch, 0x428AA0). With the wipe flag it
+// wipes to black (state 8 rising), holds (7), then opens (6) and the cut
+// scene is over; otherwise it fades out at 128 alpha/s (state 4).
+func (w *WorldState) endCutCam(now int64, cam, wipe bool) bool {
 	w.resolve(now)
 	c := &w.Cut
 	if !c.Busy {
 		return false
 	}
-	c.Clock = now
+	if c.Ending && c.State != 2 {
+		return true
+	}
+	c.Clock, c.Ending = now, true
+	if cam {
+		c.CamMove, c.Until = true, now+c.moveMs
+	}
 	if wipe {
 		c.Wipe, c.Closing, c.TexW = true, false, WipeTexW
 		c.State, c.WipeOffset, c.Flip = 8, -c.TexW, true
@@ -620,24 +653,21 @@ func (w *WorldState) endCut(now int64, wipe bool) bool {
 	return true
 }
 
-// EscapeCut is the Esc key of 0x6CA5C0 while a cut scene runs: a cut scene
-// started or ended with the wipe is left alone unless it is settled (state 2);
-// otherwise it ends (0x6CC6A0 with the wipe flag it was started with). It
-// reports whether the cut-scene object took the key (any running cut scene),
-// so the in-game menu does not open. Esc is ignored while the scene is
-// already closing (states 4, 6, 7, 8) so the closing ramp is not restarted
-// [H: 0x6CC6A0's +0x40 guard was not decoded].
+// EscapeCut is the Esc key of 0x6CA5C0 while a cut scene runs (+4): a cut
+// scene started or ended with the wipe (+5/+6) is left alone unless it is
+// settled (state 2); otherwise 0x6CC6A0(now, -128, camFlag 0, wipe +6). +6 is
+// only set by an ending wipe, which never returns to state 2, so the Esc end
+// is the plain fade [S]. A scene already ending is ignored by 0x6CC6A0's +0x40
+// test (endCutCam). It reports whether the cut-scene object took the key (any
+// running cut scene), so the in-game menu does not open.
 func (w *WorldState) EscapeCut(now int64) bool {
 	w.resolve(now)
 	c := &w.Cut
 	if !c.Busy {
 		return false
 	}
-	switch {
-	case c.State == 4 || c.State >= 6:
-	case c.Wipe && c.State != 2:
-	default:
-		w.endCut(now, c.Wipe)
+	if !c.Wipe || c.State == 2 {
+		w.endCutCam(now, false, false)
 	}
 	return true
 }
@@ -881,6 +911,16 @@ func registerWorld(r Registry, p Predicates) {
 		for i := range w.StartDate {
 			w.StartDate[i] = a.Int(i)
 		}
+		// DAT_00A47BB4 = clamp(minute, calStart, calEnd) (0x590B00), then the
+		// light state snaps to the schedule entry of that minute (0x4A5630).
+		m, lo, hi := float64(w.StartDate[3]), float64(w.StartDate[4]), float64(w.StartDate[5])
+		switch {
+		case m < lo:
+			m = lo
+		case m > hi:
+			m = hi
+		}
+		w.DayMinute, w.DayClock, w.DaySnap = float32(m), true, true
 	})
 	set("set_fog_distance", func(w *WorldState, v int) { w.Fog = v }) // 0x659890
 	set("set_delay_before_win", func(w *WorldState, v int) { w.DelayBeforeWin = v })
@@ -1390,7 +1430,13 @@ func registerWorld(r Registry, p Predicates) {
 	r.reg("start_cut_scene", startCut)              // 0x649920 case 0x128 -> 0x65AEF0 / 0x65AE60
 	r.reg("start_cut_scene_2", startCut)            // case 0x129 (same handlers)
 	endCut := func(c *Ctx, a Args) (Value, error) { // 0x65AFF0 (camFlag, wipeFlag) -> 0x6CC6A0(now, -128.0, camFlag, wipeFlag)
-		return Bool(ws(c).endCut(now(c), len(a) > 1 && a.Int(1) == 1)), nil
+		w, t := ws(c), now(c)
+		cam, wipe := len(a) > 0 && a.Int(0) != 0, len(a) > 1 && a.Int(1) == 1
+		ok := w.endCutCam(t, cam, wipe)
+		if ok && cam {
+			w.Camera = append(w.Camera, CameraCmd{Clock: t, Name: c.Call.Name, Args: argStrings(a), Move: true, Return: true, Wipe: wipe})
+		}
+		return Bool(ok), nil
 	}
 	r.reg("end_cut_scene", endCut)
 	r.reg("end_cut_scene_2", endCut)                                  // same handler
@@ -1398,13 +1444,16 @@ func registerWorld(r Registry, p Predicates) {
 		if a.Int(0) == 1 {
 			return Bool(ws(c).startCut(now(c), false, false)), nil
 		}
-		return Bool(ws(c).endCut(now(c), false)), nil
+		return Bool(ws(c).endCutCam(now(c), false, false)), nil
 	})
 	r.reg("get_cut_scene_flag", func(c *Ctx, a Args) (Value, error) { return Bool(ws(c).Cut.Active), nil }) // 0x65B130
 	r.reg("change_camera_in_cut_scene", func(c *Ctx, a Args) (Value, error) {                               // 0x65B030 / 0x65B070 -> 0x6CD720 / 0x6CCF00
 		w, t := ws(c), now(c)
 		w.resolve(t)
-		if (w.Cut.State != 2 && w.Cut.State != 7) || !w.Cut.Busy { // refused unless settled and running (+4)
+		// Refused unless settled (2) or black (7), running (+4), and not ending:
+		// end_cut_scene sets the fade rate +7 to -128.0 (0x6CAB90) and 0x6CCF00
+		// needs +7 >= 0.
+		if (w.Cut.State != 2 && w.Cut.State != 7) || !w.Cut.Busy || w.Cut.Ending {
 			return Int(0), nil
 		}
 		// 0x6CCF00 (move, x, y, z, dist, hdir, vdir): move 0 cuts at once (state 2,

@@ -138,6 +138,11 @@ func (ps *playSession) downAttackRow() *animation.Action {
 	if row == nil || row.Hit == nil {
 		return nil
 	}
+	// 0x500D40(0x22): a player unit needs COMBOAVAIL 'Y' or the DOWN_ATTACK
+	// skill taken (0x50D320(0xB)).
+	if !rowAvailable(row) && !ps.skillTakenAny(skillDownAttack) {
+		return nil
+	}
 	return row
 }
 
@@ -199,7 +204,7 @@ func (ps *playSession) heroDownAttackKey() bool {
 
 // heroMountedAttack is 0x43CA90: action 0x49 H_ATTACK, 'A' (0x41) light and 'B'
 // (0x42) heavy. Light needs no row check; heavy needs the row, the requirement
-// gate (0x416ED0 or skill 0x50D3D0(0x10,0), taken as satisfied [H]) and pays
+// gate (0x416ED0 COMBOAVAIL 'Y' or the HORSE_ATTACK_B skill 0x50D3D0(0x10,0)) and pays
 // ENERGY_PT * epConsume / 100 for a unit with equipment, EP >= cost. Neither
 // starts while airborne (+0x213 == 1).
 func (ps *playSession) heroMountedAttack(heavy bool) bool {
@@ -216,7 +221,7 @@ func (ps *playSession) heroMountedAttack(heavy bool) bool {
 	}
 	row := ps.heroRow(key)
 	if heavy {
-		if row == nil {
+		if row == nil || !rowAvailable(row) && ps.skillValue(skillHorseAttackB) == 0 {
 			return false
 		}
 		cost := rules.RushCost(row.Row.EnergyPt, cb.epConsume(cu), cb.equipment(cu) != nil)

@@ -14,7 +14,7 @@ i28, i31..i39 settled (2026-12-11): [i28](i28-ui-fonts.md) found that the red te
 i40..i42 settled (2026-12-11): [i40](i40-gameplay-leftovers.md) closed Q2.32 (`,` and `.` are read only in RTS mode and on the 2-D map page) and Q3.29 (`CreatePlace` is a positional `.pla` record; `RECRUIT.RES` decoded), read the six type-2 task bodies and their attack chain `0x538340`, the reach test `0x49A010`, the garrison cadence (every world frame, one unit per place), the mounted links (a ridden horse copies the rider's heading), nation `+0x10` (a member counter that a death does not decrement), the throw-item and news gaps, the `LG_*` values (`GAMEPLAY.RES`, not `STD.SET`) with the bolt position, and the CRITICAL banner; it withdrew the i34 claim about `anim+0x50` (it is the loop flag; KNOCKDN is non-looping [C]). [i41](i41-ui-leftovers.md) read the strategic command page (a help browser with `/S`, `/T`, `/N`, `~` and `_red_` markup), workshop mode 2 (same as mode 1), and re-read credits, ending and main menu: the bad ending does show "Fin", several ending fades were mapped to the wrong widget by i22, the main menu has leave animations and the credits period is 16.02 s; it also closed the 56 skim-only functions of i36 (4 gaps: script delete of a unique item, minimap toggle key, THROW / THROWN, static-object glow) and found all 66 `[H]` markers of `internal/ui` stale. [i42](i42-tiny-functions.md) triaged 495 tiny functions: 24 rules kept (order pre-empt table `0x4BB3E0`, idle variants `IDLE2_CH` / `IDLE3_CH`, voice-slot tests, combo letter packing, mount gate) and 17 dead; `0x46A040` plays `RTS_SIEGE_008` unless `RTS_SIEGE_009` is sounding (i24 / i30a had the roles reversed). New residue rows: Q4.44, Q4.45, Q4.46; Go differences: Q4.47.
 Wave 2 settled: the controller (Q2.20, Q2.15, Q2.30), arrow/ground/turn/footprint (Q2.21-Q2.23, Q3.25), AI families and think intervals (Q4.10-Q4.12), RTS camera/FOV/selection/orders (Q2.24/Q2.25, Q2.13), saves sections 6/8/12 and residue (Q3.22-Q3.24), AM2 effects and MDA (Q3.19/Q3.20), mount socket (none), Gryphon ring (inert), `^` pow, options widgets and Esc/pause (Q1.16/Q1.17, Q4.8/Q4.14), render passes (Q5.7/Q5.8, Q5.1 both paths).
 
-## A. Go-side work (ranked list of every Go divergence found by i28, i31..i42)
+## A. Go-side work (ranked list of every Go divergence found by i28, i31..i45)
 Each line: Go file as the report names it, the fix, the report section. Doc 10 rows: Q4.42 (AI and rules), Q4.43 (UI), Q4.47 (i40..i42 differences), plus the older Go-gap rows named in the lines.
 1. **DDS A4R4G4B4 mask** (`internal/format/image/dds.go:57-60, 182-212`): classify 16-bit sheets with flags 0x41 and alpha mask 0xF000 as A4R4G4B4 (red mask 0x0F00) instead of trusting the header masks; this removes all red text. i28 Q1, Q4. **Status: done 5d29ed7.**
 2. **About 25 wrong `[H]` fonts** (`internal/ui/letter.go:51,64`, `gameover.go:97,100-104`, `victory.go:141,228-260`, `screens.go:100`, `menu.go:178,183`, `brief.go:140,166,180`, `quitfade.go:79`, `options.go:276,301`, `saveload.go:267-313`, `msglog.go:173`, `credits.go:112`): apply the i28 Q4 table (MBUT/SBUT buttons `Goudy12(18) black` with tint 0xFF003366 and no hover colour, result sentence `Goudy18(27) white`, page titles `Goudy_bold_18`, labels `Goudy12 Bold Black` with black tint). i28 Q4. **Status: done 5d29ed7.**
@@ -27,7 +27,7 @@ Each line: Go file as the report names it, the fix, the report section. Doc 10 r
 9. **Type-2 tasks 11/12/14, 0 and 1** (`internal/ai/dispatch.go` `type12Task`): 11/12/14 go to the shared handlers, task 0 to the engage arm `0x536390`, task 1 to its own handler. i31 3. **i40 1.1:** now covered in full by the next item. **Status: done 21253e1.**
 10. **Type-2 own attack chain and bodies** (`internal/ai/dispatch.go` `type12Task`, `internal/ai/melee.go` `profileFor` and the TODO at `:215`, `ids.go`): no leader preamble for type 2; `attackLG` `0x538340` (DOWN_ATTACK, combos `A` / `AA` / `AAA` / `AAB` picked by `rand(14)`, 90 % SHIFT 3, ENERGY_ATTACK) instead of `attackLight`; per-task idle tails for tasks 1, 6, 10/18 and 19; circling targets the nearest in `range1`; `ang1 = 135` without a target. i40 1.1. **Status: done 21253e1.**
 11. **`ScenarioIndex() == 0`, MARTINGOUGH** (`internal/engine/ai_play.go:534`): return the mission number so the mission 7 EP refill and rush branch can run. i34 1.5. **Status: done 21253e1.**
-12. **Archer task differences** (`internal/ai/archer.go`, `dispatch.go`): one function per task row; no leader block for type 7; idle re-search with `fromLeader = 1`; DEFEND_PLACE filter "EP"; task 8 shoots unit and structure in one think; type 7 RTS_ATTACK_ITEM shoots without a roll; `World.Search` needs `fromLeader`, `place`, `ang1`, `ang2`. i34 1.1. **Status: partial dea36f5: item search returns 0.**
+12. **Archer task differences** (`internal/ai/archer.go`, `dispatch.go`): one function per task row; no leader block for type 7; idle re-search with `fromLeader = 1`; DEFEND_PLACE filter "EP"; task 8 shoots unit and structure in one think; type 7 RTS_ATTACK_ITEM shoots without a roll; `World.Search` needs `fromLeader`, `place`, `ang1`, `ang2`. i34 1.1. **Status: partial dea36f5: item search returns 0; the unit search target rules of `0x54B480` (i44 Q2) are ported in 05fa942 (see item 53); `T` search, queue dedupe and the on-hit path are not.**
 13. **Siege task differences** (`internal/ai/siege.go`): cannon without the prio -2 order; trebuchet has its own dispatch (no follow order, no TURN, no roll, 1600 / 3200, `ang1 = 90`); cannon task 19, tasks 13/17, trebuchet task 1, ram tasks 17/101 are stubs; `HasSlot != 0`; hit-action gate; autobow `+0x2D7 = 0`. i34 1.2. **Status: partial dea36f5: item search returns 0.**
 14. **Attack-chance gate** (`internal/engine/ai_play.go` `onHit`): gate on the AI-run flag `+0x102`, not on "not hero with an AI row"; the 0x4000 path has no gate. i34 1.7. **Status: done 21253e1.**
 15. **Action-id loop table and idle variants** (`internal/animation/actions.go` `LoopsByDefault`, `internal/engine/ai_play.go:650`, `internal/resources/gameplay.go`): replace the `[H]` name guess and the hand-passed flag with `LoopForAction(id)` / `BlendForAction(id, prev)` from the `0x4FF9F0` table (KNOCKDN stays non-looping, now [C]); idle start offset `rand(5) * 200` ms for non-hero units; load `IDLE2_CH` 0.2 and `IDLE3_CH` 0.4 and pick IDLE2 / IDLE3 / IDLE as 20 / 20 / 60 % on return to idle (also for a ridden mount). i40 3.1, i42 2.2. **Status: done e307d2a.**
@@ -43,7 +43,7 @@ Each line: Go file as the report names it, the fix, the report section. Doc 10 r
 25. **Interact searches** (`engine/attention_hooks.go` cites only the hire gate): `nearestInFront` for talk (100), hire (200), free prisoner (100), `acceptTalk`, ladder and gate facing rules of `0x4D6320`. i36 3.1, 3.3, i34 3.5 (Q4.36). **Status: done 47a09cc (`interact_play.go`, `interact_search.go`: talk, hire, free prisoner, gates, ladders, mounting).**
 26. **Script delete of a unique item, minimap toggle key** (`internal/gameplay/script/builtins_units.go:607` `deleteUnit`; no `MAP_BUTTON` reference in Go): deleting a unit of level > 3 runs the unique drop when no ground item of its unique type exists (mount deleted first); action 0x2D flips the minimap with cue `MAP_BUTTON`, ignored with Alt. THROW / THROWN (action 0x3A, event 0x10) is specified but has no known starter; low priority. i41 G1-G3. **Status: done 47a09cc: unique drop wired (`unique_drop.go`, `DropUnique`); minimap key is the zoom flip with `MAP_BUTTON`, ignored with Alt (`minimap_play.go`). Open: the THROW / THROWN starter (action 0x3A), unknown, low priority.**
 27. **Recruit pool timer** (no 60000 ms regen in Go; `resources/world_assets.go` reads the key only): facility tick `pool++` every 60000 ms up to max, slot release, `PayKind` NORMAL / IRON / WOOD, 4 recruit rows. i36 3.2, 3.5. **Status: done 47a09cc, 038db87 (`recruit_pool.go`: 60000 ms regen, pay kinds, rows; ticked from `facility_play.go`).**
-28. **Inventory and combo page** (`internal/ui/charcard.go` `cardModel`; `charcard.go:127` second button does not exist): i29 section 4 checklist, add-item `0x495F40`, ground drop `0x512830`, minimap-window gate. i29, i32 3 (Q4.33). **Status: done 47a09cc (`ground_drop.go`, `card_switch.go`); item pickup from the ground landed in 038db87 (`ground_pickup.go`).**
+28. **Inventory and combo page** (`internal/ui/charcard.go` `cardModel`; `charcard.go:127` second button does not exist): i29 section 4 checklist, add-item `0x495F40`, ground drop `0x512830`, minimap-window gate. i29, i32 3 (Q4.33). **Status: done 47a09cc (`ground_drop.go`, `card_switch.go`); item pickup from the ground landed in 038db87 (`ground_pickup.go`); a6251ad reports picked-up weapons to the armory (`armoryAcquired`), 0e05266 uses the item radius for the pickup test and gives spawned units their equipment (`0x4F8550`), inventory icons at native size and the original tooltip layout.**
 29. **Ending slideshow** (`internal/ui/ending.go:197, 243-264, 392, 471, 520`): the bad ending shows Fin (`C.Fade(1, 0.5)` on entering state 15, fade out from 4000 ms, done when C is 0; Go ends at once); fade mapping per widget: good3 no text fade, good4 picture 8750 / text 6750 (Go has them swapped), bad2 picture 18900 / text 23900, bad1 text rate 0.2, good7 sound on the first frame, bad3 idle zoom; good Fin fades when `A.Alpha == 0` with no 4000 ms hold; masks are drawn before the text and Fin, tinted black. i41 2.2. **Status: done b31336b.**
 30. **Main menu leave animations** (`internal/ui/mainmenu.go:387, 402, 412-426`): do not return the action at the click; rows leave first, Load / Options fade Joan and the stripe and open the page over the decor, Credits and a difficulty choice run the intro cascade backwards, Quit waits for the rows; `MENU_SLIDE_OUT` belongs to the difficulty step, not to Cancel / Esc. i41 2.3. **Status: done b31336b.**
 31. **Credits period and masks** (`internal/ui/credits.go:16-17, 36, 64, 76, 105, 112`): background period 16.021 s (fades at 13.25-16.27, 29.27-32.29, 45.29-48.31 s) instead of 13 s; scroll starts at 250 ms and a strip is hidden once it arrives; mask cross-fade through a second texture stage, no mask in the fades; title `goudy_bold_14`. i41 2.1. **Status: done b31336b.**
@@ -55,7 +55,7 @@ Each line: Go file as the report names it, the fix, the report section. Doc 10 r
 37. **Level-up banner and SMS** (`internal/ui/levelbanner.go:18-124`, `sms.go:44`): 300 ms swaps, table `MGEXP`, digit sprites `L<d>_<n>` at 80 px pitch; `QLC_BAR` from `QSAVE`. i32 2. **Status: done b31336b.**
 38. **HUD HOLD / RESUME and buy screen** (`internal/ui/hud.go:69,70`, `buy.go:12,30,36,158`): always draw for non-controlled strip heroes, art by hold state; only `o_out` closes; drag and drop; detail text is the hover tooltip. i37 7, 8, i32 2. **i40 6.2:** the CRITICAL banner (no Go counterpart): sprite `CA` with `GLOW01..03`, layer 10 except `GLOW02` on layer 2, started on combo completion; do not port `CK` / `CF`. **Status: done 47a09cc (`hud_hold.go`: HOLD click and voice cue), 038db87 (`critical_armer.go`: CRITICAL banner armer, `CA` only).**
 39. **RTS 2-D layer** (`internal/ui/rtscmd.go:16,39,111,135,143`): cursor hot spots, attack family by unit type id, 1 px white outline drag box, no read-out. i37 10. **Status: done 2b1de7d.**
-40. **Loading ramps** (`internal/ui/loading.go:15,118,153`): alpha ramps per phase, cropped bar background, no kind-2 transition. i37 5; percentage formula i36 3.8. **Status: done 2b1de7d.**
+40. **Loading ramps** (`internal/ui/loading.go:15,118,153`): alpha ramps per phase, cropped bar background, no kind-2 transition. i37 5; percentage formula i36 3.8. **Status: done 2b1de7d; e500a08 crops the phase 4 bar as the original does (`0x75974A`), so it no longer shows full before resetting.**
 41. **`.txr` formatter** (`internal/ui/text.go:119`): `%N,Md` is a format mode (1 grouped, 2 `$`, 3 `%`, 4 plain), `(n)` negatives, `z`, `q`, `?`, `j`, `p`, roman `r`, `f`. i35 5, i37 11.4 (Q3.28). **Status: done aac35f0.**
 42. **Popup, help and strategic screens** (`internal/ui/menu.go:87` and missing pages): generic popup auto size and absolute button x, siege and workshop help popups, strategic page input. i32 1, i37 12 (Q4.26). **i41 1.1, 1.3:** the strategic page is page 8 of the objective menu: 16 titles (10 visible), popup 611x468, title `Goudy_bold_20`, body from `DES\strategic_<n>.txt` with per-line fonts `/S` `goudy_bold_14`, `/T` `goudy_12`, `/N` `goudy_italic_12`, `~` blank line, key-name substitution for actions 0x17 and 0x30..0x33, pictures `ST<n>_<k>`; `internal/ui/text.go` needs the `_text_` red highlight (255,51,51) of the wrapped draw. **Status: done 47a09cc (strategic page, siege and workshop help popups, `_text_` red markup, `brief_nav.go`); CRITICAL banner see item 38.**
 43. **Stale `[H]` markers** (`internal/ui/*.go`, 66 comment lines in `buy.go`, `brief.go`, `charcard.go`, `hud.go`, `gameover.go`, `letter.go`, `loading.go`, `mainmenu.go`, `levelbanner.go`, `menu.go`, `minimap_draw.go`, `options.go`, `rtscmd.go`, `saveload.go`, `sms.go`, `text.go`, `screens.go`, `victory.go`): every one is settled by i28, i29, i32 or i37; delete each marker as its item above is applied (the only [S] left is the x of `LEVELn`). i41 section 3. **Status: done 5d29ed7.**
@@ -66,10 +66,53 @@ Each line: Go file as the report names it, the fix, the report section. Doc 10 r
 48. **Melee auto-target and projectile shapes** (`internal/world/collision.go`, hero control): apply rules of `0x433F40` / `0x434080`; projectile hits against Cylinder and `Box3d` shapes. i34 4, 3.6 (Q2.34). **Status: done 47a09cc (`auto_target.go`, `shot_hits.go`, `physics/shape.go`).**
 49. **Quit fade and CONFIG aux fields** (`internal/ui/quitfade.go`, `config.go`): accumulate `dt / 1000 * 6` instead of 166 ms, single black frames; name `+0x37`, `+0x40`, `+0x7E`, `+0x92`, `+0x96` and honour the texture folder order. i39 2.9, 1.6. **Status: done 47a09cc (`quitfade.go` rate 6 per second; CONFIG offsets `+0x37 +0x40 +0x7E +0x92 +0x96` in `savecompat/config.go`, texture folder order in `engine/textureq.go`).**
 50. **Data tables and comments** (`internal/resources/banks.go`, `internal/format/mesh/mda.go`, `internal/format/script/parser.go`, `internal/ui/dialog.go:139`): missing item `.pro` flags, weapon-class name table, V3/V4 comment, unused script keywords, red speech flag `entry+0x335`. i33 3, 6, i36 3.11, i39 2.4, i28 Q4. **i40 6.1, 7.2, i42:** `HasAntiPortal` / `AntiPortalPercentage` are dead (ignore and comment); `internal/resources/world_assets.go:316` must convert `HD` and `PARKING_DIR` from degrees, compare `PLACE_SCALE` case-insensitively with four kinds and map `KINGDOM:UNKNOWN` to nation 0; anim-group sound columns starting `TS_` store -99; light keyword `RANDOM_ATTENUATION`. **Status: done e307d2a.**
-51. **Render fidelity** (no Go counterpart or partial): particle quad modes, light flicker `rand01`, lightning bursts, lens flare, selection indicators shown only by RTS selection, class 6 decoration merge, `.AM3` re-basing and weighted morph. i35 2.6, 2.7, i39 2.2-2.8 (Q5.9). **i40 5.3, 5.4, i41 G4:** load the nine `LG_*` keys from the `{WEFFECTS}` section of `GAMEPLAY.RES` into `GameplayConfig` (1500, 800, 200, 250, 300, 150, 100, 0.6, 2.0) and place bolts from eye = focus - fwd * dist with z from the focus z (`internal/rendering/passes.go` has the flash only); static-object glow decal `0x49C710`. **Status: open.**
-52. **Small nits** (`internal/ai/civil.go` `citizenIdle`): subtract in float64 before `atan`; environment stream intervals (Q1.22, i35 4.1); attention dismiss and reflow (i36 3.4); linked-unit action mirror (i36 3.10). **i42 (not yet checked against Go):** quick-save notice 3000 ms, max EP raise-by-delta, scenario unit list cap 31, save list sort by file time, friendly filter `F` (relation > 3), order cancel bodies for orders 13 and 0x16. **Status: open.**
+51. **Render fidelity** (partial): particles, selection rings and lightning bolts are wired and confirmed by capture (i47; `internal/rendering/particle_sim.go`, `particle_system.go`, `internal/engine/particles*.go`, `render_select.go`, `render_lightning.go`). Not done: translucent actors, sector fade, light flicker, weighted morph (no `.MDA` / `.MA` loader), particle dust / splash / ripple and combat slots 2/3. Still open from earlier reports: lens flare, class 6 decoration merge, static-object glow decal `0x49C710`. i35 2.6, 2.7, i39 2.2-2.8, i40 5.3, 5.4, i41 G4, i47.
+52. **Small nits** (`internal/ai/civil.go` `citizenIdle`): subtract in float64 before `atan`; environment stream intervals (Q1.22, i35 4.1); attention dismiss and reflow (i36 3.4); linked-unit action mirror (i36 3.10; the linked-unit mirror `0x459970` runs at every AI action start since a6251ad, but is not hooked for the hero). **i42 (not yet checked against Go):** quick-save notice 3000 ms, max EP raise-by-delta, scenario unit list cap 31, save list sort by file time, friendly filter `F` (relation > 3), order cancel bodies for orders 13 and 0x16. **Status: open (linked-unit mirror done for AI units only, a6251ad).**
+53. **Enemy search target rules** (`internal/engine/ai_search.go`): the search writes `+0x2D7` itself: a failed 96% keep clears the target (one draw), the scan uses a shrinking 3-D distance gate in record order, a final 51% roll stores the best candidate. i44 Q2. **Status: done 05fa942** (test expectations updated with the report section cited). Open: `T` search, queue dedupe and the on-hit path (see Open after playtest). The i44 note on class-0 candidates at `r >= 400` was corrected on 2026-12-12: they are auto-taken as the first candidate, so check `ai_search.go` does not skip them.
+54. **Camera boom collision and bow aim mode** (`internal/engine/camera_collide.go`, `bow_aim.go`): boom collides with terrain, props and structures (`0x424010`), pitch-up refused under the terrain (`0x431790`), first-person bow aim with crosshair, movement, draw timing and ammo. i45. **Status: done 0e05266.**
 
 Carried over (not from these reports): M8b scenario integration gaps (Q4.27, [S08 §9](../subsystems/S08-scenario-scripting.md#9-go-status)); pause in world handlers and live consumers of script state; hero combo scaling and equipment (Q4.19-Q4.23); engine wiring of mounted paths, jump state, pad polling and RTS exit animation; audio inputs for footsteps, rain, city and church (Q1.18); fresh-save fidelity and the manual load proof (Q3.26, Q3.27); level-up skill unlock and MESSAGE refusals (Q4.29); Hermite camera tracks and translucent occluders (Q2.34).
+
+## Playtest faults fixed
+Each line: fault, root cause, commit.
+- Scripted FOLLOW_UNIT followed the wrong record (enemies ran away, companions did not follow): `give_task` stored its priority argument as the first task parameter; arguments now decode as priority, p1..p3, timeout with the validator `0x527F10` and the team member loop. e500a08.
+- Idle units stayed idle when struck and units did not think while busy; type-3 follow `0x5392D0` was missing. Added. e500a08.
+- Most placed objects were not drawn (mission 1: 11 of 762): the static bake loaded object files without the item root and never read the `.pro` model; props now resolve through the `.pro` model. e500a08.
+- Animated props such as tents were not drawn: drawn live now. e500a08.
+- Loading bar showed full before resetting: drawn uncropped in phase 4; now cropped as in the original (`0x75974A`). e500a08.
+- Slow frames: several poses per unit per frame, fresh buffers for fog, grass, actor lists and sampling, uncached GL uniforms, repeated bone uploads; one pose per unit, reused buffers, cached uniforms. e500a08.
+- 968 draw calls per frame in mission 1 and costly posing of off-screen units: no frustum culling; units, structures, grass and static planes are culled, units before posing (243 calls). 05fa942.
+- Stutter when HUD atlases and weapon models were first read from disk during play: loaded at mission load. 05fa942.
+- Off-screen draws changed on-screen unit pixels: bone buffer not orphaned before re-upload. 05fa942.
+- Enemies kept stale or wrong targets: the enemy search did not write the target itself as the original does (`0x54B480`, i44). 05fa942.
+- Swing stuck and later clicks ignored: a finished attack clip was replaced by idle before the combat tick; short mouse taps are now latched. 0e05266.
+- Combo steps ran without their skill, guard replayed instead of playing once and holding, units showed weapons of every mode (now only the current mode, `0x52B970`), a killed walker kept walking (now stops and falls). 0e05266.
+- Ground pickup used the wrong radius: now the item radius. 0e05266.
+- Camera clipped through terrain, props and structures: no boom collision and no pitch-up refusal under the terrain (`0x424010`, `0x431790`). 0e05266.
+- No bow aim mode: first-person aim, crosshair, movement, draw timing and ammo added (i45). 0e05266.
+- Missions lit as night: the stage file was used instead of the world `.day` file. 0e05266.
+- Terrain wrong: texture and sector indices were 0-based (1-based in the original), blend alpha inverted, sector maps not loaded, UVs off. 0e05266.
+- Simulation jitter: raw frame deltas fed the simulation; they are averaged now (a guess, see Open after playtest). 0e05266.
+- Inventory icons scaled, tooltips laid out differently, spawned units without equipment (`0x4F8550`), dialogue lines advanced by a click that also reached play, minimap marker fixed to north. 0e05266.
+- Menu silent: audio device now opens for the menu, with music and click cues. 0e05266.
+- Battle music used the wrong filter and range and decoded on the main thread: original search filter and range, background decode. 0e05266.
+- Looping arrow flight sound kept playing after the arrow was removed. 0e05266.
+
+## Open after playtest
+- Done (i46): dialogue camera glide to the saved pose (`0x6CC6A0`, end of cut scene) is read and ported; the port always hands back to the follow camera [H].
+- Done (i46): game clock runs at 0.4 min/s from the start date (`set_game_start_date`); a mission at 720 shows Normal_12 until 900 (settled).
+- Done (i46): special-attack gates (`0x500D40`, `0x50D4B0`, `0x50D320`, `0x50D3D0`) read; the light-key rush stays ungated as in the original. AAAA question answered: it is learned at creation, so it is open at the start in the original.
+- Open (i46): the port keeps one shared, unsaved skill table where the original has one per unit (`unit+0x1AA`, saved per unit).
+- Enemy search: the `T` search, queue dedupe and the on-hit path are not ported (i44).
+- Frame pacer averaging (0e05266) is a guess, not original behaviour.
+- Battle music trigger has no line-of-sight test.
+- Two boxes (missions 5 and 6) name Treasure `fd_bread_meat`, which is missing from `item.res`.
+- Save list sort uses the header time; the original uses the file time (entry `+0x108`, comparator `0x477BD0`).
+- Linked-unit mirror (`0x459970`) is not hooked for the hero.
+- Unique re-roll `0x472740` is not modelled.
+- Shot swap `0x7C7AB0` is not drawn.
+- Particle randomness (i47): the port draws it from a private cosmetic RNG stream, while the original uses the gameplay stream `0xA45FA8`, so the gameplay random sequence differs from the original whenever particles are alive.
+- Lightning gamma flash (i47): the port applies it as a guessed full-screen multiply; the ramp formula of `0x602B50` was not read [H].
 
 ## B. Ghidra leftovers (only what is still open)
 1. **Mounted and AI residue (Q2.35, Q4.44):** horse steady speeds (derived, RT capture), scheme 3 target angle, `unit+0x2D7`, `0x42D690`; the place helpers `0x6547A0`, `0x6547E0`, `0x653F30` and the segment helper `0x664C60` (called, not opened); the variable key id at `0x430480:96`.
@@ -95,165 +138,193 @@ Confirmed dead in the original (do not port):
 - Tiny unreferenced functions: `0x416D10`, `0x45AD00`, `0x4CF8C0`, `0x4C6620`, `0x4DA3C0`, `0x48ED60`, `0x48EDF0`, `0x4B4F70`, `0x46EF50`, `0x4CFFA0`, `0x4D9DC0`, `0x707230`, `0x4715A0`, `0x428A20`, flock helpers `0x421BA0`, `0x422BD0`, `0x422C30`; from the i36 skim list `0x427BE0`, `0x428910`, `0x4978F0`, `0x49C970`. i42 4, i41 4.
 
 ## Guesses in Go code
-Every `[H]` marker in `internal/**/*.go` that marks a guessed value or rule (223 entries; two markers that only quote the doc tag convention, `internal/ui/screens.go:9` and `internal/audio/system.go:6`, are skipped). Each line: file:line, the guessed value or rule as the comment states it, and what would settle it. "Ghidra" names addresses taken from the comment block; "runtime capture" means the comment names none, so the original has to be read further or captured at run time. Regenerate with `grep -rn "\[H\]" internal/ --include=*.go`.
+Every `[H]` marker in `internal/**/*.go` that marks a guessed value or rule (257 entries; two markers that only quote the doc tag convention, `internal/ui/screens.go:9` and `internal/audio/system.go:6`, are skipped). Each line: file:line, the guessed value or rule as the comment states it, and what would settle it. "Ghidra" names addresses taken from the comment block; "runtime capture" means the comment names none, so the original has to be read further or captured at run time. Regenerated 2026-12-12 after 0e05266. Regenerate with `grep -rn "\[H\]" internal/ --include=*.go`.
 
 ### internal/ai
-- `internal/ai/world.go:116`: weapon unequip / re-equip 0x50A480 / 0x65B9B0 are not modelled [H]). | Ghidra 0x50A480, 0x65B9B0, 0x535020
-- `internal/ai/civil.go:160`: IDLE at once": the queue empties so the unit thinks again next tick [H]. | Ghidra 0x6619D0
+- `internal/ai/civil.go:160`: "IDLE at once": the queue empties so the unit thinks again next tick [H]. | Ghidra 0x6619D0
 - `internal/ai/siege.go:211`: is already relative to the heading here [H]. | runtime capture
+- `internal/ai/world.go:116`: weapon unequip / re-equip 0x50A480 / 0x65B9B0 are not modelled [H]). | Ghidra 0x50A480, 0x65B9B0, 0x535020
+
+### internal/animation
+- `internal/animation/morph.go:211`: without a track would read before a null array. [H] 0 here. | runtime capture
+- `internal/animation/morph.go:253`: count of the morph. Unparsable parts are ignored. [H] parsing of malformed | Ghidra 0x4D1BE0
+- `internal/animation/rebase.go:141`: singular matrix returns identity. [H] the DLL's singular-case result. | runtime capture
+- `internal/animation/rebase.go:251`: original; [H] here both ends are key 0. | runtime capture
 
 ### internal/audio
 - `internal/audio/env.go:62`: initial value of 0xA5CD90 [H] | Ghidra 0xA5CD90
-- `internal/audio/system.go:402`: [H] The 0x1000 consumer was not located; both kinds are treated alike. | Ghidra 0x4D12F0, 0x450EA0
-- `internal/audio/music.go:70`: [H] Rows with STARTSCE = ENDSCE = 0 (the environment rows) have no scenario | Ghidra 0x4B3940
-- `internal/audio/music.go:105`: [H] Rain selects the E row with E_TYPE R (its window is 0..0). | Ghidra 0x4B3C70
+- `internal/audio/music.go:72`: then found. [H] Rows with STARTSCE = ENDSCE = 0 (the environment rows) have | Ghidra 0x4B3940
+- `internal/audio/music.go:107`: [H] Rain selects the E row with E_TYPE R (its window is 0..0). | Ghidra 0x4B3C70
+- `internal/audio/music.go:283`: [H] The original picks the new row at the fade end; the port picks it | runtime capture
+- `internal/audio/system.go:323`: is destroyed (0x4551F0: hit, rest or TL expiry). [H] The original stops the | Ghidra 0x4551F0, 0x4CEA40
+- `internal/audio/system.go:451`: [H] The 0x1000 consumer was not located; both kinds are treated alike. | Ghidra 0x450EA0, 0x4D12F0
 
 ### internal/audio/movie
 - `internal/audio/movie/player.go:26`: output queue does not run dry between frames [H]. | runtime capture
 
 ### internal/engine
-- `internal/engine/mission_script.go:108`: [H] the original pays the player's party (0x42FF90 list); the hero stands in | Ghidra 0x42FF90
-- `internal/engine/destructible.go:19`: maps with walls or kegs [H]). Melee swings and | runtime capture
-- `internal/engine/destructible.go:202`: arrowZBand is the height above a structure in which an arrow hits it [H]. | runtime capture
+- `internal/engine/ai_exec_t3.go:294`: shipped .trk files hold no tracks (size 0) so the default finds none [H]. | runtime capture
+- `internal/engine/ai_exec_t3.go:364`: the "no slot" branch [H]; the optional region p2 (table 0xA5D100) is | Ghidra 0xA5D100, 0x45E620
+- `internal/engine/ai_exec_t3.go:365`: unresolved and ignored [H]. | Ghidra 0x45E620, 0xA5D100
+- `internal/engine/ai_play.go:312`: recno order as a stand-in for the grid order [H], and a final 51% roll | Ghidra 0x54B480
+- `internal/engine/ai_play.go:373`: priority are assumed [H]. | runtime capture
+- `internal/engine/ai_play.go:475`: +0x213 == 1: the jump clip of a JUMP order is still in the air [H]. | runtime capture
+- `internal/engine/ai_play.go:607`: nominal 33 ms ticks [H], expressed in ms so it is frame-rate independent. | runtime capture
+- `internal/engine/ai_play.go:692`: end. A unit lacking the variant row plays plain IDLE [H]. | Ghidra 0x508B90, 0x429EC0, 0x4FF9F0
+- `internal/engine/ai_play.go:732`: table [H]. | Ghidra 0x4FF9F0
+- `internal/engine/ai_play.go:937`: the unit's shift speed (JUMP_B twice that [H]). | Ghidra 0x4BF780
+- `internal/engine/ai_play.go:1148`: then 0x49D810; here the think is due on the next tick [H]). | Ghidra 0x49D810, 0x527FB0, 0x528300
+- `internal/engine/ai_search.go:57`: used here [H]. | Ghidra 0x505B50, 0x505BA0, 0x4FEDB0
+- `internal/engine/ai_search.go:126`: The same-building and 'F'-operator rules are not modelled [H]. | Ghidra 0x54B480
+- `internal/engine/ai_search.go:148`: ascending stands in for the grid cell / body list order of 0x5EF610 [H]. | Ghidra 0x5EF610
+- `internal/engine/ai_search.go:199`: 'S': class 8 with type mask 0x40 (not modelled [H]) and LOS. | runtime capture
+- `internal/engine/ai_search.go:204`: 'E': LOS, 0x432B90 != 2 and type mask & 1 (not modelled [H]), | Ghidra 0x432B90
+- `internal/engine/ai_search.go:205`: not class 8, not an 'F' operator (not modelled [H]), place only | Ghidra 0x432B90
+- `internal/engine/ai_search.go:290`: [H]; before i34 these filters went through the unit search and returned | Ghidra 0x6519D0
+- `internal/engine/ai_search.go:295`: modelled by the AI runtime [H]: every item reads as invalid. | runtime capture
+- `internal/engine/ai_search_test.go:148`: Item searches (0x6519D0) find nothing in the AI runtime [H]. | Ghidra 0x6519D0
+- `internal/engine/ai_teams.go:276`: (tasks 1/6) are not modelled: places have no slot data [H]. | Ghidra 0x4FA0F0
+- `internal/engine/audio_play.go:87`: pitch sign convention [H] | runtime capture
+- `internal/engine/audio_play.go:152`: not modelled [H]. Every selection mode of 0x54B480 returns non-zero once a | Ghidra 0x54B480, 0x5094D0
+- `internal/engine/audio_play.go:187`: terrain texture of the grid cell (the first of the GRI texture pair). [H] | Ghidra 0x50DB80, 0x41BF10
+- `internal/engine/audio_play.go:262`: [H] the last containing territory in recno order wins (the original loop | Ghidra 0x509590, 0x4E4BB0
+- `internal/engine/audio_runtime.go:113`: simulation or cosmetic sequences [H]. | runtime capture
+- `internal/engine/bow_aim.go:353`: [H] the original re-stamps to now; this keeps 2 ms == 33 ms | runtime capture
+- `internal/engine/bow_aim.go:414`: not turn the hero; no mouse turn. K/J aim with the arrows and stand [H]. | Ghidra 0x430480, 0x5124B0
+- `internal/engine/bow_aim.go:442`: when RTS, a cut scene or a track took the camera the range mode ends [H]. | runtime capture
+- `internal/engine/bow_aim.go:452`: the original turns the current camera too, 0x6A9570) moves the aim [H]. | Ghidra 0x6A9570
 - `internal/engine/brief_nav.go:15`: the help popup; the six unit rows are not ported [H]). Townships (3) and | Ghidra 0x721A60
-- `internal/engine/ai_search.go:55`: used here [H]. | Ghidra 0x4FEDB0, 0x505B50, 0x505BA0
-- `internal/engine/ai_search.go:179`: [H]; before i34 these filters went through the unit search and returned | Ghidra 0x6519D0
-- `internal/engine/ai_search.go:184`: modelled by the AI runtime [H]: every item reads as invalid. | runtime capture
-- `internal/engine/shot_hits.go:16`: that shoot without such an action use their Special kind [H]. Structure | Ghidra 0x507FC0, 0x68DE40, 0x514C40
-- `internal/engine/shot_hits.go:25`: area events (sub 1 to units) of fire and siege shots are not posted [H]. | Ghidra 0x48FA50, 0x4FCC00
-- `internal/engine/shot_hits.go:159`: them through [H], as arrows) and post their sub-1 event once to every | runtime capture
-- `internal/engine/shot_hits.go:161`: position, as the keg blast [H]), the hit structure always included [H: a | runtime capture
-- `internal/engine/siege_push.go:220`: unit state +0x21D and the weapon re-equip (0x65B9B0) are not modelled [H]. | Ghidra 0x65B9B0, 0x657CC0
-- `internal/engine/progress_play.go:75`: The sex is not read from the unit type: the male text is used [H]. | runtime capture
-- `internal/engine/ladder_play.go:32`: [H] The clip root motion is not read: each A/B step moves the hero by one | Ghidra 0x4FAB10, 0x445000, 0x518890
-- `internal/engine/ladder_play.go:67`: [H] a climb clip missing from the table | runtime capture
-- `internal/engine/ladder_play.go:311`: [H] the top entry goes on to the A grip | runtime capture
-- `internal/engine/ground_pickup.go:32`: [H] Only the controlled hero scans (the AI heroes do not pick up); the item | Ghidra 0x495F40, 0x6BBC90
-- `internal/engine/ground_pickup.go:40`: [H] item model radius * scale, not read (as dropToGround: a drop lands 15 units outside reach) | runtime capture
-- `internal/engine/ground_pickup.go:41`: [H] anim +0xF4 (unit height) | runtime capture
-- `internal/engine/world_objects.go:48`: the stage bake already draws them [H]. | runtime capture
-- `internal/engine/world_objects.go:74`: tower fire particles [H] private cosmetic stream | runtime capture
-- `internal/engine/world_objects.go:349`: [H] the script offsets are not rotated by the item yaw | runtime capture
-- `internal/engine/world_objects.go:510`: [H]); an unknown clip shows the library's first frame [H]. | runtime capture
-- `internal/engine/hero_t5.go:76`: locomotion keeps its own air control [H]. | Ghidra 0x437B60, 0x500BA0
-- `internal/engine/hero_t5.go:202`: gate (0x416ED0 or skill 0x50D3D0(0x10,0), taken as satisfied [H]) and pays | Ghidra 0x416ED0, 0x50D3D0, 0x43CA90
-- `internal/engine/hero_t5.go:257`: pending corpse; the on-map (0x717A90) and +0x2F/+0x114 gates are [H] satisfied. | Ghidra 0x717A90
-- `internal/engine/interact_play.go:17`: mount_play.go. [H] The dismount fallback (0x43BFE0 / 0x43C080 place | Ghidra 0x43BFE0, 0x43C080, 0x43C210
-- `internal/engine/interact_play.go:135`: the hero's +0x2E3, which get_interact_unit_recno reads. [H] the hero's | Ghidra 0x505820, 0x75D540, 0x43BD40
-- `internal/engine/interact_play.go:181`: counters grow and the narrator line RTS_OTHER_NARRATOR_001 plays. [H] not | Ghidra 0x509250, 0x43BE40, 0x4E8500
-- `internal/engine/interact_play.go:200`: [H] the attention message 0x4DD580 / 0x4AD710 is not shown | Ghidra 0x4DD580, 0x4AD710
-- `internal/engine/interact_play.go:245`: [H] an OpenWithInteract box is interactable | runtime capture
-- `internal/engine/hud_hold.go:40`: mode (DAT_00A5B9F8 == 4). [H] the voice line of units of ranking >= 4 | Ghidra 0x4BB660, 0xA5CF98
-- `internal/engine/hud_hold.go:82`: [H] RTS moves are not task records in the port (IssueOrder starts the | runtime capture
-- `internal/engine/play.go:591`: range mode: the hero stands and aims [H] | runtime capture
-- `internal/engine/play.go:655`: the UP clip plays on; the jump has no locomotion clip [H] | runtime capture
-- `internal/engine/movies.go:118`: [H] the original resolves it through 0x6099C0; the loose file lookup is the | Ghidra 0x6099C0, 0x6D62A0
-- `internal/engine/loadwarm_test.go:68`: reads the install cold from disk and is just logged [H]. | runtime capture
-- `internal/engine/mount_play.go:26`: [H] 0x44F0B0's search radius is not read (mountReach); the gate's rider | Ghidra 0x44F0B0, 0x4FC220, 0x505960
-- `internal/engine/mount_play.go:38`: [H] 0x43C210(100) | Ghidra 0x43C210
-- `internal/engine/mount_play.go:59`: [H] see the file comment | runtime capture
-- `internal/engine/mount_play.go:181`: [H] on foot the clip plays without the action lock | runtime capture
-- `internal/engine/savegame.go:124`: ... roll with the engine RNG (the original's seed is process state, open [H]), the two weather records are zero for a first-frame save and defaults-only ... | Ghidra 0x485990
-- `internal/engine/savegame.go:126`: ...er classes are skipped), class 1 extra/sub-record tails and +0x7B are [H], heap pointers are zero/constant; facilities = BARRACK (1) and SHOP (2) from... | runtime capture
-- `internal/engine/savegame.go:375`: polygon / quadrilateral [H]: x0 y0 x1 y1 ... in slots 0..7 | runtime capture
-- `internal/engine/savegame.go:731`: Section 1: the calendar (date and time of day) is restored. [H] section 2 | runtime capture
-- `internal/engine/cutscene_camera.go:19`: the current pitch and distance, the last key takes the target's. [H] the | Ghidra 0x6CCF00, 0x6CB9E0
-- `internal/engine/cutscene_camera.go:80`: the scene, not under the state-7 black quad [C i26]. [H] applied when the | Ghidra 0x6CDFA0, 0x6F2340
-- `internal/engine/cutscene_camera.go:114`: [H] only one stage is loaded: a camera aimed at another stage keeps | runtime capture
-- `internal/engine/mission_preview.go:52`: pose at the attach bone [H]. | runtime capture
-- `internal/engine/mission_preview.go:392`: uses the soft reference so the fade is not cut at 0x80 [H]. | runtime capture
-- `internal/engine/minimap_play.go:50`: [H] the joypad scheme's manual level edge (+0x29) is the sampler's | Ghidra 0x717240, 0x714040, 0x70EB20
-- `internal/engine/minimap_play.go:95`: [H] rectangle corners are normalised to (min, max). | runtime capture
-- `internal/engine/minimap_play.go:124`: +0x2F7+id without a range check]. Coordinates are truncated to int [H]. | runtime capture
-- `internal/engine/minimap_play.go:253`: [H] the item record's position is +0x56 (iPos of the script tables). | Ghidra 0x71ABA0
-- `internal/engine/minimap_play.go:286`: [H] hostility is the nation relation (0x5094D0 is the unit-level test); | Ghidra 0x5094D0, 0x7190B0
-- `internal/engine/unique_drop.go:18`: [H] the item level, nation, heading and the 0x52 pick-up record are not | Ghidra 0x50B390, 0x50AFE0
-- `internal/engine/critical_armer.go:98`: [H] see critMaxRedraws | runtime capture
-- `internal/engine/frontend.go:551`: one was played [H]. | Ghidra 0x70ACB0, 0x70B94A
-- `internal/engine/frontend.go:616`: would jump the 2000 ms fade [H]. | runtime capture
-- `internal/engine/key_names.go:30`: is the stored one (the RTS mode keeps the scheme it was entered with) [H]. | Ghidra 0x4CB5B0
-- `internal/engine/rts_cursor.go:33`: recno [H]: the original's selection order is its list order); type id 7 | runtime capture
-- `internal/engine/savefresh.go:189`: gates [H]: Mission2-AutoSave has 10 for classes 2 and 3, 300 for the bridges | runtime capture
-- `internal/engine/savefresh.go:287`: mission start is not saved anywhere, so the start minute is a [H] value | runtime capture
-- `internal/engine/enhance.go:142`: [H] 0x5103C0 (morale-base query) | Ghidra 0x5103C0
-- `internal/engine/workshop.go:22`: completion; the screen's slot total starts from it). [H] no decrement | Ghidra 0x46A040
+- `internal/engine/camera_collide.go:29`: [H] march step of the terrain ray (the original tests the sector polygons) | runtime capture
+- `internal/engine/camera_collide.go:31`: [H] height of a structure footprint for the ray (as the arrows' band) | runtime capture
+- `internal/engine/camera_collide.go:241`: [H] the footprint face normal: against the ray in the plane | runtime capture
+- `internal/engine/camera_collide.go:335`: [H] the original does not clamp | runtime capture
+- `internal/engine/card_inventory.go:295`: Gate: 0x432B90() is taken as 0 [H], +0x2F is read as a raw byte [H]; | Ghidra 0x432B90, 0x717A90
+- `internal/engine/card_inventory.go:305`: (0x50A480) is reduced to refreshEquipment [H]. | Ghidra 0x50A480, 0x50C4F0
+- `internal/engine/card_inventory.go:364`: +0x15F are not ported [H]. | Ghidra 0x511060
+- `internal/engine/card_inventory.go:470`: (0x45B720 / 0x45BBA0). The setters' 1..999 clamps are not applied [H]. | Ghidra 0x45B720, 0x45BBA0, 0x50D640
+- `internal/engine/card_switch.go:11`: Card world rectangle [H]: DAT_00A48868..74 is a runtime value the image does | runtime capture
+- `internal/engine/card_switch.go:19`: 0x42FF90 test is not read [H]). | Ghidra 0x42FF90, 0x6F7780
 - `internal/engine/combat_kill.go:166`: [H] list layout: count at +2, i16 recnos from +3 | runtime capture
 - `internal/engine/combat_kill.go:245`: where the attach built-ins write it [H]). | runtime capture
 - `internal/engine/combat_kill.go:334`: position. The variant roll uses the cosmetic stream, not the sim stream [H]. | runtime capture
 - `internal/engine/combat_kill.go:354`: [H] unset level reads as 1 | runtime capture
 - `internal/engine/combat_kill.go:400`: drawn units are visited [H]; leader MORALE_DROP/BASE equipment is not | Ghidra 0x7C6FD2, 0x7C7147
 - `internal/engine/combat_kill.go:401`: consulted (no equipment in the combat sim) [H]. | Ghidra 0x7C6FD2, 0x7C7147
-- `internal/engine/combat_kill.go:490`: having no equipment [H]. | Ghidra 0x497E10, 0x4FE8C0
-- `internal/engine/path_block.go:281`: [H] AI movers carry no horse velocity: the walk branch's velocity clear | Ghidra 0x430190, 0x4533E0, 0x52DAA0
-- `internal/engine/facility_screens.go:25`: facility. [H] the original calls both openers; the port opens the barrack | Ghidra 0x43C080, 0x5156D0, 0x6C0310
-- `internal/engine/facility_screens.go:171`: opens the armory. [H] the ground pickup opener 0x49DA30 is not hooked. | Ghidra 0x49DA30, 0x472A90, 0x4729C0
-- `internal/engine/facility_screens.go:488`: [H] a hero in group 0 recruits for 9999 (barrackConfirm's fallback) | runtime capture
-- `internal/engine/weaponwarm.go:16`: SRangeWeaponId is not drawn [H]: the original shows it only while shooting, | runtime capture
-- `internal/engine/weaponwarm.go:25`: palette is the rest pose of a skinned item: identity per bone [H]. The | runtime capture
-- `internal/engine/card_inventory.go:287`: Gate: 0x432B90() is taken as 0 [H], +0x2F is read as a raw byte [H]; | Ghidra 0x432B90, 0x717A90
-- `internal/engine/card_inventory.go:297`: (0x50A480) is reduced to refreshEquipment [H]. | Ghidra 0x50A480, 0x50C4F0
-- `internal/engine/card_inventory.go:356`: +0x15F are not ported [H]. | Ghidra 0x511060
-- `internal/engine/card_inventory.go:462`: (0x45B720 / 0x45BBA0). The setters' 1..999 clamps are not applied [H]. | Ghidra 0x45B720, 0x45BBA0, 0x50D640
-- `internal/engine/card_switch.go:11`: Card world rectangle [H]: DAT_00A48868..74 is a runtime value the image does | runtime capture
-- `internal/engine/card_switch.go:19`: 0x42FF90 test is not read [H]). | Ghidra 0x42FF90, 0x6F7780
-- `internal/engine/auto_target.go:128`: its own follow [H]. | Ghidra 0x434080
-- `internal/engine/units_world.go:34`: action field the sim has not refreshed is also dead at 0 hit points [H]. | Ghidra 0x653C60
-- `internal/engine/units_world.go:68`: current target) and line of sight are not modelled here [H]: the first | runtime capture
-- `internal/engine/sell_price.go:12`: [H] not reachable yet: the buy screen (internal/ui/buy.go Sell, engine | Ghidra 0x6C731F, 0x6C7375
-- `internal/engine/sell_price.go:35`: [H] a zero MaxQuantity would divide by zero in the original | runtime capture
-- `internal/engine/sell_price.go:37`: [H] The x87 chain keeps the intermediates at double precision (MSVC's | runtime capture
+- `internal/engine/combat_kill.go:490`: having no equipment [H]. | Ghidra 0x4FE8C0, 0x497E10
 - `internal/engine/combat_play.go:235`: death voice variants [H] | runtime capture
 - `internal/engine/combat_play.go:512`: AI letters stay [H] hero-only. | runtime capture
 - `internal/engine/combat_play.go:671`: chance doubling (those belong to 0x509000) [H]. | Ghidra 0x509000, 0x501190
 - `internal/engine/combat_play.go:686`: port's actors always stand on ground [H]) and no other live model whose body | Ghidra 0x693170, 0x6A31D0
 - `internal/engine/combat_play.go:687`: overlaps (2D cylinder test with the unit radii [H] for 0x6A31D0). | Ghidra 0x6A31D0, 0x693170
 - `internal/engine/combat_play.go:713`: [H] the original takes the shared flinch/0x509000 branch | Ghidra 0x509000
-- `internal/engine/combat_play.go:766`: [H] the event item id is read as "the swing has an item hit script | Ghidra 0x75D540
+- `internal/engine/combat_play.go:766`: [H] the event item id is read as "the swing has an item hit script" | Ghidra 0x75D540
 - `internal/engine/combat_play.go:949`: reproduces its sound, leaving the victim's action state unchanged [H]. | runtime capture
-- `internal/engine/combat_play.go:1140`: (Go AI units) draw nothing [H]. | Ghidra 0x75D540
-- `internal/engine/combat_play.go:1211`: max(1.0, defense*DEF_HP_R) HP (truncated to whole points [H]) and every | Ghidra 0x52C490
-- `internal/engine/combat_play.go:1294`: [H] no hit script: a frontal window over the middle of the clip | runtime capture
+- `internal/engine/combat_play.go:1148`: (Go AI units) draw nothing [H]. | Ghidra 0x75D540
+- `internal/engine/combat_play.go:1219`: max(1.0, defense*DEF_HP_R) HP (truncated to whole points [H]) and every | Ghidra 0x52C490
+- `internal/engine/combat_play.go:1310`: [H] no hit script: a frontal window over the middle of the clip | runtime capture
+- `internal/engine/critical_armer.go:98`: [H] see critMaxRedraws | runtime capture
 - `internal/engine/critical_armer_test.go:60`: No available row: the original hangs; the port gives up [H]. | runtime capture
-- `internal/engine/hero_actions.go:410`: shoot clip's hit script [H]). | Ghidra 0x42BA40
-- `internal/engine/ride_play.go:82`: the walk slot restarts in the new direction [H] | runtime capture
-- `internal/engine/ride_play.go:106`: [H] H_BACK never gallops | runtime capture
+- `internal/engine/cutscene_camera.go:19`: the current pitch and distance, the last key takes the target's. [H] the | Ghidra 0x6CCF00, 0x6CB9E0
+- `internal/engine/cutscene_camera.go:80`: the scene, not under the state-7 black quad [C i26]. [H] applied when the | Ghidra 0x6CDFA0, 0x6F2340
+- `internal/engine/cutscene_camera.go:114`: [H] only one stage is loaded: a camera aimed at another stage keeps | runtime capture
+- `internal/engine/destructible.go:19`: maps with walls or kegs [H]). Melee swings and | runtime capture
+- `internal/engine/destructible.go:202`: arrowZBand is the height above a structure in which an arrow hits it [H]. | runtime capture
+- `internal/engine/destructible_test.go:136`: An open gate lets the arrow through [H]. | runtime capture
+- `internal/engine/enhance.go:142`: [H] 0x5103C0 (morale-base query) | Ghidra 0x5103C0
 - `internal/engine/facility_play.go:159`: [H] +0x91 is the barrack's own facility | runtime capture
-- `internal/engine/facility_play.go:231`: workshop update). [H] The port runs the script VM before these passes (the | Ghidra 0x46D4A0, 0x4E5FC0, 0x4C55D0
-- `internal/engine/facility_play.go:403`: +0x7F / +0x3D, team set-up); leader > 0 is the team a member joins. [H] | Ghidra 0x523190, 0x467FD0, 0x467590
+- `internal/engine/facility_play.go:231`: workshop update). [H] The port runs the script VM before these passes (the | Ghidra 0x4E5FC0, 0x4C55D0, 0x4C3330, 0x46D4A0
+- `internal/engine/facility_play.go:403`: +0x7F / +0x3D, team set-up); leader > 0 is the team a member joins. [H] | Ghidra 0x51DFC0, 0x467590, 0x467FD0, 0x523190, 0x4A95A0
 - `internal/engine/facility_play.go:462`: pool are charged with the screen's pending totals. [H] the barrack screen | Ghidra 0x6BDC00
 - `internal/engine/facility_play.go:487`: (0x467EA0(type, group, 1, level)); the record is deleted at 0. [H] the | Ghidra 0x467EA0, 0x468600, 0x4BB950
-- `internal/engine/audio_play.go:80`: pitch sign convention [H] | runtime capture
-- `internal/engine/audio_play.go:124`: terrain texture of the grid cell (the first of the GRI texture pair). [H] | Ghidra 0x41BF10, 0x50DB80
-- `internal/engine/audio_play.go:187`: [H] the last containing territory in recno order wins (the original loop | Ghidra 0x4E4BB0, 0x4E6FE0
+- `internal/engine/facility_screens.go:25`: facility. [H] the original calls both openers; the port opens the barrack | Ghidra 0x4343E0, 0x43BFE0, 0x43C080, 0x6C0310, 0x514B80, 0x5156D0
+- `internal/engine/facility_screens.go:171`: opens the armory. [H] the ground pickup opener 0x49DA30 is not hooked. | Ghidra 0x49DA30, 0x65C5F0, 0x472A90, 0x4729C0
+- `internal/engine/facility_screens.go:488`: [H] a hero in group 0 recruits for 9999 (barrackConfirm's fallback) | runtime capture
+- `internal/engine/frontend.go:620`: would jump the 2000 ms fade [H]. | runtime capture
+- `internal/engine/ground_drop.go:27`: the cylinder radius [H]; the world item takes the type id and position | Ghidra 0x512830
+- `internal/engine/ground_drop.go:29`: written [H]; the item cannot be picked up again yet). The tail record | Ghidra 0x512830
+- `internal/engine/ground_drop.go:32`: is untouched [H]. | Ghidra 0x512830
+- `internal/engine/ground_pickup.go:38`: [H] Only the controlled hero scans (the AI heroes do not pick up); both | Ghidra 0x50AFE0, 0x48A1F0, 0x49DA30, 0x50B4F0, 0x495F40, 0x41E850, 0x6BBC90
+- `internal/engine/ground_pickup.go:47`: [H] anim +0xF4 (unit height) | runtime capture
+- `internal/engine/ground_pickup.go:169`: sphere; [H] that model +0xC8 is this header field and the scale is 1). No | Ghidra 0x41E850
+- `internal/engine/hero_t5.go:76`: locomotion keeps its own air control [H]. | Ghidra 0x437B60, 0x500BA0
+- `internal/engine/hero_t5.go:202`: gate (0x416ED0 or skill 0x50D3D0(0x10,0), taken as satisfied [H]) and pays | Ghidra 0x416ED0, 0x50D3D0, 0x43CA90
+- `internal/engine/hero_t5.go:257`: pending corpse; the on-map (0x717A90) and +0x2F/+0x114 gates are [H] satisfied. | Ghidra 0x717A90
+- `internal/engine/hero_t5_test.go:62`: 8000 over 80 ms on mass 60 [H]: about 10.7 m/s | runtime capture
+- `internal/engine/hud_hold.go:40`: mode (DAT_00A5B9F8 == 4). [H] the voice line of units of ranking >= 4 | Ghidra 0x5121C0, 0x512240, 0x5122C3, 0x4BB660, 0xA5CF98
+- `internal/engine/hud_hold.go:82`: [H] RTS moves are not task records in the port (IssueOrder starts the | runtime capture
+- `internal/engine/interact_play.go:17`: mount_play.go. [H] The dismount fallback (0x43BFE0 / 0x43C080 place | Ghidra 0x43BFE0, 0x43C080, 0x4343E0, 0x43BEF0, 0x43BD40, 0x43BE40, 0x43C210, 0x43BC50
+- `internal/engine/interact_play.go:135`: the hero's +0x2E3, which get_interact_unit_recno reads. [H] the hero's | Ghidra 0x43BD40, 0x505820, 0x75D540
+- `internal/engine/interact_play.go:181`: counters grow and the narrator line RTS_OTHER_NARRATOR_001 plays. [H] not | Ghidra 0x43BE40, 0x4E8500, 0x509250, 0x42FCB0
+- `internal/engine/interact_play.go:200`: [H] the attention message 0x4DD580 / 0x4AD710 is not shown | Ghidra 0x4DD580, 0x4AD710
+- `internal/engine/interact_play.go:245`: [H] an OpenWithInteract box is interactable | runtime capture
+- `internal/engine/interact_search.go:64`: the recno or 0. [H] cands is the hero's world-cell list (+0x339, next | Ghidra 0x46C1F0, 0x46FA80, 0x471C80
+- `internal/engine/key_names.go:30`: is the stored one (the RTS mode keeps the scheme it was entered with) [H]. | Ghidra 0x4CB5B0
+- `internal/engine/ladder_play.go:32`: [H] The clip root motion is not read: each A/B step moves the hero by one | Ghidra 0x4D6320, 0x4FAB10, 0x4AC910, 0x42D5C0, 0x518890, 0x445000
+- `internal/engine/ladder_play.go:67`: [H] a climb clip missing from the table | runtime capture
+- `internal/engine/ladder_play.go:311`: [H] the top entry goes on to the A grip | runtime capture
+- `internal/engine/loadwarm_test.go:68`: reads the install cold from disk and is just logged [H]. | runtime capture
+- `internal/engine/loop_pace.go:31`: paceWindow is the averaging window in frames. [H] 16 frames: 133 ms | runtime capture
+- `internal/engine/loop_pace.go:36`: passes through unsmoothed. [H] | runtime capture
+- `internal/engine/loop_pace.go:39`: paceMaxCorrMS caps the per-frame pay-back of the raw/fed difference. [H] | runtime capture
+- `internal/engine/minimap_play.go:51`: [H] the joypad scheme's manual level edge (+0x29) is the sampler's | Ghidra 0x70EB20, 0x714040, 0x717240
+- `internal/engine/minimap_play.go:96`: [H] rectangle corners are normalised to (min, max). | runtime capture
+- `internal/engine/minimap_play.go:125`: +0x2F7+id without a range check]. Coordinates are truncated to int [H]. | runtime capture
+- `internal/engine/minimap_play.go:253`: [H] the item record's position is +0x56 (iPos of the script tables). | Ghidra 0x71ABA0
+- `internal/engine/minimap_play.go:286`: [H] hostility is the nation relation (0x5094D0 is the unit-level test); | Ghidra 0x5094D0, 0x7190B0
+- `internal/engine/mission_preview.go:52`: pose at the attach bone [H]. | runtime capture
+- `internal/engine/mission_preview.go:403`: uses the soft reference so the fade is not cut at 0x80 [H]. | runtime capture
+- `internal/engine/mission_script.go:108`: [H] the original pays the player's party (0x42FF90 list); the hero stands in | Ghidra 0x42FF90
+- `internal/engine/mount_play.go:26`: [H] 0x44F0B0's search radius is not read (mountReach); the gate's rider | Ghidra 0x44F0B0, 0x43C7D0, 0x43C920, 0x4FC220, 0x42A4D0, 0x482930, 0x4FC6CB, 0x4FC6FF, 0x505960, 0x693170
+- `internal/engine/mount_play.go:38`: [H] 0x43C210(100) | Ghidra 0x43C210
+- `internal/engine/mount_play.go:59`: [H] see the file comment | runtime capture
+- `internal/engine/mount_play.go:181`: [H] on foot the clip plays without the action lock | runtime capture
+- `internal/engine/movies.go:118`: [H] the original resolves it through 0x6099C0; the loose file lookup is the | Ghidra 0x6099C0, 0x6D62A0
+- `internal/engine/path_block.go:281`: [H] AI movers carry no horse velocity: the walk branch's velocity clear | Ghidra 0x52DAA0, 0x430190, 0x4533E0
+- `internal/engine/play.go:682`: the UP clip plays on; the jump has no locomotion clip [H] | runtime capture
+- `internal/engine/progress_play.go:75`: The sex is not read from the unit type: the male text is used [H]. | runtime capture
+- `internal/engine/render_lightning.go:14`: a billboard pass. [H] not drawn yet: no thunder billboard pass and no | runtime capture
+- `internal/engine/render_lightning.go:20`: newLightningRT seeds the flash restore value with gamma. [H] 1.0 (the | runtime capture
+- `internal/engine/render_lightning.go:28`: ground plane, Dist = pose distance. [H] the sign of the original right | Ghidra 0x60C180
+- `internal/engine/render_lightning.go:46`: flash start in the original's frame order, once per simulation tick. [H] | Ghidra 0x68A170
+- `internal/engine/render_lightning.go:49`: is per call, so the strike rate per second follows the tick rate). [H] the kind 4 shelter area gate of | Ghidra 0x68A170
+- `internal/engine/ride_play.go:82`: the walk slot restarts in the new direction [H] | runtime capture
+- `internal/engine/ride_play.go:106`: [H] H_BACK never gallops | runtime capture
+- `internal/engine/rts_cursor.go:33`: recno [H]: the original's selection order is its list order); type id 7 | runtime capture
+- `internal/engine/savefresh.go:189`: gates [H]: Mission2-AutoSave has 10 for classes 2 and 3, 300 for the bridges | runtime capture
+- `internal/engine/savefresh.go:287`: mission start is not saved anywhere, so the start minute is a [H] value | runtime capture
 - `internal/engine/savefresh_test.go:231`: bytes that are open ([H]: extra +0xF/+0x11.., sub record pointers). | runtime capture
 - `internal/engine/savefresh_test.go:293`: (pointer, sell list: script state [H]); one y coordinate differs by 1 ulp | runtime capture
-- `internal/engine/audio_runtime.go:101`: simulation or cosmetic sequences [H]. | runtime capture
-- `internal/engine/hero_t5_test.go:62`: 8000 over 80 ms on mass 60 [H]: about 10.7 m/s | runtime capture
-- `internal/engine/ai_teams.go:276`: (tasks 1/6) are not modelled: places have no slot data [H]. | Ghidra 0x4FA0F0
-- `internal/engine/destructible_test.go:136`: An open gate lets the arrow through [H]. | runtime capture
-- `internal/engine/units_host.go:317`: unbounded and the footprint is centre +- half Width/Length [H]. | runtime capture
-- `internal/engine/units_host.go:365`: attach built-ins test first. Nothing else in the port writes it [H]. | runtime capture
-- `internal/engine/units_host.go:475`: +0x1E [H]; set_unit_dir and the .UNI seed write both fields. | runtime capture
-- `internal/engine/units_host.go:573`: not a siege weapon or cart takes the bits the place search tests [H]. | runtime capture
-- `internal/engine/units_host.go:583`: BATTERING_RAM 11, AUTOBOW 12, any other key 13). MAIN 1 is [H]: the table | Ghidra 0x525080, 0x657670
-- `internal/engine/units_host.go:637`: (1 gate, 4 wall, 7 consumable, 10 box; others unused by the built-ins) [H]. | runtime capture
-- `internal/engine/ai_exec_t3.go:294`: shipped .trk files hold no tracks (size 0) so the default finds none [H]. | runtime capture
-- `internal/engine/ai_exec_t3.go:364`: the "no slot" branch [H]; the optional region p2 (table 0xA5D100) is | Ghidra 0xA5D100, 0x45E620
-- `internal/engine/ai_exec_t3.go:365`: unresolved and ignored [H]. | Ghidra 0xA5D100, 0x45E620
-- `internal/engine/ground_drop.go:26`: read (0) and the unit radius is the cylinder radius [H]; the world item takes | Ghidra 0x512830
-- `internal/engine/ground_drop.go:28`: the stack count are not written [H]; the item cannot be picked up again | runtime capture
-- `internal/engine/ground_drop.go:31`: sim RNG order is untouched [H]. | runtime capture
-- `internal/engine/interact_search.go:64`: the recno or 0. [H] cands is the hero's world-cell list (+0x339, next | Ghidra 0x46C1F0, 0x46FA80, 0x471C80
-- `internal/engine/ai_play.go:306`: <2000:10, <3000:20, else 100: the nearest ones are kept [H]); the current | runtime capture
-- `internal/engine/ai_play.go:309`: order as a stand-in for the original's grid order [H]) with the 51% / 81% | runtime capture
-- `internal/engine/ai_play.go:370`: priority are assumed [H]. | runtime capture
-- `internal/engine/ai_play.go:480`: +0x213 == 1: the jump clip of a JUMP order is still in the air [H]. | runtime capture
-- `internal/engine/ai_play.go:612`: nominal 33 ms ticks [H], expressed in ms so it is frame-rate independent. | runtime capture
-- `internal/engine/ai_play.go:691`: end. A unit lacking the variant row plays plain IDLE [H]. | Ghidra 0x4FF9F0, 0x508B90, 0x429EC0
-- `internal/engine/ai_play.go:731`: table [H]. | Ghidra 0x4FF9F0
-- `internal/engine/ai_play.go:936`: the unit's shift speed (JUMP_B twice that [H]). | Ghidra 0x4BF780
-- `internal/engine/ai_search_test.go:100`: Item searches (0x6519D0) find nothing in the AI runtime [H]. | Ghidra 0x6519D0
+- `internal/engine/savegame.go:124`: "section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H]), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine is approximated (fade-in length open [H], Finish notifications, pinning not modelled)", | Ghidra 0x485990
+- `internal/engine/savegame.go:126`: "sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [H], heap pointers are zero/constant; facilities = BARRACK (1) and SHOP (2) from the .pla, RECRUIT/WORKSHOP class ids are open and skipped, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array", | runtime capture
+- `internal/engine/savegame.go:375`: polygon / quadrilateral [H]: x0 y0 x1 y1 ... in slots 0..7 | runtime capture
+- `internal/engine/savegame.go:731`: Section 1: the calendar (date and time of day) is restored. [H] section 2 | runtime capture
 - `internal/engine/screens.go:369`: a fresh item starts at its MinLevel [H] | runtime capture
+- `internal/engine/sell_price.go:12`: [H] not reachable yet: the buy screen (internal/ui/buy.go Sell, engine | Ghidra 0x6C731F, 0x6C7375
+- `internal/engine/sell_price.go:35`: [H] a zero MaxQuantity would divide by zero in the original | runtime capture
+- `internal/engine/sell_price.go:37`: [H] The x87 chain keeps the intermediates at double precision (MSVC's | runtime capture
+- `internal/engine/shot_hits.go:16`: that shoot without such an action use their Special kind [H]. Structure | Ghidra 0x514C40, 0x4FCC00, 0x507FC0, 0x68DE40, 0x48FA50
+- `internal/engine/shot_hits.go:25`: area events (sub 1 to units) of fire and siege shots are not posted [H]. | Ghidra 0x514C40, 0x4FCC00, 0x507FC0, 0x68DE40, 0x48FA50
+- `internal/engine/shot_hits.go:159`: them through [H], as arrows) and post their sub-1 event once to every | runtime capture
+- `internal/engine/shot_hits.go:161`: position, as the keg blast [H]), the hit structure always included [H: a | runtime capture
+- `internal/engine/siege_push.go:220`: unit state +0x21D and the weapon re-equip (0x65B9B0) are not modelled [H]. | Ghidra 0x65B9B0, 0x657CC0
+- `internal/engine/unique_drop.go:18`: [H] the item level, nation, heading and the 0x52 pick-up record are not | Ghidra 0x50AFE0, 0x50B390
+- `internal/engine/units_host.go:233`: priority 1 [H], no deadline | runtime capture
+- `internal/engine/units_host.go:278`: +0x2B6. The +0x2E1 gate of 0x432B90 is not modelled [H]. TaskSet runs the | Ghidra 0x432B90, 0x527FB0, 0x527F10, 0x528300
+- `internal/engine/units_host.go:360`: unbounded and the footprint is centre +- half Width/Length [H]. | runtime capture
+- `internal/engine/units_host.go:409`: attach built-ins test first. Nothing else in the port writes it [H]. | runtime capture
+- `internal/engine/units_host.go:519`: +0x1E [H]; set_unit_dir and the .UNI seed write both fields. | runtime capture
+- `internal/engine/units_host.go:617`: not a siege weapon or cart takes the bits the place search tests [H]. | runtime capture
+- `internal/engine/units_host.go:627`: BATTERING_RAM 11, AUTOBOW 12, any other key 13). MAIN 1 is [H]: the table | Ghidra 0x525080, 0x657670
+- `internal/engine/units_host.go:681`: (1 gate, 4 wall, 7 consumable, 10 box; others unused by the built-ins) [H]. | runtime capture
+- `internal/engine/units_world.go:34`: action field the sim has not refreshed is also dead at 0 hit points [H]. | Ghidra 0x653C60
+- `internal/engine/units_world.go:68`: current target) and line of sight are not modelled here [H]: the first | runtime capture
+- `internal/engine/weaponwarm.go:16`: SRangeWeaponId is not drawn [H]: the original shows it only while shooting, | runtime capture
+- `internal/engine/weaponwarm.go:41`: palette is the rest pose of a skinned item: identity per bone [H]. The | runtime capture
+- `internal/engine/workshop.go:22`: completion; the screen's slot total starts from it). [H] no decrement | Ghidra 0x46A040
+- `internal/engine/world_objects.go:54`: the stage bake already draws them [H]. | runtime capture
+- `internal/engine/world_objects.go:96`: tower fire particles [H] private cosmetic stream | runtime capture
+- `internal/engine/world_objects.go:390`: [H] the script offsets are not rotated by the item yaw | runtime capture
+- `internal/engine/world_objects.go:551`: [H]); an unknown clip shows the library's first frame [H]. | runtime capture
 
 ### internal/format/level
 - `internal/format/level/stg.go:43`: frame [H]). | runtime capture
@@ -265,36 +336,44 @@ Every `[H]` marker in `internal/**/*.go` that marks a guessed value or rule (223
 - `internal/gameplay/script/builtins_m8b.go:479`: returned. [H] for the target selection. | runtime capture
 - `internal/gameplay/script/builtins_m8b.go:631`: item (no floor object) closest to the point [H]. 0 when none. | Ghidra 0x503680
 - `internal/gameplay/script/builtins_m8b.go:1019`: unit, so only the track lookup is tested [H]. | runtime capture
-- `internal/gameplay/script/builtins_m8b.go:1539`: belongs to the unit and which to the engine is [H]. | Ghidra 0x577770, 0x508AB0
-- `internal/gameplay/script/builtins_units.go:1787`: display name is replaced by its code [H]. | Ghidra 0x65C5F0, 0x65C770
-- `internal/gameplay/script/builtins_units.go:1808`: two-argument form: hidden default [H] | runtime capture
+- `internal/gameplay/script/builtins_m8b.go:1539`: belongs to the unit and which to the engine is [H]. | Ghidra 0x508AB0, 0x577770
+- `internal/gameplay/script/builtins_units.go:1810`: display name is replaced by its code [H]. | Ghidra 0x65C5F0, 0x65C770
+- `internal/gameplay/script/builtins_units.go:1831`: two-argument form: hidden default [H] | runtime capture
 - `internal/gameplay/script/builtins_world.go:31`: original plays a named path asset of unknown length) [H]. | runtime capture
-- `internal/gameplay/script/builtins_world.go:420`: never writes them outside the resets, so the port counts game time, [H]). | runtime capture
-- `internal/gameplay/script/builtins_world.go:1181`: a host without unit\recruit.res: allocate ids in request order [H] | runtime capture
+- `internal/gameplay/script/builtins_world.go:451`: never writes them outside the resets, so the port counts game time, [H]). | runtime capture
+- `internal/gameplay/script/builtins_world.go:1242`: a host without unit\recruit.res: allocate ids in request order [H] | runtime capture
 
 ### internal/gameplay/structure
 - `internal/gameplay/structure/reach.go:162`: [H] 3D distance to the gate position (0x499930) | Ghidra 0x499930
-- `internal/gameplay/structure/structure.go:108`: host has no animation for it [H]. | runtime capture
-- `internal/gameplay/structure/structure.go:275`: [H] notBlock gates never insert blockers | runtime capture
 - `internal/gameplay/structure/set.go:258`: [H] 3D distance to the item position | runtime capture
 - `internal/gameplay/structure/set.go:426`: [H] rotated by the attacker heading in the original | runtime capture
 - `internal/gameplay/structure/set.go:624`: [H] 0x48BA00 read as the OpenWithInteract path | Ghidra 0x48BA00
 - `internal/gameplay/structure/set.go:662`: [H] fade starts with the break | runtime capture
+- `internal/gameplay/structure/structure.go:108`: host has no animation for it [H]. | runtime capture
+- `internal/gameplay/structure/structure.go:276`: [H] notBlock gates never insert blockers | runtime capture
 
 ### internal/physics
-- `internal/physics/movement.go:132`: a unit walks paths shorter than 500 while the stored value is 50 [H]. | runtime capture
-- `internal/physics/mounted.go:145`: [H] "any component exceeds 1.5e-4" is read as an absolute value. | runtime capture
 - `internal/physics/detour.go:17`: the same game time at any frame length [H]. | runtime capture
+- `internal/physics/drive.go:188`: [H] The original scales a candidate shorter than one world unit | Ghidra 0x6A9570
+- `internal/physics/mounted.go:145`: [H] "any component exceeds 1.5e-4" is read as an absolute value. | runtime capture
+- `internal/physics/movement.go:132`: a unit walks paths shorter than 500 while the stored value is 50 [H]. | runtime capture
 - `internal/physics/shape.go:40`: SphereRadius are [H] (the parser reads the four values positionally). The | runtime capture
 - `internal/physics/shape.go:41`: model scale (+0x28) is taken as 1 [H]. | runtime capture
-- `internal/physics/drive.go:188`: [H] The original scales a candidate shorter than one world unit | runtime capture
 
 ### internal/platform
+- `internal/platform/mixer.go:185`: The SFX mute is [H]: 0x5A1D80 sets a sound-system flag that zeroes source | Ghidra 0x5A1D80, 0x603EB0, 0x603F20, 0x59F700
+- `internal/platform/mixer.go:324`: Update reaps finished sources so their slots become free again. [H] The | Ghidra 0x59F4B0
 - `internal/platform/openal_device_darwin.go:36`: Windows [H]), creates the context, disables doppler and allocates the | Ghidra 0x7A9420
-- `internal/platform/mixer.go:182`: The SFX mute is [H]: 0x5A1D80 sets a sound-system flag that zeroes source | Ghidra 0x5A1D80, 0x603F20, 0x603EB0
-- `internal/platform/mixer.go:312`: Update reaps finished sources so their slots become free again. [H] The | Ghidra 0x59F4B0
+- `internal/platform/render_gl_cgo.go:261`: reads is then never rewritten in place. [H] Without it, on macOS, the | runtime capture
 
 ### internal/rendering
+- `internal/rendering/flicker.go:23`: once per simulation tick. [H] call rate (per sim tick, not per render frame). | Ghidra 0x4AFD60, 0xA45FA8, 0x4B01E0
+- `internal/rendering/lightning.go:15`: [H] its constructor value is taken as 0 (any first texture allowed). | runtime capture
+- `internal/rendering/lightning.go:58`: so the strike rate per second is tied to the 30 Hz tick. [H] call rate. | Ghidra 0x68A170
+- `internal/rendering/particle_quads.go:131`: 0x7B2564 on |z x dir|: asin [H] (CRT helper not named), so | Ghidra 0x7B2564
+- `internal/rendering/particle_quads.go:193`: (0x7B24B4 = cos, 0x7B2404 = sin). [H] h is taken as the | Ghidra 0x7B24B4, 0x7B2404
+- `internal/rendering/static_scene.go:272`: [H] the folder (Vegetation\Trees\...) classifies the | runtime capture
+- `internal/rendering/static_scene.go:277`: [H] tree props are 3D meshes in the object frame: keep the | runtime capture
 - `internal/rendering/video.go:56`: inside a dstW x dstH area (black margins around it). [H] The original blits | Ghidra 0x6332B0
 
 ### internal/resources
@@ -307,47 +386,47 @@ Every `[H]` marker in `internal/**/*.go` that marks a guessed value or rule (223
 - `internal/savecompat/fresh_entities.go:166`: sell list (the sell lists are script state [H]). | runtime capture
 
 ### internal/ui
-- `internal/ui/charcard.go:129`: (card +0x370 and DAT_00A4D4D6 are taken as set / clear [H]). | runtime capture
-- `internal/ui/options.go:259`: left arrow [H]: one step | runtime capture
-- `internal/ui/options.go:261`: right arrow [H] | runtime capture
-- `internal/ui/options.go:278`: [H] the spinner clamps at its ends. | runtime capture
-- `internal/ui/ending.go:478`: first frame from ending the show at once [H]. | Ghidra 0x6D0CC0
-- `internal/ui/popup.go:44`: ...pBtnX is the absolute x (the (l.W-1024)/2 shift for other canvases is [H]) of button i of n [C]: (473 - n*189)/2 + 284 + i*189 (n=1: 426; n=2: 331, 52... | runtime capture
-- `internal/ui/popup.go:83`: [H] title box height = wrapped lines | runtime capture
-- `internal/ui/popup.go:144`: popupFrame draws the nine-patch frame at r with 48 px corners (edges and centre stretched [H]). | runtime capture
-- `internal/ui/armory.go:13`: (52,464)-(459,595) (Goudy_18). [H] the 3-D item preview (viewport | runtime capture
+- `internal/ui/armory.go:13`: (52,464)-(459,595) (Goudy_18). [H] the 3-D item preview (viewport | Ghidra 0x6B9870, 0x6BA4B0, 0x6BA8B0, 0x6BB420, 0x6BBC90, 0x65C5F0, 0x49DA30
 - `internal/ui/armory.go:77`: [H] the hit widget has no sprite; the hover tint is a guess | runtime capture
+- `internal/ui/barrack.go:14`: unit type code. [H] the slides are not played (see workshop.go). | Ghidra 0x6BC530, 0x6C0310, 0x6BDA00, 0x6BD4B0, 0x6BF630, 0x6BDC00, 0x6BDEA0, 0x6C0C00, 0x6C1180, 0x6C0570
 - `internal/ui/brief.go:59`: [H] show 2D VIEW and HELP instead of BACK (page not identified) | runtime capture
 - `internal/ui/brief.go:234`: and SCR_FHBG of the original are not drawn (no unit reference in the model) [H]. | Ghidra 0x732C70
-- `internal/ui/text_test.go:53`: [H] missing argument stays verbatim | runtime capture
-- `internal/ui/workshop.go:17`: (COMMELE2). [H] the slide animations (rows from y -100 and the pane from | Ghidra 0x6EE210, 0x6EE790, 0x6ED650
-- `internal/ui/workshop.go:138`: [H] the pressed label offset (0x590A20 of the pressed scale) is taken as 1 px | Ghidra 0x590A20
-- `internal/ui/text.go:177`: [H] A code whose N (1..9) exceeds the Go arguments is copied verbatim (the | Ghidra 0x5A31E0
-- `internal/ui/text.go:241`: [H] missing argument: keep the code | runtime capture
-- `internal/ui/strategic.go:170`: [H] Go-only highlight | runtime capture
-- `internal/ui/inventory_draw.go:290`: [H] centred | runtime capture
-- `internal/ui/minimap_draw.go:183`: that one tile replaces the hero tile [C: i37 sec 11.3]. [H] the border has | Ghidra 0x71B520
-- `internal/ui/minimap_draw.go:309`: [H] the centre uses the unrotated window mapping (W-211 + x, 10 + y). | Ghidra 0x71A3B0
-- `internal/ui/minimap_draw.go:310`: [H] exZoom1 is taken equal to the current extent when no zoom-1 grid is | Ghidra 0x71A3B0
-- `internal/ui/minimap_draw.go:346`: is one rectangle. [H] the 200-texel mask maps 1:1 to panel pixels (the | Ghidra 0x70E500
-- `internal/ui/ending_test.go:19`: doc i22 says 1822 x 1323: a one pixel [H] rounding difference | runtime capture
-- `internal/ui/saveload.go:84`: [H] the entry is drawn only here and no buttons show; the spec only gives the 52 px lift | runtime capture
-- `internal/ui/saveload.go:191`: [H] the spinner clamps; the wrap rule was not read | runtime capture
-- `internal/ui/inventory_input.go:288`: [H] the original re-equips without testing; refusing keeps the slot's item | runtime capture
+- `internal/ui/charcard.go:129`: (card +0x370 and DAT_00A4D4D6 are taken as set / clear [H]). | runtime capture
 - `internal/ui/combo.go:70`: tall [H]; the widget class 0x761990 was not decompiled, so the thumb (a | Ghidra 0x761990
 - `internal/ui/combo.go:72`: drag mapping are Go-side [H]. | Ghidra 0x761990
 - `internal/ui/combo.go:134`: thumb [H] | runtime capture
 - `internal/ui/combo.go:141`: [H] all three backdrops are drawn, even for empty rows | runtime capture
 - `internal/ui/combo.go:142`: [H] the row backdrop shows ATT_OV while hovered (also when pressed). | runtime capture
-- `internal/ui/barrack.go:14`: unit type code. [H] the slides are not played (see workshop.go). | Ghidra 0x6C0C00, 0x6C1180, 0x6C0570
+- `internal/ui/crosshair.go:56`: does not load is drawn 32 x 32 [H] so the renderer reports it missing. | runtime capture
+- `internal/ui/ending.go:478`: first frame from ending the show at once [H]. | Ghidra 0x6D0CC0
+- `internal/ui/ending_test.go:19`: doc i22 says 1822 x 1323: a one pixel [H] rounding difference | runtime capture
+- `internal/ui/inventory_input.go:288`: [H] the original re-equips without testing; refusing keeps the slot's item | runtime capture
+- `internal/ui/minimap_draw.go:196`: that one tile replaces the hero tile [C: i37 sec 11.3]. [H] the border has | Ghidra 0x71B520
+- `internal/ui/minimap_draw.go:342`: [H] the centre uses the unrotated window mapping (W-211 + x, 10 + y). | Ghidra 0x71A3B0
+- `internal/ui/minimap_draw.go:343`: [H] exZoom1 is taken equal to the current extent when no zoom-1 grid is | Ghidra 0x71A3B0
+- `internal/ui/minimap_draw.go:379`: is one rectangle. [H] the 200-texel mask maps 1:1 to panel pixels (the | Ghidra 0x70E500
+- `internal/ui/options.go:259`: left arrow [H]: one step | runtime capture
+- `internal/ui/options.go:261`: right arrow [H] | runtime capture
+- `internal/ui/options.go:278`: [H] the spinner clamps at its ends. | runtime capture
+- `internal/ui/popup.go:44`: popupBtnX is the absolute x (the (l.W-1024)/2 shift for other canvases is [H]) of button i of n [C]: (473 - n*189)/2 + 284 + i*189 (n=1: 426; n=2: 331, 520; n=3: 237, 426, 615). | runtime capture
+- `internal/ui/popup.go:83`: [H] title box height = wrapped lines | runtime capture
+- `internal/ui/popup.go:144`: popupFrame draws the nine-patch frame at r with 48 px corners (edges and centre stretched [H]). | runtime capture
+- `internal/ui/saveload.go:84`: [H] the entry is drawn only here and no buttons show; the spec only gives the 52 px lift | runtime capture
+- `internal/ui/saveload.go:191`: [H] the spinner clamps; the wrap rule was not read | runtime capture
+- `internal/ui/strategic.go:170`: [H] Go-only highlight | runtime capture
+- `internal/ui/text.go:177`: [H] A code whose N (1..9) exceeds the Go arguments is copied verbatim (the | Ghidra 0x5A31E0
+- `internal/ui/text.go:241`: [H] missing argument: keep the code | runtime capture
+- `internal/ui/text_test.go:53`: [H] missing argument stays verbatim | runtime capture
+- `internal/ui/workshop.go:17`: (COMMELE2). [H] the slide animations (rows from y -100 and the pane from | Ghidra 0x6E8F40, 0x6ED3E0, 0x6EA020, 0x6EC480, 0x6EA1A0, 0x6EA310, 0x6EE210, 0x6EE790, 0x6ED650, 0x6EDCE0
+- `internal/ui/workshop.go:138`: [H] the pressed label offset (0x590A20 of the pressed scale) is taken as 1 px | Ghidra 0x590A20
 
 ### internal/ui/minimap
-- `internal/ui/minimap/fog.go:143`: RevealQuad is 0x719E60 (four world points). [H] the original routine was | Ghidra 0x719E60
+- `internal/ui/minimap/fog.go:150`: RevealQuad is 0x719E60 (four world points). [H] the original routine was | Ghidra 0x719E60
+- `internal/ui/minimap/ping.go:48`: ex(current zoom). Out-of-range settlements use 1 [H]. | runtime capture
 - `internal/ui/minimap/tiles.go:6`: 1-5; the neighbour tables are [H]]. The map image is drawn as up to 9 tile | Ghidra 0x7141A0
 - `internal/ui/minimap/tiles.go:26`: left/up side, the current tile's on the right/down side) [H]. | runtime capture
 - `internal/ui/minimap/tiles.go:42`: window [H]. | runtime capture
 - `internal/ui/minimap/tiles.go:80`: follow the generic shifted-window rule [H]. | runtime capture
-- `internal/ui/minimap/ping.go:48`: ex(current zoom). Out-of-range settlements use 1 [H]. | runtime capture
 
 ### internal/world/particles
 - `internal/world/particles/particles.go:8`: is mostly [H] (S02/S07 open item). The model used here: | runtime capture

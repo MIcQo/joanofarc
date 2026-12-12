@@ -3,9 +3,12 @@ package script
 import "testing"
 
 // Mission 5 regression: after end_cut_scene_2(0,1) the script cuts the camera
-// (move 0) while the screen is black. 0x6CCF00 keeps state 7, so the hold ends
-// and the wipe opens again (6) onto the new view; it must not fall into the
-// camera-track state 3, which left the wipe stuck (black screen).
+// (move 0) while the screen is black. The wipe must not fall into the
+// camera-track state 3, which left the wipe stuck (black screen): the hold
+// ends and the wipe opens (6). 0x6CCF00 refuses the call because
+// end_cut_scene set the fade rate +7 to -128 (needs +7 >= 0), so only the
+// first camera command is queued and the wipe opens onto the gameplay camera
+// (0x6CA660 restores slot +0x30 when the hold expires).
 func TestM5CameraCutDuringBlackHold(t *testing.T) {
 	seq := func(step int64) (states []int, cmds []CameraCmd) {
 		src := `{
@@ -46,7 +49,7 @@ func TestM5CameraCutDuringBlackHold(t *testing.T) {
 				t.Fatalf("step %d: states %v, want %v", step, got, want)
 			}
 		}
-		if len(cmds) != 2 || cmds[1].Move || !cmds[1].HasPose || cmds[1].Pose != [6]float64{5899, 13532, 326, 350, -95, 0} {
+		if len(cmds) != 1 || !cmds[0].HasPose || cmds[0].Pose != [6]float64{20252, 30594, 177, 187, -91, 20} {
 			t.Fatalf("step %d: camera commands %+v", step, cmds)
 		}
 	}
@@ -76,5 +79,43 @@ func TestPlainEndHasNoQuad(t *testing.T) {
 	w.endCut(0, false)
 	if o := w.Cut.Overlay(); o.Visible {
 		t.Fatalf("state 4 overlay %+v", o)
+	}
+}
+
+// end_cut_scene(1) (0x6CC6A0 camera flag): the return track is queued and the
+// cut scene (and the control lock) lasts until the bars have faded AND the
+// cut_scene_move track (5200 ms) has played, not just the 2 s fade; a second
+// end while ending is ignored (+0x40). 2 ms and 33 ms steps agree.
+func TestEndCutCameraReturnHoldsUntilTrackEnds(t *testing.T) {
+	for _, step := range []int64{2, 33} {
+		h := &fakeHost{}
+		w := h.World()
+		w.startCut(0, false, false)
+		vm := New(parse(t, `{ INT a INT b init { a = FUNC("end_cut_scene", 1) b = FUNC("end_cut_scene_2", 0, 1) } }`, nil), Config{Host: h})
+		vm.Tick()
+		if vm.Err != nil {
+			t.Fatal(vm.Err)
+		}
+		cmds := w.DrainCamera()
+		if len(cmds) != 1 || !cmds[0].Return || cmds[0].Wipe || w.Cut.State != 4 || w.Cut.Wipe {
+			t.Fatalf("step %d: cmds %+v cut %+v", step, cmds, w.Cut)
+		}
+		end := int64(-1)
+		for h.Now = 0; h.Now <= 7000; h.Now += step {
+			if w.CutStateAt(h.Now); end < 0 && !w.Cut.Busy && !w.Cut.Active {
+				end = h.Now
+			}
+		}
+		if end < DefaultCutMoveMs || end > DefaultCutMoveMs+step {
+			t.Fatalf("step %d: cut scene ended at %d, want %d", step, end, DefaultCutMoveMs)
+		}
+	}
+	// Without the camera flag the plain fade ends at alpha 0 (about 2 s).
+	h := &fakeHost{}
+	w := h.World()
+	w.startCut(0, false, false)
+	w.endCutCam(0, false, false)
+	if w.CutStateAt(2100); w.Cut.Busy || len(w.DrainCamera()) != 0 {
+		t.Fatalf("plain end still running: %+v", w.Cut)
 	}
 }

@@ -107,6 +107,10 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 	ws := sc.State()
 	stage := ps.mp.stage
 	for _, cmd := range ws.DrainCamera() {
+		if cmd.Return {
+			ps.cutReturn(cmd.Wipe)
+			continue
+		}
 		if !cmd.HasPose || stage == nil {
 			continue
 		}
@@ -120,6 +124,11 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 		to := input.Pose{X: lx, Y: ly, Z: float32(cmd.Pose[2]), Dist: float32(cmd.Pose[3]),
 			HDir: float32(cmd.Pose[4]), VDir: float32(cmd.Pose[5])}
 		if ps.cam.Mode != input.CameraScript {
+			// 0x6CB9E0: +0x30 = the active camera slot (0x563DC0). The follow
+			// camera 0x563A20 only runs while slot 0 is active (0x44C800), so
+			// that slot keeps the pose of the last gameplay frame until the
+			// end glide reads it (0x6CC6A0).
+			ps.cutSaved, ps.cutSavedOK = ps.cam.Pose, true
 			ps.cam.Mode = input.CameraScript
 			ps.cutCam = nil
 		}
@@ -133,7 +142,20 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 	if ps.cam.Mode != input.CameraScript {
 		return
 	}
+	// An ending wipe restores the gameplay slot when the black hold expires
+	// (0x6CA660 state 7 -> 6, 0x429860(+0x30)); the controls stay locked
+	// until the cut scene is over.
+	if c := &ws.Cut; c.Ending && c.State == 6 && !c.Closing {
+		ps.cutCam, ps.cutSavedOK = nil, false
+		ps.cam.SetMode(input.CameraFollow)
+		return
+	}
 	if !ps.cutActive() {
+		if cc := ps.cutCam; cc != nil { // the return track's last step lands on the saved pose
+			cc.tp.Advance(dtMs)
+			ps.cam.Pose = cc.tp.Pose()
+		}
+		ps.cutSavedOK = false
 		ps.cutCam = nil
 		ps.cam.SetMode(input.CameraFollow)
 		return
@@ -145,4 +167,24 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			ps.cutCam = nil
 		}
 	}
+}
+
+// cutReturn is the camera branch of end_cut_scene (0x6CC6A0 with the camera
+// flag): the cut_scene_play track is filled from the cut-scene pose (slot 5)
+// to the saved gameplay pose (slot +0x30) exactly as for a move into the
+// cut scene, and played from now; the cut scene ends after it (state 4 with
+// +0x13). With the wipe the track plays behind the wipe and the gameplay
+// slot comes back in the black, so the port does not glide. Without a saved
+// pose (the camera never left the gameplay mode) there is nothing to return
+// from.
+func (ps *playSession) cutReturn(wipe bool) {
+	if wipe || ps.cam.Mode != input.CameraScript || !ps.cutSavedOK {
+		return
+	}
+	if ps.cutTpl == nil {
+		ps.cutCam = nil
+		ps.cam.Pose = ps.cutSaved
+		return
+	}
+	ps.cutCam = &cutCamera{tp: input.NewTrackPlayer(buildCutTrack(ps.cutTpl, ps.cam.Pose, ps.cutSaved))}
 }

@@ -17,6 +17,9 @@ import (
 type viewCull struct {
 	on bool
 	f  rendering.Frustum
+	// cam is the frame's camera (zero when the refresh had none).
+	cam    rendering.Camera
+	hasCam bool
 	// Culled counts of the last refresh.
 	units, structures, props, grass int
 }
@@ -24,10 +27,19 @@ type viewCull struct {
 // reset arms the cull for a frame drawn with cam into a winW x winH target
 // (on false: cull nothing).
 func (c *viewCull) reset(on bool, cam rendering.Camera, winW, winH int) {
-	*c = viewCull{on: on}
+	*c = viewCull{on: on, cam: cam, hasCam: on}
 	if on {
 		c.f = cam.SideFrustum(winW, winH)
 	}
+}
+
+// camera returns the frame's camera; without one (a refresh not tied to a
+// camera) the preview's pose stands in.
+func (c *viewCull) camera(pv *stagePreview) rendering.Camera {
+	if c != nil && c.hasCam {
+		return c.cam
+	}
+	return rendering.NewCamera(pv.pose, 0, 0)
 }
 
 // sphere reports whether a sphere may be visible.

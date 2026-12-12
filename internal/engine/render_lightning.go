@@ -1,6 +1,13 @@
 package engine
 
 import (
+	"encoding/binary"
+	"math"
+	"strconv"
+
+	"github.com/go-gl/mathgl/mgl32"
+
+	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 )
@@ -10,11 +17,10 @@ import (
 // uses the gameplay stream (the original's 0xA45FA8 = e.RNG.Sim).
 type lightningRT struct {
 	l rendering.Lightning
-	// Visible are the bolts the last draw step returned (start <= now), for
-	// a billboard pass. [H] not drawn yet: no thunder billboard pass and no
-	// gamma ramp exist in the Go renderer, so only the timing, the gamma
-	// value (l.Gamma) and the thunder sounds are live.
+	// Visible are the bolts the last draw step returned (start <= now),
+	// drawn by lightningPlanes; l.Gamma drives the scene's flash pass.
 	Visible []*rendering.LightningBolt
+	art     boltArt
 }
 
 // newLightningRT seeds the flash restore value with gamma. [H] 1.0 (the
@@ -64,4 +70,87 @@ func (ps *playSession) stepLightning() {
 		ps.audio.playCode(rendering.ThunderSound(n)) // 0x492C40("Thunder<n>"): Thunder1..3 are SOUND codes
 	}
 	lt.Visible = lt.l.Draw(now, lt.Visible[:0])
+}
+
+// boltArt is the bolt billboard data, loaded on the first bolt: the unit
+// quad and the four thunder0N textures (texture\misc) with their sizes.
+type boltArt struct {
+	ready bool
+	quad  platform.MeshID
+	tex   [4]platform.TextureID
+	size  [4][2]int
+}
+
+// lightningPlanes appends the visible thunder bolts (0x68C440: billboard
+// thunder0N at the bolt position, texture size * s * 0.5, RS 0x11 =
+// SRCALPHA/ONE without Z and with alpha test, LightningFlashMaterial) and
+// hands the flash gamma to the scene.
+func (wo *worldObjects) lightningPlanes(out []rendering.RenderPlane) []rendering.RenderPlane {
+	ps := wo.pv.play
+	sc := wo.pv.stage.Scene
+	sc.GammaFlash = 0
+	if ps == nil || ps.lightning == nil {
+		return out
+	}
+	lt := ps.lightning
+	if lt.l.Gamma > 1 {
+		sc.GammaFlash = lt.l.Gamma
+	}
+	if len(lt.Visible) == 0 {
+		return out
+	}
+	art := &lt.art
+	if !art.ready {
+		art.ready = true
+		art.quad = unitQuad(sc)
+		for i := range art.tex {
+			name := "thunder0" + strconv.Itoa(i+1)
+			if r := wo.pv.stage.ResolveTexture; r != nil {
+				art.tex[i] = r(name, "texture/misc", "TEXTURE")
+			}
+			if wo.e != nil && wo.e.FS != nil {
+				if b, err := wo.e.FS.ReadFile("texture/misc/" + name + ".dds"); err == nil && len(b) >= 20 {
+					art.size[i] = [2]int{int(binary.LittleEndian.Uint32(b[16:])), int(binary.LittleEndian.Uint32(b[12:]))}
+				}
+			}
+		}
+	}
+	for _, b := range lt.Visible {
+		i := int(b.Tex) - 1
+		if i < 0 || i >= len(art.tex) {
+			continue
+		}
+		w, h := b.Size(art.size[i][0], art.size[i][1])
+		if w <= 0 || h <= 0 {
+			continue
+		}
+		out = append(out, rendering.RenderPlane{
+			Name: "thunder", Type: rendering.PlaneParticles, Billboard: true,
+			Mesh:  art.quad,
+			Model: mgl32.Translate3D(b.Pos[0], b.Pos[1], b.Pos[2]).Mul4(mgl32.Scale3D(w, h, 1)),
+			Tex0:  art.tex[i], Diffuse: [4]float32{1, 1, 1, 1},
+			Transparent: true, Unlit: true, NoDepth: true, AlphaTest: true,
+			Blend: [2]uint8{rendering.D3DBlendSrcAlpha, rendering.D3DBlendOne},
+			Fog:   rendering.FogNone,
+		})
+	}
+	return out
+}
+
+// unitQuad is a 1 x 1 quad in the XY plane centred on the origin (v = 0 at
+// the top), white vertex colour, for billboards.
+func unitQuad(sc *rendering.Scene) platform.MeshID {
+	v := []float32{
+		-0.5, -0.5, 0, 0, 0, 1, 0, 1, 1, 1, 1, 1,
+		0.5, -0.5, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1,
+		0.5, 0.5, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1,
+		-0.5, 0.5, 0, 0, 0, 1, 0, 0, 1, 1, 1, 1,
+	}
+	b := make([]byte, 4*len(v))
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
+	}
+	id := sc.State.Device().CreateMesh(b, rendering.StandardVertexLayout, []uint32{0, 1, 2, 0, 2, 3}, false)
+	sc.TrackMesh(id)
+	return id
 }

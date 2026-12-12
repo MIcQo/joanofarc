@@ -84,6 +84,7 @@ const (
 	BlendOneMinusSrcAlpha
 	BlendDstAlpha
 	BlendOneMinusDstAlpha
+	BlendDstColor
 )
 
 // StencilOp selects stencil buffer operations (used by z-pass shadow volumes, doc 06 §7).

@@ -96,7 +96,7 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 	}
 	if ps != nil && ps.pv != nil {
 		s.minute = func() float32 { return ps.pv.minute }
-		s.setMinute = func(m float32) { ps.pv.minute = m }
+		s.setMinute = func(m float32) { ps.pv.setDayMinute(sc.State(), m) } // daytime.go: snap the light stage
 		s.dropActors = ps.dropAllActors
 		s.afterLoad = ps.afterLoad
 		s.scheme = controlSchemeNumber(h.e.Config.Controls.Scheme)

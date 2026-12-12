@@ -1,7 +1,11 @@
 package engine
 
 import (
+	"strings"
 	"testing"
+
+	"joanofarc/internal/entities"
+	"joanofarc/internal/resources"
 
 	"joanofarc/internal/input"
 	"joanofarc/internal/rules"
@@ -20,6 +24,12 @@ func TestHeroEnergyAttackPaysEPAndHP(t *testing.T) {
 	h := ps.heroCU()
 	h.maxE, h.ep, h.maxH, h.hp = 100, 100, 100, 100
 	wantEP, wantHP := rules.EnergyAttackCost(ps.cb.cc, 100, 100, 100)
+	// JOAN's ENGATK row is 'N': no energy attack before ENERGY_ATTACK_UP is
+	// taken (0x500D40(0x1E) / 0x50D4B0).
+	if ps.heroEnergyAttack() || h.ep != 100 {
+		t.Fatal("energy attack without the skill")
+	}
+	grantSkill(t, ps, "ENERGY_ATTACK_UP")
 	if !ps.heroEnergyAttack() {
 		t.Fatal("energy attack refused")
 	}
@@ -29,6 +39,7 @@ func TestHeroEnergyAttackPaysEPAndHP(t *testing.T) {
 	// Not enough EP: refused and nothing is spent.
 	ps2 := bootPlayTest(t, BootOptions{})
 	settle(ps2)
+	grantSkill(t, ps2, "ENERGY_ATTACK_UP")
 	h2 := ps2.heroCU()
 	h2.maxE, h2.ep = 100, wantEP-1
 	if ps2.heroEnergyAttack() || h2.ep != wantEP-1 {
@@ -45,12 +56,17 @@ func TestHeroRushAndDownAndHeavyCosts(t *testing.T) {
 	ps := bootPlayTest(t, BootOptions{})
 	settle(ps)
 	h := ps.heroCU()
-	h.maxE, h.ep = 100, 3 // row ENERGY_PT is 5, strictly below EP is needed
-	if ps.heroRush() {
+	h.maxE, h.ep = 100, 3 // row ENERGY_PT is 5
+	if ps.heroRush(true) {
 		t.Fatal("rush without EP")
 	}
 	h.ep = 50
-	if !ps.heroRush() || h.ep != 45 || h.action != 0x53 {
+	// RUSH row 'N' and RUSH_ATTACK (level 3) not taken: the skill-gated block
+	// refuses, so only the light-key block (no skill gate) rushes.
+	if ps.heroRush(false) || h.ep != 50 {
+		t.Fatal("heavy-key rush without RUSH_ATTACK")
+	}
+	if !ps.heroRush(true) || h.ep != 45 || h.action != 0x53 {
 		t.Fatalf("rush: ep %d action %#x", h.ep, h.action)
 	}
 	ps2 := bootPlayTest(t, BootOptions{})
@@ -107,4 +123,21 @@ func TestGameOverIdlesWorldOnce(t *testing.T) {
 		t.Fatal("game over state")
 	}
 	ps.gameOver() // a second call is a no-op (+0x9EC)
+}
+
+// grantSkill appends a taken UPITEM skill to the player skill table.
+func grantSkill(t *testing.T, ps *playSession, code string) {
+	t.Helper()
+	uh := ps.mp.script.unitsHost
+	if uh.std == nil {
+		uh.std, _ = resources.LoadSTDSet(uh.fsys)
+	}
+	for i, r := range uh.std.UpItem {
+		if strings.EqualFold(strings.TrimSpace(r.Code), code) {
+			st := uh.skillTable()
+			st.Entries = append(st.Entries, entities.SkillEntry{Item: i + 1, Slots: 1, Taken: 1, Learned: 1})
+			return
+		}
+	}
+	t.Fatalf("no UPITEM %s", code)
 }

@@ -11,7 +11,6 @@ import (
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
-	"joanofarc/internal/world/particles"
 )
 
 // testSMO is a one-triangle rigid model.
@@ -44,7 +43,7 @@ func worldObjectsFixture(t *testing.T) (*worldObjects, *structure.Set, *structur
 	set.Add(s)
 	ps.cb = &combatSim{ps: ps, structs: set}
 	pv.play = ps
-	wo := &worldObjects{pv: pv, models: map[string]*weaponModel{}, fires: map[int][]*particles.System{}}
+	wo := &worldObjects{pv: pv, models: map[string]*weaponModel{}}
 	for _, n := range []string{"base.smo", "tower.smo"} {
 		wo.models["item/x|"+n] = &weaponModel{rigid: rendering.UploadRigidModel(dev, sc, testSMO(), nil)}
 	}
