@@ -16,7 +16,8 @@ import (
 const overrideVoiceBase = 0x10000
 
 // dialogVoice plays the voice of each dialog once when it first shows
-// (0x63B5E0: dialog +0x340 SOUND id via 0x4CF0F0, played flag +0x342) and
+// (0x63B5E0: dialog +0x340 SOUND id via 0x4CF0F0, played flag +0x342, only
+// with the letterbox gate open) and
 // stops it when the dialog closes (0x63B390 -> 0x4CECD0).
 //
 // set_dialog_voice(dialog, "[0014N]text...") resolves the line number
@@ -41,9 +42,12 @@ func (v *dialogVoice) sync(state *gscript.WorldState, now int64) {
 	}
 	live := map[int]bool{}
 	if !state.Cut.Skip {
+		// 0x63B5E0 starts the voice at the first draw of the line, which needs
+		// the bars fully on (DAT_00A5D38F == 2, alpha 255) like the text.
+		gate := state.Cut.Letterbox().DialogGate()
 		for _, d := range state.Dialogs {
 			live[d.ID] = true
-			if d.Voice == "" {
+			if !gate || dialogVoiceKey(d) == "" {
 				continue
 			}
 			if _, tried := v.voices[d.ID]; tried {
@@ -60,7 +64,23 @@ func (v *dialogVoice) sync(state *gscript.WorldState, now int64) {
 	}
 }
 
+// dialogVoiceKey is the voice of a dialog: the set_dialog_voice argument, or
+// else the dialog's own "[0013N]..." text: add_dialog (0x65FD70) already
+// looks the voice up from atoi(text+1) (0x639380) and stores it at +0x340
+// [C; S: only when the scenario text table exists, which every shipped
+// mission has].
+func dialogVoiceKey(d gscript.Dialog) string {
+	if d.Voice != "" {
+		return d.Voice
+	}
+	if len(d.Text) > 1 && d.Text[0] == '[' {
+		return d.Text
+	}
+	return ""
+}
+
 func (v *dialogVoice) start(d gscript.Dialog) audio.Voice {
+	d.Voice = dialogVoiceKey(d)
 	a := v.audio
 	if strings.HasSuffix(strings.ToLower(d.Voice), ".wav") {
 		data, err := v.read(d.Voice)

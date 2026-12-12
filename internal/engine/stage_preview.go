@@ -193,6 +193,12 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 
 	add("stage", 25, func() error {
 		var err error
+		// A mission lights the stage from the world's .day (0x4A5020 ->
+		// 0x4A7450), not from the stage's own .day.
+		var day *resources.DaySchedule
+		if mw != nil {
+			day = mw.Day
+		}
 		ss, err = rendering.LoadStaticStage(e.Window.RenderDevice(), e.FS, rendering.StaticStageOptions{
 			Stage:          opts.Stage,
 			LightStage:     opts.LightStage,
@@ -202,6 +208,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			EnableGrass:    true,
 			TextureQuality: e.textureQuality(), SetTextureQuality: true,
 			PropModel: e.stagePropModel(), // world_props.go
+			Day:       day,
 		})
 		if err != nil {
 			return err
@@ -361,6 +368,13 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 		// One-shot frame capture mode (-capture out.png|out.bmp).
 		if opts.CaptureOut != "" {
 			w, h := e.Window.FramebufferSize()
+			if pv.play != nil && opts.Pose != "" {
+				// -play places the camera behind the hero; an explicit -pose
+				// still frames the capture (ground checks away from the hero).
+				if p, err := rendering.ParsePoseString(opts.Pose); err == nil {
+					pv.pose = p
+				}
+			}
 			cam := rendering.NewCamera(pv.pose, w, h)
 			pv.refreshActorsFor(cam, w, h) // the frame's cull, as in play
 			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.minute, pv.weather, e.Rules)

@@ -331,6 +331,13 @@ type WorldState struct {
 	// player (CloseBuy/CloseBrief/CloseLetter) while dialogs keep their
 	// deterministic reveal; a UI that can dismiss them sets it.
 	ManualModal bool
+	// DialogClickMode says a UI with the dialog input of 0x63C1C0 is attached:
+	// a line is done (+0x334) only when the UI says so (FinishDialog: the
+	// typewriter reached the end) and the dialog wait 0x63D7B0 completes only
+	// on a player click (manager+1, ClickDialog) once every line is done.
+	// Without it (harness, tests) lines end on the DialogMsPerChar timer.
+	DialogClickMode bool
+	dialogAdvance   bool // manager+1: a click arrived while every line was done
 	// CutMoveMs is the length of the cut_scene_move camera track (0 = DefaultCutMoveMs).
 	CutMoveMs          int
 	Buy, Brief, Letter Modal
@@ -377,6 +384,30 @@ func (w *WorldState) FinishDialog(id int) {
 	}
 }
 
+// ClickDialog is the dialog input of 0x63C1C0 (left click, Space or Enter,
+// joypad buttons 0..3) in DialogClickMode. With every open line done it sets
+// the advance flag (manager+1) that lets the dialog wait complete; otherwise
+// it reveals the lines at once (progress = strlen; +0x334 follows on the next
+// draw) and the player has to click again. It reports whether the click only
+// revealed text. Entries always take the click (0x63CDC0 stores +0x335 = 1).
+func (w *WorldState) ClickDialog() (revealed bool) {
+	if len(w.Dialogs) == 0 {
+		return false
+	}
+	for i := range w.Dialogs {
+		if !w.Dialogs[i].Done {
+			w.FinishDialog(0)
+			return true
+		}
+	}
+	w.dialogAdvance = true
+	return false
+}
+
+// DialogAdvancePending reports a click that will let the current dialog wait
+// complete (manager+1 latched).
+func (w *WorldState) DialogAdvancePending() bool { return w.dialogAdvance }
+
 // ChooseDialog records the player's choice (1-based) of a choice dialog.
 func (w *WorldState) ChooseDialog(id, choice int) {
 	for i := range w.Dialogs {
@@ -390,8 +421,8 @@ func (w *WorldState) ChooseDialog(id, choice int) {
 // dialogFinished is +0x334. A voiced dialog under a UI ends with its voice
 // (FinishDialog); otherwise the text reveals at DialogMsPerChar from Start.
 func (w *WorldState) dialogFinished(d *Dialog, now int64) bool {
-	if d.Done {
-		return true
+	if d.Done || w.DialogClickMode {
+		return d.Done
 	}
 	if d.Voice != "" && w.ManualClose {
 		return false
@@ -589,8 +620,38 @@ func (w *WorldState) endCut(now int64, wipe bool) bool {
 	return true
 }
 
-// dialogsDone is 0x63D7B0: every open dialog has finished.
+// EscapeCut is the Esc key of 0x6CA5C0 while a cut scene runs: a cut scene
+// started or ended with the wipe is left alone unless it is settled (state 2);
+// otherwise it ends (0x6CC6A0 with the wipe flag it was started with). It
+// reports whether the cut-scene object took the key (any running cut scene),
+// so the in-game menu does not open. Esc is ignored while the scene is
+// already closing (states 4, 6, 7, 8) so the closing ramp is not restarted
+// [H: 0x6CC6A0's +0x40 guard was not decoded].
+func (w *WorldState) EscapeCut(now int64) bool {
+	w.resolve(now)
+	c := &w.Cut
+	if !c.Busy {
+		return false
+	}
+	switch {
+	case c.State == 4 || c.State >= 6:
+	case c.Wipe && c.State != 2:
+	default:
+		w.endCut(now, c.Wipe)
+	}
+	return true
+}
+
+// dialogsDone is 0x63D7B0: no dialog is open, or every open dialog has
+// finished; in DialogClickMode the latter also needs the player's click
+// (manager+1).
 func (w *WorldState) dialogsDone(now int64) bool {
+	if len(w.Dialogs) == 0 {
+		return true
+	}
+	if w.DialogClickMode && !w.dialogAdvance {
+		return false
+	}
 	for i := range w.Dialogs {
 		if !w.dialogFinished(&w.Dialogs[i], now) {
 			return false
@@ -1218,6 +1279,7 @@ func registerWorld(r Registry, p Predicates) {
 	open := func(c *Ctx, a Args, w *WorldState, choices []string) Value {
 		t := now(c)
 		w.Dialogs = w.Dialogs[:0] // 0x63D150: a new dialog closes all open ones
+		w.dialogAdvance = false
 		w.NextDialog++
 		txt := a.Str(1)
 		d := Dialog{ID: w.NextDialog, Unit: a.Int(0), Text: txt, Start: t, Choices: choices}

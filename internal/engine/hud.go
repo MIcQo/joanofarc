@@ -66,6 +66,12 @@ type hudRuntime struct {
 
 	tw       ui.Typewriter // dialog reveal on the real frame clock
 	twDialog int           // dialog id the typewriter is revealing (0 = none)
+	// playerCuts enables the player's cut-scene input: dialog lines wait for
+	// a click (0x63C1C0) and Esc ends a cut scene (0x6CA5C0). On for a real
+	// window; a headless run has no player, so its dialogs keep the
+	// deterministic per-character timer and Esc opens the menu [H: port
+	// harness rule, not an original one].
+	playerCuts bool
 
 	// save binds the running mission to the save code; ps is the play session
 	// of the current frame; autoSaveDone latches the mission-start auto-save
@@ -132,6 +138,9 @@ func newHUD(e *Engine, scene *rendering.Scene, mp *missionPreview) (*hudRuntime,
 	}
 	h := &hudRuntime{assets: assets, renderer: ui.NewRenderer(scene, assets), log: e.Logger, e: e,
 		levels: e.LevelTable(), seenDialog: map[int]bool{}, seenAttn: map[int]bool{}}
+	if _, headless := e.Window.(*platform.HeadlessWindow); !headless {
+		h.playerCuts = true
+	}
 	if mp != nil && mp.world != nil && mp.stage != nil {
 		if d := mp.world.Def; d != nil {
 			h.worldW, h.worldH = float32(d.GridX<<worldGridShift), float32(d.GridY<<worldGridShift)
@@ -202,9 +211,12 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 	mm := &ui.MinimapModel{Stage: h.stage, WorldW: wx, WorldH: wy, HeroX: hx, HeroY: hy, PulseAlpha: alpha}
 	for _, mk := range h.markers {
 		mm.Markers = append(mm.Markers, ui.MinimapMarker{Name: mk.Name, Icon: mk.Icon, Type: mk.Type,
-			X: float32(mk.X), Y: float32(mk.Y), Pulse: mk.Pulsing(), Enabled: h.enabled.Get(mk.Name)})
+			X: float32(mk.X), Y: float32(mk.Y), Pulse: mk.Pulsing(), Enabled: h.enabled.Get(mk.Name), Heading: float32(mk.W)})
 	}
-	mm.Markers = append(mm.Markers, ui.MinimapMarker{Name: "Cursor", Icon: "cursor", Type: 2, X: hx, Y: hy, Enabled: true})
+	// The "Cursor" record (type 2) follows the controlled hero: position and
+	// body heading (+0x97 = +0x1A in degrees, written every frame by 0x716010).
+	mm.Markers = append(mm.Markers, ui.MinimapMarker{Name: "Cursor", Icon: "cursor", Type: 2, X: hx, Y: hy, Enabled: true,
+		Heading: ps.heading})
 	if h.assets != nil {
 		ps.mm.fill(ps, mm, h.assets) // zoom, fog of war, gold markers, territory pings (minimap_play.go)
 	}
@@ -333,6 +345,13 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 		return
 	}
 	ws := sc.State()
+	// With the HUD the dialog waits follow the player (0x63C1C0): a line is
+	// done (+0x334) when the typewriter has revealed it (0x63B830), and the
+	// script moves on only after a click (dialogInput).
+	ws.DialogClickMode = h.playerCuts
+	if d != nil && gate && h.tw.Done(len([]rune(dialogBody(d.Text)))) {
+		ws.FinishDialog(d.ID)
+	}
 	applyIcons(h.enabled, ws.Icons)
 	if h.sc.victory != nil {
 		h.sc.victory.AgeMs += realDtMs
@@ -415,10 +434,13 @@ func (h *hudRuntime) portrait(sc *missionScript, d gscript.Dialog) string {
 // interfaces close with a click, Enter, Space or Esc (CloseBrief/CloseBuy/CloseLetter).
 func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *playSession) bool {
 	down := in.MouseDown[platform.MouseLeft]
-	click := down && !h.mouseDown
+	click := in.MouseClicked(platform.MouseLeft, h.mouseDown) // the latch keeps short taps
 	h.mouseDown = down
 	pressed := in.IsKeyPressed
 	h.ps = ps
+	if ps != nil {
+		ps.uiTakenButtons, ps.uiTakenKeys = ps.uiTakenButtons[:0], ps.uiTakenKeys[:0]
+	}
 	h.autoSave(sc, ps)
 
 	modal := h.modalInput(in, click, sc, ps) && h.modalOpen(sc)
@@ -426,7 +448,18 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 		if pressed(platform.KeyPause) {
 			h.userPause = !h.userPause
 		}
-		if pressed(platform.KeyEscape) && h.pages.Current == ui.PageNone {
+		cutEsc := false
+		if h.pages.Current == ui.PageNone {
+			var took bool
+			cutEsc, took = h.dialogInput(in, click, sc)
+			if took && ps != nil {
+				// The click (or Space / Enter) went to the dialog line; the
+				// play input must not also start an attack or jump with it.
+				ps.uiTakenButtons = append(ps.uiTakenButtons, platform.MouseLeft)
+				ps.uiTakenKeys = append(ps.uiTakenKeys, platform.KeySpace, platform.KeyEnter)
+			}
+		}
+		if pressed(platform.KeyEscape) && h.pages.Current == ui.PageNone && !cutEsc {
 			h.pages.Press(ui.PageMenu)
 		}
 		// 0x6F7780: with an item on the cursor (0x6DE1D0) the card ignores
@@ -479,6 +512,35 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 	return want
 }
 
+// dialogInput is the in-game part of 0x52F930 before the pages: Esc during
+// a cut scene ends it (0x6CA5C0; it reports true so the menu stays shut), then
+// the dialog input 0x63C1C0: a left click or a fresh Space / Enter press
+// either reveals the current line at once (the typewriter jumps to the end)
+// or, when every line is done, lets the dialog wait advance. The original
+// ignores 0x63C1C0's result for the pages, so Esc and the page keys still
+// work; took reports that the click / Space / Enter went to a dialog line,
+// and the caller keeps that press out of the play input so it does not also
+// start a hero attack or jump [H: in the original the cut scene's control
+// lock (ctl+0x744) covers this; the port also drops the press so a sampler
+// latch cannot outlive the cut scene].
+func (h *hudRuntime) dialogInput(in platform.InputSnapshot, click bool, sc *missionScript) (cutEsc, took bool) {
+	if sc == nil || !h.playerCuts {
+		return false, false
+	}
+	ws := sc.State()
+	if in.IsKeyPressed(platform.KeyEscape) && ws.EscapeCut(sc.Clock()) {
+		return true, false
+	}
+	d := currentDialog(sc)
+	if d == nil || !(click || in.IsKeyPressed(platform.KeySpace) || in.IsKeyPressed(platform.KeyEnter)) {
+		return false, false
+	}
+	if ws.ClickDialog() && d.ID == h.twDialog {
+		h.tw.Reveal(len([]rune(dialogBody(d.Text))))
+	}
+	return false, true
+}
+
 // logInput is the message-log book's own input: page keys (PageUp/PageDown or
 // Left/Right) and clicks on the arrows and BACK.
 func (h *hudRuntime) logInput(in platform.InputSnapshot, click bool) {
@@ -519,6 +581,9 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	m := h.model(ps, dtMs)
 	m.Show = ws == nil || !ws.Cut.Active
 	h.renderer.Draw(ui.BuildHUD(h.assets, ui.Default, m))
+	if m.Show && !ps.rts.Active {
+		h.renderer.Draw(ui.BuildCrosshair(h.assets, ui.Default, ps.crosshair())) // 0x42A8A0 (bow_aim.go)
+	}
 
 	var wm ui.WipeModel
 	if ws != nil {

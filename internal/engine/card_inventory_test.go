@@ -131,3 +131,48 @@ func TestCardInventoryLiveInput(t *testing.T) {
 		t.Fatal("F1 closes the card again once nothing is held")
 	}
 }
+
+// A short tap (press and release between two polls, seen only through the
+// MousePressed latch) is a click on the card too: it is the press on its own
+// frame and the release on the next, so it carries and then equips the item
+// like the two-frame click of TestCardInventoryLiveInput.
+func TestCardInventoryTap(t *testing.T) {
+	eng, win := uiEngine(t)
+	ps, h := eng.preview.play, eng.preview.hud
+	u := h.hero(ps)
+	items := h.cardItems(ps)
+	if u == nil || items == nil {
+		t.Fatal("hero or items missing")
+	}
+	xbow := items.IDByCode("CROSSBOW")
+	u.Equipment = entities.NewHeroEquipment()
+	var rec [entities.ContainerItemRecSize]byte
+	binary.LittleEndian.PutUint16(rec[0:], uint16(xbow))
+	binary.LittleEndian.PutUint16(rec[2:], 1)
+	binary.LittleEndian.PutUint16(rec[4:], 1)
+	u.Equipment.Containers[1].Items.Add(rec)
+	pressKey(eng, win, platform.KeyF1)
+	if h.pages.Current != ui.PageCard {
+		t.Fatalf("F1 page %v", h.pages.Current)
+	}
+	tap := func(x, y float64) {
+		win.EnqueueInput(platform.InputSnapshot{Focused: true, MouseX: x, MouseY: y})
+		eng.StepFrame(33 * time.Millisecond)
+		win.EnqueueInput(platform.InputSnapshot{Focused: true, MouseX: x, MouseY: y,
+			MousePressed: map[platform.MouseButton]bool{platform.MouseLeft: true}})
+		eng.StepFrame(33 * time.Millisecond)
+		win.EnqueueInput(platform.InputSnapshot{Focused: true, MouseX: x, MouseY: y})
+		eng.StepFrame(33 * time.Millisecond)
+	}
+	tap(545, 70)
+	if h.card.inv.Held.ID != xbow || h.card.inv.Hold != ui.HoldCarried {
+		t.Fatalf("tap carry: held %+v hold %d", h.card.inv.Held, h.card.inv.Hold)
+	}
+	tap(380, 350)
+	if u.Equipment.Equipped[eqBow] == nil || int(binary.LittleEndian.Uint16(u.Equipment.Equipped[eqBow][0:])) != xbow {
+		t.Fatalf("tap: crossbow not equipped; held %+v hold %d", h.card.inv.Held, h.card.inv.Hold)
+	}
+	if h.card.inv.Holding() {
+		t.Fatal("hold state must return to 0")
+	}
+}

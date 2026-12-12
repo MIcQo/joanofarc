@@ -12,8 +12,9 @@ import (
 )
 
 // TestSkinnedWeaponsDrawn: bows (.AM1, bip01 L Hand) and AM1 swords load as
-// skinned weapon models, every unit with such a primary weapon gets an
-// attached weapon, and prewarmWeaponModels fills the cache.
+// skinned weapon models, every bow-only unit (archer) draws its bow while a
+// unit with a melee primary and a bow (ORLEAN, ENGLISH_LIGHT_INFANTRY) does
+// not, and prewarmWeaponModels fills the cache.
 func TestSkinnedWeaponsDrawn(t *testing.T) {
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
@@ -45,7 +46,7 @@ func TestSkinnedWeaponsDrawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bows := 0
+	bows, meleeBows := 0, 0
 	for _, u := range units.Units {
 		it, ok := items.ByCode(u.Raw["prangeweaponid"])
 		if !ok {
@@ -55,13 +56,29 @@ func TestSkinnedWeaponsDrawn(t *testing.T) {
 		if !ok || !strings.EqualFold(bone, "bip01 L Hand") || !strings.HasSuffix(strings.ToLower(name), ".am1") {
 			continue
 		}
-		if ws := loadUnitWeapons(eng, ss, items, u); len(ws) == 0 || ws[len(ws)-1].mesh.skinned == nil {
-			t.Fatalf("bow unit %s has no attached weapon", u.Code)
+		// 0x52B970 by equipment mode (0x4F8550): a melee primary makes
+		// mode 1, which draws the primary and secondary only, so a sword
+		// unit's carried bow is not shown; a bow alone (mode 2) is drawn in
+		// the second model slot.
+		ws := loadUnitWeapons(eng, ss, items, u)
+		hasBow := false
+		for _, w := range ws {
+			hasBow = hasBow || w.mesh == cache.load(name)
+		}
+		if _, melee := items.ByCode(u.Raw["pweaponid"]); melee {
+			if hasBow {
+				t.Fatalf("mode-1 unit %s draws its bow", u.Code)
+			}
+			meleeBows++
+			continue
+		}
+		if !hasBow || ws[len(ws)-1].mesh.skinned == nil {
+			t.Fatalf("bow unit %s has no attached bow", u.Code)
 		}
 		bows++
 	}
-	if bows == 0 {
-		t.Fatal("no bow unit found")
+	if bows == 0 || meleeBows == 0 {
+		t.Fatalf("bow-only units %d, sword+bow units %d", bows, meleeBows)
 	}
 	n := len(cache.m)
 	if err := eng.prewarmWeaponModels(); err != nil || len(eng.weapons.m) < n {

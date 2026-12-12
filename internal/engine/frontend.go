@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"joanofarc/internal/audio"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
@@ -294,13 +293,7 @@ func (e *Engine) closePreview() {
 	e.preview = nil
 	e.SetSpeed(1)
 	e.UIOwnsEscape = false
-	if e.Audio != nil {
-		e.Audio.InMission = false
-		// The directors see a disabled situation once: music and ambience stop
-		// (the menu has none yet, TODO(menu audio)).
-		e.Audio.Music.Update(0, audio.Situation{})
-		e.Audio.Env.Update(0, audio.EnvSituation{})
-	}
+	e.Audio.leaveMission() // music, ambience and projectile loops stop (audio_runtime.go)
 }
 
 // applyFrontEndDifficulty gives a mission started through the New Campaign
@@ -443,6 +436,7 @@ func (mm *menuMode) Enter(Mode) {
 	e := mm.fe.e
 	mm.m, mm.page, mm.down = ui.NewMainMenu(), ui.PageNone, false
 	mm.fe.quit = nil
+	e.ensureAudio()                                    // menu track and UI cues (audio_runtime.go)
 	mm.prevOwns, e.UIOwnsEscape = e.UIOwnsEscape, true // Esc backs out of the sub-menu
 	if e.FS == nil {
 		e.Logger.Info("mode 3 (main menu): no game data directory (-data or JOA_DATA_DIR), nothing to show")
@@ -455,7 +449,7 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 	fe := mm.fe
 	e := fe.e
 	down := in.MouseDown[platform.MouseLeft]
-	click := down && !mm.down
+	click := in.MouseClicked(platform.MouseLeft, mm.down) // the latch keeps short taps
 	mm.down = down
 	if mm.m == nil || e.FS == nil || fe.quit != nil {
 		return
@@ -468,18 +462,27 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 			return ""
 		}
 		id, _ := ui.HitButton(bs, x, y)
+		if click && id != "" {
+			// 0x6218C0: a pressed button whose +0x90 flag is set plays
+			// IF_BUTTON_MOUSE_DOWN; the main, options and save menu
+			// constructors create every button with the flag 1 (0x621540
+			// argument 12) [H: press edge, all hit buttons of the page].
+			e.Audio.playCode("IF_BUTTON_MOUSE_DOWN")
+		}
 		return id
 	}
 	switch mm.page {
 	case ui.PageOptions:
 		id := hit(ui.OptionButtons(a, mm.opt))
 		mm.opt.Hover = id
+		prev, closed := mm.opt.Page, false
 		if esc {
-			if ui.OptionEsc(mm.opt) {
-				e.saveConfigDat()
-				mm.closePage()
-			}
-		} else if click && id != "" && ui.OptionClick(a, mm.opt, id, x) {
+			closed = ui.OptionEsc(mm.opt)
+		} else if click && id != "" {
+			closed = ui.OptionClick(a, mm.opt, id, x)
+		}
+		e.Audio.optionPageCues(prev, mm.opt.Page, closed) // audio_runtime.go
+		if closed {
 			e.saveConfigDat()
 			mm.closePage()
 		}
@@ -489,6 +492,7 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 		// Enter commits the delete confirmation (sub-state 1) as in the in-mission page.
 		if (esc && ui.SaveEsc(mm.sl)) || (in.IsKeyPressed(platform.KeyEnter) && ui.SaveEnter(mm.sl)) ||
 			(click && id != "" && ui.SaveClickAt(mm.sl, id, time.Now().UnixMilli())) {
+			e.Audio.playCode("BUTTON_SLIDE_MANY") // the page slides out (0x74DBC0) [H: condition]
 			mm.closePage()
 		}
 	default:
@@ -538,6 +542,7 @@ func (mm *menuMode) act(r ui.MainMenuResult) {
 
 func (mm *menuMode) Update(dtMS int64, _ platform.InputSnapshot) {
 	fe := mm.fe
+	fe.e.Audio.menuTick(int(dtMS)) // menu track, ambience off, cue slots reaped
 	if fe.quit != nil {
 		fe.tickQuit(dtMS)
 		return
@@ -546,9 +551,8 @@ func (mm *menuMode) Update(dtMS int64, _ platform.InputSnapshot) {
 		return
 	}
 	mm.act(mm.m.Advance(dtMS))
-	// The cues of 0x70ACB0 / 0x70B94A (no hover or click sound exists). The
-	// audio runtime is only opened with a mission, so they are silent until
-	// one was played [H].
+	// The cues of 0x70ACB0 / 0x70B94A (no hover sound exists; the button
+	// click is IF_BUTTON_MOUSE_DOWN, played from Input).
 	if mm.m.SlideInStarted() {
 		fe.e.Audio.playCode("MENU_SLIDE_IN")
 	}
@@ -626,7 +630,8 @@ func (lm *loadingMode) Enter(Mode) {
 	fe.quit = nil
 	lm.m = ui.NewLoading(fe.loadMission, fe.loadKind)
 	lm.steps, lm.next = fe.loadSteps(), 0
-	fe.e.UIOwnsEscape = true // Esc must not quit while loading
+	fe.e.Audio.leaveMission() // game mode 12 stops the music (0x4E6FE0)
+	fe.e.UIOwnsEscape = true  // Esc must not quit while loading
 	fe.e.SetSpeed(1)
 }
 
@@ -684,6 +689,7 @@ type creditsMode struct {
 }
 
 func (cm *creditsMode) Enter(Mode) {
+	cm.fe.e.ensureAudio()
 	cm.m = ui.NewCredits()
 	cm.fe.e.UIOwnsEscape = true // Esc skips the credits
 }
@@ -697,6 +703,7 @@ func (cm *creditsMode) Input(in platform.InputSnapshot) {
 }
 
 func (cm *creditsMode) Update(dtMS int64, _ platform.InputSnapshot) {
+	cm.fe.e.Audio.menuTick(int(dtMS)) // mode 15 plays the menu track (0x4E6FE0)
 	if cm.m == nil {
 		return
 	}
@@ -775,7 +782,7 @@ func (f *missionFlow) update(dtMS int64) {
 func (f *missionFlow) input(in platform.InputSnapshot) bool {
 	fe := f.e.fe
 	down := in.MouseDown[platform.MouseLeft]
-	click := down && !f.down
+	click := in.MouseClicked(platform.MouseLeft, f.down) // the latch keeps short taps
 	f.down = down
 	if fe.quit != nil || fe.ending != nil {
 		return true

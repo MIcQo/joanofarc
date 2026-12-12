@@ -511,7 +511,7 @@ func (h *hudRuntime) econDraw() bool {
 func (h *hudRuntime) buyRightClick(in platform.InputSnapshot, id string) {
 	e := &h.sc.econ
 	down := in.MouseDown[platform.MouseRight]
-	press := down && !e.rightDown
+	press := in.MouseClicked(platform.MouseRight, e.rightDown) // the latch keeps short taps
 	e.rightDown = down
 	b := h.sc.buy
 	if !press || b == nil || b.Carry != nil || b.Msg != 0 {

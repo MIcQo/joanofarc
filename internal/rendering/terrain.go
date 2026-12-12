@@ -39,6 +39,38 @@ var StandardVertexLayout = platform.VertexLayout{
 	},
 }
 
+// terrainSectorSide returns the side of a terrain scene sector in grid
+// cells: the largest extent of the cells of one plane-9 sector. Shipped grids
+// use 16 (256x256 cells, 256 sectors) or 32 (64 or 49 sectors; on 220x220
+// grids the last row and column of sectors are 28 cells). 16 when no cell
+// names a sector.
+func terrainSectorSide(gri *resources.GRI) int {
+	type box struct{ x0, y0, x1, y1 int }
+	boxes := map[uint8]*box{}
+	for x := 0; x < gri.W; x++ {
+		for y := 0; y < gri.H; y++ {
+			s := gri.SectorNum(x, y)
+			if s == 0 || !gri.CellPresent(x, y) {
+				continue
+			}
+			b := boxes[s]
+			if b == nil {
+				boxes[s] = &box{x, y, x, y}
+				continue
+			}
+			b.x0, b.y0, b.x1, b.y1 = min(b.x0, x), min(b.y0, y), max(b.x1, x), max(b.y1, y)
+		}
+	}
+	side := 0
+	for _, b := range boxes {
+		side = max(side, b.x1-b.x0+1, b.y1-b.y0+1)
+	}
+	if side == 0 {
+		side = 16
+	}
+	return side
+}
+
 // TerrainBatch holds one GPU-ready terrain mesh grouped by sector and texture pair.
 type TerrainBatch struct {
 	SectorNum  uint8
@@ -81,7 +113,7 @@ func BuildTerrain(dev platform.RenderDevice, gri *resources.GRI, resolve Terrain
 	type batchAccum struct {
 		verts   []float32
 		indices []uint32
-		vertMap map[int]uint32
+		vertMap map[[3]int]uint32 // (grid index, sector origin) -> vertex
 		min     [3]float32
 		max     [3]float32
 		hasBox  bool
@@ -119,26 +151,41 @@ func BuildTerrain(dev platform.RenderDevice, gri *resources.GRI, resolve Terrain
 	accum := make(map[batchKey]*batchAccum)
 	var keys []batchKey
 
-	addVertex := func(ba *batchAccum, gx, gy int) uint32 {
+	// addVertex emits grid vertex (gx, gy) of a cell whose scene sector of
+	// side S cells starts at grid (ox, oy). Layout as in the shipped .PLN
+	// caches (format 2; every triangle and vertex of S1L1.PLN, S = 16, and
+	// S3L1_1.PLN, S = 32, checked against its .gri):
+	//   - uv0 = (S/4 - ly/4, S/4 - lx/4) with (lx, ly) = (gx-ox, gy-oy): the
+	//     base and second textures tile every 4 cells, U along y, V along -x
+	//     (the cache's 28-cell edge sectors start at 7 instead of 8: the same
+	//     texels under WRAP);
+	//   - diffuse alpha = 255 - plane 4 (the second texture's weight in
+	//     BLENDDIFFUSEALPHA, combine 0x13 stage 1);
+	//   - uv1 = (lx/S, 1 - ly/S): the sector colour map spans its S x S cells
+	//     edge to edge (vertex S is 1.0, not 0).
+	side := terrainSectorSide(gri)
+	fs := float32(side)
+	addVertex := func(ba *batchAccum, gx, gy, ox, oy int) uint32 {
 		gIdx := gri.Index(gx, gy)
-		if vi, ok := ba.vertMap[gIdx]; ok {
+		key := [3]int{gIdx, ox, oy}
+		if vi, ok := ba.vertMap[key]; ok {
 			return vi
 		}
 		vi := uint32(len(ba.verts) / 14)
-		ba.vertMap[gIdx] = vi
+		ba.vertMap[key] = vi
 
 		wx := float32(gx) * resources.GridCellSize
 		wy := float32(gy) * resources.GridCellSize
 		wz := float32(gri.Height(gx, gy))
 		n := normals[gIdx]
 		rgb := gri.VertexRGB(gx, gy)
-		blend := float32(gri.BlendWeight(gx, gy)) / 255.0
+		blend := float32(255-int(gri.BlendWeight(gx, gy))) / 255.0
 
-		// Tile base/layer2 textures every 4 cells; sector map spans 16 cells (1024 units).
-		u0 := float32(gx) * 0.25
-		v0 := float32(gy) * 0.25
-		u1 := float32(gx%16) / 16.0
-		v1 := float32(gy%16) / 16.0
+		lx, ly := float32(gx-ox), float32(gy-oy)
+		u0 := (fs - ly) * 0.25
+		v0 := (fs - lx) * 0.25
+		u1 := lx / fs
+		v1 := 1 - ly/fs
 
 		ba.verts = append(ba.verts,
 			wx, wy, wz,
@@ -169,14 +216,15 @@ func BuildTerrain(dev platform.RenderDevice, gri *resources.GRI, resolve Terrain
 			}
 			ba, ok := accum[k]
 			if !ok {
-				ba = &batchAccum{vertMap: make(map[int]uint32)}
+				ba = &batchAccum{vertMap: make(map[[3]int]uint32)}
 				accum[k] = ba
 				keys = append(keys, k)
 			}
-			v00 := addVertex(ba, x, y)
-			v10 := addVertex(ba, x+1, y)
-			v11 := addVertex(ba, x+1, y+1)
-			v01 := addVertex(ba, x, y+1)
+			ox, oy := x/side*side, y/side*side
+			v00 := addVertex(ba, x, y, ox, oy)
+			v10 := addVertex(ba, x+1, y, ox, oy)
+			v11 := addVertex(ba, x+1, y+1, ox, oy)
+			v01 := addVertex(ba, x, y+1, ox, oy)
 			ba.indices = append(ba.indices, v00, v10, v11, v00, v11, v01)
 		}
 	}
@@ -194,24 +242,28 @@ func BuildTerrain(dev platform.RenderDevice, gri *resources.GRI, resolve Terrain
 		}
 		meshID := dev.CreateMesh(floatsToBytes(ba.verts), TerrainVertexLayout, ba.indices, false)
 
+		// Planes 11, 13 and 9 are 1-based indices into the .gri texture and
+		// sector-name tables, 0 = none (S1L1.PLN: all 131072 triangles' PMAT
+		// layers equal Textures[p11-1], Textures[p13-1] and
+		// <stage>_SectorNames[p9-1]).
 		var baseTex, secTex, sectorMap platform.TextureID
 		if resolve != nil {
-			if int(k.base) < len(gri.Textures) {
-				name := gri.Textures[k.base][0]
+			if k.base > 0 && int(k.base) <= len(gri.Textures) {
+				name := gri.Textures[k.base-1][0]
 				if name == "" {
-					name = gri.Textures[k.base][1]
+					name = gri.Textures[k.base-1][1]
 				}
 				baseTex = resolve(name, false)
 			}
-			if k.second > 0 && int(k.second) < len(gri.Textures) {
-				name := gri.Textures[k.second][0]
+			if k.second > 0 && int(k.second) <= len(gri.Textures) {
+				name := gri.Textures[k.second-1][0]
 				if name == "" {
-					name = gri.Textures[k.second][1]
+					name = gri.Textures[k.second-1][1]
 				}
 				secTex = resolve(name, false)
 			}
-			if int(k.sector) < len(gri.SectorNames) && gri.SectorNames[k.sector] != "" {
-				sectorMap = resolve(gri.SectorNames[k.sector], true)
+			if k.sector > 0 && int(k.sector) <= len(gri.SectorNames) && gri.SectorNames[k.sector-1] != "" {
+				sectorMap = resolve(gri.SectorNames[k.sector-1], true)
 			}
 		}
 

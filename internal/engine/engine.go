@@ -412,6 +412,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	baseMS := int64(uint32(start.UnixMilli()))
 	monoMS := func(t time.Time) int64 { return baseMS + t.Sub(start).Milliseconds() }
 	prevMS := baseMS
+	var pace framePacer
 	if e.OriginalLoop {
 		if e.Clock.Tick == 0 {
 			e.Clock.Seed(baseMS)
@@ -445,6 +446,10 @@ func (e *Engine) Run(ctx context.Context) error {
 			nowMS = monoMS(now)
 			dt = time.Duration(nowMS-prevMS) * time.Millisecond
 			prevMS = nowMS
+			if !synthetic {
+				// Even out the swap jitter of the real clock (loop_pace.go).
+				dt = time.Duration(pace.next(dt.Milliseconds())) * time.Millisecond
+			}
 		} else {
 			dt = now.Sub(last)
 		}

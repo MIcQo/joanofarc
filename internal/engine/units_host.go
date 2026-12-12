@@ -396,6 +396,7 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	// hero's containers come from the profile.
 	if u.Equipment == nil {
 		u.Equipment = &entities.Equipment{}
+		spawnEquipment(u.Equipment, h.items, r) // the type's default weapons (spawn_equipment.go)
 	}
 	u.SyncToRaw()
 	putU32(u.Raw[:], entities.UnitOffTier, uint32(rankingID(r["ranking"])))

@@ -288,6 +288,55 @@ func (s *System) PlayCodeAt(code string, pos [3]float32) bool {
 	return s.mix.PlaySFX(clip, p) != 0
 }
 
+// StartProjectileSound is 0x494810: a positional play of code at pos for a
+// flying projectile (throw record +0x10 keeps the returned handle). It fails
+// in game mode 12, with SFX off, for an unknown code or when no slot is free
+// (0x45F450, no stealing). The row's LOOP_FLAG is honoured (ARROW loops), so
+// the caller must stop the voice when the projectile is removed.
+func (s *System) StartProjectileSound(code string, pos [3]float32) (Voice, bool) {
+	if s.blocked || s.sfxOff {
+		return Voice{}, false
+	}
+	row, ok := s.tab.SoundByCode(code)
+	if !ok {
+		return Voice{}, false
+	}
+	clip, ok := s.clipFor(row)
+	if !ok {
+		return Voice{}, false
+	}
+	p := rowParams(row, row.ID)
+	p.Pos = pos
+	slot := s.mix.PlaySFX(clip, p)
+	return Voice{Slot: slot, ID: row.ID}, slot != 0
+}
+
+// MoveProjectileSound is the per-frame 0x4CF690 + 0x59FB40 of 0x4FCC00: the
+// slot follows its projectile.
+func (s *System) MoveProjectileSound(v Voice, pos [3]float32) {
+	if s.ownsSlot(v) {
+		s.mix.MoveSlot(v.Slot, pos)
+	}
+}
+
+// StopProjectileSound is 0x4CEA40 on the record's slot when the throw record
+// is destroyed (0x4551F0: hit, rest or TL expiry). [H] The original stops the
+// slot unconditionally; here only while the slot still holds this row, so a
+// slot reaped and reused by another sound is left alone.
+func (s *System) StopProjectileSound(v Voice) {
+	if s.ownsSlot(v) {
+		s.mix.StopSlot(v.Slot)
+	}
+}
+
+func (s *System) ownsSlot(v Voice) bool {
+	if v.Slot == 0 {
+		return false
+	}
+	st := s.mix.Slot(v.Slot)
+	return st.Active && st.SoundID == v.ID
+}
+
 // FootstepEnv is the terrain state at a unit for footstep names.
 type FootstepEnv struct {
 	Water   bool   // unit z below the water height at the unit (0x469D10)

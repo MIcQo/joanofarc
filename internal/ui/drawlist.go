@@ -71,6 +71,9 @@ type Cmd struct {
 	Turn int
 	// Flip mirrors a CmdImage horizontally (the wipe flag +0x3E).
 	Flip bool
+	// Deg turns an upright, unstretched CmdSprite clockwise by that many
+	// degrees about its centre (rotate.go).
+	Deg int
 }
 
 // DrawList is an ordered list of commands, drawn first to last.
@@ -160,6 +163,9 @@ func (l *DrawList) String() string {
 			}
 			if c.DstW > 0 && c.DstH > 0 {
 				fmt.Fprintf(&b, " dst %dx%d", c.DstW, c.DstH)
+			}
+			if d := normDeg(c.Deg); d != 0 {
+				fmt.Fprintf(&b, " deg %d", d)
 			}
 		case CmdRect:
 			fmt.Fprintf(&b, "rect L%d @%d,%d %dx%d", c.Layer, c.X, c.Y, c.W, c.H)
@@ -289,6 +295,9 @@ func spriteQuad(a Assets, c Cmd) (Quad, bool) {
 	}
 	if c.Clip.W > 0 && q.Rot == 0 {
 		q = clipQuad(q, c.Clip)
+	}
+	if q.Rot == 0 && c.DstW == 0 && c.Clip.W == 0 {
+		q = rotQuad(q, c.Deg)
 	}
 	return q, true
 }

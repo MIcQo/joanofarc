@@ -717,3 +717,48 @@ func TestRecordHelpers(t *testing.T) {
 		t.Fatal("itoa")
 	}
 }
+
+// teamLeaderByID (0x6581F0) prefers the last nation, then the highest recno
+// within it; the one-pass walk must pick the same unit as the nested walk.
+func TestTeamLeaderByIDOrder(t *testing.T) {
+	m := newMem()
+	m.nation()
+	m.nation()
+	m.nation()
+	var us []int
+	for _, n := range []int{3, 2, 3, 1, 2, 5} { // nation 5 has no record
+		us = append(us, m.unit("U", n, 1))
+	}
+	lead := func(u, team int) {
+		r := rec(m.recs[TabUnit][u-1])
+		r.s32(uTeamPtr, 1)
+		r.s16(uTeam, team)
+	}
+	for _, u := range us {
+		lead(u, 4)
+	}
+	nested := func(tid int) int {
+		for n := m.Slots(TabNation); n >= 1; n-- {
+			if nationOf(m, n) == nil {
+				continue
+			}
+			for u := m.Slots(TabUnit); u >= 1; u-- {
+				r := unitRec(m, u)
+				if r != nil && r.i16(uNation) == n && r.isLeader() && r.i16(uTeam) == tid {
+					return u
+				}
+			}
+		}
+		return 0
+	}
+	if got, want := teamLeaderByID(m, 4), nested(4); got != want || got != us[2] {
+		t.Fatalf("leader %d, nested walk %d, want %d", got, want, us[2])
+	}
+	rec(m.recs[TabUnit][us[2]-1]).s16(uTeam, 9) // the nation-3 leader at the higher recno leaves
+	if got, want := teamLeaderByID(m, 4), nested(4); got != want || got != us[0] {
+		t.Fatalf("leader %d, nested walk %d, want %d", got, want, us[0])
+	}
+	if teamLeaderByID(m, 77) != 0 {
+		t.Fatal("unknown team id")
+	}
+}

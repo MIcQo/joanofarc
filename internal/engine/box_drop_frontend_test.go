@@ -131,6 +131,7 @@ func TestBoxDropThroughFrontEnd(t *testing.T) {
 	if box == nil {
 		t.Fatal("no breakable box with content on mission 1")
 	}
+	keepOnFloor(ps, box.Content) // the swing distance is inside the item's pick-up reach
 	n0, _ := floorItems(ps)
 	swingAtBox(t, ps, box)
 	for i := 0; i < 90; i++ {
@@ -256,6 +257,7 @@ func TestBoxDropFrameLength(t *testing.T) {
 		}
 		from := [3]float32{box.Pos[0] - 50, box.Pos[1], box.Pos[2]}
 		placeHeroAt(ps, from, 0)
+		keepOnFloor(ps, box.Content) // the swing distance is inside the item's pick-up reach
 		n0, _ := floorItems(ps)
 		per := 600 / dt // 600 ms per swing cycle
 		for i := 0; i < 400*per && box.Level > 0; i++ {

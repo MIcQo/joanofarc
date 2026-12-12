@@ -17,6 +17,22 @@ import (
 // not derived).
 var unitWeaponKeys = []string{"pweaponid", "sweaponid", "prangeweaponid"}
 
+// drawnWeaponKeys is the equipment shown on a unit's body: the equipment mode
+// set at spawn (0x4F8550: a melee weapon makes mode 1, a bow alone mode 2)
+// picks the model slots of 0x52B970 [C i43]. Mode 1 draws the primary weapon
+// (+0x1BD) and the secondary (+0x1BF, the shield); mode 2 draws only the bow
+// (+0x1BF). A sword unit that also carries a bow therefore never shows the
+// bow. [H: the shot swap of 0x7C7AB0 (the arrow into the hand while
+// shooting) is not drawn.]
+func drawnWeaponKeys(items *resources.ItemCatalogue, def resources.UnitDef) []string {
+	if items != nil {
+		if _, ok := items.ByCode(def.Raw["pweaponid"]); ok {
+			return unitWeaponKeys[:2]
+		}
+	}
+	return unitWeaponKeys[2:]
+}
+
 // weaponModel is one uploaded item model: a rigid .SMO or a skinned .AM1
 // (bows, and most swords: item.res ModelName).
 type weaponModel struct {

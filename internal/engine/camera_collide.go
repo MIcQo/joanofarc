@@ -1,0 +1,338 @@
+package engine
+
+import (
+	"math"
+	"path"
+	"strings"
+
+	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/input"
+	"joanofarc/internal/resources"
+)
+
+// Camera boom collision FUN_00424010 and the pitch floor of FUN_00431790
+// (docs/ghidra/i45-camera-aim.md sec 1-2). The follow camera's wanted pose is
+// shortened along the pivot-to-eye ray against the world (terrain and the
+// static stage meshes) and the ModifyCamera structures, then re-pitched and
+// lifted with the slot-0 smoothing block of 0x5615C0.
+
+// Slot-0 collision smoothing block (0x5615C0 +0xA8..+0xBC) [C].
+const (
+	boomPad          float32 = 5      // _DAT_009CF878: ray length dist + 5
+	boomNear         float32 = 4      // local_c: the mission near plane
+	boomWorldPitch           = 0.4373 // +0xA8 = 0x3EDF66F3 rad
+	boomWorldR       float32 = 100    // +0xB0
+	boomWorldLift    float32 = 30     // +0xAC
+	boomObjectPitch          = math.Pi / 4
+	boomObjectR      float32 = 10 // +0xBC
+	boomObjectLift   float32 = 25 // +0xB8
+	boomTerrainStep  float32 = 4  // [H] march step of the terrain ray (the original tests the sector polygons)
+	boomBisectSteps          = 12
+	structCameraBand float32 = 300 // [H] height of a structure footprint for the ray (as the arrows' band)
+)
+
+type boomTri struct{ a, e1, e2, n [3]float32 }
+
+// boomMesh is one static stage prop's triangles in stage coordinates with a
+// bounding sphere.
+type boomMesh struct {
+	c    [3]float32
+	r    float32
+	tris []boomTri
+}
+
+// cameraWorld is the CPU-side collision geometry of the shown stage.
+type cameraWorld struct {
+	ps     *playSession
+	meshes []boomMesh
+	built  bool
+}
+
+// installCameraLimits wires the follow camera's boom collision and terrain
+// pitch floor to the play session.
+func (ps *playSession) installCameraLimits(e *Engine) {
+	cw := &cameraWorld{ps: ps}
+	ps.cam.Ground = cw.ground
+	ps.cam.Boom = func(p input.Pose) input.Pose {
+		if !cw.built {
+			cw.build(e)
+		}
+		return cw.resolve(p)
+	}
+}
+
+func (cw *cameraWorld) ground(x, y float32) (float32, bool) {
+	if cw.ps.mp == nil || cw.ps.mp.stage == nil || cw.ps.mp.stage.Nav == nil || cw.ps.mp.stage.Nav.Grid == nil {
+		return 0, false
+	}
+	return cw.ps.mp.stage.Nav.GridHeight(x, y), true
+}
+
+// vegetationProp reports props that do not block the camera [H: the original
+// tests sector polygons with a collision block (+0x38); trees and bushes are
+// assumed to have none].
+func vegetationProp(p resources.StageProp) bool {
+	l := strings.ToLower(p.Kind + " " + p.Path + " " + p.ObjectFile + " " + p.ObjectName)
+	for _, k := range []string{"vegetation", "tree", "bush", "grass", "billboard", "flower", "plant"} {
+		if strings.Contains(l, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// build loads the static .SMO props of the stage as triangles (once).
+func (cw *cameraWorld) build(e *Engine) {
+	cw.built = true
+	pv := cw.ps.pv
+	if pv == nil || pv.stage == nil || pv.stage.Stage == nil || e == nil || e.FS == nil {
+		return
+	}
+	model := e.stagePropModel()
+	stageDir := path.Dir(strings.ReplaceAll(pv.stage.Prefix, "\\", "/"))
+	type smoTris struct{ v [][3]float32 }
+	cache := map[string]*smoTris{}
+	for _, prop := range pv.stage.Stage.Props {
+		if vegetationProp(prop) {
+			continue
+		}
+		file := prop.ObjectFile
+		if file == "" {
+			file = prop.ObjectName
+		}
+		dirs := []string{path.Join("item", strings.ReplaceAll(prop.Path, "\\", "/")), strings.ReplaceAll(prop.Path, "\\", "/"), stageDir}
+		if model != nil {
+			if f, d := model(prop); f != "" {
+				file, dirs = f, []string{d}
+			}
+		}
+		if file == "" {
+			continue
+		}
+		if ext := strings.ToLower(path.Ext(file)); ext != "" && ext != ".smo" {
+			continue
+		}
+		key := strings.ToLower(dirs[0] + "|" + strings.TrimSpace(file))
+		st, ok := cache[key]
+		if !ok {
+			st = &smoTris{}
+			if smo, _, err := resources.LoadSMO(e.FS, file, dirs...); err == nil {
+				for _, o := range smo.Objects {
+					for i := 0; i+2 < len(o.Triangles); i += 3 {
+						for _, ix := range o.Triangles[i : i+3] {
+							if int(ix) < len(o.Vertices) {
+								st.v = append(st.v, o.Vertices[ix].Position)
+							} else {
+								st.v = append(st.v, [3]float32{})
+							}
+						}
+					}
+				}
+			}
+			cache[key] = st
+		}
+		if len(st.v) == 0 {
+			continue
+		}
+		m := propMatrix(prop)
+		var lo, hi [3]float32
+		w := make([][3]float32, len(st.v))
+		for i, v := range st.v {
+			p := m.Mul4x1([4]float32{v[0], v[1], v[2], 1})
+			w[i] = [3]float32{p[0], p[1], p[2]}
+			for k := 0; k < 3; k++ {
+				if i == 0 || w[i][k] < lo[k] {
+					lo[k] = w[i][k]
+				}
+				if i == 0 || w[i][k] > hi[k] {
+					hi[k] = w[i][k]
+				}
+			}
+		}
+		bm := boomMesh{c: [3]float32{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2}}
+		bm.r = float32(math.Sqrt(float64(sq(hi[0]-lo[0])+sq(hi[1]-lo[1])+sq(hi[2]-lo[2])))) / 2
+		for i := 0; i+2 < len(w); i += 3 {
+			e1, e2 := sub3f(w[i+1], w[i]), sub3f(w[i+2], w[i])
+			n := cross3f(e1, e2)
+			if l := len3f(n); l > 0 {
+				bm.tris = append(bm.tris, boomTri{a: w[i], e1: e1, e2: e2, n: [3]float32{n[0] / l, n[1] / l, n[2] / l}})
+			}
+		}
+		if len(bm.tris) > 0 {
+			cw.meshes = append(cw.meshes, bm)
+		}
+	}
+}
+
+func sq(f float32) float32 { return f * f }
+
+func sub3f(a, b [3]float32) [3]float32 { return [3]float32{a[0] - b[0], a[1] - b[1], a[2] - b[2]} }
+
+func cross3f(a, b [3]float32) [3]float32 {
+	return [3]float32{a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]}
+}
+
+func dot3f(a, b [3]float32) float32 { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2] }
+
+func len3f(a [3]float32) float32 { return float32(math.Sqrt(float64(dot3f(a, a)))) }
+
+// boomHit is the nearest hit along the boom ray.
+type boomHit struct {
+	frac  float32    // fraction of the ray, 0..1
+	n     [3]float32 // unit normal of the hit surface
+	world bool       // world polygon (terrain, stage mesh), else a ModifyCamera object
+}
+
+// cast tests the segment a-b against terrain, stage meshes and ModifyCamera
+// structures and returns the nearest hit.
+func (cw *cameraWorld) cast(a, b [3]float32) (boomHit, bool) {
+	best := boomHit{frac: 2}
+	d := sub3f(b, a)
+	// Terrain: march, then bisect the first step that ends below the ground.
+	if _, ok := cw.ground(a[0], a[1]); ok {
+		l := len3f(d)
+		below := func(t float32) bool {
+			g, _ := cw.ground(a[0]+d[0]*t, a[1]+d[1]*t)
+			return a[2]+d[2]*t < g
+		}
+		if l > 0 && !below(0) {
+			n := int(l/boomTerrainStep) + 1
+			prev := float32(0)
+			for i := 1; i <= n; i++ {
+				t := float32(i) / float32(n)
+				if below(t) {
+					lo, hi := prev, t
+					for k := 0; k < boomBisectSteps; k++ {
+						mid := (lo + hi) / 2
+						if below(mid) {
+							hi = mid
+						} else {
+							lo = mid
+						}
+					}
+					best = boomHit{frac: lo, n: cw.terrainNormal(a[0]+d[0]*lo, a[1]+d[1]*lo), world: true}
+					break
+				}
+				prev = t
+			}
+		}
+	}
+	// Static stage meshes (Moller-Trumbore, both faces).
+	for i := range cw.meshes {
+		m := &cw.meshes[i]
+		if !segSphere(a, d, m.c, m.r) {
+			continue
+		}
+		for j := range m.tris {
+			tr := &m.tris[j]
+			if t, ok := segTri(a, d, tr); ok && t < best.frac {
+				best = boomHit{frac: t, n: tr.n, world: true}
+			}
+		}
+	}
+	// ModifyCamera structures (loop 2): footprint box [H: the original
+	// collides the object model].
+	if cb := cw.ps.cb; cb != nil && cb.structs != nil {
+		for _, s := range cb.structs.All() {
+			if s.Removed || s.CollisionOff || !s.Proto.ModifyCamera {
+				continue
+			}
+			if t, ok := structure.SegmentHits(s, cb.structLocal(s.Pos), a, b, structCameraBand); ok && t < best.frac {
+				hd := [3]float32{-d[0], -d[1], 0} // [H] the footprint face normal: against the ray in the plane
+				if l := len3f(hd); l > 0 {
+					hd = [3]float32{hd[0] / l, hd[1] / l, 0}
+				}
+				best = boomHit{frac: t, n: hd, world: false}
+			}
+		}
+	}
+	return best, best.frac <= 1
+}
+
+func (cw *cameraWorld) terrainNormal(x, y float32) [3]float32 {
+	const e = 8
+	h := func(x, y float32) float32 { g, _ := cw.ground(x, y); return g }
+	n := [3]float32{h(x-e, y) - h(x+e, y), h(x, y-e) - h(x, y+e), 2 * e}
+	l := len3f(n)
+	return [3]float32{n[0] / l, n[1] / l, n[2] / l}
+}
+
+func segSphere(a, d, c [3]float32, r float32) bool {
+	ac := sub3f(c, a)
+	dd := dot3f(d, d)
+	t := float32(0)
+	if dd > 0 {
+		t = min(max(dot3f(ac, d)/dd, 0), 1)
+	}
+	p := [3]float32{a[0] + d[0]*t - c[0], a[1] + d[1]*t - c[1], a[2] + d[2]*t - c[2]}
+	return dot3f(p, p) <= r*r
+}
+
+func segTri(a, d [3]float32, tr *boomTri) (float32, bool) {
+	p := cross3f(d, tr.e2)
+	det := dot3f(tr.e1, p)
+	if det > -1e-7 && det < 1e-7 {
+		return 0, false
+	}
+	inv := 1 / det
+	s := sub3f(a, tr.a)
+	u := dot3f(s, p) * inv
+	if u < 0 || u > 1 {
+		return 0, false
+	}
+	q := cross3f(s, tr.e1)
+	v := dot3f(d, q) * inv
+	if v < 0 || u+v > 1 {
+		return 0, false
+	}
+	t := dot3f(tr.e2, q) * inv
+	return t, t >= 0 && t <= 1
+}
+
+// resolve is FUN_00424010 on the wanted follow pose (i45 sec 1).
+func (cw *cameraWorld) resolve(p input.Pose) input.Pose {
+	hr, vr := float64(p.HDir)*math.Pi/180, float64(p.VDir)*math.Pi/180
+	fwd := [3]float32{float32(math.Cos(vr) * math.Cos(hr)), float32(math.Cos(vr) * math.Sin(hr)), float32(-math.Sin(vr))}
+	l := p.Dist + boomPad
+	pivot := [3]float32{p.X, p.Y, p.Z}
+	eye := [3]float32{p.X - fwd[0]*l, p.Y - fwd[1]*l, p.Z - fwd[2]*l}
+	hit, ok := cw.cast(pivot, eye)
+	if !ok {
+		return p
+	}
+	return boomAdjust(p, fwd, l*hit.frac, hit.n, hit.world)
+}
+
+// boomAdjust is the post-hit block of FUN_00424010 (0x424A7D): with the
+// shortened ray length l, pitch eases toward pitchT and the pivot rises by
+// lift by the factor t of how short the horizontal boom became. The world
+// formula is used for objects too [H: the object branch splits on the hit
+// normal z (-0.95 / -0.005) and re-casts; see i45].
+func boomAdjust(p input.Pose, fwd [3]float32, l float32, n [3]float32, world bool) input.Pose {
+	pitchT, r, lift := boomObjectPitch, boomObjectR, boomObjectLift
+	if world {
+		pitchT, r, lift = boomWorldPitch, boomWorldR, boomWorldLift
+	}
+	v := float64(p.VDir) * math.Pi / 180
+	h2 := float64((fwd[0]*fwd[0] + fwd[1]*fwd[1]) * l * l)
+	rr := math.Cos(pitchT) * float64(r)
+	t := 1.0
+	if rr*rr < h2 {
+		c := math.Cos(v) * float64(p.Dist)
+		c2 := c * c
+		if c2 != rr*rr {
+			t = min(max((c2-h2)/(c2-rr*rr), 0), 1)
+		}
+	}
+	m := float64(boomNear)
+	if d := float64(dot3f(n, fwd)); d != 0 && math.Abs(float64(boomNear)/d) >= m {
+		m = math.Abs(float64(boomNear) / d)
+	}
+	m = min(m, float64(p.Dist)*0.5)
+	nv := v + (pitchT-v)*t
+	nd := math.Sqrt(h2)/math.Cos(nv) - m
+	p.VDir = float32(nv * 180 / math.Pi)
+	p.Dist = float32(max(nd, 0)) // [H] the original does not clamp
+	p.Z += lift * float32(t)
+	return p
+}

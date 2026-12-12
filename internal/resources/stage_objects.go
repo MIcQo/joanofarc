@@ -74,6 +74,9 @@ type ObjectType struct {
 	// Damage, Defense and Duration are the .pro values the item record keeps.
 	Damage, Defense, Duration int
 	OpenWithInteract          bool
+	// ModifyCamera (.pro, item +0x1E0): the object takes part in the camera
+	// boom ray test of 0x424010 (i33 6, i45 sec 1).
+	ModifyCamera bool
 	// Proto is the destructible level block and footprint (0x4A0160).
 	Proto ObjectProto
 }
@@ -164,7 +167,7 @@ func LoadObjectTypes(fsys *vfs.FS) (*ObjectTypes, error) {
 		code := strings.TrimSuffix(l.key, path.Ext(l.key))
 		t := ObjectType{ID: itemResRows + 1 + i, Code: objectKey(code), ItemClass: kvStr(doc, "ItemClass"), ModelCode: kvStr(doc, "Code"),
 			Damage: kvInt(doc, "Damage"), Defense: kvInt(doc, "Defense"), Duration: kvInt(doc, "Duration"),
-			OpenWithInteract: kvBool(doc, "OpenWithInteract")}
+			OpenWithInteract: kvBool(doc, "OpenWithInteract"), ModifyCamera: kvBool(doc, "ModifyCamera")}
 		t.Proto = ParseObjectProto(doc, t.ItemClass)
 		ot.byCode[t.Code] = len(ot.Types)
 		ot.Types = append(ot.Types, t)

@@ -16,7 +16,8 @@ func flatGRI(w int, tex string) *resources.GRI {
 	}
 	for x := 0; x < w; x++ {
 		for y := 0; y < w; y++ {
-			g.Planes[0][g.Index(x, y)] = 1 // cell present, base texture 0
+			g.Planes[0][g.Index(x, y)] = 1  // cell present
+			g.Planes[11][g.Index(x, y)] = 1 // base texture Textures[0] (1-based)
 			g.Planes[7][g.Index(x, y)] = 10
 		}
 	}

@@ -232,6 +232,10 @@ func (d *openALDevice) Busy(src int) bool {
 	return st == C.AL_PLAYING || st == C.AL_PAUSED
 }
 
+func (d *openALDevice) SetPosition(src int, pos [3]float32) {
+	C.alSource3f(d.sources[src], C.AL_POSITION, C.ALfloat(pos[0]), C.ALfloat(pos[1]), C.ALfloat(pos[2]))
+}
+
 func (d *openALDevice) SetGain(src int, g float32) {
 	C.alSourcef(d.sources[src], C.AL_GAIN, C.ALfloat(g))
 }

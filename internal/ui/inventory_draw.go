@@ -54,11 +54,13 @@ func IconName(it ItemInfo, fierboisRule bool) string {
 	return code
 }
 
-// invIcon draws an item texture at (x, y) over its w x h cells. The
-// original draws the whole texture at its native size (0x6332B0 with -1
-// extents); the int8x6 item textures are 64 px per cell, so the port
-// stretches them to 40 px cells like the buy screen [H: destination size].
-func invIcon(out *DrawList, a Assets, code string, hovered bool, x, y, w, h int) {
+// invIcon draws an item texture at (x, y), 8 px up-left of the hit cell.
+// 0x6DDF10 passes every extent of 0x6332B0 as -1, so the whole texture is
+// drawn 1:1 at its native size (texture +0x3C/+0x40): the int8x6 item
+// textures are padded to powers of two (64x64 for a 1x1 item, 64x256 for a
+// 1x4 sword) with the picture in the top-left part, so a 1x1 icon's art
+// covers about cell+4..cell+33 [C].
+func invIcon(out *DrawList, a Assets, code string, hovered bool, x, y int) {
 	name := "item/" + code
 	if hovered {
 		if img, err := a.Atlas(name + "#M"); err == nil && img != nil {
@@ -70,7 +72,7 @@ func invIcon(out *DrawList, a Assets, code string, hovered bool, x, y, w, h int)
 		return
 	}
 	b := img.Bounds()
-	out.Image(1, name, 0, 0, b.Dx(), b.Dy(), x, y, w*40, h*40)
+	out.Image(1, name, 0, 0, b.Dx(), b.Dy(), x, y, b.Dx(), b.Dy())
 }
 
 // drawInventory emits the item layer of the panel: icons, held item with
@@ -95,8 +97,7 @@ func drawInventory(out *DrawList, a Assets, l Layout, m *InventoryModel) {
 		if !ok {
 			return
 		}
-		w, h := it.Footprint()
-		invIcon(out, a, IconName(it, fierboisRule), hov(zone, -1), x, y, w, h)
+		invIcon(out, a, IconName(it, fierboisRule), hov(zone, -1), x, y)
 	}
 	slot(InvSlotA, InvZoneWeaponA, 343, 52, true)
 	slot(InvSlotB, InvZoneWeaponB, 423, 52, false)
@@ -111,8 +112,7 @@ func drawInventory(out *DrawList, a Assets, l Layout, m *InventoryModel) {
 			if !ok {
 				continue
 			}
-			w, h := d.footprint(e)
-			invIcon(out, a, IconName(it, fierboisRule), hov(zone, i), g.X0-8+40*e.Col, g.Y0-8+40*e.Row, w, h)
+			invIcon(out, a, IconName(it, fierboisRule), hov(zone, i), g.X0-8+40*e.Col, g.Y0-8+40*e.Row)
 		}
 	}
 	grid(InvZoneBelt, false)
@@ -124,7 +124,7 @@ func drawInventory(out *DrawList, a Assets, l Layout, m *InventoryModel) {
 		if it, ok := d.Info(s.Held.ID); ok {
 			w, h := it.Footprint()
 			highlights(out, d, it, mx, my)
-			invIcon(out, a, IconName(it, true), false, mx-(w*40)/2, my-(h*40)/2, w, h)
+			invIcon(out, a, IconName(it, true), false, mx-(w*40)/2, my-(h*40)/2)
 		}
 	}
 
@@ -273,9 +273,20 @@ func Tooltip(out *DrawList, a Assets, l Layout, mx, my int, title, body string) 
 	// and the centre stretch between them.
 	const lw, rw, th, bh = 41, 47, 41, 21
 	midW, midH := tipW-lw-rw, max(0, h-th-bh)
+	// The stretched pieces sample their INTERFAC.SET source rectangle: des_p_l
+	// is the single texel row 68 although its Height says 3, and the two rows
+	// below it are transparent, so sampling Width x Height left a see-through
+	// band in the left edge [S: 0x633500 samples SrcX1..SrcX2, SrcY1..SrcY2].
 	patch := func(name string, px, py, w, hh int) {
-		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: invTextLayer, Table: TableHelpBox, Sprite: name,
-			X: px, Y: py, DstW: w, DstH: hh, Color: White})
+		c := Cmd{Kind: CmdSprite, Layer: invTextLayer, Table: TableHelpBox, Sprite: name,
+			X: px, Y: py, DstW: w, DstH: hh, Color: White}
+		if row, ok := a.Sprite(TableHelpBox, name); ok {
+			sw, sh := row.SrcX2-row.SrcX1+1, row.SrcY2-row.SrcY1+1
+			if sw > 0 && sh > 0 && (sw < row.Width || sh < row.Height) {
+				c.CropW, c.CropH = min(sw, row.Width), min(sh, row.Height)
+			}
+		}
+		out.Cmds = append(out.Cmds, c)
 	}
 	xs, ws := [3]int{x, x + lw, x + tipW - rw}, [3]int{lw, midW, rw}
 	ys, hs := [3]int{y, y + th, y + h - bh}, [3]int{th, midH, bh}
@@ -287,6 +298,14 @@ func Tooltip(out *DrawList, a Assets, l Layout, mx, my int, title, body string) 
 			}
 		}
 	}
-	out.BoxText(invTextLayer, FontTipTitle, title, x+20, y+8, x+228, y+40, White) // [H] centred
-	out.TextBoxEx(invTextLayer, FontTipBody, body, x+13, y+44, 235-13, AlignLeft, White, tipGap, 0)
+	// Both texts are BOX2 0x626E00 calls with spacing 2 and alignment 2: every
+	// line is centred horizontally and the block vertically in its box [C].
+	// The body box is (x+13, y+44)-(x+235, y+44+bodyH+3).
+	tipBox(out, FontTipTitle, title, x+20, y+8, x+228, y+40)
+	tipBox(out, FontTipBody, body, x+13, y+44, x+235, y+44+bodyH+3)
+}
+
+// tipBox is BOX2 with the tooltip's spacing: centred lines in an inclusive box.
+func tipBox(out *DrawList, font, text string, x1, y1, x2, y2 int) {
+	out.TextBoxEx(invTextLayer, font, text, x1, y1, x2-x1+1, AlignCenter, White, tipGap, y2-y1+1)
 }

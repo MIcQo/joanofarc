@@ -9,7 +9,7 @@ import (
 
 func comboRow(combo string, start, end int) *animation.Action {
 	return &animation.Action{
-		Row:     resources.ActionRow{Position: "STAND", Movement: "ATTACK", Combo: combo, StartTime: start, EndTime: end},
+		Row:     resources.ActionRow{Position: "STAND", Movement: "ATTACK", Combo: combo, ComboAvail: "Y", StartTime: start, EndTime: end},
 		HasClip: true,
 		Clip:    animation.Clip{Name: "c" + combo, EndMs: 1000},
 	}

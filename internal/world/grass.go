@@ -311,7 +311,11 @@ func (f *GrassField) generate(p *GrassPatch) {
 			if y >= g.H || y < 0 {
 				continue
 			}
-			if t := int(g.BaseTex(x, y)); t < len(counts) {
+			// Plane 11 is a 1-based index into the .gri texture table: no
+			// shipped cell holds 0 and several grids use len(Textures)
+			// (S2L1_2, S5L1_9, S6L1_6); the renderer's .PLN materials
+			// confirm Textures[p11-1].
+			if t := int(g.BaseTex(x, y)) - 1; t >= 0 && t < len(counts) {
 				counts[t]++
 			}
 			cells++

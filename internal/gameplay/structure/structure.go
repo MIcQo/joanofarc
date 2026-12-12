@@ -152,6 +152,7 @@ type Proto struct {
 	Width, Height    int
 	Damage           int32 // item +0x72 (.pro Damage): the d of a keg blast
 	OpenWithInteract bool  // T+0x25E (BOX)
+	ModifyCamera     bool  // T+0x1E0: blocks the camera boom (0x424010)
 	Sound            string
 	Sound2           string
 	Sound3           string
@@ -166,7 +167,7 @@ func NewProto(t resources.ObjectType, class int) *Proto {
 		TypeID: t.ID, Dir: protoDir(t.Code), Class: class, Struction: StructionID(t.Proto.StructionType),
 		HP: int32(t.Proto.HP), NotBlock: t.Proto.NotBlock != 0, NeedKey: t.Proto.NeedKey,
 		Levels: t.Proto.Levels, Model: t.Proto.Model, Width: t.Proto.Width, Height: t.Proto.Height,
-		Damage: int32(t.Damage), OpenWithInteract: t.OpenWithInteract,
+		Damage: int32(t.Damage), OpenWithInteract: t.OpenWithInteract, ModifyCamera: t.ModifyCamera,
 		Sound: t.Proto.Sound, Sound2: t.Proto.Sound2, Sound3: t.Proto.Sound3,
 	}
 	if len(t.Proto.Emitters) > 2 {

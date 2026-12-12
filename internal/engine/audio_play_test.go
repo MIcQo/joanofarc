@@ -179,9 +179,17 @@ func TestTerrainTextureAtAndPlaceAudio(t *testing.T) {
 	for i := range g.Planes {
 		g.Planes[i] = make([]byte, 9)
 	}
-	g.Planes[11][g.Index(1, 0)] = 1
+	// Plane 11 is 1-based: 2 = Textures[1], 1 = Textures[0], 0 = none.
+	g.Planes[11][g.Index(1, 0)] = 2
+	g.Planes[11][g.Index(0, 1)] = 1
 	if got := terrainTextureAt(g, 70, 10); got != "Grass_01" {
 		t.Fatalf("texture %q", got)
+	}
+	if got := terrainTextureAt(g, 10, 70); got != "dirt" {
+		t.Fatalf("index 1 texture %q, want dirt", got)
+	}
+	if got := terrainTextureAt(g, 10, 10); got != "" {
+		t.Fatalf("index 0 texture %q, want none", got)
 	}
 	if terrainTextureAt(g, 500, 10) != "" || terrainTextureAt(nil, 0, 0) != "" {
 		t.Fatal("out of range must be empty")

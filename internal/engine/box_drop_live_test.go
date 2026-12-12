@@ -51,6 +51,7 @@ func TestBoxBreakDropsContentLive(t *testing.T) {
 		})
 		return n
 	}
+	keepOnFloor(ps, box.Content) // the swing distance is inside the item's pick-up reach
 	n0 := items()
 	const d = 50
 	from := [3]float32{box.Pos[0] - d, box.Pos[1], box.Pos[2]}

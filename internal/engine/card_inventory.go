@@ -28,13 +28,16 @@ type cardState struct {
 	openMs    int64 // real time the card opened (toggle blink phase)
 	leftDown  bool
 	rightDown bool
-	mx, my    int     // cursor in canvas pixels
-	winX      float64 // cursor in window pixels (world picking)
-	winY      float64
-	movedMs   int64 // real time the cursor last moved (card tooltip delay)
-	knownTop  int   // known-list scroll offset (+0x427F)
-	learnTop  int   // learnable-list scroll offset (+0x44E0)
-	shown     int32 // card +0x6AF: the unit the card shows (0 = the controlled hero)
+	// tapUp is a latched short tap (pressed and released between two polls):
+	// it was a press this frame, its release is delivered on the next frame.
+	tapUp    bool
+	mx, my   int     // cursor in canvas pixels
+	winX     float64 // cursor in window pixels (world picking)
+	winY     float64
+	movedMs  int64 // real time the cursor last moved (card tooltip delay)
+	knownTop int   // known-list scroll offset (+0x427F)
+	learnTop int   // learnable-list scroll offset (+0x44E0)
+	shown    int32 // card +0x6AF: the unit the card shows (0 = the controlled hero)
 
 	gp    *resources.GameplayConfig
 	gpTry bool
@@ -236,7 +239,12 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 		return
 	}
 	down, rdown := in.MouseDown[platform.MouseLeft], in.MouseDown[platform.MouseRight]
-	press, release, rpress := down && !c.leftDown, !down && c.leftDown, rdown && !c.rightDown
+	press := in.MouseClicked(platform.MouseLeft, c.leftDown)
+	release := (!down && c.leftDown) || (c.tapUp && !down)
+	rpress := in.MouseClicked(platform.MouseRight, c.rightDown)
+	// A latched tap (press and release between two polls) is the press now
+	// and the release next frame, as a click spread over two polls.
+	c.tapUp = press && !down
 	c.leftDown, c.rightDown = down, rdown
 	c.winX, c.winY = in.MouseX, in.MouseY
 	fw, fh := h.e.Window.FramebufferSize()

@@ -34,9 +34,13 @@ func TestScenarioScriptPlaythrough(t *testing.T) {
 	if len(scripts) != 35 {
 		t.Fatalf("found %d scenario scripts, want 35", len(scripts))
 	}
-	minutes := 10
+	// The plain and force runs reach every built-in, end-condition state and
+	// per-script distinct call count of a 10-minute run within 3 simulated
+	// minutes (coverage reports compared); the oracle run keeps 10, where it
+	// still reaches more (S2L1, S4L1, S5L1, S6L1 differ at 5).
+	minutes, oracleMinutes := 3, 10
 	if v, err := strconv.Atoi(os.Getenv("JOA_SCRIPT_MINUTES")); err == nil && v > 0 {
-		minutes = v
+		minutes, oracleMinutes = v, v
 	}
 	if miss := UnregisteredBuiltins(); len(miss) != 0 {
 		t.Errorf("%d built-ins have no handler: %v", len(miss), miss)
@@ -45,7 +49,7 @@ func TestScenarioScriptPlaythrough(t *testing.T) {
 	type pair struct{ a, b ScriptReport }
 	var reps []ScriptReport
 	for _, opts := range []PlaythroughOptions{
-		{Minutes: minutes, Seed: 1}, {Minutes: minutes, Seed: 1, Oracle: true}, {Minutes: minutes, Seed: 1, ForceWin: true},
+		{Minutes: minutes, Seed: 1}, {Minutes: oracleMinutes, Seed: 1, Oracle: true}, {Minutes: minutes, Seed: 1, ForceWin: true},
 	} {
 		runs := make([]pair, len(scripts))
 		var wg sync.WaitGroup

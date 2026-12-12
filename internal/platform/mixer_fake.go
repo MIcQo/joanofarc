@@ -33,8 +33,10 @@ type FakeDevice struct {
 	Starts   []FakeStart
 	Stops    []int
 	Gains    [NumSources]float32
-	busy     [NumSources]bool
-	Closed   bool
+	// Positions is the last SetPosition per source.
+	Positions [NumSources][3]float32
+	busy      [NumSources]bool
+	Closed    bool
 	// StreamStarts records StartStream calls; Streamed holds the queued chunks
 	// per source (QueueStream appends, FinishStream plays them out).
 	StreamStarts []FakeStreamStart
@@ -87,6 +89,13 @@ func (d *FakeDevice) Busy(src int) bool {
 }
 
 func (d *FakeDevice) SetGain(src int, g float32) { d.Gains[src] = g }
+
+// SetPosition records the source position.
+func (d *FakeDevice) SetPosition(src int, pos [3]float32) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.Positions[src] = pos
+}
 
 func (d *FakeDevice) StartStream(src int, channels int, rate uint32, p SourceParams) {
 	d.mu.Lock()
@@ -155,6 +164,7 @@ func (NullDevice) Start(int, ClipID, SourceParams)   {}
 func (NullDevice) Stop(int)                          {}
 func (NullDevice) Busy(int) bool                     { return false }
 func (NullDevice) SetGain(int, float32)              {}
+func (NullDevice) SetPosition(int, [3]float32)       {}
 
 func (NullDevice) StartStream(int, int, uint32, SourceParams) {}
 func (NullDevice) QueueStream(int, []int16) error             { return nil }

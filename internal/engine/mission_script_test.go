@@ -110,6 +110,7 @@ func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
 		init {
 			scout = FUNC("add_unit", "JOAN_OF_ARC", "FRENCH")
 			objective = FUNC("add_end_condition")
+			FUNC("set_cut_scene_flag", 1) // the voice starts at the first draw, bars fully on (0x63B5E0)
 			lineId = DIALOG("add_dialog", scout, "Follow the path.")
 			DIALOG("set_dialog_voice", lineId, "guide.wav")
 			WAIT { FUNC("pause_script", 60) }
@@ -126,7 +127,7 @@ func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
 		DataDir: root, Override: dir, ConfigPath: filepath.Join(dir, "joa.toml"),
 		Headless: true, Mission: 1, Play: true, MissionScript: scriptName,
 		Pose: "8200,4950,0,0,25,0,500", NoAI: true,
-		FixedTick: true, Time: NewSyntheticTime(), MaxTicks: 10, SimSeed: 1, CosmeticSeed: 2,
+		FixedTick: true, Time: NewSyntheticTime(), MaxTicks: 60, SimSeed: 1, CosmeticSeed: 2, // 2 s: the bars ramp in first
 	})
 	if err != nil {
 		t.Fatal(err)

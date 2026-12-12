@@ -124,8 +124,9 @@ func (ps *playSession) autoTargetValid(rec int) bool {
 
 // snapToTarget is 0x434080: the heading snaps to the target; in FPS mode the
 // camera yaw moves by new - trunc(old), so the follow offset keeps the
-// fraction of the old heading [C quirk]; other schemes leave the camera to
-// its own follow [H].
+// fraction of the old heading [C quirk]; other schemes do not touch the
+// slot-0 yaw (0x434080 writes it only in FPS), so the follow offset absorbs
+// the snap and the camera stays put [C, i45 sec 3].
 func (ps *playSession) snapToTarget(rec int) {
 	p := ps.cb.pos(ps.cb.get(rec))
 	old := ps.heading
@@ -136,6 +137,8 @@ func (ps *playSession) snapToTarget(rec int) {
 	ps.heading = h
 	if ps.scheme == input.SchemeFPS && ps.cam != nil && ps.cam.Mode == input.CameraFollow {
 		ps.cam.YawOffset += old - float32(math.Trunc(float64(old)))
+	} else if ps.cam != nil && ps.cam.Mode == input.CameraFollow {
+		ps.cam.YawOffset = wrap180(ps.cam.YawOffset - wrap180(h-old))
 	}
 	ps.auto.Snaps++
 	ps.placeHeroSafe()

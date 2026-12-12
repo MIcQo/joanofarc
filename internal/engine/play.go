@@ -30,11 +30,15 @@ type playSession struct {
 
 	bindings *input.Bindings
 	sampler  *input.Sampler
-	cam      *input.Camera
-	cutCam   *cutCamera             // script cut-scene camera blend, nil when cut or idle
-	cutTpl   *resources.CameraTrack // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
-	rts      *input.RTS
-	crit     *criticalStrip // CRITICAL combo strip (critical_play.go)
+	// uiTakenButtons and uiTakenKeys are this frame's presses the HUD took
+	// (hudRuntime.dialogInput); feed drops them from the play input.
+	uiTakenButtons []platform.MouseButton
+	uiTakenKeys    []platform.Key
+	cam            *input.Camera
+	cutCam         *cutCamera             // script cut-scene camera blend, nil when cut or idle
+	cutTpl         *resources.CameraTrack // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
+	rts            *input.RTS
+	crit           *criticalStrip // CRITICAL combo strip (critical_play.go)
 	// rtsUnits, rtsPick and rtsCur are the last RTS frame's projected units, pick
 	// and cursor (window pixels) for the order-cursor overlay.
 	rtsUnits     []input.ScreenUnit
@@ -172,6 +176,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps.cam.ForcePitch = scheme != input.SchemeFPS
 	ps.cam.ShiftCentre = scheme != input.SchemeFPS
 	ps.cam.ResetPose(scheme == input.SchemeFPS)
+	ps.installCameraLimits(e) // boom collision and pitch floor (camera_collide.go)
 	// RESOURCE\rts.cm holds the RTS entry/exit camera tracks (h4); without
 	// them mode switches are instant.
 	if tracks, err := resources.LoadCM(e.FS, "resource/rts.cm"); err == nil {
@@ -360,7 +365,10 @@ func controlsHelp(s input.Scheme) string {
 // feed hands one frame's input poll to the sampler (every frame, also
 // frames without a simulation tick).
 func (ps *playSession) feed(in platform.InputSnapshot) {
-	ps.sampler.Feed(in)
+	// A press the UI took this frame (a dialog line's click) is not also a
+	// play press: no attack or jump starts from it.
+	ps.sampler.FeedTaken(in, ps.uiTakenButtons, ps.uiTakenKeys)
+	ps.uiTakenButtons, ps.uiTakenKeys = ps.uiTakenButtons[:0], ps.uiTakenKeys[:0]
 	if d, ok := in.MouseDown[platform.MouseLeft]; ok {
 		ps.mouseDown = d
 	}
@@ -450,7 +458,9 @@ func (ps *playSession) tick(dtMs int) {
 			ps.heroQueued()
 			guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot && ps.bow.phase == bowOff
 			if guard && ps.cb.actionOf(int(ps.recno)) == 0 {
-				ps.setAnim(ps.anims["GUARD"], true)
+				// GUARD 0x2B does not loop (0x4FF9F0): it plays once and holds
+				// its last frame while the key is held (0x7C7AB0 returns for 0x2B).
+				ps.setAnim(ps.anims["GUARD"], false)
 			}
 			ps.cb.setGuard(int(ps.recno), guard)
 		} else {
@@ -464,6 +474,7 @@ func (ps *playSession) tick(dtMs int) {
 	}
 	ps.cam.StrafeDrift, ps.cam.MoveAngle = ps.drift, ps.moveAngle
 	ps.cam.Update(&f, ps.pos, ps.heading, dtMs)
+	ps.bowCamera() // range mode: first-person slot 1 (bow_aim.go)
 	ps.drift = false
 	ps.stepBodyAlone(dtMs)
 	ps.cb.tick(dtMs)
@@ -518,6 +529,9 @@ func (ps *playSession) heroPress(letter byte) {
 // hit (ENERGY_PT) or a missing clip end the chain.
 func (ps *playSession) startCombo(letter byte) bool {
 	a := nextComboRow(ps.actions, ps.combo, letter)
+	if a != nil && ps.combo != "" && !ps.comboStepAllowed(a) {
+		a = nil // a chain step not yet learned (hero_combo.go)
+	}
 	if a == nil {
 		ps.combo = ""
 		return false
@@ -594,10 +608,16 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	if rules.IsGuarding(ps.cb.actionOf(int(ps.recno))) {
 		return // guarding: stand and block
 	}
-	if ps.bow.phase != bowOff {
-		return // range mode: the hero stands and aims [H]
+	aiming := ps.bow.phase != bowOff
+	if aiming {
+		// Range mode: movement tasks through 0x5124B0, no turning (bow_aim.go).
+		if in = ps.bowIntent(in); in.Forward == 0 && in.Strafe == 0 {
+			ps.bowStand()
+			return
+		}
+		ps.bow.moving = true
 	}
-	if ps.oneShot {
+	if ps.oneShot && !aiming {
 		ps.attackMotion(in, prevMs, ps.hero.anim.ElapsedMs())
 		if !ps.hero.anim.Finished() {
 			return

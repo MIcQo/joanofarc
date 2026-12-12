@@ -78,6 +78,7 @@ func TestHeroBowFlowAndAmmo(t *testing.T) {
 	f = input.Frame{}
 	for i := 0; i < 200 && ps.bow.phase == bowLoad; i++ {
 		ps.hero.anim.Advance(33)
+		ps.cb.clock += 33 // the draw time runs on the sim clock (0x42AD50)
 		ps.heroBow(&f, false)
 	}
 	if ps.bow.phase != bowReady {

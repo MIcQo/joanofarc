@@ -56,7 +56,7 @@ func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.Item
 	}
 	cache := e.weaponsFor(ss)
 	var out []unitWeapon
-	for _, key := range unitWeaponKeys {
+	for _, key := range drawnWeaponKeys(items, def) { // weaponwarm.go: melee set or bow
 		it, ok := items.ByCode(def.Raw[key])
 		if !ok {
 			continue
@@ -199,9 +199,11 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		mp.ents = entities.NewWorldEntities()
 	}
 
-	day := st.Day
+	// The original's mission environment is the world's .day only (0x4A5020
+	// -> 0x4A7450); a stage's own .day is a fallback for worlds without one.
+	day := w.Day
 	if day == nil {
-		day = w.Day
+		day = st.Day
 	}
 	mp.env = world.NewEnvironment(day, e.RNG.Sim)
 

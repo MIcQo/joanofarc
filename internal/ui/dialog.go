@@ -79,6 +79,14 @@ func (t *Typewriter) Done(n int) bool { return t.Shown() >= n }
 // Reset restarts the reveal for a new entry.
 func (t *Typewriter) Reset() { t.ms = 0 }
 
+// Reveal shows a text of n characters at once (the click of 0x63C1C0 sets the
+// progress to strlen).
+func (t *Typewriter) Reveal(n int) {
+	if ms := (int64(n)*1000 + DialogCharsPerSec - 1) / DialogCharsPerSec; ms > t.ms {
+		t.ms = ms
+	}
+}
+
 // DialogPanel lays the panel out for a canvas and text: the 892x105 box at
 // (104, H-105), widened and raised by the grow loop of 0x63DA60 when the
 // wrapped text does not fit. It returns the panel rectangle and the wrapped

@@ -89,3 +89,32 @@ func TestHeadlessWindow(t *testing.T) {
 		t.Fatalf("expected Closed() and ShouldClose() after Close()")
 	}
 }
+
+// MouseClicked: a down edge against the caller's previous state, or the
+// MousePressed latch of a tap released before the poll; a held button is
+// not a new click.
+func TestMouseClicked(t *testing.T) {
+	down := map[MouseButton]bool{MouseLeft: true}
+	latch := map[MouseButton]bool{MouseLeft: true}
+	cases := []struct {
+		name    string
+		in      InputSnapshot
+		wasDown bool
+		want    bool
+	}{
+		{"edge", InputSnapshot{MouseDown: down}, false, true},
+		{"held", InputSnapshot{MouseDown: down}, true, false},
+		{"tap", InputSnapshot{MousePressed: latch}, false, true},
+		{"re-press while held", InputSnapshot{MouseDown: down, MousePressed: latch}, true, true},
+		{"idle", InputSnapshot{}, false, false},
+		{"release", InputSnapshot{}, true, false},
+	}
+	for _, c := range cases {
+		if got := c.in.MouseClicked(MouseLeft, c.wasDown); got != c.want {
+			t.Errorf("%s: MouseClicked = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if (InputSnapshot{MousePressed: latch}).MouseClicked(MouseRight, false) {
+		t.Error("the left latch must not click the right button")
+	}
+}

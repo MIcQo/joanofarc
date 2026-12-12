@@ -1005,6 +1005,13 @@ func (cb *combatSim) afterDamage(v, a *cunit) bool {
 // die starts the DIE action. A fallen AI unit under the lock refuses DIE and
 // dies at stand-up (0x501190 / 0x7C7AB0, i1 section 1).
 func (cb *combatSim) die(v *cunit) {
+	// A dead body does not walk on: without this a unit killed mid-walk kept
+	// its mover, slid on and played IDLE on arrival (mission_preview.go
+	// stepOrders), fading out standing. [H: the original's 0x501190(0x2A)
+	// stops the body through the action change; the AI skips the dead.]
+	if v.act != nil {
+		v.act.mover = nil
+	}
 	if _, ok := cb.requestAllowed(v, rules.ActionDie); !ok {
 		return
 	}
@@ -1068,12 +1075,13 @@ func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.ArrowLaunch(prm, from, to)
 	pr := physics.NewProjectile("ARW", prm, from, l)
-	cb.shots = append(cb.shots, &shot{pr: pr, shooter: s.rec, origin: cb.pos(s)})
+	sh := &shot{pr: pr, shooter: s.rec, origin: cb.pos(s)}
+	cb.shots = append(cb.shots, sh)
 	cb.Shots++
 	if s.hero {
 		cb.useAmmo(s) // 0x497490(1): only the controlled hero's shots use up the ammo
 	}
-	cb.ps.audio.playCodeAt("ARROW", from) // family 0 plays the sound "ARROW" at launch (0x5133E0)
+	cb.ps.audio.startShotSound(sh, from) // family 0: looping "ARROW" held by the shot until removal (0x5133E0, audio_runtime.go)
 }
 
 func (cb *combatSim) stepShots(dt int) {
@@ -1269,10 +1277,18 @@ func (cb *combatSim) updateUnit(u *cunit, dt int) {
 		cb.die(u) // e.g. the directly controlled hero
 	case isReaction(u.action) && cb.clipDone(u):
 		cb.toIdle(u)
-	case u.sw != nil && u.hero && cb.clipDone(u):
+	case u.sw != nil && u.hero && (cb.clipDone(u) || !cb.heroClipBusy()):
+		// The hero's locomotion replaces a finished attack clip with IDLE/RUN
+		// in the same tick (play.go locomote), before this runs; testing the
+		// clip alone then never saw it end, the swing and action 0x1C stuck,
+		// and later clicks were refused outside a stale combo window.
 		cb.endAttack(u.rec)
 	}
 }
+
+// heroClipBusy reports whether the controlled hero still plays its attack
+// (one-shot) clip; nil-safe for the synthetic sims.
+func (cb *combatSim) heroClipBusy() bool { return cb.ps == nil || cb.ps.oneShot }
 
 // resolveSwing runs the one-shot hit event of an attack action [i4 section 3]:
 // at StartTime (EndTime is unused) every hostile unit inside Range plus the

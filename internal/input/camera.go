@@ -24,6 +24,9 @@ const (
 	CameraRTS                      // overview for RTS mode
 	CameraTrack                    // .cm cut-scene track
 	CameraScript                   // cut-scene camera placed by the mission script (the engine sets Pose)
+	// CameraAim is camera slot 1 of the bow range mode (0x42CB20): the
+	// engine places Pose (first person at the hero) every tick.
+	CameraAim
 )
 
 // Follow-camera constants, all [C] from joan.exe (docs/ghidra/g4-camera-input.md
@@ -154,6 +157,14 @@ type Camera struct {
 	// dist+5) against the world and reports the hit fraction in (0,1]; the
 	// follow distance is scaled by it (FUN_00424010) [C].
 	Collide func(pivot, eye [3]float32, length float32) (frac float32, hit bool)
+	// Boom, when set, replaces Collide: it receives the wanted follow pose
+	// and returns it shortened, re-pitched and lifted by the boom collision
+	// of FUN_00424010 (engine camera_collide.go). The result is not fed back.
+	Boom func(want Pose) Pose
+	// Ground, when set, is the terrain height under (x, y) for the pitch
+	// floor of FUN_00431790: a mouse pitch change that lowers the eye below
+	// the ground is reverted.
+	Ground func(x, y float32) (float32, bool)
 	// pitchAdj is the aim-mode mouse pitch added to the base follow pitch.
 	pitchAdj float32
 	track    *TrackPlayer
@@ -286,6 +297,7 @@ func (c *Camera) Update(f *Frame, hero [3]float32, heading float32, dtMs int) {
 			}
 		}
 	case CameraScript: // the engine places Pose from the script's cut-scene commands
+	case CameraAim: // the engine places Pose (bow_aim.go)
 	case CameraRTS:
 		c.updateRTS(f, dtMs)
 	default:
@@ -351,19 +363,25 @@ func (c *Camera) updateFollow(f *Frame, hero [3]float32, heading float32, dtMs i
 
 	// FPS mouse pitch (FUN_00431790), kept within [-20, +35] deg; it persists
 	// only in the FPS scheme, K/J reinstall 11/15 deg every frame.
-	// TODO(ghidra h1 §3.3): the terrain ray test that reverts a downward pitch
-	// when the eye would sink below the ground. Initial FPS pitch: ResetPose.
+	// A change that lowers the eye (pitch up) is reverted when the eye would
+	// end below the terrain (i45 sec 2). Initial FPS pitch: ResetPose.
 	if c.ForcePitch {
 		c.pitchAdj = 0
 	}
 	if f.LookPitchDeg != 0 {
 		base := c.basePitch()
-		c.pitchAdj = clamp(base+c.pitchAdj+f.LookPitchDeg, AimPitchMinDeg, AimPitchMaxDeg) - base
+		old := base + c.pitchAdj
+		np := clamp(old+f.LookPitchDeg, AimPitchMinDeg, AimPitchMaxDeg)
+		if np >= old || !c.eyeBelowGround(hero[0], hero[1], hero[2]+t.PivotHeight, heading+c.YawOffset, np, c.Follow.Dist) {
+			c.pitchAdj = np - base
+		}
 	}
 	pitch := c.basePitch() + c.pitchAdj
 
 	want := Pose{X: hero[0], Y: hero[1], Z: hero[2] + t.PivotHeight, HDir: heading + c.YawOffset, VDir: pitch, Dist: c.Follow.Dist}
-	if c.Collide != nil {
+	if c.Boom != nil {
+		want = c.Boom(want)
+	} else if c.Collide != nil {
 		pr := float64(want.VDir) * math.Pi / 180
 		hr := float64(want.HDir) * math.Pi / 180
 		cv := float32(math.Cos(pr))
@@ -385,6 +403,27 @@ func (c *Camera) updateFollow(f *Frame, hero [3]float32, heading float32, dtMs i
 	c.Pose.Z += (want.Z - c.Pose.Z) * k
 	c.Pose.HDir += wrapDiff(c.Pose.HDir, want.HDir) * k
 	c.Pose.VDir, c.Pose.Dist, c.Pose.Roll = want.VDir, want.Dist, 0
+}
+
+// eyeBelowGround is the terrain test of FUN_00431790: the eye of a pose with
+// pivot (x, y, z), heading h, pitch v (degrees) and distance d lies below the
+// Ground height.
+func (c *Camera) eyeBelowGround(x, y, z, h, v, d float32) bool {
+	if c.Ground == nil {
+		return false
+	}
+	e := PoseEye(Pose{X: x, Y: y, Z: z, HDir: h, VDir: v, Dist: d})
+	g, ok := c.Ground(e[0], e[1])
+	return ok && e[2] < g
+}
+
+// PoseEye is the eye of a pose (FUN_00423290): pivot - dist*forward with
+// forward (cos v cos h, cos v sin h, -sin v); dist 0 puts the eye at the pivot.
+func PoseEye(p Pose) [3]float32 {
+	hr, vr := float64(p.HDir)*math.Pi/180, float64(p.VDir)*math.Pi/180
+	cv := math.Cos(vr)
+	d := float64(p.Dist)
+	return [3]float32{p.X - float32(d*cv*math.Cos(hr)), p.Y - float32(d*cv*math.Sin(hr)), p.Z + float32(d*math.Sin(vr))}
 }
 
 // rtsStartDist is the entry distance: the remembered RTS distance walked down

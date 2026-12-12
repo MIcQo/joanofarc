@@ -18,7 +18,7 @@ func Rasterize(quads []Quad, a Assets, w, h int) (*image.NRGBA, []string) {
 			fillRect(dst, q)
 			continue
 		}
-		src, err := a.Atlas(q.Atlas)
+		src, err := atlasImage(a, q.Atlas)
 		if err != nil {
 			missing = append(missing, "atlas "+q.Atlas)
 			continue

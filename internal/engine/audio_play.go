@@ -4,17 +4,19 @@ import (
 	"log/slog"
 	"math"
 	"path"
+	"strconv"
 	"strings"
 
 	"joanofarc/internal/audio"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
 	"joanofarc/internal/world"
 )
 
-// battleRadius is _DAT_009CFC2C (69): an enemy this close to the hero makes
-// the director pick battle music (0x54B480 / search_for_unit("E")).
-const battleRadius = 69
+// scenarioBattleMode is SCENARIO_BATTLE_MODE of set_scenario_mode (the step
+// record +0x1AE read by 0x4E6FE0 through 0x4CD840).
+const scenarioBattleMode = 3
 
 // attachAudio binds the engine's audio runtime to the play session: the hero
 // becomes the main character and the stage's sound triggers are registered.
@@ -30,6 +32,11 @@ func (ps *playSession) attachAudio(e *Engine, opts BootOptions) {
 	a.Sys.ClearTriggers()
 	a.FootEnvAt = ps.footEnvAt
 	a.ShooterInfo = ps.shooterInfo
+	a.stopShotSounds()
+	a.BattleR = 0
+	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
+		a.BattleR = battleRange(gp.Raw["BATTLE_R"])
+	}
 	if ps.mp == nil || ps.mp.stage == nil || ps.mp.world == nil {
 		return
 	}
@@ -88,26 +95,82 @@ func (ps *playSession) stepAudio(dtMs int, footsteps bool) {
 		env.SideEnv = host.State().MusicSideEnv // set_music_side_environment_enable
 	}
 	a.Update(dtMs, cam, sit, env)
+	if footsteps && ps.cb != nil {
+		a.syncShotSounds(ps.cb.shots) // after the projectile step of this tick
+	}
 }
 
-// battleNow is the director's battle test: a live hostile unit within
-// battleRadius of the hero, or the hero in a hit/fall action.
-func (ps *playSession) battleNow() bool {
-	hero := ps.cb.get(int(ps.recno))
-	if hero == nil {
-		return false
+// battleRange is BATTLE_R as 0x472EE0 stores it: atof then __ftol (1500.0 in
+// the retail GAMEPLAY.RES); a missing key gives 0, which the search reads as
+// its default range.
+func battleRange(v string) int {
+	f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil {
+		return 0
 	}
-	if inHitSet(hero.action) {
+	return int(f)
+}
+
+// battleNow is the battle half of the music director 0x4E6FE0: the scenario
+// step is in SCENARIO_BATTLE_MODE (+0x1AE == 3), or the main character is a
+// valid unit and either search_for_unit("E", BATTLE_R, fromLeader 1) finds a
+// unit (0x54B480 with the filter string "E" at 0x9CFC2C and the range
+// DAT_00A39180), or the hero stands in a territory (+0x47) whose owner is
+// hostile to the hero's nation (0x509590) or which is intruded (+0x46).
+// The original has no hit-action term (an earlier port rule, dropped).
+func (ps *playSession) battleNow() bool {
+	if host := ps.scriptHost(); host != nil && host.driver.VM != nil && host.driver.VM.State() != nil && host.driver.VM.State().Mode == scenarioBattleMode {
 		return true
 	}
-	hp := ps.cb.pos(hero)
-	for _, rec := range ps.cb.order {
-		u := ps.cb.units[rec]
-		if u == hero || !ps.cb.alive(u) || !ps.cb.hostile(hero, u) {
+	if ps.cb == nil {
+		return false
+	}
+	hero := ps.cb.get(int(ps.recno))
+	if hero == nil { // 0x428B70: no valid main character
+		return false
+	}
+	r := 0
+	if ps.audio != nil {
+		r = ps.audio.BattleR
+	}
+	if ps.enemyInBattleRange(hero, searchRange(r)) {
+		return true
+	}
+	_, _, war := ps.heroPlace()
+	return war
+}
+
+// enemyInBattleRange is the outcome of the director's "E" search without its
+// side effects: the original call draws the simulation generator (the 96 %
+// keep and 51 % rolls) and writes the hero's target +0x2D7; the port only
+// asks whether a candidate exists, so the music never moves the simulation
+// stream [H: deviation kept for determinism]. A candidate is a live hostile
+// unit (0x5094D0), not class 8, within r in 3-D of the centre (the hero's
+// leader when fromLeader applies, else the hero), with the citizen range
+// r/1.2 for r >= 400; line of sight counts as clear (the port models no
+// obstacle quads, as in searchLOS) and the type mask / 'F' operator rules are
+// not modelled [H]. Every selection mode of 0x54B480 returns non-zero once a
+// candidate passes, so existence is the director's test.
+func (ps *playSession) enemyInBattleRange(hero *cunit, r int) bool {
+	cb := ps.cb
+	ctr := cb.pos(hero)
+	if ps.ai != nil {
+		if l := ps.ai.Leader(hero.rec); l != 0 && l != hero.rec {
+			if lu := cb.get(l); lu != nil {
+				ctr = cb.pos(lu)
+			}
+		}
+	}
+	for _, rec := range cb.order {
+		u := cb.units[rec]
+		if u == nil || u == hero || !cb.alive(u) || u.class == rules.ClassSiege || !cb.hostile(hero, u) {
 			continue
 		}
-		p := ps.cb.pos(u)
-		if math.Hypot(float64(p[0]-hp[0]), float64(p[1]-hp[1])) <= battleRadius {
+		rc := r
+		if u.class == rules.ClassCitizen && r >= 400 {
+			rc = int(float64(r) / 1.2) // double 1.2 at 0x9D7568, __ftol
+		}
+		if searchD2(ctr, cb.pos(u)) <= float32(rc*rc) {
 			return true
 		}
 	}
@@ -165,6 +228,8 @@ func inWater(regs []resources.WaterRegion, pos [3]float32) bool {
 }
 
 // terrainTextureAt is the base texture name of the grid cell under (x, y).
+// Plane 11 is a 1-based index into the .gri texture table, 0 = none (as in
+// rendering/terrain.go and world/grass.go).
 func terrainTextureAt(g *resources.GRI, x, y float32) string {
 	if g == nil || g.W <= 0 || g.H <= 0 || x < 0 || y < 0 {
 		return ""
@@ -173,8 +238,8 @@ func terrainTextureAt(g *resources.GRI, x, y float32) string {
 	if ix >= g.W || iy >= g.H {
 		return ""
 	}
-	if t := int(g.BaseTex(ix, iy)); t < len(g.Textures) {
-		return g.Textures[t][0]
+	if t := int(g.BaseTex(ix, iy)); t > 0 && t <= len(g.Textures) {
+		return g.Textures[t-1][0]
 	}
 	return ""
 }
@@ -184,12 +249,22 @@ func terrainTextureAt(g *resources.GRI, x, y float32) string {
 // (0xE0), selected by the per-frame inside test 0x4E4BB0 (state byte +0x47 =
 // inside). Church music needs inside and settlement type +0x25 == 4; the city
 // flag needs inside, owner +0x38 (i32) != -1 and type 3 or 4.
+func (ps *playSession) heroPlaceAudio() (church, city bool) {
+	church, city, _ = ps.heroPlace()
+	return church, city
+}
+
+// heroPlace returns the director's three place terms; war is the battle term
+// (inside, owner != -1, and 0x509590(owner) or the intrusion flag +0x46).
+// The territory shapes are in the world frame (.ter coordinates, as the
+// intrusion ping tests unit +0xE), so the stage-local hero position is moved
+// by the stage origin [H: the earlier port tested the stage-local position].
 // [H] the last containing territory in recno order wins (the original loop
 // writes unit+8 for every territory that contains the hero); the 4000 ms
 // throttle of 0x4E4BB0 is not modelled.
-func (ps *playSession) heroPlaceAudio() (church, city bool) {
+func (ps *playSession) heroPlace() (church, city, war bool) {
 	if ps.mp == nil || ps.mp.world == nil || len(ps.mp.world.Territories) == 0 {
-		return false, false
+		return false, false, false
 	}
 	defs := ps.mp.world.Territories
 	order := territoryOrderOf(defs)
@@ -198,6 +273,9 @@ func (ps *playSession) heroPlaceAudio() (church, city bool) {
 		side = ps.mp.script.Side()
 	}
 	x, y := ps.pos[0], ps.pos[1]
+	if ps.mp.stage != nil {
+		x, y = x+ps.mp.stage.Origin[0], y+ps.mp.stage.Origin[1]
+	}
 	for i := len(order) - 1; i >= 0; i-- {
 		d := order[i]
 		if !territoryContains(d, x, y) {
@@ -211,10 +289,34 @@ func (ps *playSession) heroPlaceAudio() (church, city bool) {
 			}
 		}
 		church = typ == 4
-		city = owner != -1 && (typ == 3 || typ == 4)
-		return church, city
+		if owner != -1 {
+			city = typ == 3 || typ == 4
+			war = ps.ownerHostile(int16(owner))
+			if st := ps.mm.pings.st; i < len(st) && st[i].Intruded {
+				war = true
+			}
+		}
+		return church, city, war
 	}
-	return false, false
+	return false, false, false
+}
+
+// ownerHostile is 0x509590(owner) -> 0x4B6860(hero nation, owner): owner 0
+// is never hostile, the same nation never, nation 0 against an owner always,
+// else the relation record decides (nationsHostile) [H: the record byte +1 is
+// read as the hostile flag].
+func (ps *playSession) ownerHostile(owner int16) bool {
+	var hn int16
+	if ps.mp != nil && ps.mp.ents != nil {
+		hn = ps.heroNation()
+	}
+	switch {
+	case owner == 0 || owner == hn:
+		return false
+	case hn == 0:
+		return true
+	}
+	return ps.nationsHostile(hn, owner)
 }
 
 // territoryContains is the shape test of 0x4E4BB0: any shape of d holds (x, y).

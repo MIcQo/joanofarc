@@ -35,6 +35,12 @@ type StaticStageOptions struct {
 	// and the VFS directory to load it from (the object type's .pro Model in
 	// item\<type dir>). An empty file keeps the ObjectFile lookup.
 	PropModel func(p resources.StageProp) (file, dir string)
+	// Day, when set, is the time-of-day schedule to light the stage with
+	// instead of the stage's own <stage>.day. In a mission the original loads
+	// only the world's MAP\<world>.day (0x4A5020 -> 0x4A7450, path
+	// "MAP\" + world name + ".day"): S1L1w.day (Normal_06..Normal_Night) for
+	// mission 1, never S1L1.day (Special_Night_1..3).
+	Day *resources.DaySchedule
 }
 
 // StaticStage holds a loaded static stage (terrain, sectors, props, sky,
@@ -108,7 +114,9 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 	}
 
 	// 1. Lighting & atmospheric scattering (.day, common.lgt/.sca, special.lgt/.sca).
-	if day, err := resources.LoadDay(fsys, prefix+".day"); err == nil {
+	if opts.Day != nil {
+		scene.Lights.Schedule = opts.Day
+	} else if day, err := resources.LoadDay(fsys, prefix+".day"); err == nil {
 		scene.Lights.Schedule = day
 	}
 	if cl, err := resources.LoadLGT(fsys, "map/common.lgt"); err == nil {
@@ -125,17 +133,38 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 	}
 
 	// 2. Terrain meshes from .gri.
+	// The sector colour map is <stage>_<sector name> (S1L1.PLN PMAT layer 3,
+	// e.g. "S1L1_scene_sector_51" for .gri sector name "scene_sector_51"),
+	// sampled with ADDRESSU/V = CLAMP (combine 0x12/0x13 stage 2, g7 Q5.4).
+	stageName := path.Base(prefix)
 	scene.Terrain = BuildTerrain(dev, gri, func(name string, isSectorMap bool) platform.TextureID {
 		if isSectorMap {
-			return resolveTex(name, stageDir, "TEXTURE/TERRAIN")
+			for _, n := range []string{stageName + "_" + name, name} {
+				key := "clamp:" + strings.ToLower(n)
+				if id, ok := gpuTexCache[key]; ok && id != 0 {
+					return id
+				}
+				decoded, _, err := texLoader.Load(n, "TEXTURE/TERRAIN", stageDir)
+				if err != nil {
+					continue
+				}
+				id := UploadTexture(dev, decoded, true, false)
+				scene.TrackTexture(id)
+				gpuTexCache[key] = id
+				return id
+			}
+			return 0
 		}
 		return resolveTex(name, "TEXTURE/TERRAIN", stageDir)
 	})
 
 	// 3. Dynamic grass from terrain planes.
+	// No shipped texture is named "grass": without one the blades would draw
+	// as white quads, so the placeholder is only built when it resolves.
 	if opts.EnableGrass {
-		grassTex := resolveTex("grass", "TEXTURE/TERRAIN", "TEXTURE")
-		scene.Grass = GenerateGrassFromGRI(dev, gri, grassTex, DefaultGrassConfig())
+		if grassTex := resolveTex("grass", "TEXTURE/TERRAIN", "TEXTURE"); grassTex != 0 {
+			scene.Grass = GenerateGrassFromGRI(dev, gri, grassTex, DefaultGrassConfig())
+		}
 	}
 
 	// 4. Sky mesh + 2 scrolling cloud layers from .day.

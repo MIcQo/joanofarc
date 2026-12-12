@@ -296,9 +296,26 @@ func teamMembers(t []byte) []int {
 }
 
 func inBox(box rec, boxOff int, pos rec, posOff int) bool { // 0x60D5F0
+	b := boxOf(box, boxOff)
+	return b.has(pos, posOff)
+}
+
+// aabb is a decoded min/max box (min x,y,z then max x,y,z), so a walker that
+// tests every unit against one place reads the box once.
+type aabb [6]float32
+
+func boxOf(box rec, boxOff int) aabb {
+	var b aabb
+	for i := range b {
+		b[i] = box.f32(boxOff + 4*i)
+	}
+	return b
+}
+
+// has is the 0x60D5F0 test of the position at posOff of pos.
+func (b *aabb) has(pos rec, posOff int) bool {
 	for i := 0; i < 3; i++ {
-		lo, p, hi := box.f32(boxOff+4*i), pos.f32(posOff+4*i), box.f32(boxOff+12+4*i)
-		if !(lo <= p && p <= hi) {
+		if p := pos.f32(posOff + 4*i); !(b[i] <= p && p <= b[3+i]) {
 			return false
 		}
 	}
@@ -574,19 +591,23 @@ func rankingID(s string) int {
 // teamLeaderByID is 0x6581F0: nations from the last down, each nation's leader
 // list (units of the nation that own a team struct, recno descending) and the
 // first one whose team id matches.
+//
+// One descending unit pass that keeps the match of the highest live nation
+// (the first, i.e. highest recno, within it) gives the same unit as the
+// nested walk.
 func teamLeaderByID(h UnitHost, tid int) int {
-	for n := h.Slots(TabNation); n >= 1; n-- {
-		if nationOf(h, n) == nil {
+	nations := h.Slots(TabNation)
+	best, bestN := 0, 0
+	for u := h.Slots(TabUnit); u >= 1; u-- {
+		r := unitRec(h, u)
+		if r == nil || r.i16(uTeam) != tid || !r.isLeader() {
 			continue
 		}
-		for u := h.Slots(TabUnit); u >= 1; u-- {
-			r := unitRec(h, u)
-			if r != nil && r.i16(uNation) == n && r.isLeader() && r.i16(uTeam) == tid {
-				return u
-			}
+		if n := r.i16(uNation); n > bestN && n <= nations && nationOf(h, n) != nil {
+			best, bestN = u, n
 		}
 	}
-	return 0
+	return best
 }
 
 func eqName(a, b string) bool { return strings.EqualFold(a, b) }
@@ -1367,9 +1388,10 @@ func placeDefs(ru regFn) {
 			return Int(0), nil
 		}
 		// The original walks a spatial grid; the visit order is ascending recno here.
+		box := boxOf(p, pBox)
 		for u := 1; u <= h.Slots(TabUnit); u++ {
 			r := unitRec(h, u)
-			if r == nil || r.dead() || !inBox(p, pBox, r, uPos) {
+			if r == nil || r.dead() || !box.has(r, uPos) {
 				continue
 			}
 			if f[0] == 'P' {
@@ -1401,9 +1423,10 @@ func placeDefs(ru regFn) {
 		if p.u32(pActive) == 0 {
 			return 0
 		}
+		box := boxOf(p, pBox)
 		for u := 1; u <= h.Slots(TabUnit); u++ {
 			r := unitRec(h, u)
-			if r == nil || r.dead() || !inBox(p, pBox, r, uPos) {
+			if r == nil || r.dead() || !box.has(r, uPos) {
 				continue
 			}
 			if fightable {

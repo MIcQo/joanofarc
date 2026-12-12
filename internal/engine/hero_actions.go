@@ -1,10 +1,7 @@
 package engine
 
 import (
-	"encoding/binary"
-
 	"joanofarc/internal/animation"
-	"joanofarc/internal/entities"
 	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/rules"
@@ -219,212 +216,7 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 	return false
 }
 
-// ---- bow --------------------------------------------------------------------
-
-// Bow phases: the ranged controller of ctl+0xAC [C i16 Q4.4].
-const (
-	bowOff   = iota
-	bowLoad  // action 0x30: the draw clip
-	bowReady // action 0x36: aimed, waiting for the shot
-	bowShoot // action 0x33: the release clip
-)
-
-// heroBow is the range mode state of the controlled hero.
-type heroBow struct {
-	phase   int
-	stamp   uint32 // clock when the phase began
-	lock    int    // aim-assist target recno (ctl+0xBB), 0 = none
-	lockPos [3]float32
-}
-
-func (ps *playSession) bowClip(name string) *animation.Action {
-	return ps.heroRow(animation.ActionKey{Position: "STAND", Movement: name})
-}
-
-// hasBow: a bow item is equipped, or the unit type carries a ranged weapon.
-func (cb *combatSim) hasBow(cu *cunit) bool {
-	if eq := cb.equipment(cu); eq != nil && eq.Equipped[eqBow] != nil {
-		return true
-	}
-	return cu.ranged > 0
-}
-
-// ammoLeft is the ranged ammo count: the equipped ammo stack, else the script
-// side counter that get_unit_arrow_quantity reads.
-func (cb *combatSim) ammoLeft(cu *cunit) int {
-	if eq := cb.equipment(cu); eq != nil && eq.Equipped[eqAmmo] != nil {
-		return int(int16(binary.LittleEndian.Uint16(eq.Equipped[eqAmmo][2:])))
-	}
-	if cb.ps.mp != nil && cb.ps.mp.script != nil {
-		return max(cb.ps.mp.script.Side().Get(ammoKey(int32(cu.rec))), 0)
-	}
-	return 0
-}
-
-// useAmmo is 0x497490(item, 1): one less in the stack; the item is dropped at
-// 0 (0x497440).
-func (cb *combatSim) useAmmo(cu *cunit) {
-	if eq := cb.equipment(cu); eq != nil && eq.Equipped[eqAmmo] != nil {
-		b := eq.Equipped[eqAmmo]
-		n := int16(binary.LittleEndian.Uint16(b[2:])) - 1
-		if n <= 0 {
-			eq.Equipped[eqAmmo] = nil
-			binary.LittleEndian.PutUint32(eq.Raw[entities.EquippedSlotPtrOffsets[eqAmmo]:], 0)
-			return
-		}
-		binary.LittleEndian.PutUint16(b[2:], uint16(n))
-		return
-	}
-	if cb.ps.mp != nil && cb.ps.mp.script != nil {
-		side := cb.ps.mp.script.Side()
-		side.Set(ammoKey(int32(cu.rec)), max(side.Get(ammoKey(int32(cu.rec)))-1, 0))
-	}
-}
-
-// aimView is the camera pose in the form the aim assist reads. The pose is the
-// pivot; the eye sits Dist behind it along the view direction.
-func (ps *playSession) aimView() rules.AimView {
-	p := ps.cam.Pose
-	ray := rules.AimRay(p.HDir, p.VDir)
-	return rules.AimView{
-		Eye: [3]float32{p.X - ray[0]*p.Dist, p.Y - ray[1]*p.Dist, p.Z - ray[2]*p.Dist},
-		H:   p.HDir, V: p.VDir, AimH: ps.heading, AimV: 0,
-		FPS: ps.scheme == input.SchemeFPS,
-	}
-}
-
-// aimCandidates are the hostile, living, non-horse, non-animal units with the
-// body half-height lift.
-func (cb *combatSim) aimCandidates(self *cunit) []rules.AimCandidate {
-	var out []rules.AimCandidate
-	for _, rec := range cb.order {
-		n := cb.units[rec]
-		if n == self || !cb.alive(n) || !cb.hostile(self, n) || n.special == "HORSE" || n.special == "ANIMAL" {
-			continue
-		}
-		p := cb.pos(n)
-		p[2] += n.height * 0.5
-		out = append(out, rules.AimCandidate{ID: rec, Pos: p})
-	}
-	return out
-}
-
-// bowAim keeps or searches the aim-assist lock (0x42C830 then 0x42C260).
-func (ps *playSession) bowAim(cu *cunit) {
-	cb, v := ps.cb, ps.aimView()
-	if t := cb.units[ps.bow.lock]; ps.bow.lock != 0 {
-		if t == nil || !cb.alive(t) || !cb.aim.AimLockHeld(v, cb.pos(cu), cb.pos(t)) {
-			ps.bow.lock = 0
-		}
-	}
-	if ps.bow.lock == 0 {
-		ps.bow.lock = cb.aim.FindAimTarget(v, cb.aimCandidates(cu))
-	}
-}
-
-func (ps *playSession) bowLeave() {
-	ps.bow = heroBow{}
-	ps.oneShot, ps.current = false, nil
-	if cu := ps.heroCU(); cu != nil {
-		ps.cb.toIdle(cu)
-	}
-}
-
-func (ps *playSession) bowPlay(name string, loop bool, phase int) bool {
-	a := ps.bowClip(name)
-	if a == nil {
-		return false
-	}
-	ps.current = nil
-	ps.setAnim(a, loop)
-	ps.oneShot = !loop
-	ps.bow.phase, ps.bow.stamp = phase, ps.cb.clock
-	return true
-}
-
-// heroBow runs the range mode for one frame: enter/leave on the toggle key,
-// draw (0x30) -> ready (0x36) after duration*100/(q(RATE_OF_FIRE)+100), fire
-// on the light-attack key (0x33). It reports whether it consumed the attack
-// press.
-func (ps *playSession) heroBow(f *input.Frame, light bool) bool {
-	cb, cu := ps.cb, ps.heroCU()
-	if cu == nil {
-		return false
-	}
-	if f.IsPressed(input.ActRangeToggle) {
-		if ps.bow.phase != bowOff {
-			ps.bowLeave()
-			return false
-		}
-		if ps.heroCanAct() && !ps.jumpPhase && cb.hasBow(cu) {
-			ps.combo, ps.queued = "", 0
-			cb.setGuard(cu.rec, false)
-			ps.bow = heroBow{phase: bowReady, stamp: cb.clock}
-			if cb.ammoLeft(cu) > 0 && ps.bowPlay("SHTLOAD", false, bowLoad) {
-				return true
-			}
-			ps.bowPlay("SHTIDLE", true, bowReady)
-		}
-		return false
-	}
-	if ps.bow.phase == bowOff {
-		return false
-	}
-	if !cb.alive(cu) || cb.heroLocked() || ps.jumpPhase {
-		ps.bowLeave()
-		return false
-	}
-	ps.bowAim(cu)
-	switch ps.bow.phase {
-	case bowLoad:
-		if ps.drawn(cu) {
-			ps.bowPlay("SHTIDLE", true, bowReady)
-		}
-	case bowShoot:
-		if ps.hero.anim.Finished() {
-			if cb.ammoLeft(cu) > 0 && ps.bowPlay("SHTLOAD", false, bowLoad) {
-				break
-			}
-			ps.bowPlay("SHTIDLE", true, bowReady)
-		}
-	case bowReady:
-		if light && cb.ammoLeft(cu) > 0 && cb.hasBow(cu) {
-			ps.bowFire(cu)
-		}
-	}
-	return true // range mode owns the frame: no heavy, energy, rush or melee chain starts [H: 0x42A810 aim/fire replaces them]
-}
-
-// drawn reports whether the draw clip has run for duration*100/(q(0x11)+100).
-func (ps *playSession) drawn(cu *cunit) bool {
-	_, c, ok := ps.hero.anim.Clip()
-	if !ok {
-		return true
-	}
-	need := float32(c.DurationMs()) * 100 / float32(ps.cb.guarded(cu, rules.EnhRateOfFire)+100)
-	return float32(ps.hero.anim.ElapsedMs()) >= need || ps.hero.anim.Finished()
-}
-
-// bowFire is 0x42BA40: the direction is the lock target + 60 z, else the
-// camera ray; the arrow leaves at the press (the original posts it from the
-// shoot clip's hit script [H]).
-func (ps *playSession) bowFire(cu *cunit) {
-	cb, v := ps.cb, ps.aimView()
-	from := cb.pos(cu)
-	var to [3]float32
-	if t := cb.units[ps.bow.lock]; t != nil && ps.bow.lock != 0 {
-		to = cb.pos(t)
-		to[2] += 60
-	} else {
-		ray := rules.AimRay(v.H, v.V)
-		to = [3]float32{from[0] + ray[0]*cb.aim.MaxDist, from[1] + ray[1]*cb.aim.MaxDist, from[2] + 60 + ray[2]*cb.aim.MaxDist}
-	}
-	if ps.bowPlay("SHTOUT", false, bowShoot) {
-		ps.heading = physics.HeadingTo(from, to) // the hero faces the shot
-		ps.placeHero()
-	}
-	cb.launchArrow(cu, to)
-}
+// The bow range mode lives in bow_aim.go.
 
 // gameOver is the effect of the game over interface 0x6B8AF0 on the world
 // (call_gameover_msg): once only (the +0x9EC flag), every unit's order queue
@@ -448,7 +240,7 @@ func (ps *playSession) gameOver() {
 			ps.cb.toIdle(cu)
 		}
 	}
-	ps.bow = heroBow{}
+	ps.bowLeave() // range mode ends: follow camera, hero shown (bow_aim.go)
 	ps.queued, ps.combo = 0, ""
 	ps.audio.gameOverMusic(ps.scenario)
 }

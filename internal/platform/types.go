@@ -158,9 +158,13 @@ const (
 // InputSnapshot captures the input device state accumulated since the previous
 // PollEvents call.
 type InputSnapshot struct {
-	KeysDown       map[Key]bool
-	KeysPressed    map[Key]bool // keys newly pressed since the previous poll
-	MouseDown      map[MouseButton]bool
+	KeysDown    map[Key]bool
+	KeysPressed map[Key]bool // keys newly pressed since the previous poll
+	MouseDown   map[MouseButton]bool
+	// MousePressed latches buttons pressed since the previous poll, so a click
+	// whose press and release both land between two polls is not lost (as
+	// KeysPressed does for keys).
+	MousePressed   map[MouseButton]bool
 	MouseX         float64 // absolute position in framebuffer pixels, from the left
 	MouseY         float64 // absolute position in framebuffer pixels, from the top
 	MouseDX        float64
@@ -187,6 +191,13 @@ func (s InputSnapshot) IsKeyDown(k Key) bool {
 // IsKeyPressed reports whether k transitioned to pressed since the last poll.
 func (s InputSnapshot) IsKeyPressed(k Key) bool {
 	return s.KeysPressed[k]
+}
+
+// MouseClicked reports a press of b in this poll for a UI that tracks the
+// button itself (wasDown = its state at the previous poll): a down edge, or
+// the latched MousePressed of a click pressed and released between two polls.
+func (s InputSnapshot) MouseClicked(b MouseButton, wasDown bool) bool {
+	return s.MousePressed[b] || (s.MouseDown[b] && !wasDown)
 }
 
 // CursorCapturer is implemented by windows that can capture the mouse:

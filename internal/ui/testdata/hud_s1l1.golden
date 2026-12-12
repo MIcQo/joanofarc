@@ -40,5 +40,5 @@ sprite L9 S1L1W/z0r01c01 @813,10 crop 200x161 from 0,39 clip 813,10 199x199
 sprite L9 S1L1W/z0b @813,171 crop 200x39 clip 813,10 199x199
 sprite L10 MAPICON/e_camp @902,94 rgba=255,255,255,128
 sprite L10 MAPICON/fcastle @899,148
-sprite L10 MAPICON/cursor @900,97
+sprite L10 MAPICON/cursor @900,97 deg 90
 sprite L9 MAPICON/FRAME @809,6

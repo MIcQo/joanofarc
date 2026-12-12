@@ -29,6 +29,9 @@ type actorPreview struct {
 	model   mgl32.Mat4
 	groundZ float32
 	palette [][16]float32
+	// hidden skips the draw: the hero's render node +0x10A = 0 in the bow
+	// range mode (0x42CF20(0), first person) [C i45 sec 4].
+	hidden bool
 }
 
 // parseActionChain splits "MOVEMENT[/COMBO]" or "POSITION/MOVEMENT/COMBO"
@@ -171,6 +174,9 @@ func (ap *actorPreview) advance(dtMs int) {
 
 // planes evaluates the pose and appends the actor's draw planes to out.
 func (ap *actorPreview) planes(out []rendering.RenderPlane) []rendering.RenderPlane {
+	if ap.hidden {
+		return out
+	}
 	pose := ap.anim.Pose()
 	ap.palette = animation.Palette(pose, ap.palette)
 	out = append(out, ap.mesh.Planes("actor", ap.model, ap.palette)...)

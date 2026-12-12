@@ -8,10 +8,12 @@ import (
 	"joanofarc/internal/animation"
 	"joanofarc/internal/audio"
 	"joanofarc/internal/engine/rng"
+	"joanofarc/internal/physics"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/savecompat"
+	"joanofarc/internal/ui"
 )
 
 // AudioRuntime is the engine side of M10: it owns the mixer, the SOUND-row
@@ -38,6 +40,16 @@ type AudioRuntime struct {
 	// ShooterInfo returns the shooter's unit-type Special name and the item
 	// type text of its equipped bow slot (RangedSoundGate); nil = ungated.
 	ShooterInfo func(rec int) (special, bowType string)
+
+	// Sound3D is CONFIG +0x43 (DAT_00A57FFB): projectile flight sounds are
+	// only started with 3D sound on (0x5133E0, 0x4FCC00).
+	Sound3D bool
+	// BattleR is GAMEPLAY.RES BATTLE_R (0x472EE0 -> DAT_00A39180): the range of
+	// the director's "E" search around the hero (0 = the search default 1600).
+	BattleR int
+
+	// shotVoices are the throw records' ARROW slots (+0x10), keyed by shot.
+	shotVoices map[*shot]audio.Voice
 
 	loader audio.TrackLoader
 	log    *slog.Logger
@@ -102,8 +114,11 @@ func (e *Engine) initAudioOn(std *resources.STDSet, bank *resources.SoundBank, d
 	rnd := rng.New(e.RNG.Cosmetic.Seed() ^ 0x4D555349)
 	a := newAudioRuntime(mix, std, std.Music, bank, nil, rnd, e.Logger)
 	a.Std, a.Bank = std, bank
-	a.loader = musicLoader(e.FS, mix, e.Logger)
+	mc := newMusicCache(e.FS, mix)
+	a.loader = mc.load
 	a.Music = audio.NewDirector(mix, std.Music, a.loader, rnd, e.Logger)
+	a.Music.SetPrefetch(mc.prefetch)
+	a.Sound3D = opt.Sound3D
 	a.Env = audio.NewEnvDirector(mix, std.Music, a.loader, rnd, e.Logger)
 	a.Sys.SetOptions(opt.Music, opt.Env, opt.SFX)
 	a.Sys.SetSFXEnabled(!opt.SFXOff)
@@ -112,25 +127,67 @@ func (e *Engine) initAudioOn(std *resources.STDSet, bank *resources.SoundBank, d
 	e.OnActivate = func() { a.Sys.SetFocus(true) }
 }
 
-// musicLoader decodes a MUSIC row from its ADR-002 .ogg conversion once and
-// uploads it; a missing conversion is an error (the director stays silent).
-func musicLoader(fsys *vfs.FS, mix *platform.Mixer, log *slog.Logger) audio.TrackLoader {
-	clips := map[string]platform.ClipID{}
-	return func(r resources.MusicRow) (platform.ClipID, error) {
-		if id, ok := clips[r.Filename]; ok {
-			return id, nil
-		}
-		pcm, err := resources.DecodeMusic(fsys, r)
-		if err != nil {
-			return 0, err
-		}
-		id, err := mix.Upload(platform.PCMClip{Samples: pcm.Samples, Channels: pcm.Channels, Rate: pcm.SampleRate})
-		if err != nil {
-			return 0, err
-		}
-		clips[r.Filename] = id
+// musicCache decodes MUSIC rows from their ADR-002 .ogg conversion once and
+// uploads them; a missing conversion is an error (the director stays silent).
+// prefetch decodes on a goroutine (the director calls it when a fade begins);
+// load collects that result, or decodes in place when none is pending. Upload
+// stays on the game thread; the goroutine only reads the VFS (its index is
+// immutable after construction) and decodes. Decoding 44-120 s of stereo takes 70-215 ms
+// (measured on the retail tracks), which the 8000 ms fade hides.
+type musicCache struct {
+	fsys    *vfs.FS
+	mix     *platform.Mixer
+	clips   map[string]platform.ClipID
+	pending map[string]chan musicDecode
+}
+
+type musicDecode struct {
+	pcm *resources.PCM
+	err error
+}
+
+func newMusicCache(fsys *vfs.FS, mix *platform.Mixer) *musicCache {
+	return &musicCache{fsys: fsys, mix: mix, clips: map[string]platform.ClipID{}, pending: map[string]chan musicDecode{}}
+}
+
+func (c *musicCache) prefetch(r resources.MusicRow) {
+	if _, ok := c.clips[r.Filename]; ok {
+		return
+	}
+	if _, ok := c.pending[r.Filename]; ok {
+		return
+	}
+	ch := make(chan musicDecode, 1)
+	c.pending[r.Filename] = ch
+	go func() {
+		pcm, err := resources.DecodeMusic(c.fsys, r)
+		ch <- musicDecode{pcm, err}
+	}()
+}
+
+func (c *musicCache) load(r resources.MusicRow) (platform.ClipID, error) {
+	if id, ok := c.clips[r.Filename]; ok {
 		return id, nil
 	}
+	var d musicDecode
+	if ch, ok := c.pending[r.Filename]; ok {
+		d = <-ch
+	} else {
+		d.pcm, d.err = resources.DecodeMusic(c.fsys, r)
+	}
+	// A prefetch for another row (the desired type changed during the fade)
+	// is dropped so its PCM is not kept; its goroutine ends on the buffered
+	// channel.
+	clear(c.pending)
+	if d.err != nil {
+		return 0, d.err
+	}
+	id, err := c.mix.Upload(platform.PCMClip{Samples: d.pcm.Samples, Channels: d.pcm.Channels, Rate: d.pcm.SampleRate})
+	if err != nil {
+		return 0, err
+	}
+	c.clips[r.Filename] = id
+	return id, nil
 }
 
 // newAudioRuntime assembles the runtime over mix (tests pass a fake device).
@@ -143,6 +200,7 @@ func newAudioRuntime(mix *platform.Mixer, tab audio.Table, rows []resources.Musi
 		Music:  audio.NewDirector(mix, rows, load, rnd, log),
 		Env:    audio.NewEnvDirector(mix, rows, load, rnd, log),
 		loader: load, log: log,
+		Sound3D: true, // CONFIG.DAT default (+0x43 = 1)
 	}
 }
 
@@ -247,4 +305,136 @@ func (a *AudioRuntime) gameOverMusic(scenario int) {
 	}
 	a.Music.Update(0, audio.Situation{Enabled: a.InMission, Outcome: 2, Scenario: scenario})
 	a.Sys.Advance(0)
+}
+
+// ensureAudio opens the audio runtime for an interactive run that has none yet
+// (the front end: the original's sound system is up before the menu, which
+// plays the menu track and the UI cues). Headless runs and captures stay
+// silent.
+func (e *Engine) ensureAudio() {
+	if e.Audio != nil || e.FS == nil {
+		return
+	}
+	if e.fe != nil && (e.fe.base.Headless || e.fe.base.CaptureOut != "") {
+		return
+	}
+	// Engines built without Boot (tests) have no base options: a headless
+	// window never opens the output device.
+	if _, headless := e.Window.(*platform.HeadlessWindow); headless || e.Window == nil {
+		return
+	}
+	if std, err := resources.LoadSTDSet(e.FS); err == nil {
+		e.initAudio(std)
+	}
+}
+
+// menuTick is the director step of the front-end modes (0x4E6FE0 in game
+// modes 0, 1, 3 and 15): the menu track (type 3) plays, the three ambience
+// channels stop (0x5861A0), and the sound system advances so finished UI cue
+// slots are reaped.
+func (a *AudioRuntime) menuTick(dtMs int) {
+	if a == nil {
+		return
+	}
+	a.InMission = false
+	a.Music.Update(dtMs, audio.Situation{Enabled: true, Menu: true})
+	a.Env.Update(dtMs, audio.EnvSituation{})
+	a.Sys.Advance(dtMs)
+}
+
+// leaveMission is the audio side of closing a mission: music and ambience
+// stop once (game mode 12 stops the director, 0x4E6FE0) and every projectile
+// loop still held by a throw record is released.
+func (a *AudioRuntime) leaveMission() {
+	if a == nil {
+		return
+	}
+	a.InMission = false
+	a.Music.Update(0, audio.Situation{})
+	a.Env.Update(0, audio.EnvSituation{})
+	a.stopShotSounds()
+}
+
+// startShotSound is the family-0 launch play of 0x5133E0: with 3D sound on,
+// "ARROW" (a looping row) starts at the launch point in a free slot (no
+// stealing) and its handle is kept with the shot.
+func (a *AudioRuntime) startShotSound(sh *shot, pos [3]float32) {
+	if a == nil || !a.Sound3D || sh == nil {
+		return
+	}
+	if v, ok := a.Sys.StartProjectileSound("ARROW", pos); ok {
+		if a.shotVoices == nil {
+			a.shotVoices = map[*shot]audio.Voice{}
+		}
+		a.shotVoices[sh] = v
+	}
+}
+
+// syncShotSounds runs once per tick after the projectile step. Families 1
+// (PROJ) and 2 (EXPL) retry "ARROW" while they hold no slot and move their
+// slot with the projectile (0x4FCC00); family 0 keeps its launch position.
+// A shot that is gone or dead releases its slot (0x4551F0 -> 0x4CEA40), so a
+// volley holds at most one slot per arrow in flight and none after impact.
+func (a *AudioRuntime) syncShotSounds(shots []*shot) {
+	if a == nil {
+		return
+	}
+	live := make(map[*shot]bool, len(shots))
+	for _, sh := range shots {
+		if sh == nil || sh.dead {
+			continue
+		}
+		live[sh] = true
+		if sh.fam != physics.FamPROJ && sh.fam != physics.FamEXPL {
+			continue
+		}
+		if v, ok := a.shotVoices[sh]; ok {
+			a.Sys.MoveProjectileSound(v, sh.pr.Pos)
+		} else {
+			a.startShotSound(sh, sh.pr.Pos)
+		}
+	}
+	for sh, v := range a.shotVoices {
+		if !live[sh] {
+			a.Sys.StopProjectileSound(v)
+			delete(a.shotVoices, sh)
+		}
+	}
+}
+
+// stopShotSounds releases every projectile slot.
+func (a *AudioRuntime) stopShotSounds() {
+	if a == nil {
+		return
+	}
+	for sh, v := range a.shotVoices {
+		a.Sys.StopProjectileSound(v)
+		delete(a.shotVoices, sh)
+	}
+}
+
+// ShotVoices is the number of projectile slots held (tests).
+func (a *AudioRuntime) ShotVoices() int {
+	if a == nil {
+		return 0
+	}
+	return len(a.shotVoices)
+}
+
+// optionPageCues are the cues of the options page switcher 0x73CC00 and the
+// main-page handler 0x73D830: opening a sub page from the main page plays
+// IF_SETTING_BUTTON_CLICK; every switch plays BUTTON_SLIDE_MANY from the
+// leaving page (the main page itself and the leave helpers 0x74C2E0, 0x7420E0,
+// 0x7480E0, 0x7433D0, 0x748830); closing (target 6) plays it once more.
+func (a *AudioRuntime) optionPageCues(prev, next int, closed bool) {
+	if a == nil || (prev == next && !closed) {
+		return
+	}
+	if prev == ui.OptMain && next != ui.OptMain && !closed {
+		a.playCode("IF_SETTING_BUTTON_CLICK")
+	}
+	a.playCode("BUTTON_SLIDE_MANY")
+	if closed {
+		a.playCode("BUTTON_SLIDE_MANY")
+	}
 }

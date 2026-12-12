@@ -58,7 +58,7 @@ func (r *Renderer) texture(name string) *rendering.Texture2D {
 	if t, ok := r.tex[key]; ok {
 		return t
 	}
-	img, err := r.assets.Atlas(name)
+	img, err := atlasImage(r.assets, name)
 	if err != nil {
 		r.Missing["atlas "+name] = true
 		r.tex[key] = nil

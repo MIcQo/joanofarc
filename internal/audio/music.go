@@ -67,8 +67,10 @@ func RowType(r resources.MusicRow) TrackType {
 
 // ChooseTrack is 0x4B3940: a uniform random pick among the rows of type typ
 // whose scenario range contains scenario, filtered by eType when non-empty.
-// [H] Rows with STARTSCE = ENDSCE = 0 (the environment rows) have no scenario
-// limit. Returns the row index.
+// Scenario 0 (the front end: no mission loaded) disables the range test, as
+// the original's param_4 == 0 does [C]; the menu track MAIN_BACK (1..8) is
+// then found. [H] Rows with STARTSCE = ENDSCE = 0 (the environment rows) have
+// no scenario limit. Returns the row index.
 func ChooseTrack(rows []resources.MusicRow, typ TrackType, eType string, scenario int, r *rng.LCG) (int, bool) {
 	var match []int
 	if typ == TrackEnvSide {
@@ -86,7 +88,7 @@ func ChooseTrack(rows []resources.MusicRow, typ TrackType, eType string, scenari
 		if eType != "" && row.EType != eType {
 			continue
 		}
-		if scenario >= 0 && !(row.StartSce == 0 && row.EndSce == 0) && (scenario < row.StartSce || scenario > row.EndSce) {
+		if scenario > 0 && !(row.StartSce == 0 && row.EndSce == 0) && (scenario < row.StartSce || scenario > row.EndSce) {
 			continue
 		}
 		match = append(match, i)
@@ -204,7 +206,19 @@ type Director struct {
 	remaining int // fade ms left
 	calmCarry int // ms the battle condition has been false while B plays
 	loadErrs  map[int]bool
+	// prefetch, when set, starts loading the row the director will start at
+	// the end of a fade (the 8000 ms fade hides the decode; the original
+	// streams the WMA instead, so its switch has no decode stall).
+	prefetch func(resources.MusicRow)
+	// next is the row picked when the fade began (nextOK); the fade end starts
+	// it when the desired type is still nextType.
+	next     int
+	nextType TrackType
+	nextOK   bool
 }
+
+// SetPrefetch installs the background loader started when a fade begins.
+func (d *Director) SetPrefetch(f func(resources.MusicRow)) { d.prefetch = f }
 
 // NewDirector builds a director. rnd must not be the simulation stream: track
 // picks must not shift combat determinism [H: the Cosmetic stream].
@@ -247,7 +261,7 @@ func (d *Director) Update(dtMs int, sit Situation) {
 		if d.cur == TrackBattle && desired == TrackNormal {
 			d.calmCarry += dtMs
 			if d.calmCarry > BattleCalmMs {
-				d.beginFade()
+				d.beginFade(desired, sit.Scenario)
 			}
 			return
 		}
@@ -258,14 +272,27 @@ func (d *Director) Update(dtMs int, sit Situation) {
 			d.start(desired, sit.Scenario)
 			return
 		}
-		d.beginFade() // other changes start the fade at once
+		d.beginFade(desired, sit.Scenario) // other changes start the fade at once
 	case musicFading:
 		d.stepFade(dtMs, desired, sit.Scenario)
 	}
 }
 
-func (d *Director) beginFade() {
+func (d *Director) beginFade(next TrackType, scenario int) {
 	d.state, d.remaining, d.calmCarry = musicFading, MusicFadeMs, 0
+	// [H] The original picks the new row at the fade end; the port picks it
+	// when the fade begins (same stream, same distribution) so the row can be
+	// decoded during the 8000 ms fade and an ambience draw in between cannot
+	// make the prefetched row a miss.
+	d.nextOK = false
+	row, ok := ChooseTrack(d.rows, next, "", scenario, d.rnd)
+	if !ok {
+		return
+	}
+	d.next, d.nextType, d.nextOK = row, next, true
+	if d.prefetch != nil {
+		d.prefetch(d.rows[row])
+	}
 }
 
 // stepFade is 0x59B1C0: gain = vol*0.01*remaining/8000 then remaining -= dt;
@@ -282,7 +309,11 @@ func (d *Director) stepFade(dtMs int, desired TrackType, scenario int) {
 }
 
 func (d *Director) start(typ TrackType, scenario int) {
-	row, ok := ChooseTrack(d.rows, typ, "", scenario, d.rnd)
+	row, ok := d.next, d.nextOK && d.nextType == typ
+	d.nextOK = false
+	if !ok {
+		row, ok = ChooseTrack(d.rows, typ, "", scenario, d.rnd)
+	}
 	if !ok {
 		return
 	}
@@ -303,7 +334,7 @@ func (d *Director) stop() {
 	if d.state != musicIdle {
 		d.mix.StopMusic()
 	}
-	d.state, d.calmCarry = musicIdle, 0
+	d.state, d.calmCarry, d.nextOK = musicIdle, 0, false
 }
 
 // Prefetch loads the track Update would start for desired/scenario without

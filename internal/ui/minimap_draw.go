@@ -20,6 +20,10 @@ type MinimapMarker struct {
 	X, Y       float32
 	Pulse      bool // flag0: drawn through the pulsing path
 	Enabled    bool // set_minimap_icon_display_enable (default true)
+	// Heading is +0x97 in degrees: the live body heading (+0x1A / (pi/180),
+	// 0 = world +X, counter-clockwise) of the followed unit for types 1 and 2,
+	// the file value w for type 0 (0 in every shipped .MAP).
+	Heading float32
 }
 
 // MinimapModel is the per-frame minimap state.
@@ -282,16 +286,36 @@ func markers(a Assets, l Layout, m *MinimapModel, view minimap.View) *DrawList {
 			if !minimap.Inside(sx, sy, minimap.Radius(mk.Type, float32(row.Width), float32(row.Height)), sw) {
 				continue
 			}
-			tint := White
+			// Icons are centred on the point [S]. Pulsing (flag +0xA0) icons are
+			// plain upright sprites with the pulse alpha; the others are the
+			// prebuilt quads of 0x716010, turned by MarkerTurn.
 			if pulse {
-				tint = color.NRGBA{255, 255, 255, m.PulseAlpha}
+				out.SpriteTint(LayerHUD+1, TableMapIcon, mk.Icon, int(sx)-row.Width/2, int(sy)-row.Height/2,
+					color.NRGBA{255, 255, 255, m.PulseAlpha})
+				continue
 			}
-			// Icons are centred on the point [S]. The hero marker (!joan_H/_M) is upright and does
-			// not pulse [C i9 Q2]; only flag +0xA0 .map icons pulse.
-			out.SpriteTint(LayerHUD+1, TableMapIcon, mk.Icon, int(sx)-row.Width/2, int(sy)-row.Height/2, tint)
+			out.SpriteDeg(LayerHUD+1, TableMapIcon, mk.Icon, int(sx)-row.Width/2, int(sy)-row.Height/2, White,
+				MarkerTurn(mk.Type, mk.Heading, m.Rotation))
 		}
 	}
 	return out
+}
+
+// MarkerTurn is the on-screen clockwise turn (whole degrees) of a non-pulsing
+// minimap marker. 0x716010 passes 0x6349B0 the angle (-w - 180) deg - r*90 deg
+// for type 2 (the "Cursor" record that follows the controlled hero) and
+// (-w - 270) deg for the others, w = +0x97, r = minimap rotation. Fixed icons
+// (w = 0) are upright, so the quad's own turn is angle + 270 clockwise: the
+// cursor arrow (drawn pointing up) turns 90 - w - 90r, which points it along
+// the heading (w = 0 east -> right, w = 90 north -> up at r = 0) and turns it
+// with the map; the other markers turn -w and ignore the map rotation [S:
+// sign and zero fixed by the upright fixed icons and the arrow art].
+func MarkerTurn(typ int32, w float32, rot int) int {
+	t := -float64(w)
+	if typ == 2 {
+		t += 90 - 90*float64(((rot%4)+4)%4)
+	}
+	return normDeg(int(math.Round(t)))
 }
 
 // minimapGold is 0x71ABA0: a 2x2 quad (px -/+ 1) in (255,255,0,0xCC), layer

@@ -3,12 +3,14 @@ package engine
 import (
 	"encoding/binary"
 	"math"
+	"path"
 	"strings"
 
 	"joanofarc/internal/ai"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/ui"
 )
 
@@ -29,15 +31,19 @@ import (
 //   - anything else: 0x495F40 (inventory add); a non-zero result removes it
 //     and posts SMS 3.
 //
-// [H] Only the controlled hero scans (the AI heroes do not pick up); the item
-// model radius is not read (pickupItemR = 0, like dropToGround); the unit height is 78; the class
+// The reach is the item's collision sphere radius (model +0xC8, set by
+// 0x41E850: 10 for the ammunition types 0xD..0x12, else the bounding sphere
+// of the item's world model; itemPickRadius) plus the unit cylinder radius.
+//
+// [H] Only the controlled hero scans (the AI heroes do not pick up); both
+// model scales are 1; the unit height is 78; the class
 // 0xF barrel-of-gold quest branch (hidden condition) is not modelled and such
 // items go to the inventory; the item level of a floor item the port did not
 // spawn is its MinLevel and its count 1; the "new item" pop-up flow
 // (0x6BBC90) and the PICKUP sound are not played.
 
 const (
-	pickupItemR    = 0  // [H] item model radius * scale, not read (as dropToGround: a drop lands 15 units outside reach)
+	pickupAmmoR    = 10 // 0x41E850: item types 0xD..0x12 get a sphere of radius 10 at the origin
 	pickupHeight   = 78 // [H] anim +0xF4 (unit height)
 	itemOffNation  = 0x08
 	itemTypeRedPot = ai.PotionRed
@@ -118,6 +124,7 @@ func (m *missionScript) itemQuantity(id int) int {
 // for MESSAGE 3) and its counters.
 type pickupState struct {
 	foodRefused bool
+	radius      map[int]float32 // item type id -> collision sphere radius (itemPickRadius)
 	// Picked counts pick-ups (tests).
 	Picked, Gold, Drunk int
 }
@@ -134,7 +141,6 @@ func (ps *playSession) pickupScan() {
 	}
 	o := ps.mp.stage.Origin
 	hx, hy, hz := o[0]+ps.pos[0], o[1]+ps.pos[1], ps.pos[2]
-	reach := float64(pickupItemR + ps.heroRadius())
 	items := ps.mp.ents.Items
 	for i := items.Slots(); i >= 1; i-- {
 		it, ok := items.Get(int32(i))
@@ -149,11 +155,69 @@ func (ps *playSession) pickupScan() {
 		x := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos:]))
 		y := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+4:]))
 		z := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+8:]))
+		reach := float64(ps.itemPickRadius(id) + ps.heroRadius())
 		if math.Hypot(float64(hx-x), float64(hy-y)) > reach || math.Abs(float64(hz-z)) > pickupHeight {
 			continue
 		}
 		ps.pickupOne(sc, cu, int32(i), id)
 	}
+}
+
+// itemPickRadius is the collision sphere radius of item type id's world model
+// (model +0xC8 as 0x41E850 sets it): 10 for the ammunition types 0xD..0x12,
+// else the model file's bounding sphere radius (the .SMO / .AM1 header
+// sphere; [H] that model +0xC8 is this header field and the scale is 1). No
+// item.res row carries a CollisionType override (+0x1E9). Missing models give
+// 0. Cached per type.
+func (ps *playSession) itemPickRadius(id int) float32 {
+	if r, ok := ps.pick.radius[id]; ok {
+		return r
+	}
+	var r float32
+	if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
+		if d := sc.itemDef(id); d != nil {
+			if t := ui.ItemTypeID(d.ItemType); t >= 0xD && t <= 0x12 {
+				r = pickupAmmoR
+			} else {
+				r = modelSphereRadius(sc.unitsHost.fsys, itemWorldModel(d))
+			}
+		}
+	}
+	if ps.pick.radius == nil {
+		ps.pick.radius = map[int]float32{}
+	}
+	ps.pick.radius[id] = r
+	return r
+}
+
+// itemWorldModel is the model an item lies on the floor with (as the world
+// drawer: Model, else ModelName).
+func itemWorldModel(d *resources.ItemDef) string {
+	name := strings.TrimSpace(d.Raw["model"])
+	if name == "" || strings.EqualFold(name, "none") {
+		name = strings.TrimSpace(d.Raw["modelname"])
+	}
+	if strings.EqualFold(name, "none") {
+		return ""
+	}
+	return name
+}
+
+// modelSphereRadius reads the bounding sphere radius of a .SMO or .AM1 file.
+func modelSphereRadius(fsys *vfs.FS, name string) float32 {
+	if fsys == nil || name == "" {
+		return 0
+	}
+	if strings.EqualFold(path.Ext(name), ".am1") {
+		if m, err := resources.LoadSkinnedModel(fsys, name, "item"); err == nil && m.Mesh != nil {
+			return m.Mesh.Sphere[3]
+		}
+		return 0
+	}
+	if smo, _, err := resources.LoadSMO(fsys, name, "item"); err == nil {
+		return smo.Sphere[3]
+	}
+	return 0
 }
 
 // pickupOne handles one item in reach.

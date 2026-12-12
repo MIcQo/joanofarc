@@ -120,22 +120,30 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 	}
 	prev := sp.buttons
 	sp.buttons = map[platform.MouseButton]bool{}
+	press := func(b platform.MouseButton) {
+		if a, ok := sp.Bindings.ActionFor(sp.Scheme, Binding{DeviceMouse, mouseCode(b)}); ok {
+			sp.cur.Pressed[a] = true
+		}
+		switch b {
+		case platform.MouseLeft:
+			sp.cur.Click = true
+		case platform.MouseRight:
+			sp.cur.RightClick = true
+		}
+	}
 	for b, down := range in.MouseDown {
-		was := prev[b]
 		if down {
 			sp.buttons[b] = true
 		}
-		if down && !was {
-			code := mouseCode(b)
-			if a, ok := sp.Bindings.ActionFor(sp.Scheme, Binding{DeviceMouse, code}); ok {
-				sp.cur.Pressed[a] = true
-			}
-			switch b {
-			case platform.MouseLeft:
-				sp.cur.Click = true
-			case platform.MouseRight:
-				sp.cur.RightClick = true
-			}
+		if down && !prev[b] {
+			press(b)
+		}
+	}
+	// A click pressed and released between two polls only shows in the
+	// latched MousePressed set; it is a press all the same.
+	for b, p := range in.MousePressed {
+		if p && (!in.MouseDown[b] || prev[b]) {
+			press(b)
 		}
 	}
 	if sp.Scheme == SchemeFPS {
@@ -156,6 +164,41 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 	sp.cur.MouseDY += float32(in.MouseDY)
 	sp.cur.CursorX, sp.cur.CursorY = in.MouseX, in.MouseY
 	sp.cur.Zoom += in.ScrollY
+}
+
+// FeedTaken is Feed for a poll whose presses of the given mouse buttons and
+// keys a UI already took (a dialog line advanced by the click): they make no
+// press edge, Click or action press here. A taken button that stays held is
+// recorded as held, so it makes no edge on a later poll either.
+func (sp *Sampler) FeedTaken(in platform.InputSnapshot, buttons []platform.MouseButton, keys []platform.Key) {
+	if len(buttons) == 0 && len(keys) == 0 {
+		sp.Feed(in)
+		return
+	}
+	if len(keys) > 0 {
+		kp := make(map[platform.Key]bool, len(in.KeysPressed))
+		for k, v := range in.KeysPressed {
+			kp[k] = v
+		}
+		for _, k := range keys {
+			delete(kp, k)
+		}
+		in.KeysPressed = kp
+	}
+	if len(buttons) > 0 {
+		mp := make(map[platform.MouseButton]bool, len(in.MousePressed))
+		for b, v := range in.MousePressed {
+			mp[b] = v
+		}
+		for _, b := range buttons {
+			delete(mp, b)
+			if in.MouseDown[b] {
+				sp.buttons[b] = true // no down edge against the previous poll
+			}
+		}
+		in.MousePressed = mp
+	}
+	sp.Feed(in)
 }
 
 func mouseCode(b platform.MouseButton) int {

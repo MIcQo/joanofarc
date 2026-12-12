@@ -363,7 +363,7 @@ out vec4 FragColor;
         baseCol = mix(baseCol, layer2, clamp(vColor.a, 0.0, 1.0));
     }
     if (uHasSectorMap != 0) {
-        baseCol *= texture(uTex2, vUV1).rgb * 1.4;
+        baseCol *= texture(uTex2, vUV1).rgb; // combine 0x13 stage 2 MODULATE (g7 Q5.4)
     }
     vec3 vtxRGB = mix(vec3(1.0), vColor.rgb, 0.65);
     vec3 n = normalize(vWorldNormal);

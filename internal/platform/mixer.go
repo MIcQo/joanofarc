@@ -49,6 +49,9 @@ type Device interface {
 	Stop(src int)
 	Busy(src int) bool
 	SetGain(src int, gain float32)
+	// SetPosition moves a playing source (0x59FB40 on a slot: projectile
+	// sounds follow their projectile).
+	SetPosition(src int, pos [3]float32)
 
 	// StartStream prepares src for a queued-buffer PCM stream (movie audio,
 	// the decoded-on-the-fly counterpart of Start): the source is stopped and
@@ -294,6 +297,15 @@ func (m *Mixer) StopSlot(slot int) {
 	if slot >= 1 && slot <= SFXSlots {
 		m.stopSlot(slot - 1)
 	}
+}
+
+// MoveSlot repositions an active 1-based slot (0x4CF690 + 0x59FB40).
+func (m *Mixer) MoveSlot(slot int, pos [3]float32) {
+	if slot < 1 || slot > SFXSlots || !m.slots[slot-1].Active {
+		return
+	}
+	m.slots[slot-1].Pos = pos
+	m.dev.SetPosition(slot-1, pos)
 }
 
 // Slot returns the state of a 1-based slot.

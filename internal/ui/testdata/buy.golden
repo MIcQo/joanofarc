@@ -17,11 +17,11 @@ sprite L6 BUY/o_out @188,620
 sprite L1 HELPBOX/des_p_ul @400,200 dst 41x41
 sprite L1 HELPBOX/des_p_u @441,200 dst 160x41
 sprite L1 HELPBOX/des_p_ur @601,200 dst 47x41
-sprite L1 HELPBOX/des_p_l @400,241 dst 41x26
+sprite L1 HELPBOX/des_p_l @400,241 crop 41x1 dst 41x26
 sprite L1 HELPBOX/des_p_c @441,241 dst 160x26
 sprite L1 HELPBOX/des_p_r @601,241 dst 47x26
 sprite L1 HELPBOX/des_p_bl @400,267 dst 41x21
 sprite L1 HELPBOX/des_p_b @441,267 dst 160x21
 sprite L1 HELPBOX/des_p_br @601,267 dst 47x21
-text L1 "Small Bread" font=Goudy12(18) yellow @420,208 box=209 align=1 vbox=33
-text L1 "Cost: 100\nQuantity: 2" font=Goudy12(18) black @413,244 box=222 align=0 gap=2
+text L1 "Small Bread" font=Goudy12(18) yellow @420,208 box=209 align=1 gap=2 vbox=33
+text L1 "Cost: 100\nQuantity: 2" font=Goudy12(18) black @413,244 box=223 align=1 gap=2 vbox=32

@@ -30,6 +30,14 @@ func TestDialogVoiceOverridePlaysOncePerDialogAndStopsOnClose(t *testing.T) {
 	rt := newAudioRuntime(platform.NewMixer(fake, true), voiceTable{}, nil, nil, nil, rng.New(1), slog.Default())
 	v := newDialogVoice(rt, func(string) ([]byte, error) { return dialogWAV(), nil }, slog.Default())
 	state := &gscript.WorldState{Dialogs: []gscript.Dialog{{ID: 1, Voice: "voice.wav"}}}
+	// 0x63B5E0 plays the voice only once the letterbox bars are full (state 2,
+	// alpha 255), when the line first shows.
+	state.Cut = gscript.CutScene{Busy: true, Active: true, State: 2, Alpha: 128}
+	v.sync(state, 0)
+	if len(fake.Starts) != 0 {
+		t.Fatal("voice started while the bars were still ramping in")
+	}
+	state.Cut.Alpha = 255
 	v.sync(state, 0)
 	v.sync(state, 20) // text timeout must not replay or cancel it
 	if n := len(fake.Starts); n != 1 || !fake.Busy(0) {

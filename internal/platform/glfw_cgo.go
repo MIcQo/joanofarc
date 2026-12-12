@@ -19,6 +19,7 @@ type glfwWindow struct {
 	keysDown    map[Key]bool
 	keysPressed map[Key]bool
 	mouseDown   map[MouseButton]bool
+	mousePress  map[MouseButton]bool // pressed since the previous poll
 
 	mouseX, mouseY   float64
 	mouseDX, mouseDY float64
@@ -104,6 +105,7 @@ func NewWindow(cfg WindowConfig) (Window, error) {
 		keysDown:    make(map[Key]bool),
 		keysPressed: make(map[Key]bool),
 		mouseDown:   make(map[MouseButton]bool),
+		mousePress:  make(map[MouseButton]bool),
 		focused:     win.GetAttrib(glfw.Focused) == glfw.True,
 	}
 
@@ -135,6 +137,7 @@ func NewWindow(cfg WindowConfig) (Window, error) {
 		}
 		if action == glfw.Press {
 			gw.mouseDown[mb] = true
+			gw.mousePress[mb] = true
 		} else if action == glfw.Release {
 			delete(gw.mouseDown, mb)
 		}
@@ -174,6 +177,12 @@ func (g *glfwWindow) PollEvents() InputSnapshot {
 		mouseDown[b] = v
 	}
 
+	mousePressed := make(map[MouseButton]bool, len(g.mousePress))
+	for b, v := range g.mousePress {
+		mousePressed[b] = v
+	}
+	clear(g.mousePress)
+
 	x, y := g.win.GetCursorPos()
 	windowW, windowH := g.win.GetSize()
 	framebufferW, framebufferH := g.win.GetFramebufferSize()
@@ -183,6 +192,7 @@ func (g *glfwWindow) PollEvents() InputSnapshot {
 		KeysDown:       keysDown,
 		KeysPressed:    keysPressed,
 		MouseDown:      mouseDown,
+		MousePressed:   mousePressed,
 		MouseX:         x,
 		MouseY:         y,
 		MouseDX:        g.mouseDX,

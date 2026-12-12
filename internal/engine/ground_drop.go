@@ -22,13 +22,14 @@ const (
 // the item at -(unit radius + item radius + 15) from the hero, rotated by a
 // random whole angle (rand(360)) on top of the hero's heading; the first
 // position on the walk mesh wins and z is the ground height + 0.2. All ten
-// failing deletes the item and refuses the drop. The item model radius is not
-// read (0) and the unit radius is the cylinder radius [H]; the world item takes
-// the type id and position only (nation, heading, the 0x52 pickup record and
-// the stack count are not written [H]; the item cannot be picked up again
-// yet). The tail record (+0xA2) marks it as lying on the floor, which is what
-// the world drawer (world_objects.go) shows. The angle stream is private so the
-// sim RNG order is untouched [H].
+// failing deletes the item and refuses the drop. The item radius is the
+// collision sphere of its world model (itemPickRadius) and the unit radius is
+// the cylinder radius [H]; the world item takes the type id and position
+// only (nation, heading, the 0x52 pickup record and the stack count are not
+// written [H]; the item cannot be picked up again yet). The tail record
+// (+0xA2) marks it as lying on the floor, which is what the world drawer
+// (world_objects.go) shows. The angle stream is private so the sim RNG order
+// is untouched [H].
 func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil || ps.mp.stage.Nav == nil || e.ID <= 0 {
 		return false
@@ -48,7 +49,7 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 	if ps.hero != nil {
 		ru = radiusOf(ps.hero.unit)
 	}
-	d := float64(ru + itemDropGap)
+	d := float64(ru + ps.itemPickRadius(e.ID) + itemDropGap) // the item radius as the pick-up reach (ground_pickup.go)
 	for i := 0; i < itemDropTry; i++ {
 		a := float64(cu.Heading+float32(h.sc.dropRNG.Intn(360))) * math.Pi / 180
 		x := pos[0] + float32(-d*math.Cos(a))
