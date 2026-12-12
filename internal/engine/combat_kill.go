@@ -163,7 +163,7 @@ func (cb *combatSim) awardXP(rec, xp int, propagate bool) {
 			if l != 0 && l != rec && !cb.deadRec(l) {
 				cb.awardXP(l, int(float32(xp)*cb.kc.LdExp), false)
 			}
-		} else if sub := ur.Sub33; sub != nil { // [H] list layout: count at +2, i16 recnos from +3
+		} else if sub := ur.Sub33; sub != nil { // [C: 0x5229A0 l.29-44] list layout: count at +2, i16 recnos from +3
 			count := int(sub[2])
 			share := int(float32(xp) * cb.kc.MemExp)
 			for i := 0; i < count && 3+2*i+2 <= len(sub); i++ {
@@ -364,7 +364,7 @@ func (cb *combatSim) deathVoice(v *cunit, vr *entities.Unit) (string, bool) {
 }
 
 func (cb *combatSim) rewardKiller(v, k *cunit, vr, kr *entities.Unit) {
-	vl, kl := max(entities.UnitLevel(vr), 1), max(entities.UnitLevel(kr), 1) // [H] unset level reads as 1
+	vl, kl := entities.UnitLevel(vr), entities.UnitLevel(kr) // raw (i16) +0x124, no clamp [C: dis 0x7C6E57-0x7C6F5D, i53]
 	hp0, ep0 := kr.HP, kr.Energy
 	cb.awardXP(k.rec, cb.killXP(v, k, vl, kl, kr.Raw[entities.UnitOffCritFlag] != 0), true)
 	// Level-ups may have changed the record: keep the combat copy in step,

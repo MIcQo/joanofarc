@@ -53,7 +53,7 @@ func (s *StreamTexture) Close() {
 }
 
 // FitRect is the aspect-preserving, centered placement of a srcW x srcH image
-// inside a dstW x dstH area (black margins around it). [H] The original blits
+// inside a dstW x dstH area (black margins around it). [C: dis 0x6D5B6B-0x6D5C34] The original blits
 // at ((W-w)/2, (H-h)/2) via 0x6332B0; whether w,h are the native size or an
 // aspect-fit scale is ui-flow-audit Ghidra question 1, so the movie is scaled
 // to fit the 1024x768 canvas until that is answered.

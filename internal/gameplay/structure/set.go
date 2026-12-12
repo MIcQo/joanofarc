@@ -252,10 +252,14 @@ func (st *Set) runBlasts(queue []blast) {
 		if b.keg && st.UnitBlast != nil {
 			st.UnitBlast(b.pos, b.radius, b.ev.Source)
 		}
-		r2 := b.radius * b.radius
+		// 0x4EF090 l.97-112 (dis 0x4EF48E-0x4EF4C4): each item is tested
+		// with 0x41C5E0(event x, y, z, r = __ftol(event radius +0x1F)), the
+		// planar footprint W/2 x L/2 (type +0x24/+0x26, integer halves) in
+		// the item's frame grown by r; z is never read [C: i52].
+		r := int(b.radius)
 		for _, s := range st.items {
-			if s.Removed || dist2(s.Pos, b.pos) > r2 {
-				continue // [H] 3D distance to the item position
+			if s.Removed || !s.InFootprint(b.pos, r) {
+				continue
 			}
 			if res := st.handle(s, b.ev); res.Explode {
 				queue = append(queue, st.kegBlast(s))
@@ -264,10 +268,9 @@ func (st *Set) runBlasts(queue []blast) {
 	}
 }
 
-func dist2(a, b [3]float32) float32 {
-	dx, dy, dz := a[0]-b[0], a[1]-b[1], a[2]-b[2]
-	return dx*dx + dy*dy + dz*dz
-}
+// InFootprint is 0x41C5E0 on the structure: world point p lies in its
+// footprint rectangle grown by r (planar, rotated by the item yaw).
+func (s *Structure) InFootprint(p [3]float32, r int) bool { return footprint(s, s.Pos, p, r) }
 
 // applyHP is the damage writer of every class: HP = ftol(max(float(HP) - d,
 // 0)) with d a float32 and the subtraction in x87 precision (0x48C8C0,
@@ -423,7 +426,7 @@ func (st *Set) gateEvent(s *Structure, ev Event, r *Result) {
 		}
 		if ev.Kind == EvMelee && a.Lahire {
 			st.sound(r, p.Sound2, s.Pos)
-			st.effects(r, s, 2, 0) // [H] rotated by the attacker heading in the original
+			st.effects(r, s, 2, 0) // [C: 0x48CAF0 l.102-129, 0x41A740] rotated by the attacker heading in the original
 		}
 	}
 }
@@ -633,6 +636,9 @@ func (st *Set) boxEvent(s *Structure, ev Event, r *Result) {
 	if !ok || s.Level == 0 {
 		return
 	}
+	if s.Proto.OpenWithInteract {
+		s.Opening = true // 0x48A1F0 l.216: +0xC9 = 0
+	}
 	L := s.Level
 	lv := s.Proto.Levels[L-1]
 	switch lv.Kind {
@@ -646,24 +652,80 @@ func (st *Set) boxEvent(s *Structure, ev Event, r *Result) {
 	default:
 		return
 	}
+	if s.Proto.OpenWithInteract {
+		// 0x48A1F0 l.241-249: the interact path plays the sound on every
+		// level; content and removal wait for the per-frame 0x48BA70.
+		st.sound(r, s.Proto.Sound, s.Pos)
+		st.changed(s)
+		return
+	}
 	if s.Level == 0 {
 		st.openBox(s, r)
 	}
 }
 
-// openBox: content spawned once, collision off, sound T+0x231 and the
-// RateBox fade; the per-frame tick deletes the box when the fade is done.
+// openBox is the level-0 tail of a box broken by an attack (0x48A1F0
+// l.99-147): content spawned once, collision off and sound T+0x231. Such a
+// box never fades: the item loop deletes it once its level clip is done
+// (0x48B900 with +0xC9 still 1 from init 0x489FB0) [C: i53, 0x4AFB20].
 func (st *Set) openBox(s *Structure, r *Result) {
+	st.dropContent(s, r)
+	s.CollisionOff = true
+	st.sound(r, s.Proto.Sound, s.Pos)
+	st.changed(s)
+}
+
+func (st *Set) dropContent(s *Structure, r *Result) {
 	if s.Content != 0 && !s.Dropped {
-		s.Dropped, r.Dropped = true, true
+		s.Dropped = true
+		if r != nil {
+			r.Dropped = true
+		}
 		if st.Drop != nil {
 			st.Drop(s)
 		}
 	}
-	s.CollisionOff = true
-	st.sound(r, s.Proto.Sound, s.Pos)
-	s.Fade = Fade{Active: true, Start: st.Clock, Rate: RateBox} // [H] fade starts with the break
-	st.changed(s)
+}
+
+// boxTick is the item-loop pass of a box [C: 0x4AFB20 -> 0x48B900, else
+// 0x48BA70; i53]:
+//   - delete when +0xC9 != 0, level 0, the type has levels and the level
+//     clip is done (level-1 kind 1: at once);
+//   - else, for OpenWithInteract boxes at level 0 whose clip is done: the
+//     first pass spawns the content and starts the RateBox fade (-0.5,
+//     2000 ms); once now - stamp > 2000 the box is marked +0xC9 = 1.
+//
+// [H] the original deletes on the item-loop pass after the one that set
+// +0xC9; the port deletes in the same pass (a threshold on the clock, so
+// the outcome does not depend on the frame length).
+func (st *Set) boxTick(s *Structure) {
+	if s.Level != 0 || len(s.Proto.Levels) == 0 {
+		return
+	}
+	done := s.clipDone(st.Clock) || s.Proto.Levels[0].Kind == 1
+	if !s.Opening {
+		if done {
+			s.Removed = true
+			st.changed(s)
+		}
+		return
+	}
+	if !s.clipDone(st.Clock) {
+		return
+	}
+	if !s.Fade.Active {
+		st.dropContent(s, nil)
+		s.Fade = Fade{Active: true, Start: st.Clock, Rate: RateBox}
+		st.changed(s)
+		return
+	}
+	if s.Fade.Done(st.Clock) {
+		s.Opening = false
+		if done {
+			s.Removed = true
+		}
+		st.changed(s)
+	}
 }
 
 // ---- KEG (0x48FA50) ---------------------------------------------------------
@@ -721,10 +783,7 @@ func (st *Set) Tick(clock uint32) {
 				}
 			}
 		case ClassBox:
-			if s.Level == 0 && s.Fade.Done(clock) {
-				s.Removed = true
-				st.changed(s)
-			}
+			st.boxTick(s)
 		}
 	}
 }

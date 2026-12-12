@@ -10,7 +10,7 @@ package ui
 // Texts (all black): ARMORY 2 at y 64 (Goudy_bold_18), the item name at y 100
 // (Goudy_bold_48), the ITEM_DES\<DetailDescriptionFileName> text in
 // (52,292)-(459,451) (Goudy_20) and the expanded Description in
-// (52,464)-(459,595) (Goudy_18). [H] the 3-D item preview (viewport
+// (52,464)-(459,595) (Goudy_18). [C: 0x6BA4B0, 0x6BB420] the 3-D item preview (viewport
 // (512,192)-(991,671)) and the 3500 px/s slides are not ported; the two
 // centred lines use the canvas width as their box.
 

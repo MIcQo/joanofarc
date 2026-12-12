@@ -173,7 +173,7 @@ func TestAIOrderExecution(t *testing.T) {
 	en := ps.ai.ents[int(a.recno)]
 	en.hasRow = false // drive the queue by hand
 	rt := ps.ai
-	ai.Issue(rt, int(a.recno), ai.OrderApproachEnemy, 1, false, rt.hero, 100, 0, 0, 30000)
+	ai.Issue(rt, int(a.recno), ai.OrderApproachEnemy, 1, false, rt.hero, 100, 100, 0, 30000)
 	d0 := rt.Dist(int(a.recno), rt.hero)
 	for i := 0; i < 60; i++ {
 		ps.mp.advanceUnits(33)
@@ -182,8 +182,9 @@ func TestAIOrderExecution(t *testing.T) {
 	if d1 := rt.Dist(int(a.recno), rt.hero); d1 >= d0-50 {
 		t.Fatalf("approach did not close the distance: %.0f -> %.0f", d0, d1)
 	}
-	// Teleport next to her: arrival pops the order, heading faces her.
-	a.pos = [3]float32{ps.pos[0] + 60, ps.pos[1], ps.pos[2]}
+	// Teleport into the ring p1 < d <= p1+p2 (100..200) around her: 0x4BD420
+	// ends the order there (the old port stopped at d <= p1 instead).
+	a.pos = [3]float32{ps.pos[0] + 150, ps.pos[1], ps.pos[2]}
 	a.mover = nil
 	for i := 0; i < 5; i++ {
 		ps.mp.advanceUnits(33)

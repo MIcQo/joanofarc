@@ -1,12 +1,14 @@
 package engine
 
 import (
+	"strconv"
 	"strings"
 
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/world"
 )
 
 // cutCamera drives the cut-scene camera of the mission script
@@ -16,11 +18,89 @@ import (
 // target poses, exactly as 0x6CCF00 fills it (i26): keys 0-4 hold the current
 // position and take max(template, current) pitch and distance, keys 5-9 slide
 // x, y to the target, keys 10-14 turn the heading to the target; key 0 keeps
-// the current pitch and distance, the last key takes the target's. [H] the
-// track is read with the linear interpolation of input.TrackPlayer (the
-// original's per-segment mode is not decoded).
+// the current pitch and distance, the last key takes the target's. The track
+// is played by input.TrackPlayer as 0x427D90 plays it: Hermite position with
+// the Catmull-Rom tangents 0x429D00 recomputes after 0x6CCF00 fills it,
+// linear angles and distance [C: i52, 0x6CCF00 -> 0x429D00, 0x4279B0].
+//
+// A stage track started by start_cut_scene_camera (0x6537A0 -> 0x428850)
+// runs from delayMs on, at track time trunc(elapsed * speed) [C: i53 0x427D90].
 type cutCamera struct {
-	tp *input.TrackPlayer
+	tp      *input.TrackPlayer
+	stage   bool
+	elapsed int
+	delayMs int
+	speed   float32
+	hold    bool
+}
+
+// advance moves the track clock by dtMs.
+func (cc *cutCamera) advance(dtMs int) {
+	if !cc.stage {
+		cc.tp.Advance(dtMs)
+		return
+	}
+	cc.elapsed += dtMs
+	if run := cc.elapsed - cc.delayMs; run > 0 {
+		cc.tp.TimeMs = float64(int64(float64(run) * float64(cc.speed))) // ftol(int64(now - start) * speed)
+	}
+}
+
+// stageCameraTrackMs lists the animated tracks of every stage .cm of the
+// world (0x4F2F80 loads map\<dir>\<stage>.cm at stage load) with their last
+// key time, for start_cut_scene_camera.
+func stageCameraTrackMs(fsys *vfs.FS, w *world.World) map[string]int {
+	out := map[string]int{}
+	if w == nil {
+		return out
+	}
+	for _, st := range w.Stages {
+		tracks, err := resources.LoadCM(fsys, "map/"+w.MapDir+"/"+st.Node.Name+".cm")
+		if err != nil {
+			continue
+		}
+		for _, t := range tracks {
+			k := strings.ToLower(t.TrackName)
+			if _, dup := out[k]; !dup && t.Animated && len(t.Keyframes) > 0 {
+				out[k] = int(t.Keyframes[len(t.Keyframes)-1].FrameTimeMS)
+			}
+		}
+	}
+	return out
+}
+
+// stageCameraTrack finds an animated track of the current stage's .cm by
+// name (0x429C70, case-insensitive); ps.stageCam is loaded with the session.
+func (ps *playSession) stageCameraTrack(name string) (resources.CameraTrack, bool) {
+	for _, t := range ps.stageCam {
+		if t.Animated && strings.EqualFold(t.TrackName, name) {
+			return t, true
+		}
+	}
+	return resources.CameraTrack{}, false
+}
+
+// startStageCamera plays the cut_scene_camera command (args unit, name,
+// delay, speed, loop, hold) on the cut-scene camera.
+func (ps *playSession) startStageCamera(cmd gscript.CameraCmd) {
+	if len(cmd.Args) < 4 {
+		return
+	}
+	t, ok := ps.stageCameraTrack(cmd.Args[1])
+	if !ok {
+		return
+	}
+	delay, _ := strconv.Atoi(cmd.Args[2])
+	speed, _ := strconv.ParseFloat(cmd.Args[3], 64)
+	hold := len(cmd.Args) > 5 && cmd.Args[5] != "0"
+	if ps.cam.Mode != input.CameraScript {
+		ps.cutSaved, ps.cutSavedOK = ps.cam.Pose, true
+		ps.cam.Mode = input.CameraScript
+	}
+	ps.cutCam = &cutCamera{tp: input.NewTrackPlayer(t), stage: true, delayMs: delay, speed: float32(speed), hold: hold}
+	if delay <= 0 {
+		ps.cam.Pose = ps.cutCam.tp.Pose()
+	}
 }
 
 // loadCutTemplate reads the cut_scene_move template track; nil when the file
@@ -111,6 +191,10 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			ps.cutReturn(cmd.Wipe)
 			continue
 		}
+		if cmd.Name == "cut_scene_camera" {
+			ps.startStageCamera(cmd)
+			continue
+		}
 		if !cmd.HasPose || stage == nil {
 			continue
 		}
@@ -152,7 +236,7 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 	}
 	if !ps.cutActive() {
 		if cc := ps.cutCam; cc != nil { // the return track's last step lands on the saved pose
-			cc.tp.Advance(dtMs)
+			cc.advance(dtMs)
 			ps.cam.Pose = cc.tp.Pose()
 		}
 		ps.cutSavedOK = false
@@ -161,10 +245,12 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 		return
 	}
 	if cc := ps.cutCam; cc != nil {
-		cc.tp.Advance(dtMs)
-		ps.cam.Pose = cc.tp.Pose()
+		cc.advance(dtMs)
+		if !cc.stage || cc.elapsed > cc.delayMs {
+			ps.cam.Pose = cc.tp.Pose()
+		}
 		if cc.tp.Done() {
-			ps.cutCam = nil
+			ps.cutCam = nil // the pose stays on the last key (slot 2; hold re-applies it)
 		}
 	}
 }

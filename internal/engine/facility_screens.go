@@ -490,9 +490,9 @@ func (h *hudRuntime) barrackConfirmModel(sc *missionScript, ps *playSession, f *
 	if f == nil {
 		return
 	}
-	group := 0
+	group := recruitUnassign // no valid leader (0x428B70 != 0)
 	if u, ok := sc.ents.Units.Get(ps.recno); ok && m.Leader {
-		group = rdI16(u.Raw[:], unitOffGroupID) // [H] a hero in group 0 recruits for 9999 (barrackConfirm's fallback)
+		group = rdI16(u.Raw[:], unitOffGroupID) // +0x31, even 0 [C: 0x6BDC00 l.13-16]
 	}
 	sc.barrackConfirm(f, m.Wanted, group, m.Pending)
 }

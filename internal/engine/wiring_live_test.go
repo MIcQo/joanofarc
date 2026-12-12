@@ -320,7 +320,10 @@ func TestBarrackPendingFeedsGarrison(t *testing.T) {
 	var wanted [6]int
 	wanted[0] = 2
 	gold := sc.State().Gold
-	sc.barrackConfirm(f, wanted, 0, 30)
+	// +0x91 starts 0 and only barrack_set_recruit_list writes it (0x654F10):
+	// link the barrack to its own facility as the script would.
+	f.link = f.Recno
+	sc.barrackConfirm(f, wanted, recruitUnassign, 30) // no leader
 	if len(f.pending) != 1 || f.pending[0].Group != recruitUnassign || sc.State().Gold != gold-30 {
 		t.Fatalf("confirm: pending %+v gold %d", f.pending, sc.State().Gold)
 	}

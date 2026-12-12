@@ -133,6 +133,7 @@ Family index -> prefix:
 | 3 | STM (stone man) | 5 | derived from unit type `+0x177` |
 | 4 | STC (stone car/trebuchet) | 5 | 0x14 |
 | 5 | CAN (cannon) | 0x12 | 0x13 |
+> 2026-12-12 correction: i51 corrects the column header: the values 0xD..0x14 are ammo item classes passed by `0x4EA700`, not action ids.
 
 Record field (`0x498E90`) <- tag: `+0x32` <- TL (lifetime, ms), `+0x36` <- DL (planar travel-distance limit, not a delay; i33 section 1), `+0x3A` <- M (mass), `+0x3E` <- MXD (max distance), `+0x42` <- MND (min distance), `+0x46` <- TR, `+0x4A` <- FC (force constant), `+0x4E` <- AV (average velocity), `+0x52` <- GL (gravity level). ZE is stored separately (`DAT_00A39D8C` etc.) and is only used in the loader's derived values (`d48 = sqrt(2*GL*9.81*ZE/46.1)`, `d30 = ftol(...)`, with `GL == 0 -> d48 = 0, d30 = TL`). Those derived values were not traced further.
 

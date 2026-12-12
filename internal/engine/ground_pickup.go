@@ -43,7 +43,7 @@ import (
 // of the item's world model; itemPickRadius) plus the unit cylinder radius.
 //
 // [H] Both model scales are 1; the unit radius and height (+0xF0 / +0xF4)
-// are the unit.res CylinderRadius / Height (78 when missing); the nation
+// are the unit.res CylinderRadius / Height (80 when missing); the nation
 // record test (0x41B3F0()+2) is taken as passed; the pickers run in recno
 // order and dead units do not scan; the class
 // 0xF barrel-of-gold quest branch (hidden condition) is not modelled and such
@@ -53,7 +53,7 @@ import (
 
 const (
 	pickupAmmoR    = 10 // 0x41E850: item types 0xD..0x12 get a sphere of radius 10 at the origin
-	pickupHeight   = 78 // [H] unit height when unit.res has none
+	pickupHeight   = 80 // model +0xF4 = unit.res CylinderHeight, 80 for the heroes [C: 0x49DA30 l.33-71, i53]; used only when the type has none
 	itemOffNation  = 0x08
 	itemTypeRedPot = ai.PotionRed
 	itemClassGold  = 8

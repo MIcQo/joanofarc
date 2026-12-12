@@ -206,9 +206,16 @@ func cannonRTSItem(w World, u int) int {
 			w.EndTask(u)
 			return 1
 		}
-		// The original compares the bearing with the heading in degrees,
-		// rounded half away from zero and wrapped to 0..359; RotationToItem
-		// is already relative to the heading here [H].
+		// 0x544690 (dis 0x544895-0x544913): a = 0x653000 = ftol(heading_deg -
+		// 0x5059B0 rel), i.e. the absolute bearing (dis 0x653023-0x653041:
+		// fsubrl gives heading - (heading - bearing)); then
+		// diff = round_half_away(frac(frac(a/360) - frac(heading/2π)) * 360),
+		// SHOOT when diff < 2 || diff > 358, else TURN to a. The heading is
+		// subtracted once (i53's "double subtraction" misread 0x653000 as the
+		// relative angle). The port's RotationToItem is already the bearing
+		// minus the heading (the port's TURN argument), so diff is that value
+		// wrapped to 0..359 [H: the original truncates the absolute bearing,
+		// the port the relative angle; they differ by < 1 degree].
 		a := w.RotationToItem(u, i)
 		diff := roundAway(math.Mod(float64(a), 360))
 		if diff < 0 {

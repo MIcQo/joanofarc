@@ -142,7 +142,7 @@ func HorseServo(vel [3]float32, dir [2]float32, capMS, accel, dtS float32, n [3]
 	}
 	acc[2] -= servoGravity
 	mu := servoMuResting
-	// [H] "any component exceeds 1.5e-4" is read as an absolute value.
+	// [C: 0x6A45A0 decompile l.1001-1011, 0x427D60] "any component exceeds 1.5e-4" is read as an absolute value.
 	if abs32(vel[0]) > servoMovingEps || abs32(vel[1]) > servoMovingEps || abs32(vel[2]) > servoMovingEps {
 		mu = servoMuMoving
 	}

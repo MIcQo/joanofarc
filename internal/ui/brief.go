@@ -231,7 +231,7 @@ func (m *BriefModel) hoverRow() int {
 
 // buildRewards is the hover panel of the objectives page (0x732C70): REWARDS:,
 // goldbar, then a reward_b row for gold and for experience. The unit picture
-// and SCR_FHBG of the original are not drawn (no unit reference in the model) [H].
+// and SCR_FHBG of the original are not drawn (no unit reference in the model) [C: 0x732C70 l.241-245].
 func buildRewards(out *DrawList, a Assets, m *BriefModel) {
 	i := m.hoverRow()
 	if i < 0 {

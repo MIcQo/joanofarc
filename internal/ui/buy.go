@@ -141,7 +141,10 @@ func (b *BuyState) Buy(i int) bool {
 		return false
 	}
 	stack := max(1, it.Stack)
-	if !b.Bag.Add(BagItem{Code: it.Code, Name: it.Name, Price: it.Price, Stack: stack, W: max(1, it.W), H: max(1, it.H), CanSell: true}) {
+	// The bought record takes its level from the stock entry (+0xA; the
+	// loader 0x4CE630 turns -1 into the type's level +0x36) [C: 0x6C5A00
+	// l.81 -> 0x456CD0, i52].
+	if !b.Bag.Add(BagItem{Code: it.Code, Name: it.Name, Price: it.Price, Stack: stack, W: max(1, it.W), H: max(1, it.H), CanSell: true, Level: it.Level}) {
 		b.Msg = 9
 		return false
 	}

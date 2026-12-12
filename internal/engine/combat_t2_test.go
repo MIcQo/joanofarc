@@ -18,6 +18,10 @@ func t2Sim(t *testing.T) (*combatSim, *cunit, *cunit, *entities.Unit, *entities.
 	vr, _ := cb.ps.mp.ents.Units.Get(int32(v.rec))
 	a.maxE = 100
 	cb.ps.cb = cb
+	// Spawned units carry their unit.res Level (>= 1); the kill XP reads the
+	// raw +0x124 with no clamp (0x7C6E39), so the fixture sets level 1.
+	setLevel(ar, 1)
+	setLevel(vr, 1)
 	return cb, a, v, ar, vr
 }
 

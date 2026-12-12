@@ -88,8 +88,15 @@ func TestRemoveItemQuantityBelowOneRemovesAll(t *testing.T) {
 	unitRec(h, u).s32(uEquip, 1)
 	h.Side().Set("inv:"+itoa(u)+":5", 4)
 	vm := run(t, h, `INT r`, `r = FUNC("remove_item_from_unit_inventory", 5, `+itoa(u)+`, 0)`)
-	ints(t, vm, map[string]int{"r": 4})
+	ints(t, vm, map[string]int{"r": 1}) // 0x498970 returns 1
 	if h.Side().Get("inv:"+itoa(u)+":5") != 0 {
 		t.Fatal("entries left")
+	}
+	// The two-argument form is qty 0 as well (dis 0x64E4FE push 0) [C: i52].
+	h.Side().Set("inv:"+itoa(u)+":5", 3)
+	vm = run(t, h, `INT r`, `r = FUNC("remove_item_from_unit_inventory", 5, `+itoa(u)+`)`)
+	ints(t, vm, map[string]int{"r": 1})
+	if h.Side().Get("inv:"+itoa(u)+":5") != 0 {
+		t.Fatal("2-arg remove left entries")
 	}
 }

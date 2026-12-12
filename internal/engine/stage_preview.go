@@ -175,6 +175,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					return err
 				}
 				scenario.State().CutMoveMs = cutMoveMs(e.FS)
+				scenario.State().CameraTrackMs = stageCameraTrackMs(e.FS, mw)
 				// With the UI attached the player closes the brief, buy and letter
 				// interfaces (dialog waits keep their deterministic reveal, i8).
 				scenario.State().ManualModal = opts.HUD

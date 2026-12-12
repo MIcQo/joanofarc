@@ -120,7 +120,7 @@ func newSaveSession(m *missionScript, log *ui.MsgLog, cmd *rules.CommandPoints) 
 // live state (shadowed from a loaded save when there was one).
 func missingSaveState() []string {
 	return []string{
-		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H]), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine is approximated (fade-in length open [H], Finish notifications, pinning not modelled)",
+		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H]), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; Finish notifications and pinning not modelled)",
 		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; whether a node unload deletes its triggers is open",
 		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [H], heap pointers are zero/constant; facilities = BARRACK (1) and SHOP (2) from the .pla, RECRUIT/WORKSHOP class ids are open and skipped, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
 		"B: bribed counters, profile list B changes (carried from the load only)",
@@ -371,7 +371,7 @@ func territoryFromDef(d resources.TerritoryDef, owner int32) savecompat.Territor
 				t.Coord[0][i], t.Coord[1][i] = int32(a.Points[0][0]), int32(a.Points[0][1])
 				t.Coord[2][i], t.Coord[3][i] = int32(a.Points[1][0]), int32(a.Points[1][1])
 			}
-		default: // polygon / quadrilateral [H]: x0 y0 x1 y1 ... in slots 0..7
+		default: // polygon / quadrilateral [C: 0x4F9330 l.171-300]: x0 y0 x1 y1 ... in slots 0..7
 			t.ShapeType[i] = shapeQuad
 			for k := 0; k < 4 && k < len(a.Points); k++ {
 				t.Coord[2*k][i], t.Coord[2*k+1][i] = int32(a.Points[k][0]), int32(a.Points[k][1])

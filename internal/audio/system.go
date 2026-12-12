@@ -320,7 +320,7 @@ func (s *System) MoveProjectileSound(v Voice, pos [3]float32) {
 }
 
 // StopProjectileSound is 0x4CEA40 on the record's slot when the throw record
-// is destroyed (0x4551F0: hit, rest or TL expiry). [H] The original stops the
+// is destroyed (0x4551F0: hit, rest or TL expiry). [C: 0x4551F0 l.28-32, 0x4CEA40] The original stops the
 // slot unconditionally; here only while the slot still holds this row, so a
 // slot reaped and reused by another sound is left alone.
 func (s *System) StopProjectileSound(v Voice) {
@@ -448,7 +448,7 @@ func (s *System) PostActionSound(a ActionSound) {
 // AddTrigger registers a stage CreateTrigger of type TRIGGER_PLAY_SOUND or
 // TRIGGER_PLAY_AMB_SOUND (0x450EA0): a persistent 0x800/0x1000 event at pos
 // with the given cull radius and sound code (looked up by name, 0x4D12F0).
-// [H] The 0x1000 consumer was not located; both kinds are treated alike.
+// [C: 0x450EA0 l.118-147, 0x4EF090 l.275-280, 0x4C0680] The 0x1000 consumer was not located; both kinds are treated alike.
 func (s *System) AddTrigger(code string, pos [3]float32, radius float32) bool {
 	row, ok := s.tab.SoundByCode(strings.TrimSpace(code))
 	if !ok {

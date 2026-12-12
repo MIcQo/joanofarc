@@ -104,9 +104,12 @@ const (
 	// BlockBox is the half size of the scene box scanned around the gate
 	// (200.0 + 100.0).
 	BlockBox = 300.0
-	// DefaultClipMs is the length assumed for a gate or break clip when the
-	// host has no animation for it [H].
-	DefaultClipMs = 1000
+	// DefaultClipMs is the length of a gate or break clip the host has no
+	// animation for: the remaining-time helpers return 0.0 without a model
+	// (+0x86), an animation (+4) or (boxes) a clip for the level, so the
+	// transition happens on the next tick [C: 0x41D280, 0x48C890, 0x48A070;
+	// i53].
+	DefaultClipMs = 0
 )
 
 // FadeMs is the fade length 1000.0 / |rate| (0x9D0338 is the double 1000.0).
@@ -249,7 +252,12 @@ type Structure struct {
 	// Content / ContentLevel are the BOX content type and level (+0xC2/+0xC4).
 	Content, ContentLevel int
 	Dropped               bool
-	// Removed is BOX +0xC9 = 1: the item is deleted.
+	// Opening is BOX +0xC9 == 0: an interact cleared it (0x48A1F0 l.165);
+	// init 0x489FB0 writes 1 and 0x48BA70 writes 1 again when the open fade
+	// ends. The item loop 0x4AFB20 deletes a box whose 0x48B900 holds:
+	// +0xC9 != 0, level 0, levels present and the level clip done.
+	Opening bool
+	// Removed: the item was deleted (0x49F370).
 	Removed bool
 
 	// Clip is the last clip played on the model and ClipStart/ClipMs its

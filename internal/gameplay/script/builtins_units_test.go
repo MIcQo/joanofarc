@@ -543,7 +543,9 @@ func TestItemsAndInventory(t *testing.T) {
 		q2 = FUNC("get_item_quantity_in_unit_inventory", 4, 1)
 		r3 = FUNC("remove_item_from_unit_inventory", 4, 1, 10)
 		q3 = FUNC("get_item_quantity_in_unit_inventory", 4, 1)`)
-	ints(t, vm, map[string]int{"g1": 1, "glow": 0, "gbadu": 0, "gt": 1, "q": 4, "r2": 1, "q2": 3, "r3": 3, "q3": 0})
+	// The 2-arg remove passes qty 0: every matching entry goes (dis 0x64E4FE,
+	// 0x458430); 0x498970 returns 1 either way.
+	ints(t, vm, map[string]int{"g1": 1, "glow": 0, "gbadu": 0, "gt": 1, "q": 4, "r2": 1, "q2": 0, "r3": 1, "q3": 0})
 
 	vm = run(t, m, "INT d1 INT d2 INT bn", `
 		d1 = FUNC("del_item", 1)

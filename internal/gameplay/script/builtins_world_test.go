@@ -57,7 +57,8 @@ func TestWorldTableDriven(t *testing.T) {
 		{"gate flags", `{ INT a INT b a = FUNC("set_gate_invincible", 5, 1) b = FUNC("set_gate_invincible", 0, 1) }`, map[string]int{"a": 1, "b": -1}},
 		{"attention shown quirk", `{ INT a INT b FUNC("attention_call_message", "hello", 1) a = FUNC("is_attention_call_message_shown", "hello")
 			b = FUNC("is_attention_call_message_shown", "other") }`, map[string]int{"a": 0, "b": 1}},
-		{"recruit ids stable", `{ INT a INT b INT c a = FUNC("search_recruit_list_by_code", "X") b = FUNC("search_recruit_list_by_code", "Y") c = FUNC("search_recruit_list_by_code", "X") }`, map[string]int{"a": 1, "b": 2, "c": 1}},
+		// 0x4CAD00 finds nothing without unit\recruit.res: 0 (was ids in request order, a port-only fallback).
+		{"recruit ids without a list", `{ INT a INT b INT c a = FUNC("search_recruit_list_by_code", "X") b = FUNC("search_recruit_list_by_code", "Y") c = FUNC("search_recruit_list_by_code", "X") }`, map[string]int{"a": 0, "b": 0, "c": 0}},
 		{"facility spawn count", `{ INT a FUNC("facility_barrack_add_member", 7, 1, 2, 2, 2) FUNC("facility_barrack_add_member", 7, 1, 3, 2, 2) a = FUNC("get_spawning_count", 7)
 			FUNC("reset_spawn_count_in_facility", 7) }`, map[string]int{"a": 5}},
 	}

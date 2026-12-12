@@ -1013,9 +1013,10 @@ func registerM8b(r Registry) {
 	})
 	ru("unit_dist_to_track", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65D6F0 (unit, track, 0|1): float
 		// Distance in x,y from the unit to the first (0) or last (nonzero) key
-		// of the track; 0.0 for an unknown unit or track. The original also
-		// needs the unit's path object (+0x339 -> +0x5C); the port has none per
-		// unit, so only the track lookup is tested [H].
+		// of the track; 0.0 for an unknown unit or track. The original's
+		// +0x339 / +0x5C gate is the unit's stage object and its track set,
+		// present for every placed unit [C: 0x65D6F0, i53], so only the track
+		// lookup can fail.
 		r := unitRec(h, a.Int(0))
 		g, ok := h.(GameHost)
 		if r == nil || !ok {

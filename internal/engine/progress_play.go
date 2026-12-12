@@ -72,8 +72,9 @@ func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
 }
 
 // levelUpNotice is the attention pop-up of a non-controlled hero in control
-// mode 4 (CHARMOVE|2 male / |3 female, "%1s has advanced to level %2d ...").
-// The sex is not read from the unit type: the male text is used [H].
+// mode 4 ("%1s has advanced to level %2d ..."): CHARMOVE|3 when the unit
+// type's sex byte +0x117 (first letter of unit.res Sex, 0x525080 l.216) is
+// 'F', else CHARMOVE|2 [C: 0x522C40 l.51-63 -> 0x4DE5C0 / 0x4DE580; i52].
 func (h *hudRuntime) levelUpNotice(sc *missionScript, rec int) {
 	u, ok := sc.ents.Units.Get(int32(rec))
 	if !ok || u.Raw[entities.UnitOffTier] != controllerModeRTS {
@@ -86,7 +87,11 @@ func (h *hudRuntime) levelUpNotice(sc *missionScript, rec int) {
 	if len(name) > 32 {
 		name = name[:32]
 	}
-	text := ui.Format(h.assets.String("CHARMOVE", 2), name, entities.UnitLevel(u))
+	row := 2
+	if levelUpFemale(sc, u) {
+		row = 3
+	}
+	text := ui.Format(h.assets.String("CHARMOVE", row), name, entities.UnitLevel(u))
 	h.post(ui.LogAttention, "", text)
 }
 
@@ -96,4 +101,18 @@ func unitLevelOf(sc *missionScript, rec int) int {
 		return int(entities.UnitLevel(u))
 	}
 	return 0
+}
+
+// levelUpFemale is the 0x522C40 test unit type +0x117 == 'F'.
+func levelUpFemale(sc *missionScript, u *entities.Unit) bool {
+	if sc == nil || sc.utypes == nil {
+		return false
+	}
+	id := int(u.Raw[entities.UnitOffType]) | int(u.Raw[entities.UnitOffType+1])<<8
+	t, ok := sc.utypes.ByID(id)
+	if !ok {
+		return false
+	}
+	sex := strings.TrimSpace(t.Def.Raw["sex"])
+	return sex != "" && sex[0] == 'F'
 }

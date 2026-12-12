@@ -119,3 +119,55 @@ func TestEndCutCameraReturnHoldsUntilTrackEnds(t *testing.T) {
 		t.Fatalf("plain end still running: %+v", w.Cut)
 	}
 }
+
+// start_cut_scene_camera runs the named animated stage .cm track for
+// ftol(lastKey / speed) ms after its delay (0x428850): S2L1's
+// joan_cut_scene_1 ends at 52000 ms at speed 1.0 (the port used 3000 ms).
+// The WAIT completes on the same game time at 2 ms and 33 ms steps; an
+// unknown track returns 0 and starts nothing.
+func TestStartCutSceneCameraRunsTrackLength(t *testing.T) {
+	for _, tc := range []struct {
+		args   string
+		doneAt int64
+		ret    int
+	}{
+		{`1, "Joan_Cut_Scene_1", 0, 1.0, 0, 1`, 52000, 1},
+		{`1, "joan_cut_scene_1", 500, 2.0, 0, 1`, 500 + 26000, 1},
+		{`1, "nope", 0, 1.0, 0, 1`, 0, 0},
+	} {
+		for _, step := range []int64{2, 33} {
+			src := `{
+				INT r
+				init {
+				FUNC("set_cut_scene_flag", 1)
+				r = FUNC("start_cut_scene_camera", ` + tc.args + `)
+				WAIT { FUNC("start_cut_scene_camera", ` + tc.args + `) }
+				r = r + 10
+				}
+			}`
+			h := &fakeHost{}
+			h.World().CameraTrackMs = map[string]int{"joan_cut_scene_1": 52000}
+			vm := New(parse(t, src, nil), Config{Host: h})
+			var done int64 = -1
+			for i := 0; i < 40000 && h.Now < 60000; i++ {
+				vm.Tick()
+				if vm.Err != nil {
+					t.Fatal(vm.Err)
+				}
+				if v, _ := vm.Var("r"); v.I >= 10 && done < 0 {
+					done = h.Now
+					if v.I-10 != tc.ret {
+						t.Fatalf("%s: returned %d, want %d", tc.args, v.I-10, tc.ret)
+					}
+				}
+				h.Now += step
+			}
+			if tc.ret == 0 {
+				continue
+			}
+			if done < tc.doneAt || done > tc.doneAt+step {
+				t.Fatalf("%s step %d: WAIT done at %d, want %d", tc.args, step, done, tc.doneAt)
+			}
+		}
+	}
+}

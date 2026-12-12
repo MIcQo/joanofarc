@@ -227,7 +227,7 @@ func (a *AudioRuntime) actionSounds(rec int, pos [3]float32, act *animation.Acti
 			continue
 		}
 		as := audio.ActionSound{Unit: int16(rec), Pos: pos, Code: s.code, DelayMs: s.delay, Env: a.footEnv(pos)}
-		// 0x33/0x38 are the SHTOUT / SHTOUTH movements [H: name to id].
+		// 0x33/0x38 are the SHTOUT / SHTOUTH movements [C: 0x415820 l.279-306; name to id].
 		if mv := strings.ToUpper(strings.TrimSpace(act.Row.Movement)); (mv == "SHTOUT" || mv == "SHTOUTH") && a.ShooterInfo != nil {
 			special, bow := a.ShooterInfo(rec)
 			as.Gated, as.Pass = true, audio.RangedSoundGate(special, bow, i == 1)

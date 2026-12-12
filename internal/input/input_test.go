@@ -236,6 +236,15 @@ func TestTrackPlayback(t *testing.T) {
 	if p := tp.PoseAt(500); p.HDir != 360 || p.X != 50 || p.VDir != 5 {
 		t.Fatalf("t=500 %+v", p)
 	}
+	// Position is the 0x4279B0 Hermite with Catmull-Rom tangents (m0 = 50,
+	// m1 = 50 here): x(250) = 50*h10 + 50*h11 + 100*h01 = 20.3125, not the
+	// linear 25; the angles stay linear (HDir 330).
+	if p := tp.PoseAt(250); p.X != 20.3125 || p.HDir != 330 {
+		t.Fatalf("t=250 %+v (Hermite x 20.3125)", p)
+	}
+	if m := TrackTangents(s2l1Track()); m[0][0] != 50 || m[1][0] != 50 || m[2][0] != 0 {
+		t.Fatalf("tangents %v", m)
+	}
 	if p := tp.PoseAt(2000); p.HDir != 476 || p.Dist != 250 {
 		t.Fatalf("t=2000 %+v", p)
 	}

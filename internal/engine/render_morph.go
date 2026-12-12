@@ -33,7 +33,7 @@ import (
 // actor builder 0x42F210 copies each into the actor (0x5AE0C0 -> 0x5C7370:
 // the .MA restarts at the actor's creation, looping). Shipped rows:
 // english_flag -> eng_flag, french_flag -> Fre_flag (the stage flags of S2,
-// S3, S4, S5 and S6). [H] The row is matched on the SMO file name (the
+// S3, S4, S5 and S6). [C: 0x4B18D0 l.90-113] The row is matched on the SMO file name (the
 // model code of a stage object is its file name in the shipped data).
 
 // decorMorph is one morphing SMO object.

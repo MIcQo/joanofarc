@@ -161,11 +161,12 @@ func familyEvent(fam int) int {
 
 // shotStructure tests a projectile step against the structures before the
 // nearest unit hit (limit). Arrows (families 0/1) keep arrowStructure. Fire
-// and siege families hit any live structure footprint (an open gate lets
-// them through [H], as arrows) and post their sub-1 event once to every
-// structure within 150 units of the hit point (3-D distance to the item
-// position, as the keg blast [H]), the hit structure always included [H: a
-// long wall's position can lie farther than 150 from the impact].
+// and siege families hit any live structure footprint (an open gate has
+// collision kind 0 and lets them through, as arrows [C: 0x48D4B0(0) from
+// 0x48C4D0 state 3; i53]) and post their sub-1 event once to every
+// structure whose footprint grown by 150 holds the hit point (0x4EF090 ->
+// 0x41C5E0, planar, rotated by the item yaw [C: i52]); the struck structure
+// is always included, the impact lying in its footprint [C: i53].
 func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32, limit float32) bool {
 	kind := familyEvent(sh.fam)
 	if kind == 0 {
@@ -193,8 +194,7 @@ func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32, limit float32)
 	ev := structure.Event{Kind: kind, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: hit}
 	set.Clock, set.HeroNation = cb.clock, cb.structHeroNation()
 	for _, s := range set.All() {
-		dx, dy, dz := s.Pos[0]-hit[0], s.Pos[1]-hit[1], s.Pos[2]-hit[2]
-		if s != best && dx*dx+dy*dy+dz*dz > shotAreaRadius*shotAreaRadius {
+		if s != best && !s.InFootprint(hit, shotAreaRadius) {
 			continue
 		}
 		if r := set.Post(s, ev); r.Damage != 0 || r.Stepped {
@@ -291,7 +291,7 @@ func (cb *combatSim) areaHit(sh *shot, a, v *cunit, kind int) {
 	if cb.dc.Blocked(v.action, rel) {
 		cb.Blocks++
 		cb.ps.audio.playCodeAt("GUARDARR", cb.pos(v))
-		cb.blockSound(v)
+		cb.blockReact(v) // 0x5051E0 l.64-73
 		return
 	}
 	p := cb.pos(v)

@@ -513,9 +513,10 @@ func (cb *combatSim) beginSwing(rec, action int, act *animation.Action) {
 		if c := strings.ToUpper(strings.TrimSpace(act.Row.Combo)); c != "" {
 			sw.letter = c[len(c)-1]
 		}
-		// Any chain whose current letter is 'A' (A, AA .. AAAAA) is light [C i4];
-		// AI letters stay [H] hero-only.
-		sw.light = cu.hero && sw.letter == 'A'
+		// Any chain whose current letter is 'A' (A, AA .. AAAAA) is light, for
+		// every attacker [C: 0x5048B0 l.61-72 reads buf[+0x226 + +0x233];
+		// 0x501190 l.436-438 appends the letter for every unit; i53].
+		sw.light = sw.letter == 'A'
 	}
 	cu.sw, cu.action = sw, action
 	cb.actionStartFX(cu, act) // emitter slots 0 and 1 (particles_hooks.go)
@@ -898,11 +899,10 @@ func (cb *combatSim) melee(a, v *cunit) {
 	}
 	rel := cb.relAngle(v, a)
 	if cb.dc.Blocked(v.action, rel) {
-		// i4: the original also re-triggers the victim's GUARD2 (0x2D) action.
 		cb.Blocks++
+		cb.blockFX(v)                              // DEFEND slot 5 (particles_hooks.go)
 		cb.ps.audio.playCodeAt("GUARD", cb.pos(v)) // 0x504E68 (i17 Q1.21)
-		cb.blockSound(v)
-		cb.blockFX(v) // DEFEND slot 5 (particles_hooks.go)
+		cb.blockReact(v)
 		return
 	}
 	cb.hitFX(a, v) // attacker script slot 4 on the victim, 0x5048B0 (particles_hooks.go)
@@ -991,16 +991,22 @@ func (cb *combatSim) idleMode(v *cunit) bool {
 	return r != nil && r.Raw[unitOffIdleMode] != 0
 }
 
-// blockSound plays the victim's GUARDR (action 0x2D) row sounds (DEFEND_R).
-// The original re-triggers that action on a block (i4); this port only
-// reproduces its sound, leaving the victim's action state unchanged [H].
-func (cb *combatSim) blockSound(v *cunit) {
-	if v.char == nil || v.char.Actions == nil {
+// blockReact is the block tail of 0x5048B0 (l.194-216) and 0x5051E0
+// (l.64-73) [C: i53]: when the victim has a GUARDR row (0x416DC0(0x2D)) it
+// requests action 0x2D, its row sounds included; a victim already in 0x2D
+// re-requests it only when its clip has finished (0x5045F0 == 0.0). 0x2D
+// plays once and holds its last frame like 0x2B (0x7C7AB0 returns for both),
+// and it still blocks (rules.IsGuarding).
+func (cb *combatSim) blockReact(v *cunit) {
+	if cb.clip(v, "GUARDR") == nil {
 		return
 	}
-	if a, ok := v.char.Actions.Find(animation.ActionKey{Movement: "GUARDR"}); ok {
-		cb.ps.audio.actionSounds(v.rec, cb.pos(v), a, false)
+	if v.action == 0x2D && !cb.clipDone(v) {
+		return
 	}
+	v.sw = nil
+	v.action = 0x2D
+	cb.play(v, "GUARDR", false)
 }
 
 // noRetargetAction lists the victim actions that keep their own target when
@@ -1209,7 +1215,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	if cb.dc.Blocked(v.action, rel) { // "GUARDARR": no damage, arrow consumed
 		cb.Blocks++
 		cb.ps.audio.playCodeAt("GUARDARR", cb.pos(v)) // 0x505441 (i17 Q1.21)
-		cb.blockSound(v)
+		cb.blockReact(v)                              // 0x5051E0 l.64-73
 		return
 	}
 	p := cb.pos(v)

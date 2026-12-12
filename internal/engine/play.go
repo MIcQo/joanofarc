@@ -38,9 +38,11 @@ type playSession struct {
 	uiTakenButtons []platform.MouseButton
 	uiTakenKeys    []platform.Key
 	cam            *input.Camera
-	cutCam         *cutCamera             // script cut-scene camera blend, nil when cut or idle
-	cutTpl         *resources.CameraTrack // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
-	cutSaved       input.Pose             // gameplay camera pose when the cut scene took the camera (slot +0x30)
+	cutCam         *cutCamera              // script cut-scene camera blend, nil when cut or idle
+	stageCam       []resources.CameraTrack // the stage .cm tracks (start_cut_scene_camera)
+	tracks         *world.TrackSet         // the stage .trk unit tracks (unit_tracks.go)
+	cutTpl         *resources.CameraTrack  // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
+	cutSaved       input.Pose              // gameplay camera pose when the cut scene took the camera (slot +0x30)
 	cutSavedOK     bool
 	rts            *input.RTS
 	crit           *criticalStrip // CRITICAL combo strip (critical_play.go)
@@ -189,6 +191,10 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		anims: map[string]*animation.Action{}, Orders: map[int]int{}, rtsAllow: true,
 	}
 	ps.cutTpl = loadCutTemplate(e.FS)
+	if ps.mp != nil && ps.mp.world != nil && ps.mp.stage != nil { // stage .cm (0x4F2F80 -> 0x428E90)
+		ps.stageCam, _ = resources.LoadCM(e.FS, "map/"+ps.mp.world.MapDir+"/"+ps.mp.stage.Node.Name+".cm")
+	}
+	ps.loadStageTracks(e.FS) // stage .trk (0x4F2F80 -> 0x4EBB40)
 	ps.cam.ForcePitch = scheme != input.SchemeFPS
 	ps.cam.ShiftCentre = scheme != input.SchemeFPS
 	ps.cam.ResetPose(scheme == input.SchemeFPS)

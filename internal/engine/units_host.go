@@ -26,6 +26,8 @@ type unitsHost struct {
 	ents   *entities.WorldEntities
 	side   gscript.SideState
 	utypes *entities.UnitTypeTable
+	// TrackIDOf resolves a unit track code (the stage .trk set).
+	TrackIDOf func(name string) int
 	// equipDirty lists units whose equipment a script changed (give_item.go).
 	equipDirty map[int]bool
 	items      *resources.ItemCatalogue
@@ -292,7 +294,7 @@ func (h *unitsHost) SeedMission(w *world.World) {
 			if t == 8 {
 				p = [3]int{sp.Placement.Range}
 			}
-			h.storeTask(int(sp.Recno), t, 1, p, 0) // priority 1 [H], no deadline
+			h.storeTask(int(sp.Recno), t, 1, p, 0) // priority 1 [C: 0x558A60 l.171-181, 0x4E4520], no deadline
 		}
 	}
 	flush()
@@ -457,8 +459,12 @@ const (
 )
 
 func (h *unitsHost) seedPlaces(w *world.World) {
-	// Places: named boxes in world coordinates; the vertical extent is
-	// unbounded and the footprint is centre +- half Width/Length [H].
+	// Places: the +0x3A box of 0x55A090 [C: l.199-258, dis 0x55A710; i53].
+	// HD == 0: world box (X +- W/2, Y +- L/2, Z - 64 .. Z + H + 64). HD != 0:
+	// the box is stored local (-W/2, -L/2, -64)..(W/2, L/2, H + 64) and the
+	// readers (0x4C3330 -> 0x60D5F0) compare raw world points with it, so a
+	// rotated place only holds points near the world origin: an original
+	// quirk, ported as is.
 	for _, st := range w.Stages {
 		for _, pd := range st.Places {
 			if pd.Facility {
@@ -471,7 +477,7 @@ func (h *unitsHost) seedPlaces(w *world.World) {
 			putU32(p.Raw[:], 0x26, uint32(world.NationForKingdom(pd.Kingdom)))
 			putU32(p.Raw[:], 0x1DE, 1)
 			cx, cy := st.Origin[0]+pd.X, st.Origin[1]+pd.Y
-			box := [6]float32{cx - pd.Width/2, cy - pd.Length/2, -1e9, cx + pd.Width/2, cy + pd.Length/2, 1e9}
+			box := placeBox(cx, cy, pd)
 			for i, f := range box {
 				putU32(p.Raw[:], 0x3A+4*i, f32bits(f))
 			}
@@ -491,6 +497,16 @@ func (h *unitsHost) seedPlaces(w *world.World) {
 			}
 		}
 	}
+}
+
+// placeBox is the 0x55A090 place box for a place centred at world (cx, cy)
+// (64.0 = 0x9D0748, 2.0 = 0x9CF794).
+func placeBox(cx, cy float32, pd resources.PlaceDef) [6]float32 {
+	w2, l2 := pd.Width/2, pd.Length/2
+	if pd.HD != 0 {
+		return [6]float32{-pd.Width * 0.5, -pd.Length * 0.5, -64, pd.Width * 0.5, pd.Length * 0.5, pd.Height + 64}
+	}
+	return [6]float32{cx - w2, cy - l2, pd.Z - 64, cx + w2, cy + l2, pd.Height + 64 + pd.Z}
 }
 
 // initUnit fills the type-derived fields of a unit record.
@@ -634,7 +650,10 @@ func (h *unitsHost) SetUnitDir(u int, deg float64) {
 
 // UnitDir is the heading in radians. The sim drives the degrees at +0x1E and
 // never refreshes the cached radians at +0x1A, so the radians are derived from
-// +0x1E [H]; set_unit_dir and the .UNI seed write both fields.
+// +0x1E (the original's +0x1A is the actual heading, +0x1E the desired one;
+// the port's sim stores its actual heading at +0x1E) [C: 0x655680, 0x4FF850,
+// 0x50AC00; i53]; get_unit_dir truncates (core.go). set_unit_dir and the .UNI
+// seed write both fields.
 func (h *unitsHost) UnitDir(u int) float64 {
 	if up, ok := h.ents.Units.Get(int32(u)); ok {
 		return float64(up.Heading) * 0.017453292
@@ -929,7 +948,14 @@ func (h *unitsHost) CurrOrder(u int) int {
 	return 0
 }
 
-func (h *unitsHost) TrackID(name string) int { return 0 }
+// TrackID is 0x4EC320 on the stage track set (unit_tracks.go): the id of the
+// track whose code matches name (stricmp), 0 when none.
+func (h *unitsHost) TrackID(name string) int {
+	if h.TrackIDOf == nil {
+		return 0
+	}
+	return h.TrackIDOf(name)
+}
 
 func (h *unitsHost) CharMoveMode() int { return h.CharMove }
 

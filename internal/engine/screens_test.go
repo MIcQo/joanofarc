@@ -71,3 +71,27 @@ func ui_bag(code string, items *resources.ItemCatalogue) ui.BagItem {
 	d, _ := items.ByCode(code)
 	return ui.BagItem{Code: d.Code, W: max(1, d.Width), H: max(1, d.Height), Stack: 1}
 }
+
+// A bought item takes its level from the shop stock entry (0x6C5A00 ->
+// 0x456CD0 +4 = entry +0xA); a -1 entry is the type's level (loader 0x4CE630).
+func TestShopPurchaseLevelFromStock(t *testing.T) {
+	fsys := dataFS(t)
+	items, err := resources.LoadItems(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok := items.ByCode("Bkstar")
+	if !ok {
+		t.Skip("no Bkstar")
+	}
+	for _, tc := range []struct{ stock, want int }{{7, 7}, {-1, d.MinLevel}} {
+		bag := newHeroBag(&entities.Unit{}, items)
+		b := &ui.BuyState{Gold: 1 << 20, Bag: bag, Stock: []ui.ShopItem{{Code: d.Code, Price: 1, Qty: -1, Level: tc.stock, W: max(1, d.Width), H: max(1, d.Height), Stack: 1}}}
+		if !b.Buy(0) {
+			t.Fatal("buy refused")
+		}
+		if got := bag.Items(); len(got) != 1 || got[0].Level != tc.want {
+			t.Fatalf("stock level %d: bag %+v, want level %d", tc.stock, got, tc.want)
+		}
+	}
+}

@@ -26,9 +26,10 @@ import (
 const (
 	dayMinutesPerMs = float32(24.0) / 60 / 1000 // 0x9D3D74 / 0x9CF9CC / 0x9CF778
 	dayWrapMinute   = float32(1440)             // literal 1440.0 in 0x476BB0
-	// defaultDayMinute is the clock of a session without set_game_start_date
-	// (the stage preview's noon) [H].
-	defaultDayMinute = float32(720)
+	// defaultDayMinute is the clock of a session without set_game_start_date:
+	// mission init 0x479720 -> 0x495290 sets the calendar clock DAT_00A47BB4
+	// to 0.0, midnight [C: i53].
+	defaultDayMinute = float32(0)
 )
 
 // dayClock is the engine side of the time of day: the live clock and the

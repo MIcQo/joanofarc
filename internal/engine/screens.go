@@ -468,7 +468,14 @@ func (b *heroBag) Add(it ui.BagItem) bool {
 				var rec [entities.ContainerItemRecSize]byte
 				rec[itRecType], rec[itRecType+1] = byte(id), byte(id>>8)
 				rec[itRecStack] = byte(max(1, it.Stack))
-				rec[itRecLevel] = byte(b.items.Items[id-1].MinLevel) // a fresh item starts at its MinLevel [H]
+				// Level of the shop stock entry (0x6C5A00 -> 0x456CD0 +4 = entry
+				// +0xA); -1 in sellitem.res is the type's level +0x36, as the
+				// loader 0x4CE630 resolves it [C: i52].
+				lv := it.Level
+				if lv < 0 {
+					lv = b.items.Items[id-1].MinLevel
+				}
+				rec[itRecLevel] = byte(lv)
 				rec[itRecCol], rec[itRecRow] = byte(c), byte(r)
 				b.c.Items.Add(rec)
 				return true

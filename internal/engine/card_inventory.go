@@ -254,9 +254,9 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 		}
 		c.mx, c.my = int(x), int(y)
 	}
-	h.cardSwitch(ps, press)
 	u := h.cardUnit(ps)
 	if u == nil {
+		h.cardSwitch(ps, press)
 		return
 	}
 	// Buttons fire on the press edge [H: 0x6218C0 may report the release].
@@ -274,6 +274,9 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 			}
 			return
 		}
+	}
+	if h.cardSwitch(ps, press) { // after the buttons, before the pages (0x6F7780 l.92)
+		return
 	}
 	if c.right == ui.RightCombo {
 		if press {

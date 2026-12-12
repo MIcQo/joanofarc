@@ -61,9 +61,54 @@ func TestObjectiveListEnableInsertsFront(t *testing.T) {
 	if o.State != BannerShown {
 		t.Errorf("state %d at 4 s", o.State)
 	}
+	// 0x704810: shown until 12000 ms after the fade-in start, then a fade-out
+	// whose alpha truncates to 0 at 2989 ms (the old port hid it at 12000).
 	o.Settle(1000 + ObjectiveShownMs)
+	if o.Visible != 1 || o.State != BannerFadeOut || o.Stamp != 1000+ObjectiveShownMs {
+		t.Errorf("banner %d/%d/%d at %d ms, want fading out", o.Visible, o.State, o.Stamp, ObjectiveShownMs)
+	}
+	o.Settle(1000 + ObjectiveShownMs + 2989)
 	if o.Visible != 0 || o.State != BannerHidden {
-		t.Errorf("banner %d/%d after %d ms", o.Visible, o.State, ObjectiveShownMs)
+		t.Errorf("banner %d/%d after the fade-out", o.Visible, o.State)
+	}
+}
+
+// The banner timeline of 0x704810 (fade-in 2000, shown to 12000, fade-out
+// 2989) is the same stepped at 2 ms and at 33 ms.
+func TestObjectiveBannerTimelineFrameLength(t *testing.T) {
+	at := func(step uint32) map[uint32]int {
+		var o ObjectiveList
+		o.Add(1)
+		o.SetEnabled(1, false, 0, 0)
+		o.SetEnabled(1, true, 5, 1000)
+		got := map[uint32]int{}
+		for now := uint32(1000); now <= 17000; now += step {
+			o.Settle(now)
+			if now%66 == 0 {
+				got[now] = int(o.State)*2 + int(o.Visible)
+			}
+		}
+		return got
+	}
+	a, b := at(2), at(33)
+	for k, v := range b {
+		if a[k] != v {
+			t.Fatalf("at %d ms: 2 ms gives %d, 33 ms %d", k, a[k], v)
+		}
+	}
+	var o ObjectiveList
+	o.Add(1)
+	o.SetEnabled(1, false, 0, 0)
+	o.SetEnabled(1, true, 5, 0)
+	for _, c := range []struct {
+		now   uint32
+		state int
+		vis   uint8
+	}{{1999, BannerFadeIn, 1}, {2000, BannerShown, 1}, {11999, BannerShown, 1}, {12000, BannerFadeOut, 1}, {14988, BannerFadeOut, 1}, {14989, BannerHidden, 0}} {
+		o.Settle(c.now)
+		if int(o.State) != c.state || o.Visible != c.vis {
+			t.Fatalf("at %d: state %d visible %d, want %d %d", c.now, o.State, o.Visible, c.state, c.vis)
+		}
 	}
 }
 

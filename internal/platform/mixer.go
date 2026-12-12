@@ -321,7 +321,7 @@ func (m *Mixer) SlotPlaying(slot int) bool {
 	return slot >= 1 && slot <= SFXSlots && m.slots[slot-1].Active && m.dev.Busy(slot-1)
 }
 
-// Update reaps finished sources so their slots become free again. [H] The
+// Update reaps finished sources so their slots become free again. [C: 0x470F80, 0x4E5FC0 l.122-123, 0x45F450, 0x59FD60, 0x493340] The
 // original frees a slot by unqueueing the finished buffer (0x59F4B0) from a
 // per-frame path that was not located; without a reaper non-positional plays
 // would fail after 12 completed sounds.

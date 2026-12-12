@@ -2,9 +2,11 @@ package engine
 
 import (
 	"math"
+	"path"
 	"strings"
 
 	"joanofarc/internal/animation"
+	meshfmt "joanofarc/internal/format/mesh"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources/vfs"
@@ -41,6 +43,7 @@ func structureClass(class int) bool {
 // buildStructures makes the structure set of a mission world.
 func buildStructures(vf *vfs.FS, w *world.World) *structure.Set {
 	set := structure.NewSet()
+	set.ClipMs = structClipLengths(vf)
 	if vf == nil || w == nil {
 		return set
 	}
@@ -251,5 +254,56 @@ func (cb *combatSim) tickStructures() {
 	if cb.structs != nil {
 		cb.structs.HeroNation = cb.structHeroNation()
 		cb.structs.Tick(cb.clock)
+	}
+}
+
+// structClipLengths times gate, break and box clips by the clip of the
+// structure model's .AM2 library (<dir>/anim/<model>.am2): EndMs - StartMs of
+// the clip whose name matches (case-insensitive); a missing model, library or
+// clip is 0 ms (structure.DefaultClipMs) [C: 0x41D280, 0x48C890, 0x48A070;
+// i53]. [H] the base model's library is used for every level (level model
+// swaps of ObjectLevel.Model are not followed).
+func structClipLengths(vf *vfs.FS) func(*structure.Structure, string) uint32 {
+	libs := map[string]*meshfmt.AM2{}
+	lib := func(s *structure.Structure) *meshfmt.AM2 {
+		m := strings.TrimSpace(s.Proto.Model)
+		if vf == nil || m == "" || strings.EqualFold(m, "none") {
+			return nil
+		}
+		base := strings.TrimSuffix(m, path.Ext(m))
+		key := strings.ToLower(s.Proto.Dir + "|" + base)
+		if l, ok := libs[key]; ok {
+			return l
+		}
+		var l *meshfmt.AM2
+		for _, rel := range []string{s.Proto.Dir + "/anim/" + base + ".am2", s.Proto.Dir + "/" + base + ".am2"} {
+			e, ok := vf.Resolve(rel)
+			if !ok {
+				continue
+			}
+			if b, err := vf.ReadFile(e.RelPath); err == nil {
+				if a, err := meshfmt.ParseAM2(b); err == nil {
+					l = a
+					break
+				}
+			}
+		}
+		libs[key] = l
+		return l
+	}
+	return func(s *structure.Structure, clip string) uint32 {
+		l := lib(s)
+		if l == nil {
+			return 0
+		}
+		for _, c := range l.Clips {
+			if strings.EqualFold(strings.TrimSpace(c.Name), clip) {
+				if d := c.EndMs - c.StartMs; d > 0 {
+					return uint32(d)
+				}
+				return 0
+			}
+		}
+		return 0
 	}
 }

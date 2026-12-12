@@ -604,18 +604,64 @@ func (c *Camera) edgeDir(f *Frame, fx, fy, rx, ry float32) (dx, dy float32, ok b
 	return bx*cs - by*sn, bx*sn + by*cs, true
 }
 
-// TrackPlayer plays one .cm CreateCameraAnimatedTrack. Every pose field is
-// interpolated linearly on its raw value between the two keys around the
-// current time, so the unwrapped h_dir (up to 532° in S2L1) turns the long way
-// exactly as authored; at a key time the pose equals that key [S: the
-// original's interpolation mode (linear vs spline) is not decoded].
+// TrackPlayer plays one .cm camera track the way 0x427D90 does [C: i52,
+// i53]: the position (x, y, z) is the cubic Hermite 0x4279B0 between the two
+// keys around the current time, with the Catmull-Rom tangents 0x429D00 /
+// 0x429A60 computes when the track is built (m[i] = 0.5(P[i]-P[i-1]) +
+// 0.5(P[i+1]-P[i]), a missing neighbour being the key itself); h_dir, v_dir,
+// rot_a and cam_dist are linear on their raw values (0x427BB0), so the
+// unwrapped h_dir (up to 532° in S2L1) turns the long way as authored. At a
+// key time the pose equals that key. [H] the original truncates the track
+// time to whole ms (ftol); the port keeps the fraction.
 type TrackPlayer struct {
 	Track  resources.CameraTrack
 	TimeMs float64
+	tan    [][3]float32
 }
 
 // NewTrackPlayer starts track t at time 0.
-func NewTrackPlayer(t resources.CameraTrack) *TrackPlayer { return &TrackPlayer{Track: t} }
+func NewTrackPlayer(t resources.CameraTrack) *TrackPlayer {
+	return &TrackPlayer{Track: t, tan: TrackTangents(t)}
+}
+
+// TrackTangents is the 0x429D00 loop over 0x429A60(P[i-1], P[i], P[i+1], 0):
+// m = ((P[i]-P[i-1]) * 0.5) + ((P[i+1]-P[i]) * 0.5) in float32, the first
+// and last keys using themselves as the missing neighbour.
+func TrackTangents(t resources.CameraTrack) [][3]float32 {
+	ks := t.Keyframes
+	out := make([][3]float32, len(ks))
+	p := func(i int) [3]float32 { return [3]float32{ks[i].X, ks[i].Y, ks[i].Z} }
+	for i := range ks {
+		pr, nx := i-1, i+1
+		if pr < 0 {
+			pr = i
+		}
+		if nx >= len(ks) {
+			nx = i
+		}
+		a, c, n := p(pr), p(i), p(nx)
+		for j := 0; j < 3; j++ {
+			out[i][j] = (c[j]-a[j])*0.5 + (n[j]-c[j])*0.5
+		}
+	}
+	return out
+}
+
+// hermite is 0x4279B0: ((P0*h00 + m0*h10) + m1*h11) + P1*h01 in float32,
+// h00 = 2f³-3f²+1, h10 = f³-2f²+f, h11 = f³-f², h01 = 3f²-2f³.
+func hermite(p0, m0, p1, m1 [3]float32, f float32) [3]float32 {
+	f2 := f * f
+	f3 := f2 * f
+	h01 := 3*f2 + -2*f3
+	h11 := f3 - f2
+	h10 := (f3 - 2*f2) + f
+	h00 := (2*f3 - 3*f2) + 1
+	var out [3]float32
+	for j := 0; j < 3; j++ {
+		out[j] = ((p0[j]*h00 + m0[j]*h10) + m1[j]*h11) + p1[j]*h01
+	}
+	return out
+}
 
 // Advance moves the clock by dtMs.
 func (tp *TrackPlayer) Advance(dtMs int) { tp.TimeMs += float64(dtMs) }
@@ -641,6 +687,9 @@ func (tp *TrackPlayer) PoseAt(ms float64) Pose {
 	if len(ks) == 0 {
 		return Pose{}
 	}
+	if len(tp.tan) != len(ks) {
+		tp.tan = TrackTangents(tp.Track)
+	}
 	key := func(k resources.CameraKeyframe) Pose {
 		return Pose{X: k.X, Y: k.Y, Z: k.Z, HDir: k.HDir, VDir: k.VDir, Roll: k.RotA, Dist: k.CamDist}
 	}
@@ -658,8 +707,9 @@ func (tp *TrackPlayer) PoseAt(ms float64) Pose {
 		}
 		u := float32((ms - t0) / (t1 - t0))
 		a, b := key(ks[i-1]), key(ks[i])
-		lerp := func(x, y float32) float32 { return x + (y-x)*u }
-		return Pose{X: lerp(a.X, b.X), Y: lerp(a.Y, b.Y), Z: lerp(a.Z, b.Z),
+		lerp := func(x, y float32) float32 { return (y-x)*u + x } // 0x427BB0
+		pos := hermite([3]float32{a.X, a.Y, a.Z}, tp.tan[i-1], [3]float32{b.X, b.Y, b.Z}, tp.tan[i], u)
+		return Pose{X: pos[0], Y: pos[1], Z: pos[2],
 			HDir: lerp(a.HDir, b.HDir), VDir: lerp(a.VDir, b.VDir), Roll: lerp(a.Roll, b.Roll), Dist: lerp(a.Dist, b.Dist)}
 	}
 	return key(ks[len(ks)-1])

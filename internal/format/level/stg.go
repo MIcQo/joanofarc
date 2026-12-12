@@ -75,6 +75,9 @@ type CameraTrack struct {
 	MapName   string
 	TrackName string
 	Keyframes []CameraKeyframe
+	// Animated: a CreateCameraAnimatedTrack block (record +2 = 1, 0x428E90);
+	// start_cut_scene_camera plays only these (0x428850).
+	Animated bool
 }
 
 type rawBlock struct {
@@ -277,7 +280,7 @@ func ParseCM(b []byte) ([]CameraTrack, error) {
 			!strings.EqualFold(blk.kind, "CreateCameraTrack") {
 			continue
 		}
-		var tr CameraTrack
+		tr := CameraTrack{Animated: strings.EqualFold(blk.kind, "CreateCameraAnimatedTrack")}
 		var cur *CameraKeyframe
 		flush := func() {
 			if cur != nil {

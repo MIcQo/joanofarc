@@ -168,6 +168,7 @@ table). Confidence tags as in FACTS: [C] read in code, [S] strong inference,
   that fills type `+0x1B1..+0x1BE` is not identified. The three
   `DAT_00A69CD8..E0` arguments are a zero vector that many functions read,
   not a colour, so the decal's tint is unknown.
+  > 2026-12-12 correction: i50 corrects the two entries above: `+0x48` is the camera's active far clip plane written by 0x6141A0 (RTS far end 8000.0, section 2(a)), and the glow key is `HasLight2d` with a white tint (section 2(b)).
 - Movies (mode 14) are not ramped because the port draws them with their own
   batch, outside the scene ramp target. The original presents them through
   the same D3D device, so they should be ramped [H, left].

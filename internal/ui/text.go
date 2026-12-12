@@ -174,7 +174,7 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 //
 // N outside 1..9 prints nothing (a selector skips its {...} group); an unknown
 // type letter prints nothing. Alternatives are copied without expansion.
-// [H] A code whose N (1..9) exceeds the Go arguments is copied verbatim (the
+// [C: 0x5A31E0 l.233-248] A code whose N (1..9) exceeds the Go arguments is copied verbatim (the
 // original reads past its argument list); this keeps two-pass strings such as
 // "Press %%1s" working when the first pass has fewer arguments.
 func Format(tmpl string, args ...any) string {

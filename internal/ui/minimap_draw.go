@@ -338,13 +338,15 @@ func minimapGold(l Layout, m *MinimapModel, view minimap.View) *DrawList {
 
 // minimapPings is 0x71A3B0 for every active ping: the visible rings of the
 // 1125 ms cycle, sprite prefix by owner, scaled by settlement and zoom,
-// centred on the territory and clipped to the panel, layer 8, white.
-// [H] the centre uses the unrotated window mapping (W-211 + x, 10 + y).
-// [H] exZoom1 is taken equal to the current extent when no zoom-1 grid is
-// known to the model (scale factor 1).
+// centred on the territory and clipped to the panel, layer 8, white. The
+// centre is turned with the minimap rotation (minimap.PingCentre, 0x71A3B0
+// [C: i52]). exZoom1 falls back to the current extent when the model knows no
+// zoom-1 grid (scale factor 1); the original always has minires +0x29 [C: dis
+// 0x71A48C-0x71A4D3, i52], so the fallback only covers missing data.
 func minimapPings(a Assets, l Layout, m *MinimapModel, view minimap.View, ex float32) *DrawList {
 	out := &DrawList{}
-	panel := Rect{l.W - int(minimap.PanelRightIn), int(minimap.PanelTop), int(minimap.PanelSize), int(minimap.PanelSize)}
+	left, top := l.W-int(minimap.PanelRightIn), int(minimap.PanelTop)
+	panel := Rect{left, top, 200, 200} // source clipped to 0..199 (0x71A3B0)
 	ex1 := ex
 	if rows, cols := tileGrid(a, m.Stage+"W", 1); rows > 0 && cols > 0 {
 		ex1 = float32(int(m.WorldW) / cols)
@@ -355,19 +357,19 @@ func minimapPings(a Assets, l Layout, m *MinimapModel, view minimap.View, ex flo
 			continue
 		}
 		sc := minimap.PingScale(p.Settlement, ex1, ex)
-		cx, cy := view.Place(p.X, p.Y, float32(l.W), 0)
+		cx, cy := minimap.PingCentre(view, int32(p.X), int32(p.Y), m.Rotation)
 		for _, r := range rings {
 			name := fmt.Sprintf("%s%d", minimap.PingPrefix(p.Owner, m.HeroNation), r)
 			row, ok := a.Sprite(tableMiniMP, name)
 			if !ok {
 				continue
 			}
-			w, h := int(float32(row.Width)*sc), int(float32(row.Height)*sc)
-			if w <= 0 || h <= 0 {
+			x0, y0, x1, y1, ok := minimap.PingSprite(cx, cy, row.Width, row.Height, sc)
+			if !ok || x1 <= x0 || y1 <= y0 {
 				continue
 			}
 			out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD - 1, Table: tableMiniMP, Sprite: name,
-				X: int(cx) - w/2, Y: int(cy) - h/2, DstW: w, DstH: h, Clip: panel, Color: White})
+				X: left + int(x0), Y: top + int(y0), DstW: int(x1 - x0), DstH: int(y1 - y0), Clip: panel, Color: White})
 		}
 	}
 	return out
@@ -376,7 +378,7 @@ func minimapPings(a Assets, l Layout, m *MinimapModel, view minimap.View, ex flo
 // appendMinimapFogOverlay draws the hidden cells of the mask as black alpha-0x80
 // rectangles over the 199x199 panel, turned with the minimap rotation (the
 // overlay quad of 0x70E500, layer 9). One run of hidden cells in a mask row
-// is one rectangle. [H] the 200-texel mask maps 1:1 to panel pixels (the
+// is one rectangle. [C: 0x70E500, 0x6332B0] the 200-texel mask maps 1:1 to panel pixels (the
 // quad shows texels 0..199 in 199 pixels; the last column is clipped).
 // appendMinimapFogOverlay appends the rectangles to out (they are many: no
 // intermediate list).

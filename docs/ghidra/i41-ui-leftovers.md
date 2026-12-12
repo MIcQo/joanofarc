@@ -488,6 +488,7 @@ then implement steps 1-5.
 
 **Go spec.** Cosmetic; add when item glow decals are rendered. The type fields are loaded with the item type
 record (loader not re-read).
+> 2026-12-12 correction: i50 section 2(b) corrects G4: the key is `HasLight2d` (+ `Light2dRange`, X, Y, Z read positionally by 0x4A0160), and the decal is white with alpha trunc(fade*255). `DAT_00A69CD8..E0` are stored but never read by the draw.
 
 ---
 

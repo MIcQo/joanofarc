@@ -149,7 +149,7 @@ func TestSilentRuntimeIsNilSafe(t *testing.T) {
 	cb, a, v := synthetic(t) // ps.audio == nil: headless and captures stay silent
 	a.sw, a.action = &swing{action: 0x1C, hit: swingHS(0, 100), dmg: 2, done: map[int]bool{}}, 0x1C
 	cb.tick(33)
-	cb.blockSound(v)
+	cb.blockReact(v)
 	var rt *AudioRuntime
 	rt.Advance(10)
 	rt.actionSounds(1, [3]float32{}, nil, false)

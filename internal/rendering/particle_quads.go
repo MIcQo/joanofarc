@@ -191,7 +191,7 @@ func BuildParticleQuads(e *ParticleQuadEmitter, view *ParticleQuadView, ps []Par
 			if !axisReady {
 				ax := vNorm(e.Axis)
 				// toCam = cam - (cam + (cos h, sin h, 0) * 100), normalised
-				// (0x7B24B4 = cos, 0x7B2404 = sin). [H] h is taken as the
+				// (0x7B24B4 = cos, 0x7B2404 = sin). [C: dis 0x68035D-0x68038C, 0x6141A0 l.31] h is taken as the
 				// camera yaw pose[4] (the pose copy target was not traced).
 				yaw := float64(view.Yaw)
 				toCam := vNorm(v3{-float32(math.Cos(yaw) * 100), -float32(math.Sin(yaw) * 100), 0})

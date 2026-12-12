@@ -140,7 +140,7 @@ func (sec *Sector) addDecor(lo, hi [3]float32) {
 
 // decorFade is 0x5F3FE0 / 0x5F41F0 for the sector's decoration batch: the
 // planar distance from the camera eye to the batch box centre gives the
-// alpha (SectorFade). [H] the camera point +0xA4/+0xA8 is taken as the eye.
+// alpha (SectorFade). [C: 0x6141A0 l.31-35, 0x5F3FE0, 0x5F41F0] the camera point +0xA4/+0xA8 is taken as the eye.
 func (sec *Sector) decorFade(eye mgl32.Vec3) (alpha uint8, draw bool) {
 	cx, cy := (sec.decorMin[0]+sec.decorMax[0])/2, (sec.decorMin[1]+sec.decorMax[1])/2
 	dx, dy := float64(eye[0]-cx), float64(eye[1]-cy)

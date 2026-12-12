@@ -48,7 +48,7 @@ type minimapState struct {
 // action 0x2D flips the zoom, plays MAP_BUTTON and refreshes the window
 // (0x714040, recomputed by the next model); ignored while Alt is held. In
 // RTS mode the call goes to the minimap click 0x717240 instead (no toggle).
-// [H] the joypad scheme's manual level edge (+0x29) is the sampler's
+// [C: 0x70EB20] the joypad scheme's manual level edge (+0x29) is the sampler's
 // pressed edge here.
 func (m *minimapState) zoomKey(f *input.Frame, rts bool, play func(code string)) bool {
 	if f == nil || rts || !f.IsPressed(actMinimapZoom) || f.Alt {
@@ -121,8 +121,8 @@ func territoryShapes(d resources.TerritoryDef, dx, dy float32) []minimap.Shape {
 }
 
 // slotShapes are the script vision areas (set_minimap_*_vision_area_enable)
-// for ids 1..10 in id order; other ids are ignored [H: the setters index
-// +0x2F7+id without a range check]. Coordinates are truncated to int [H].
+// for ids 1..10 in id order; other ids are ignored [C: 0x7196E0, 0x70EC50 l.203-226, dis 0x71996D; the setters index
+// +0x2F7+id without a range check]. Coordinates are truncated to int [C: 0x7196E0, 0x70EC50 l.203-226, dis 0x71996D].
 func slotShapes(v map[int]gscript.VisionArea, dx, dy float32) []minimap.Shape {
 	var out []minimap.Shape
 	for id := 1; id <= minimap.RevealSlots; id++ {

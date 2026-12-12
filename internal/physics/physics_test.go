@@ -146,8 +146,12 @@ func TestMoverAndTurning(t *testing.T) {
 	if HeadingTo([3]float32{}, [3]float32{-1, 0, 0}) != 180 || HeadingTo([3]float32{}, [3]float32{0, -1, 0}) != 270 {
 		t.Fatal("HeadingTo")
 	}
-	if ChooseGait(499, 50) != Walk || ChooseGait(500, 50) != Run {
+	// [C] 0x52DAA0: walk when the path length <= WK_DIST (50, no scale).
+	if ChooseGait(50, 50) != Walk || ChooseGait(50.01, 50) != Run || ChooseGait(499, 50) != Run {
 		t.Fatal("ChooseGait")
+	}
+	if l := PathLength3D([][3]float32{{0, 0, 0}, {3, 4, 0}, {3, 4, 12}}); l != 17 {
+		t.Fatalf("PathLength3D = %v, want 17 (3-D sum)", l)
 	}
 	def := resources.UnitDef{WalkSpeed: 3, RunSpeed: 5, ShiftBackSpeed: 1}
 	// [C] 0x52DAA0: walk 3 → 3.9 m/s = 179.8 u/s ≈ 5.93 u per 33 ms tick;

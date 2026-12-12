@@ -128,16 +128,28 @@ func reached(p, wp [3]float32, r float32) bool {
 	return dx*dx+dy*dy <= r*r
 }
 
-// WalkDistanceScale converts GAMEPLAY.RES WK_DIST to units: its comment says
-// a unit walks paths shorter than 500 while the stored value is 50 [H].
-const WalkDistanceScale = 10
-
-// ChooseGait picks Walk for paths shorter than WK_DIST × 10 units, else Run.
+// ChooseGait is the 0x52DAA0 gait choice: the unit walks when the path
+// length +0x40E is at most WK_DIST and runs when (float)WK_DIST < length
+// [C: loader 0x51C680 stores atoi after "[WK_DIST]", i.e. 50 with no scale;
+// dis 0x52EAB5-0x52EAE4; i52].
 func ChooseGait(pathLength float32, wkDist int) Gait {
-	if pathLength < float32(wkDist*WalkDistanceScale) {
-		return Walk
+	if float32(wkDist) < pathLength {
+		return Run
 	}
-	return Run
+	return Walk
+}
+
+// PathLength3D is the 0x505DD0 path length +0x40E: the sum of
+// sqrt(dx²+dy²+dz²) over consecutive nodes [C: dis 0x506112-0x5061D8]
+// (float accumulation; the port's node list starts at the unit, [H] whether
+// the original list holds the start point).
+func PathLength3D(pts [][3]float32) float32 {
+	var l float32
+	for i := 1; i < len(pts); i++ {
+		dx, dy, dz := pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1], pts[i][2]-pts[i-1][2]
+		l += float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
+	}
+	return l
 }
 
 // PathLength sums the 2D lengths of a travel-order point list.

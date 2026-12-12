@@ -27,9 +27,6 @@ const (
 	// Resource/cutscene.cm runs 15 keys over 0..5200 ms [C i9 Q6]. The engine
 	// overrides it with the value read from the file (WorldState.CutMoveMs).
 	DefaultCutMoveMs = 5200
-	// CameraPathMs is the duration of a start_cut_scene_camera path (the
-	// original plays a named path asset of unknown length) [H].
-	CameraPathMs = 3000
 	// DialogMsPerChar is the typewriter rate of unvoiced dialogs: the dialog
 	// manager (ctor 0x63C000, +2) holds 40.0 chars/s and the entry finishes
 	// when ftol(progress) reaches strlen(text) (0x63B830) [C i9 Q5]. The script
@@ -53,6 +50,15 @@ const (
 	// MaxEndConditions is the capacity of the end-condition table (0x471E20).
 	MaxEndConditions = 40
 )
+
+// ftolF is __ftol: truncation toward zero, 0x80000000 for values out of the
+// int32 range (and NaN).
+func ftolF(v float64) int32 {
+	if v != v || v >= 2147483648 || v < -2147483648 {
+		return math.MinInt32
+	}
+	return int32(v)
+}
 
 // EndCondition is one 0x1A byte record at 0xA5929B + (idx-1)*0x1A (0x65A390,
 // 0x65A4A0, 0x65A6A0, 0x65A720, 0x65A810) plus the two strings of end_con.cpp
@@ -353,7 +359,11 @@ type WorldState struct {
 	DialogClickMode bool
 	dialogAdvance   bool // manager+1: a click arrived while every line was done
 	// CutMoveMs is the length of the cut_scene_move camera track (0 = DefaultCutMoveMs).
-	CutMoveMs          int
+	CutMoveMs int
+	// CameraTrackMs maps the lower-case track_name of every animated
+	// (CreateCameraAnimatedTrack) track of the stage .cm files to its last
+	// key time (ms); start_cut_scene_camera reads it (0x428850).
+	CameraTrackMs      map[string]int
 	Buy, Brief, Letter Modal
 	// BuyShop and BuySeller are the arguments of the open start_buy_interface
 	// (shop facility recno, seller unit recno); LetterItem is the item type
@@ -1277,12 +1287,9 @@ func registerWorld(r Registry, p Predicates) {
 		if rl, ok := c.Host.(RecruitLister); ok {
 			return Int(rl.RecruitListID(code)), nil
 		}
-		w := ws(c)
-		id, ok := w.Recruit[code]
-		if !ok { // a host without unit\recruit.res: allocate ids in request order [H]
-			id = len(w.Recruit) + 1
-			w.Recruit[code] = id
-		}
+		// Without unit\recruit.res the original finds no entry: 0 [C:
+		// 0x4CAD00, i53]; ids a script set earlier are kept.
+		id := ws(c).Recruit[code]
 		return Int(id), nil
 	})
 	fac := func(name string, f func(c *Ctx, a Args, fa *Facility)) {
@@ -1484,8 +1491,22 @@ func registerWorld(r Registry, p Predicates) {
 		if !c.Host.UnitValid(a.Int(0)) {
 			return Int(0), nil
 		}
+		// 0x428850 [C: i53; dis 0x4288AB-0x4288D4]: the named stage .cm
+		// track must be animated (type 1); start = now + delay, end = start
+		// + ftol(lastKey.time / speed) (fild +0x9E, fdivs +0x46). With loop
+		// (+0x44) the window shifts at its end forever. The shipped call
+		// (S2L1 "joan_cut_scene_1", speed 1.0) runs 52000 ms. [H] a missing
+		// name reads a garbage record in the original; the port returns 0.
 		w, t := ws(c), now(c)
-		w.Cut.CameraEnd = t + int64(a.Int(2)) + CameraPathMs
+		ms, ok := w.CameraTrackMs[strings.ToLower(a.Str(1))]
+		if !ok {
+			return Int(0), nil
+		}
+		start := t + int64(a.Int(2))
+		w.Cut.CameraEnd = start + int64(ftolF(float64(ms)/float64(float32(a.Float(3)))))
+		if a.Int(4) != 0 {
+			w.Cut.CameraEnd = math.MaxInt64
+		}
 		w.Camera = append(w.Camera, CameraCmd{Clock: t, Name: "cut_scene_camera", Args: argStrings(a)})
 		return Int(1), nil
 	})

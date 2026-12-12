@@ -68,3 +68,24 @@ func TestPulse(t *testing.T) {
 		t.Fatalf("wraps mod 512: %d", p)
 	}
 }
+
+// The ping centre turns with the rotation (0x71A3B0 jump table 0x71A9E4):
+// r2 is the original's (-x, -y) quirk, off the panel.
+func TestPingCentreRotation(t *testing.T) {
+	v := View{X0: 1000, YTop: 2000, Ex: 400, Ey: 400}
+	// (1100, 1900): x = 100*0.5 = 50, y = 100*0.5 = 50; (1150, 1960): 75, 20.
+	for _, c := range []struct {
+		rot    int
+		wx, wy int32
+	}{{0, 75, 20}, {1, 20, 125}, {2, -75, -20}, {3, 180, 75}} {
+		if x, y := PingCentre(v, 1150, 1960, c.rot); x != c.wx || y != c.wy {
+			t.Errorf("rot %d: (%d,%d), want (%d,%d)", c.rot, x, y, c.wx, c.wy)
+		}
+	}
+	if x0, y0, x1, y1, ok := PingSprite(75, 20, 16, 16, 1); !ok || x0 != 67 || y0 != 12 || x1 != 83 || y1 != 28 {
+		t.Errorf("sprite %d %d %d %d %v", x0, y0, x1, y1, ok)
+	}
+	if _, _, _, _, ok := PingSprite(-75, -20, 16, 16, 1); ok {
+		t.Error("the r2 quirk centre is off the panel")
+	}
+}

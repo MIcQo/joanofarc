@@ -59,6 +59,20 @@ func (rt *aiRuntime) attachPaths(gp *resources.GameplayConfig) {
 	rt.paths = p
 	if rt.ps != nil && rt.ps.mp != nil {
 		rt.ps.mp.paths = rt
+		if gp != nil {
+			wk := gp.WkDist
+			// 0x52DAA0 gait: gated on +0x1E2 == 0 (not riding, 0x52EAAC)
+			// and the airborne latch +0x213 == 0 (0x52EB88) [C: i52].
+			rt.ps.mp.walkGait = func(a *missionActor, l float32) bool {
+				if rt.ps.mountOf(int(a.recno)) != 0 {
+					return false
+				}
+				if en := rt.ents[int(a.recno)]; en != nil && en.airborne {
+					return false
+				}
+				return physics.ChooseGait(l, wk) == physics.Walk
+			}
+		}
 	}
 }
 

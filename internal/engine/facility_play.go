@@ -156,7 +156,9 @@ func (m *missionScript) seedFacilities(w *world.World) {
 				Box:   [6]float32{x - hw, y - hl, pd.Z - 64, x + hw, y + hl, pd.Z + pd.Height + 64},
 				X:     x, Y: y, Z: pd.Z, HeadingDeg: pd.HD,
 			}
-			f.link = f.Recno // [H] +0x91 is the barrack's own facility
+			// +0x91 starts 0 (ctor 0x468300 memsets +0x79..+0x98); only
+			// barrack_set_recruit_list 0x654F10 writes it [C: i53].
+			f.link = 0
 			if class == 16 {
 				f.ws = &workshopQueue{}
 				// 0x46B840: the token after RECRUIT_LIST is the fund mode, the
@@ -461,11 +463,11 @@ func (f *liveFacility) barrackRecruit(typ, group, n int) {
 // for the leader's group (recruitUnassign without a leader); the gold and the
 // pool are charged with the screen's pending totals. [H] the barrack screen
 // that fills wanted / cost is not reachable in play yet.
-func (m *missionScript) barrackConfirm(f *liveFacility, wanted [6]int, leaderGroup int, cost int) {
-	group := leaderGroup
-	if group == 0 {
-		group = recruitUnassign
-	}
+//
+// group is the leader's +0x31 group, even 0; the caller passes
+// recruitUnassign (9999) only without a valid leader [C: 0x6BDC00 l.13-16,
+// 45-52; i53].
+func (m *missionScript) barrackConfirm(f *liveFacility, wanted [6]int, group int, cost int) {
 	total := 0
 	for i, n := range wanted {
 		if n == 0 {

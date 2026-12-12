@@ -11,7 +11,7 @@ import (
 // those functions]. Up to six rows (the recruit list of the facility) with
 // the workshop geometry (workshop.go), RECRUIT / CANCEL at the bottom, no
 // help. The six French slots are hard-coded: a row's slot is found by its
-// unit type code. [H] the slides are not played (see workshop.go).
+// unit type code. [C: 0x6BFE00] the slides are not played (see workshop.go).
 
 // BarrackSlotTypes are the six slots of 0x6BDC00 / 0x6BF630.
 var BarrackSlotTypes = [6]string{"FRENCH_LIGHT_INFANTRY", "FRENCH_HEAVY_INFANTRY", "FRENCH_MACEMAN",

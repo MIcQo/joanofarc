@@ -172,7 +172,7 @@ func (ps *playSession) terrainScript(h *resources.AnimScript, slot, rec int, pos
 // every update outside RTS mode: when the current action's record has
 // EmitterFlag, TerrainEmitterFlag and a slot 0 name other than "none", slot
 // 0 goes through 0x41B640 (terrainScript) at the hero, attached by its lock
-// type. [H] the water splash of 0x416680 needs a water box with two
+// type. [C: 0x416680 l.51-67, 0x4F5210 l.676-687, 0x546BF0, map/*/*.stg] the water splash of 0x416680 needs a water box with two
 // ParticleEffect entries (box +0x2C >= 2, script entry count - 1); no
 // shipped CreateWater block has a second entry, so it never fires and is
 // not ported.
@@ -303,7 +303,7 @@ func (ps *playSession) stepWeatherFX(kind int, on bool, dtMs int, roll func()) {
 			if s := fx.weatherSys(fxRipple); s != nil {
 				// 0x469D10 at the hero: a water box with its byte +2 set
 				// restarts the ripple at the water z + 0.1, else it stops.
-				// [H] byte +2 is taken as the CreateWater "Ripple" key, 0 in
+				// [C: 0x4F5210 l.174-182, 674, 0x546B50] byte +2 is taken as the CreateWater "Ripple" key, 0 in
 				// every shipped block, so the ripple never emits.
 				s.sys.Stop()
 				s.sys.Hidden = false

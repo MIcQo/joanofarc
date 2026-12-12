@@ -1011,29 +1011,32 @@ func unitsDefs(ru regFn) {
 		}
 		return 0
 	})
-	// 0x653300: the unit must carry a track object (+0x339, +0x5C); +0x3C9 = track id.
+	// 0x653300 -> 0x427B50: +0x3C9 = track id. The +0x339 / +0x5C gate is the
+	// unit's stage object and its track set, present for every placed unit
+	// (i53 row builtins_m8b.go:1018); the port has no +0x339 pointer, so a
+	// valid unit passes and an absent track set resolves to id 0.
 	withUnit(ru, "set_unit_track", 0, func(h UnitHost, r rec, u int, a Args) int {
-		if name := a.Str(1); name != "" && r.u32(uTrackObj) != 0 {
+		if name := a.Str(1); name != "" {
 			r.s32(uTrackID, h.TrackID(name))
 		}
 		return 1
 	})
 	withUnit(ru, "unit_track_to_id", 0, func(h UnitHost, r rec, u int, a Args) int { // 0x653360
-		if a.Str(1) == "" || r.u32(uTrackObj) == 0 {
+		if a.Str(1) == "" {
 			return 0
 		}
-		return h.TrackID(a.Str(1))
+		return h.TrackID(a.Str(1)) // 0x4EC320: stricmp on the code
 	})
-	// 0x653400: only units that carry track objects can match.
+	// 0x653400: 1 when any loaded stage (worlds 0x420240, their stage list
+	// +0x7A with +0x43 set and a track set +0x5C) has a track of that code;
+	// the port loads one stage, so it is the 0x4EC320 lookup.
 	ru("is_unit_track_exist", func(h UnitHost, c *Ctx, a Args) (Value, error) {
 		name := a.Str(0)
 		if name == "" {
 			return Int(0), nil
 		}
-		for u := 1; u <= h.Slots(TabUnit); u++ {
-			if r := unitRec(h, u); r != nil && r.u32(uTrackObj) != 0 && h.TrackID(name) != 0 {
-				return Int(1), nil
-			}
+		if h.TrackID(name) != 0 {
+			return Int(1), nil
 		}
 		return Int(0), nil
 	})
@@ -1841,17 +1844,21 @@ func itemDefs(ru regFn) {
 		if r == nil || r.u32(uEquip) == 0 {
 			return Int(0), nil
 		}
-		qty := 1 // two-argument form: hidden default [H]
+		// The two-argument form pushes 0 as the quantity [C: dis 0x64E4FE
+		// push 0; 0x65CB20 takes 3 arguments; i52]; 0x458430 deletes every
+		// matching entry when the quantity is < 1. 0x5101C0 -> 0x498970
+		// returns 1 whenever the unit has its equipment block.
+		qty := 0
 		if len(a) >= 3 {
 			qty = a.Int(2)
 		}
 		k := "inv:" + itoa(a.Int(1)) + ":" + itoa(a.Int(0))
 		have := h.Side().Get(k)
-		if qty < 1 || qty > have { // 0x458430: quantity < 1 deletes every matching entry (i6)
+		if qty < 1 || qty > have {
 			qty = have
 		}
 		h.Side().Set(k, have-qty)
-		return Int(qty), nil
+		return Int(1), nil
 	})
 	ru("set_unit_curr_item", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x658EA0 (unit, itemType, bone, slot)
 		u := s16(a.Int(0))

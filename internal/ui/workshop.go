@@ -14,7 +14,7 @@ import (
 // at (36, 104 + 100*i), the detail pane at (635, 91), BUILD (651,702), CANCEL
 // (814,702) and HELP (38,702), all 156 x 44. All sprites are in table
 // BARRACK except the ICON_1 / ICON_2 frames (MESSAGE) and the arrows
-// (COMMELE2). [H] the slide animations (rows from y -100 and the pane from
+// (COMMELE2). [C: 0x6ECE80 l.53-63, 0x6EC480 l.50-63] the slide animations (rows from y -100 and the pane from
 // x 1024 at 3500 px/s, the hovered row's portrait and arrows by 76 px at
 // 300 px/s) are not played: everything is drawn at its resting position.
 
@@ -135,7 +135,7 @@ func facDrawButton(out *DrawList, b Button, prefix, icon, hover string, pressed 
 	}
 	d := 0
 	if st == BtnDown {
-		d = 1 // [H] the pressed label offset (0x590A20 of the pressed scale) is taken as 1 px
+		d = 1 // [C: 0x6ED650 l.165-185, 0x590A20] the pressed label offset (0x590A20 of the pressed scale) is taken as 1 px
 	}
 	out.Text(3, FontPopupButton, b.Label, b.Rect.X+40+d, b.Rect.Y+10+d, White)
 }

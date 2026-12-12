@@ -61,6 +61,7 @@ for recno 1..slotCount:
 DynArrayB trailer
 ```
 Reader (`0x482E00`): `rec(0x6C)` then zeroes `+0x04, +0x26, +0x2E, +0x66` (stale pointers). The element is the in-flight projectile/throw effect (created by `0x4EA700 -> 0x507FC0` from attack code; `+0x0C` kind 0/1/2/4/5 from action ids 0x0D-0x14, `+0x08` entity recno, `+0x2A` i32 attacker recno, `+0x2E` ptr, `+0x36` damage%). Samples: M1 has 6 slots, all empty, free list (bottom->top) = `1,5,2,3,6,4`; M2/joan0000 have `count=0`, `trailer 0`.
+> 2026-12-12 correction: i51 corrects the `+0x0C` kind source: the key passed to `0x507FC0` is the ammo item class (0x0D-0x14) from `0x4EA700`, not an action id.
 **Go: write `slotCount=0` and trailer `0` for fresh saves** (unvalidated beyond the grammar; any projectile in flight at save time is simply lost - the original zeroes its pointers on load anyway, so a restored one would be a dead effect). To round-trip a retail file, keep slotCount, the flags (0) and the free list verbatim (`{recno, 0xEEEEEEEE}`).
 
 ---------------------------------------------------------------------------

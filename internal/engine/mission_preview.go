@@ -110,6 +110,13 @@ type missionPreview struct {
 	// onAction runs when a mover starts (RUN) or ends (IDLE) a unit's clip:
 	// the set-action hook 0x459970 (ai_play.go mirrorAction); nil = none.
 	onAction func(a *missionActor, act *animation.Action)
+	// walkGait is the 0x52DAA0 gait choice for a fresh path of length
+	// pathLen: true requests WALK (0x0A), false RUN (0x0B); nil always runs.
+	walkGait func(a *missionActor, pathLen float32) bool
+	// trackRoute routes a cart or ram over its unit track (stage-local
+	// points); use false leaves the unit on the nav mesh, a nil route with
+	// use true fails the move (unit_track.go).
+	trackRoute func(a *missionActor, goal [3]float32) (pts [][3]float32, use bool)
 }
 
 // pathHooks wraps a mover step: beforeStep reports a unit that holds (waits)
@@ -497,27 +504,45 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 
 // orderMove plans a route for actor a to the stage-local goal and starts it.
 func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
-	nav := mp.stage.Nav
-	start := nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
-	if start == nil {
-		start = nav.NearestPolygon(a.pos[0], a.pos[1])
+	var pts [][3]float32
+	if mp.trackRoute != nil { // carts and rams on a unit track (0x505DD0 -> 0x4EB810)
+		if p, use := mp.trackRoute(a, goal); use {
+			if p == nil {
+				return false
+			}
+			pts = p
+		}
 	}
-	r := nav.FindPath(start, a.pos[0], a.pos[1], a.pos[2], goal[0], goal[1], goal[2], world.DefaultSearch)
-	r.Smooth(2 * a.unit.CylinderRadius)
-	speed := physics.Speed(a.unit, physics.Run)
+	if pts == nil {
+		nav := mp.stage.Nav
+		start := nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
+		if start == nil {
+			start = nav.NearestPolygon(a.pos[0], a.pos[1])
+		}
+		r := nav.FindPath(start, a.pos[0], a.pos[1], a.pos[2], goal[0], goal[1], goal[2], world.DefaultSearch)
+		r.Smooth(2 * a.unit.CylinderRadius)
+		pts = r.Walk()
+	}
+	gait, clip := physics.Run, a.run
+	if mp.walkGait != nil && mp.walkGait(a, physics.PathLength3D(pts)) {
+		if w := clipFor(a, animation.ActionKey{Movement: "WALK"}); w != nil {
+			gait, clip = physics.Walk, w
+		}
+	}
+	speed := physics.Speed(a.unit, gait)
 	if speed <= 0 {
 		speed = 5
 	}
 	a.mover = &physics.Mover{Pos: a.pos, Heading: a.heading, Speed: speed}
-	a.mover.FollowRoute(r)
+	a.mover.Follow(pts)
 	if a.mover.Arrived() {
 		a.mover = nil
 		return false
 	}
-	if a.run != nil {
-		a.anim.Play(a.run.Library, a.run.Clip, animation.PlayOptions{Loop: true, BlendMs: a.run.BlendMs()})
+	if clip != nil {
+		a.anim.Play(clip.Library, clip.Clip, animation.PlayOptions{Loop: true, BlendMs: clip.BlendMs()})
 		if mp.onAction != nil {
-			mp.onAction(a, a.run)
+			mp.onAction(a, clip)
 		}
 	}
 	return true

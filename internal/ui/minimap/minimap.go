@@ -76,3 +76,39 @@ func PulseAlpha(phase *int, dtMs int) uint8 {
 	}
 	return uint8(-*phase)
 }
+
+// PingMaskSize is the minimap object's +0xA / +0xC size the ping centre is
+// scaled with [H: read as the 200-texel mask size; the rotation and the clip
+// of 0x71A3B0 use 200].
+const PingMaskSize float32 = 200
+
+// PingCentre is the ping centre of 0x71A3B0 in panel space (0..199) [C: i52,
+// dis 0x71A437-0x71A571, jump table 0x71A9E4]: x = (px - X0) * k, y = (YTop -
+// py) * k with k = 200 / extent and px, py the ping's integer position, then
+// turned by the rotation & 3 and truncated (ftol): r0 (x, y); r1 (y, 200-x);
+// r2 (-x, -y), an original quirk that puts the pings off the panel; r3
+// (200-y, x).
+func PingCentre(v View, px, py int32, rot int) (cx, cy int32) {
+	x := (float32(px) - v.X0) * (PingMaskSize / v.Ex)
+	y := (v.YTop - float32(py)) * (PingMaskSize / v.Ey)
+	switch rot & 3 {
+	case 1:
+		return int32(y), int32(200 - x)
+	case 2:
+		return int32(-x), int32(-y)
+	case 3:
+		return int32(200 - y), int32(x)
+	}
+	return int32(x), int32(y)
+}
+
+// PingSprite is the sprite rectangle of 0x71A3B0 (dis 0x71A700-0x71A7B0):
+// x0 = ftol(cx - w*s*0.5), x1 = ftol(x0 + w*s) (y alike); ok is false when it
+// lies outside the 200-texel panel (x0 >= 200, x1 < 0, y0 >= 200, y1 < 0).
+func PingSprite(cx, cy int32, w, h int, s float32) (x0, y0, x1, y1 int32, ok bool) {
+	x0 = int32(float32(cx) - float32(w)*s*0.5)
+	y0 = int32(float32(cy) - float32(h)*s*0.5)
+	x1 = int32(float32(x0) + float32(w)*s)
+	y1 = int32(float32(y0) + float32(h)*s)
+	return x0, y0, x1, y1, !(x0 >= 200 || x1 < 0 || y0 >= 200 || y1 < 0)
+}

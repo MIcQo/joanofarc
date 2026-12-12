@@ -111,19 +111,47 @@ func (o *ObjectiveList) SetEnabled(recno int, on bool, textLen int, clockMs uint
 	o.Visible, o.Pinned, o.State, o.Stamp = 1, 0, BannerFadeIn, int32(clockMs)
 }
 
-// Settle advances the banner state machine to clock now: a shown banner fades
-// out after ObjectiveShownMs (0x704810) unless pinned. The fade-in length is not
-// decoded [H]: a banner younger than ObjectiveShownMs is reported as shown (3).
+// Banner fade lengths of 0x704810 [C: i52; dis 0x70493C-0x704A72, consts
+// 0x9CFB6C 2000.0, 0x9CFB68 255.0, 0x9CFB64 3000.0]: the fade-in alpha
+// trunc(min(255, t/2000*255)) reaches 255 at t = 2000 (state 1 -> 3, the
+// stamp kept); the fade-out alpha trunc(255 - t/3000*255) truncates to 0 from
+// t = 2989 ms (t > 2988.2), when the banner is hidden.
+const (
+	ObjectiveFadeInMs  = 2000
+	ObjectiveFadeOutMs = 2989
+)
+
+// Settle advances the banner state machine to clock now (0x704810): fade-in
+// (1) for 2000 ms; shown (3) while pinned or until now - stamp > 11999 (the
+// stamp of the fade-in start), when it fades out (2) with stamp = the
+// transition time; hidden (0, Visible 0) once the fade-out alpha truncates to
+// 0. [H] the original stamps the frame that crossed 11999; the port uses
+// stamp + 12000, so the result does not depend on the frame length.
 func (o *ObjectiveList) Settle(now uint32) {
 	if o.Visible == 0 {
 		o.State = BannerHidden
 		return
 	}
-	if o.Pinned != 0 || int64(now)-int64(o.Stamp) < ObjectiveShownMs {
+	age := func() int64 { return int64(now) - int64(o.Stamp) }
+	switch o.State {
+	case BannerFadeIn, BannerHidden:
+		if age() < ObjectiveFadeInMs {
+			o.State = BannerFadeIn
+			return
+		}
 		o.State = BannerShown
-		return
+		fallthrough
+	case BannerShown:
+		if o.Pinned != 0 || age() < ObjectiveShownMs {
+			return
+		}
+		o.State, o.Stamp = BannerFadeOut, o.Stamp+ObjectiveShownMs
+		fallthrough
+	case BannerFadeOut:
+		if age() >= ObjectiveFadeOutMs {
+			o.Visible, o.State = 0, BannerHidden
+		}
 	}
-	o.Visible, o.State, o.Stamp = 0, BannerHidden, int32(now)
 }
 
 // Hud encodes the list as the nine section 17 records.

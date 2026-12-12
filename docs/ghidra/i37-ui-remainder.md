@@ -405,6 +405,7 @@ per the table (positions from i32 section 2).
   no valid selected unit `INFATT00`. There is **no `AXEATT`** family in the executable.
   Animation frames: `INFATT00..08`, `HVYATT00..08`, `ARCATT00..08`, `MOVTO00..10`, `CMOVTO00..10`,
   `POINT00..05` (`0x442EF0`).
+> 2026-12-12 correction: i53 corrects the cursor family: the unit type is used only when the current group's count `+0xF9+g == 1`; with two or more selected the cursor is `INFATT00` (0x4450F0).
 - Drag rectangle (`+0x1235 != 0`): 1 px outline (`0x633070`, four filled rects), colour
   **white, alpha `0xCC`** (`DAT_00A33724`, set by `0x43F780`), corners = min / max of the drag
   start (`+0x123C`, `+0x1240`) and the mouse; no fill.

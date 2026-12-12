@@ -32,7 +32,7 @@ func sellPrice(it sellItem, ratio float32, shopKind int) (int, bool) {
 	}
 	maxQty := it.MaxQty
 	if maxQty <= 0 {
-		maxQty = 1 // [H] a zero MaxQuantity would divide by zero in the original
+		maxQty = 1 // [C: dis 0x6C731F-0x6C738F] a zero MaxQuantity would divide by zero in the original
 	}
 	// [H] The x87 chain keeps the intermediates at double precision (MSVC's
 	// 53-bit control word); only the ratio is a float32 operand.

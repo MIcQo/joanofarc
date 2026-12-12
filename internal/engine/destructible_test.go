@@ -133,7 +133,7 @@ func TestArrowStopsAtGateFrameLength(t *testing.T) {
 	if sh2 != 1 || ah2 != 0 || hp2 >= 1500 {
 		t.Fatalf("arrow did not stop at the gate: hp %d unit hits %d struct hits %d", hp2, ah2, sh2)
 	}
-	// An open gate lets the arrow through [H].
+	// An open gate lets the arrow through [C: 0x48C4D0, 0x48D4B0 (param 0 branch)].
 	cb, a, v := synthetic(t)
 	cb.arw = resources.ProjectileParams{TL: 30000, M: 0.1, FC: 15, GL: 1, ZE: 20}
 	a.ranged, a.dex = 100, 4

@@ -256,24 +256,61 @@ func runFrames(st *Set, end uint32, dt uint32, sample map[uint32]func()) {
 	}
 }
 
-func TestBoxFadeFrameLength(t *testing.T) {
-	removedAt := func(dt uint32) (bool, bool) {
+// Box removal [C: 0x4AFB20 / 0x48B900 / 0x48BA70, i53]: a box broken by an
+// attack never fades and is deleted when its level clip ends; an
+// OpenWithInteract box spawns its content when its clip ends, fades for
+// 2000 ms and is then deleted. Same at 2 ms and 33 ms frames.
+func TestBoxRemovalFrameLength(t *testing.T) {
+	const clip = 700
+	type obs struct{ midRemoved, removed, fading, dropMid, drop bool }
+	run := func(dt uint32, interact bool) obs {
 		st := NewSet()
 		st.HeroNation = 2
-		b := New(1, boxProto(), [3]float32{}, 0, 0)
+		st.ClipMs = func(*Structure, string) uint32 { return clip }
+		p := boxProto()
+		p.OpenWithInteract = interact
+		b := New(1, p, [3]float32{}, 0, 0)
+		b.Content = 5
+		drops := 0
+		st.Drop = func(*Structure) { drops++ }
 		st.Add(b)
 		st.Clock = 1000
-		st.Post(b, Event{Kind: EvSiege, Sub: 2, ProjDamage: 1})
-		var mid bool
-		runFrames(st, 1000+1980, dt, nil)
-		mid = b.Removed
-		runFrames(st, 1000+2066, dt, nil)
-		return mid, b.Removed
+		var o obs
+		if interact {
+			st.Post(b, Event{Kind: EvInteract, Sub: 1})
+			runFrames(st, 1000+clip-10, dt, nil)
+			o.dropMid = drops != 0 // content waits for the clip end
+			runFrames(st, 1000+clip+2000-20, dt, nil)
+			o.midRemoved, o.fading = b.Removed, b.Fade.Active
+			runFrames(st, 1000+clip+2000+40, dt, nil)
+		} else {
+			st.Post(b, Event{Kind: EvSiege, Sub: 2, ProjDamage: 1})
+			o.dropMid = drops == 1 // content with the break
+			runFrames(st, 1000+clip-10, dt, nil)
+			o.midRemoved = b.Removed
+			runFrames(st, 1000+clip+40, dt, nil)
+			o.fading = b.Fade.Active
+		}
+		o.removed, o.drop = b.Removed, drops == 1
+		return o
 	}
-	m2, e2 := removedAt(2)
-	m33, e33 := removedAt(33)
-	if m2 || m33 || !e2 || !e33 {
-		t.Fatalf("box fade 2000 ms: 2 ms (%v,%v) 33 ms (%v,%v)", m2, e2, m33, e33)
+	for _, dt := range []uint32{2, 33} {
+		if o := run(dt, false); o.midRemoved || !o.removed || o.fading || !o.dropMid || !o.drop {
+			t.Fatalf("dt %d attack-broken box: %+v", dt, o)
+		}
+		if o := run(dt, true); o.dropMid || o.midRemoved || !o.fading || !o.removed || !o.drop {
+			t.Fatalf("dt %d interact box: %+v", dt, o)
+		}
+	}
+	// No clip on the model: the remaining time is 0, the box goes at once.
+	st := NewSet()
+	st.HeroNation = 2
+	b := New(1, boxProto(), [3]float32{}, 0, 0)
+	st.Add(b)
+	st.Clock = 1000
+	st.Post(b, Event{Kind: EvSiege, Sub: 2, ProjDamage: 1})
+	if st.Tick(1001); !b.Removed {
+		t.Fatal("a box without a clip was not deleted on the next tick")
 	}
 }
 
@@ -476,5 +513,30 @@ func TestSegmentHits(t *testing.T) {
 	}
 	if _, ok := SegmentHits(s, s.Pos, [3]float32{0, 0, 400}, [3]float32{300, 0, 400}, 300); ok {
 		t.Fatal("above the band")
+	}
+}
+
+// A keg blast reaches items by the 0x41C5E0 footprint grown by the radius
+// (0x4EF090, i52): a long box whose centre lies 450 away along its length is
+// hit, height is ignored, and a box 450 away across its width is not.
+func TestKegBlastFootprint(t *testing.T) {
+	kp := &Proto{Class: ClassKeg, Damage: 50, Levels: []resources.ObjectLevel{{Kind: 0, Anim: "break"}}}
+	long := func() *Proto {
+		p := boxProto()
+		p.Width, p.Height = 600, 20
+		return p
+	}
+	st := NewSet()
+	st.HeroNation = 2
+	k := New(1, kp, [3]float32{0, 0, 0}, 0, 0)
+	along := New(2, long(), [3]float32{450, 0, 900}, 0, 0)        // |lx| 450 <= 300 + 200, 900 above
+	across := New(3, long(), [3]float32{0, 450, 0}, 0, 0)         // |ly| 450 > 10 + 200
+	turned := New(4, long(), [3]float32{0, 450, 0}, 1.5707964, 0) // rotated 90 degrees: along again
+	for _, s := range []*Structure{k, along, across, turned} {
+		st.Add(s)
+	}
+	st.Post(k, Event{Kind: EvFire, Sub: 1})
+	if along.Level != 0 || across.Level != 1 || turned.Level != 0 {
+		t.Fatalf("levels along %d across %d turned %d, want 0 1 0", along.Level, across.Level, turned.Level)
 	}
 }

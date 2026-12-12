@@ -106,9 +106,15 @@ type aiEnt struct {
 	cur       *ai.Order
 	started   bool
 	goal      [3]float32 // stage-local goal of the current walk
-	replanAt  uint32     // game clock (ms) of the next allowed replan
+	replanAt  uint32     // game clock (ms) of the next allowed replan (walkTo)
+	slot      [3]float32 // APPROACH_ENEMY ring slot, unit +0x3D9/+0x3DD/+0x3E1
 	attacking bool
 	action    int
+	// airborne is the +0x213 latch [C: i53; 0x501190 @0x501FFA, 0x52DAA0]:
+	// set when JUMP 0x1A is requested from 0, cleared by a DOWN request
+	// (0x52DAA0 once the action left 0x1A), a hit/knock/die request and the
+	// MOVE 0x4BF5F0 / SHIFT 0x4BF780 executors (0x500D10(0)).
+	airborne bool
 
 	// COMBO_ATTACK chain: the order's combo string, letters played so far and
 	// the clock when the current step started.
@@ -174,6 +180,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		rt.idle2Ch, rt.idle3Ch = gp.Idle2Ch, gp.Idle3Ch
 	}
 	rt.attachPaths(gp) // path_block.go
+	rt.wireTracks()    // unit_tracks.go
 	if ps.cb != nil {
 		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
 		ps.cb.heal = rt.autoHeal
@@ -552,9 +559,8 @@ func (rt *aiRuntime) preemptState(en *aiEnt) ai.PreemptState {
 	}
 	if a := en.act; a != nil {
 		s.ClipDone = clipFinished(a)
-		// +0x213 == 1: the jump clip of a JUMP order is still in the air [H].
-		s.Airborne = en.action == 0x1A && !s.ClipDone
 	}
+	s.Airborne = en.airborne // gate 3 of 0x4BB3E0: +0x213 != 1 || clip done [C: i53]
 	return s
 }
 
@@ -682,10 +688,6 @@ func (rt *aiRuntime) ComboID(s string) int {
 
 var _ ai.World = (*aiRuntime)(nil)
 
-// replanDelayMs is the minimum time between replans of a chased target: 15
-// nominal 33 ms ticks [H], expressed in ms so it is frame-rate independent.
-const replanDelayMs = 500
-
 // ---- tick ------------------------------------------------------------------
 
 // tick runs one logic tick: expire and execute queued orders, then let every
@@ -706,8 +708,10 @@ func (rt *aiRuntime) tick(dtMs int) {
 			en.shot = shotChain{}
 			continue
 		}
-		rt.stepShot(en)      // the 0x7C7AB0 shot chain runs from the action state
+		rt.stepShot(en) // the 0x7C7AB0 shot chain runs from the action state
+		rt.landLatch(en)
 		if rt.cb.busy(rec) { // executors abort while hit/down/standing up
+			en.airborne = false // the hit/knock/die request clears +0x213 [C: i53]
 			if en.cur != nil {
 				en.queue.Remove(en.cur.ID)
 				en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
@@ -980,7 +984,9 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 		rt.block(en, o)
 	case ai.OrderShift:
 		rt.shift(en, o)
-	case ai.OrderApproachEnemy, ai.OrderMoveToTarget, ai.OrderMoveToRelative, ai.OrderApproachItem:
+	case ai.OrderApproachEnemy:
+		rt.approachEnemy(en, o)
+	case ai.OrderMoveToTarget, ai.OrderMoveToRelative, ai.OrderApproachItem:
 		rt.walk(en, o)
 	case ai.OrderIdle:
 		// Held until the deadline.
@@ -1034,6 +1040,19 @@ func (rt *aiRuntime) speed(en *aiEnt, g physics.Gait) float32 {
 	return physics.SpeedClass(a.unit, g, class)
 }
 
+// landLatch is the 0x52DAA0 tail (l.520): a unit whose +0x213 latch is set
+// and whose action is no longer JUMP 0x1A requests DOWN 0x18, which clears
+// the latch [C]. The port has no IDLEUP 5 stage: the jump clip's end is the
+// action leaving 0x1A, and the DOWN clip is not played [H].
+func (rt *aiRuntime) landLatch(en *aiEnt) {
+	if !en.airborne {
+		return
+	}
+	if en.action != 0x1A || en.act == nil || clipFinished(en.act) {
+		en.airborne = false
+	}
+}
+
 // shift is SHIFT 0x4BF780: P[0] 1..4 starts MOVE_L 0x0E / MOVE_R 0x0F / MOVE_B
 // 0x10 / JUMP_B 0x15 (rules.ShiftAction); the order ends when the clip is done
 // or the deadline passed (the original then returns to idle). The clips carry
@@ -1043,6 +1062,7 @@ func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 	a := en.act
 	if !en.started {
 		en.started = true
+		en.airborne = false // 0x4BF780 @0x4BF8B7: 0x500D10(0)
 		action, ok := rules.ShiftAction(o.P[0])
 		var act *animation.Action
 		if ok {
@@ -1212,14 +1232,105 @@ func (rt *aiRuntime) walk(en *aiEnt, o *ai.Order) {
 		rt.pop(en)
 		return
 	}
-	moved := math.Hypot(float64(goal[0]-en.goal[0]), float64(goal[1]-en.goal[1])) > 150
-	if !en.started || (a.mover == nil) || (moved && rt.clock >= en.replanAt) {
+	// The goals of these orders do not move: the path is rebuilt only when
+	// none runs (0x505DD0 rebuilds an empty path list) [C: i53].
+	if !en.started || a.mover == nil {
 		en.started = true
-		en.goal, en.replanAt = goal, rt.clock+replanDelayMs
+		en.goal = goal
 		if !rt.moveTo(a, goal) {
 			rt.pop(en) // unreachable or already there
 		}
 	}
+}
+
+// approachEnemy is APPROACH_ENEMY 0x4BD420 [C: i53; dis 0x4BD5D2-0x4BD6A6].
+// P = (target, p1, p2, slot flag +0x2E). Every tick:
+//   - a unit in 8, 0x19, 0x1C-0x22, 0x46, 0x49 or 0x53 (0x510F80) waits;
+//   - done when p1² < |u-t|² <= (p1+p2)² (3-D);
+//   - two draws, always: r = rand(p2), then rand(270); the ring slot is
+//     t + (p1+r)(cos θ, sin θ) at the target's z, with θ = target heading -
+//     0x505960(target -> me) + rand(270) - 135 (degrees), i.e. the bearing
+//     from the target to the unit +-135; it is cached (+0x3D9..) when the
+//     flag is 0, else the cached slot is used;
+//   - done when the unit is within the REACH radius (planar) of the slot;
+//   - when |t-slot|² leaves (p1², (p1+p2)²] the path stops and the flag is
+//     cleared (a new slot next tick);
+//   - 0x505DD0 rebuilds the path only when none runs: there is no replan
+//     throttle (the old 500 ms one was a guess);
+//   - done when a path runs and the unit is within reach of its last node.
+func (rt *aiRuntime) approachEnemy(en *aiEnt, o *ai.Order) {
+	a := en.act
+	t := rt.ents[o.P[0]]
+	if t == nil || t.dead || a == nil {
+		rt.stopWalk(en)
+		rt.pop(en)
+		return
+	}
+	switch rt.Action(en.rec) {
+	case 8, 0x19, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x46, 0x49, 0x53:
+		return // 0x510F80
+	}
+	p1, p2 := o.P[1], o.P[2]
+	in, out := float32(p1*p1), float32((p1+p2)*(p1+p2))
+	u, tp := a.pos, rt.stagePos(t)
+	dx, dy, dz := u[0]-tp[0], u[1]-tp[1], u[2]-tp[2]
+	if d2 := dx*dx + dy*dy + dz*dz; d2 <= out && in < d2 {
+		rt.approachDone(en)
+		return
+	}
+	r := int32(rt.rawRand(p2))
+	jit := int32(rt.rawRand(270)) - 135
+	rel := wrap180(rt.heading(t) - physics.HeadingTo(tp, u)) // 0x505960 on the target
+	th := float32(float64(rt.heading(t))-float64(rel)) + float32(jit)
+	rad := float64(th) * math.Pi / 180
+	k := float32(int32(p1) + r)
+	slot := [3]float32{float32(math.Cos(rad))*k + tp[0], float32(math.Sin(rad))*k + tp[1], tp[2]}
+	if o.P[3] == 0 {
+		en.slot, o.P[3] = slot, 1
+	} else {
+		slot = en.slot
+	}
+	reach := rt.reach(en)
+	sx, sy := u[0]-slot[0], u[1]-slot[1]
+	if sx*sx+sy*sy <= reach*reach {
+		rt.approachDone(en)
+		return
+	}
+	tx, ty, tz := tp[0]-slot[0], tp[1]-slot[1], tp[2]-slot[2]
+	if d2 := tx*tx + ty*ty + tz*tz; out < d2 || d2 <= in {
+		rt.stopWalk(en) // 0x422F10
+		o.P[3] = 0
+	}
+	if a.mover == nil {
+		en.started = true
+		en.goal = slot
+		if !rt.moveTo(a, slot) {
+			rt.pop(en) // unreachable [H: the original keeps the order until its deadline]
+			return
+		}
+	}
+	if a.mover != nil {
+		gx, gy := u[0]-en.goal[0], u[1]-en.goal[1]
+		if gx*gx+gy*gy <= reach*reach {
+			rt.approachDone(en)
+		}
+	}
+}
+
+// approachDone is 0x4378A0: stop the path, return to idle (0x508B90) and end
+// the order.
+func (rt *aiRuntime) approachDone(en *aiEnt) {
+	rt.stopWalk(en)
+	rt.pop(en)
+}
+
+// rawRand is 0x590540 on the AI stream: it steps the generator even for n <= 0
+// (the Rand of the ai.World interface skips the draw then).
+func (rt *aiRuntime) rawRand(n int) uint32 {
+	if rt.rng == nil {
+		return 0
+	}
+	return rt.rng.Intn(int32(n))
 }
 
 func (rt *aiRuntime) stopWalk(en *aiEnt) {

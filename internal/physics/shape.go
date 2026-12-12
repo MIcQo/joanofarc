@@ -37,7 +37,7 @@ type Shape struct {
 // no CollisionType (the caller keeps its fallback test). Keys: Box3dInfX/Y/Z,
 // Box3dSupX/Y/Z; CylinderCenterX/Y/Z, CylinderRadius, CylinderHeight
 // [C: i34 3.6]. The shipped data has no Sphere; its keys SphereCenterX/Y/Z and
-// SphereRadius are [H] (the parser reads the four values positionally). The
+// SphereRadius are [C: i34 §3.6] (the parser reads the four values positionally). The
 // model scale (+0x28) is taken as 1 [H].
 func ShapeFromRaw(raw map[string]string) (Shape, bool) {
 	kind, ok := raw["collisiontype"]

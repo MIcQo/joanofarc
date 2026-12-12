@@ -231,7 +231,7 @@ func (rt *aiRuntime) jump(en *aiEnt) {
 		return
 	}
 	a := en.act
-	if en.started && en.action == 0x1A && !clipFinished(a) {
+	if en.airborne { // 0x4BF510: +0x213 == 1 waits (the deadline ends it)
 		return
 	}
 	act := clipFor(a, animation.ActionKey{Movement: "UP"})
@@ -243,6 +243,7 @@ func (rt *aiRuntime) jump(en *aiEnt) {
 	a.mover = nil
 	rt.playClip(en, act, false)
 	en.action = 0x1A
+	en.airborne = true // 0x501190 @0x501FFA: JUMP requested with +0x213 == 0
 }
 
 // ---- MOVE 5 (0x4BF5F0) ----------------------------------------------------------
@@ -256,6 +257,7 @@ func (rt *aiRuntime) moveForward(en *aiEnt, o *ai.Order) {
 		return
 	}
 	a := en.act
+	en.airborne = false // 0x4BF5F0 @0x4BF697: 0x500D10(0)
 	var want int
 	var clip string
 	var gait physics.Gait
@@ -290,8 +292,9 @@ func (rt *aiRuntime) moveForward(en *aiEnt, o *ai.Order) {
 
 // ---- MOVE_ON_TRACK 9 (0x4BFD70) -----------------------------------------------------
 
-// trackNodes returns the node positions (world coordinates) of a track id; the
-// shipped .trk files hold no tracks (size 0) so the default finds none [H].
+// trackNodes returns the node positions (world coordinates) of a track id from
+// the stage .trk set (unit_tracks.go; 9 of the 33 shipped files hold tracks,
+// i53).
 func (rt *aiRuntime) trackNodes(id int) [][3]float32 {
 	if rt.tracks != nil {
 		return rt.tracks(id)
@@ -304,9 +307,12 @@ func (rt *aiRuntime) trackNodes(id int) [][3]float32 {
 // its deadline. Ends without a track or with fewer than two nodes.
 func (rt *aiRuntime) moveOnTrack(en *aiEnt, o *ai.Order) {
 	nodes := rt.trackNodes(o.P[0])
-	if len(nodes) < 2 {
+	if o.P[0] == 0 || len(nodes) < 2 {
 		rt.endOrder(en)
 		return
+	}
+	if rt.ps != nil {
+		rt.ps.setUnitTrackID(en.rec, o.P[0]) // unit +0x3C9 = p1 (0x4BFD70)
 	}
 	end := 0
 	if o.P[1] != 0 {
