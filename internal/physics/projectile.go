@@ -257,6 +257,11 @@ type Projectile struct {
 	// Removed: the sweep 0x4913C0 deleted the projectile without a hit
 	// (beyond DL or older than TL). Landed is set too.
 	Removed bool
+	// ExactDL applies DL even when it is 0 (0x4913C0 removes a record whose
+	// planar distance exceeds DL, so an arrow with a range fold of 0 dies on
+	// the first sweep that sees it move [C i33 1.4]). Without it a DL of 0
+	// means no limit (hand-built params).
+	ExactDL bool
 }
 
 // LaunchHeight raises the shooter position to the launch point [H: stand-in
@@ -282,7 +287,7 @@ func NewProjectile(fam string, p resources.ProjectileParams, from [3]float32, l 
 // lifetime TL (ms) passed. DL or TL of 0 is treated as no limit [H: guards
 // hand-built params; every shipped family sets both].
 func (pr *Projectile) Swept() bool {
-	if pr.Params.DL > 0 {
+	if pr.Params.DL > 0 || pr.ExactDL {
 		dx := float64(pr.Pos[0] - pr.Launch[0])
 		dy := float64(pr.Pos[1] - pr.Launch[1])
 		if float32(math.Hypot(dx, dy)) > float32(pr.Params.DL) {
@@ -306,12 +311,45 @@ func (pr *Projectile) Step(dtMs int32, ground func(x, y float32) (float32, bool)
 		pr.Removed, pr.Landed = true, true
 		return from, from
 	}
+	if pr.ExactDL && dtMs > ExactSweepMs {
+		return pr.stepSwept(from, dtMs, ground)
+	}
 	pr.stepMicro(dtMs * 1000)
 	pr.AgeMs += dtMs
 	if ground != nil {
 		if gz, ok := ground(pr.Pos[0], pr.Pos[1]); ok && pr.Pos[2] <= gz {
 			pr.Pos[2] = gz
 			pr.Landed = true
+		}
+	}
+	return from, pr.Pos
+}
+
+// ExactSweepMs is the sweep period of an ExactDL projectile inside a longer
+// step [H: one original frame (the 2 ms limiter period); the sweep 0x4913C0
+// runs once per rendered frame, so a DL-limited arrow flies the same distance
+// whatever the tick length].
+const ExactSweepMs = 2
+
+// stepSwept advances an ExactDL projectile in ExactSweepMs pieces with the
+// sweep before each; a removal mid-step keeps Removed set and returns the
+// segment flown before it.
+func (pr *Projectile) stepSwept(from [3]float32, dtMs int32, ground func(x, y float32) (float32, bool)) ([3]float32, [3]float32) {
+	for left := dtMs; left > 0; {
+		if pr.Swept() {
+			pr.Removed, pr.Landed = true, true
+			return from, pr.Pos
+		}
+		c := min(left, int32(ExactSweepMs))
+		left -= c
+		pr.stepMicro(c * 1000)
+		pr.AgeMs += c
+		if ground != nil {
+			if gz, ok := ground(pr.Pos[0], pr.Pos[1]); ok && pr.Pos[2] <= gz {
+				pr.Pos[2] = gz
+				pr.Landed = true
+				return from, pr.Pos
+			}
 		}
 	}
 	return from, pr.Pos

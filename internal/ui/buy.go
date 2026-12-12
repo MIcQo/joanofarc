@@ -10,9 +10,10 @@ import "strconv"
 // 40) -- the item records name them, the INTERFAC.SET tables do not; the
 // selected item shows its "#M" variant [C: i2 sec 3.2]. The detail text is
 // the hover tooltip [C: i32 sec 2]. The window pauses the game; o_out, Enter and
-// Esc close it. Drag and drop: stock -> bag buys, bag -> seller grid sells [H:
-// selling path not re-read], bag -> bag moves through BagMover [H: no
-// implementation yet].
+// Esc close it. Drag and drop: stock -> bag buys, bag -> seller grid sells the
+// whole entry at the Quote price (i31 4.5; a refused item stays carried, no
+// message), a right click on a bag item sells it directly (0x594360 [S: right
+// button]), bag -> bag moves through BagMover [H: no implementation yet].
 
 // Geometry of the centred 800x600 panel (offsets from Center800) [C].
 const (
@@ -62,6 +63,9 @@ type BagItem struct {
 	Stack   int
 	W, H    int
 	CanSell bool
+	// Level, MinLevel, MaxQty and ItemType (the item type id, 0x15 / 0x17 /
+	// 0x19 potions) feed the sell price of i31 4.5; Stack is the quantity.
+	Level, MinLevel, MaxQty, ItemType int
 	// Col, Row is the item's top-left cell in the bag grid.
 	Col, Row int
 }
@@ -82,8 +86,12 @@ type BuyState struct {
 	SellerName, PlayerName string
 	Stock                  []ShopItem
 	Ratio                  float32 // fraction of the price the shop pays (SellingRatio)
-	Gold                   int
-	Bag                    Inventory
+	// Quote is the shop's buy-back price of a bag item (engine sellPrice: the
+	// i31 4.5 formula and the shop-kind rule); false = refused. nil falls
+	// back to price * Ratio for a sellable item.
+	Quote func(it BagItem) (int, bool)
+	Gold  int
+	Bag   Inventory
 
 	// Selection: Side 0 = stock, 1 = bag; Index < 0 = none.
 	Side, Index int
@@ -107,8 +115,16 @@ type BagMover interface {
 // NewBuyState starts with nothing selected.
 func NewBuyState() *BuyState { return &BuyState{Index: -1} }
 
-// SellPrice is what the shop pays for an item: price times the list's ratio.
-func (b *BuyState) SellPrice(price int) int { return int(float32(price) * b.Ratio) }
+// SellPrice is what the shop pays for a bag item and whether it buys it.
+func (b *BuyState) SellPrice(it BagItem) (int, bool) {
+	if b.Quote != nil {
+		return b.Quote(it)
+	}
+	if !it.CanSell {
+		return 0, false
+	}
+	return int(float32(it.Price) * b.Ratio), true
+}
 
 // Buy purchases stock item i: it needs the gold and a free spot in the bag
 // (BUY 8 / BUY 9 otherwise); a limited line is used up one purchase at a time.
@@ -140,8 +156,8 @@ func (b *BuyState) Buy(i int) bool {
 	return true
 }
 
-// Sell sells one unit of bag item i for its selling price (BUY 10 "Cannot
-// sell" for items the shop does not take).
+// Sell sells bag entry i whole (0x6C6550: the item is destroyed, gold +=
+// the quote); a refused item is kept and no message opens [C].
 func (b *BuyState) Sell(i int) bool {
 	if b.Bag == nil {
 		return false
@@ -150,12 +166,8 @@ func (b *BuyState) Sell(i int) bool {
 	if i < 0 || i >= len(items) {
 		return false
 	}
-	if !items[i].CanSell {
-		b.Msg = 10
-		return false
-	}
-	price := b.SellPrice(items[i].Price)
-	if !b.Bag.Remove(i, 1) {
+	price, ok := b.SellPrice(items[i])
+	if !ok || !b.Bag.Remove(i, max(1, items[i].Stack)) {
 		return false
 	}
 	b.Gold += price
@@ -212,7 +224,9 @@ func (b *BuyState) Drop(l Layout, mx, my int) {
 	case c.Side == 0 && inBag:
 		b.Buy(c.Index)
 	case c.Side == 1 && inStock:
-		b.Sell(c.Index)
+		if !b.Sell(c.Index) {
+			b.Carry = c // refused: the item stays carried (state 2)
+		}
 	case c.Side == 1 && inBag:
 		if mv, ok := b.Bag.(BagMover); ok && c.Index < len(b.Bag.Items()) {
 			it := b.Bag.Items()[c.Index]
@@ -424,8 +438,8 @@ func buyTooltip(out *DrawList, a Assets, l Layout, b *BuyState, items []BagItem,
 		Tooltip(out, a, l, b.MouseX, b.MouseY, it.Name, Format(a.String("BUY", 3), it.Price)+"\n"+q)
 	case side == 1 && i < len(items):
 		price := a.String("BUY", 10)
-		if items[i].CanSell {
-			price = Format(a.String("BUY", 6), b.SellPrice(items[i].Price))
+		if p, ok := b.SellPrice(items[i]); ok {
+			price = Format(a.String("BUY", 6), p)
 		}
 		Tooltip(out, a, l, b.MouseX, b.MouseY, items[i].Name, price)
 	}

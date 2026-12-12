@@ -25,8 +25,9 @@ const (
 // failing deletes the item and refuses the drop. The item model radius is not
 // read (0) and the unit radius is the cylinder radius [H]; the world item takes
 // the type id and position only (nation, heading, the 0x52 pickup record and
-// the stack count are not written [H]; the item is not drawn and cannot be
-// picked up again yet). The angle stream is private so the
+// the stack count are not written [H]; the item cannot be picked up again
+// yet). The tail record (+0xA2) marks it as lying on the floor, which is what
+// the world drawer (world_objects.go) shows. The angle stream is private so the
 // sim RNG order is untouched [H].
 func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil || ps.mp.stage.Nav == nil || e.ID <= 0 {
@@ -68,6 +69,10 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 		binary.LittleEndian.PutUint16(it.Raw[0x0A:], uint16(e.ID))
 		for k, v := range [3]float32{o[0] + x, o[1] + y, z} {
 			binary.LittleEndian.PutUint32(it.Raw[itemOffPos+4*k:], math.Float32bits(v))
+		}
+		if it.Tail == nil {
+			it.Tail = new(uint16)
+			it.SyncToRaw()
 		}
 		return true
 	}

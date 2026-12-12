@@ -39,6 +39,20 @@ type ProjectileParams struct {
 	ZE  float32 // look-ahead height of the projectile object test (0x693750), not a launch offset
 }
 
+// LightningParams are the nine LG_* keys of {WEFFECTS} (i39 2.5, i40 5.3):
+// shipped values 1500, 800, 200, 250, 300, 150, 100, 0.6, 2.0.
+type LightningParams struct {
+	MinDist  int     // LG_MND: bolt distance in front of the eye
+	Range    int     // LG_R: distance spread and sideways offset bound
+	MinH     int     // LG_MNH: bolt height above the focus
+	MaxH     int     // LG_MXH
+	Life     int     // LG_T: bolt life (ms, scaled by s)
+	Flash    int     // LG_LT: gamma flash length (ms, scaled by s)
+	Interval int     // LG_ITV: gap between bolts of a burst (ms, scaled)
+	Var      float32 // LG_V: s = randf(1 - V/2, 1 + V/2)
+	Gamma    float32 // LG_G: flash gamma
+}
+
 // GameplayConfig holds the typed effective constants loaded from
 // Resource\GAMEPLAY.RES using the exact per-key atoi/atof semantics documented
 // in S09 §1, doc 03, and S07 §4.1.
@@ -143,6 +157,9 @@ type GameplayConfig struct {
 	// at spawn by 0x4F8550: DropInf for ranking < 3 (LINF HINF POLE MACE ARC
 	// CRO _DI), DropCap for captains (LCAP HCAP PCAP MCAP ACAP CCAP _DI).
 	DropInf, DropCap [7]int
+
+	// Lightning is the {WEFFECTS} section (loader 0x547140, i40 5.3).
+	Lightning LightningParams
 
 	Difficulty  DifficultyMultipliers
 	Projectiles map[string]ProjectileParams // keyed by ARW, PROJ, EXPL, STM, STC, CAN
@@ -249,6 +266,11 @@ func (g *GameplayConfig) applyTypedValues() {
 	g.AimMxD = g.atof32("AIM_MXD")
 	g.AimHA = g.atof32("AIM_HA")
 	g.ClSpd = g.atof32("CL_SPD")
+	g.Lightning = LightningParams{
+		MinDist: g.atoi("LG_MND"), Range: g.atoi("LG_R"), MinH: g.atoi("LG_MNH"), MaxH: g.atoi("LG_MXH"),
+		Life: g.atoi("LG_T"), Flash: g.atoi("LG_LT"), Interval: g.atoi("LG_ITV"),
+		Var: g.atof32("LG_V"), Gamma: g.atof32("LG_G"),
+	}
 
 	// Documented atoi -> int keys.
 	g.BodyR = g.atoi("BODY_R")

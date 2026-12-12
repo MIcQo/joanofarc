@@ -21,6 +21,7 @@ import (
 // places are available at startup and the script creates all units.
 type missionScript struct {
 	*unitsHost
+	floor    map[int32]floorItem // items the port put on the floor (ground_pickup.go)
 	driver   gscript.Driver
 	path     string
 	changes  map[int32]bool // true if the slot was created or deleted

@@ -306,6 +306,7 @@ func dialogBody(s string) string {
 func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.sms.Advance(int(realDtMs))
 	h.critFire(h.ps)
+	h.pickupNotices(h.ps) // food refusal MESSAGE 3 (ground_pickup.go)
 	h.syncGivenItems()
 	gt := h.e.Clock.GameTimeMS
 	h.banner.Advance(max(0, gt-h.bannerPrev))
@@ -379,6 +380,9 @@ func (h *hudRuntime) attentionMessage(n int, arg string) {
 		text = ui.Format(text, arg)
 	}
 	h.post(ui.LogAttention, "", text)
+	if h.ps != nil {
+		h.ps.attn.push(int(h.e.Clock.GameTimeMS)) // nits.go
+	}
 }
 
 // missionNumber is the campaign step the log groups its entries under.

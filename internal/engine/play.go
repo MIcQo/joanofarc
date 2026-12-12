@@ -105,8 +105,12 @@ type playSession struct {
 	drift     bool
 	moveAngle float32
 
-	ride rideState       // mounted hero movement (ride_play.go)
-	auto autoTargetState // melee auto-target (auto_target.go)
+	ride   rideState       // mounted hero movement (ride_play.go)
+	climb  climbState      // ladder climbing (ladder_play.go)
+	mstats mountStats      // mount / dismount counters (mount_play.go)
+	pick   pickupState     // ground pick-up scan (ground_pickup.go)
+	attn   attentionStack  // attention pop-ups (nits.go)
+	auto   autoTargetState // melee auto-target (auto_target.go)
 }
 
 var heroAnimKeys = map[string]animation.ActionKey{
@@ -383,6 +387,9 @@ func (ps *playSession) tick(dtMs int) {
 	ps.stepTerritoryPings(ps.mm.clock) // 0x4E4BB0: one territory per world tick
 	f := ps.sampler.Tick()
 	ps.mm.zoomKey(&f, ps.rts.Active, ps.audio.playCode) // 0x70EB20, action 0x2D
+	if f.IsPressed(input.ActCloseMessage) {
+		ps.attn.dismiss() // 0x49AB70, action 0x2B (nits.go)
+	}
 	if ps.cam.Mode == input.CameraTrack {
 		if tp := ps.cam.Track(); tp != nil && tp.Done() {
 			ps.cam.SetMode(input.CameraFollow)
@@ -422,7 +429,7 @@ func (ps *playSession) tick(dtMs int) {
 		ps.locomote(input.Intent{}, dtMs)
 	} else if ps.cam.Mode != input.CameraTrack && !ps.cutActive() { // the cut scene takes the controls (ctl+0x744)
 		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
-		if !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
+		if !ps.climbing() && !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
 			consumed := ps.heroControls(&f, dtMs)
 			if !consumed && f.IsPressed(input.ActInteract) {
 				ps.interact() // interact_play.go: action 0x11 chain of 0x4343E0
@@ -454,7 +461,10 @@ func (ps *playSession) tick(dtMs int) {
 	ps.drift = false
 	ps.stepBodyAlone(dtMs)
 	ps.cb.tick(dtMs)
+	ps.critHeroFrame() // 0x416680 CRITICAL armer (critical_armer.go)
+	ps.pickupScan()    // 0x49DA30 walk-over pick-up (ground_pickup.go)
 	ps.syncPose()
+	ps.tickWorldObjects(dtMs) // grass and tower fire (world_objects.go)
 	ps.updateCapture()
 	ps.updateAudio(dtMs)
 }
@@ -483,6 +493,9 @@ func nextComboRow(set *animation.ActionSet, combo string, letter byte) *animatio
 // starts once dt >= END_TIME, as the row looked up by combo string.
 func (ps *playSession) heroPress(letter byte) {
 	ps.critPress(letter)
+	if ps.climbing() {
+		return // the climb handler takes the controls (0x42D270)
+	}
 	sw := ps.cb.heroSwing()
 	if sw == nil {
 		ps.combo = ""
@@ -565,6 +578,9 @@ func (ps *playSession) updateCapture() {
 func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	prevMs := ps.hero.anim.ElapsedMs()
 	ps.hero.anim.Advance(dtMs)
+	if ps.climbLocomote(in, dtMs) { // on a ladder: the climb handler takes all movement (ladder_play.go)
+		return
+	}
 	if ps.cb.heroLocked() || ps.cb.dead(int(ps.recno)) {
 		return // reacting, down, standing up or dead: no control
 	}

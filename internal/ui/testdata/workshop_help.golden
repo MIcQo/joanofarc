@@ -1,0 +1,112 @@
+sprite L3 BARRACK/bg @0,0
+sprite L3 BARRACK/i_ot @36,104
+sprite L3 BARRACK/graybar @128,144
+text L3 "Attack:" font=Goudy12 Bold Black @132,152 rgba=32,32,32,255
+text L3 "Defense:" font=Goudy12 Bold Black @236,152 rgba=32,32,32,255
+text L3 "Mobility:" font=Goudy12 Bold Black @340,152 rgba=32,32,32,255
+text L3 "Siege Type:" font=Goudy12 Bold Black @444,152 rgba=32,32,32,255
+sprite L3 BARRACK/ia_ov @472,104
+sprite L3 COMMELE2/aw_r_ot @492,124
+sprite L3 COMMELE2/aw_l_ot @492,156
+sprite L3 BARRACK/i_ot @36,204
+sprite L3 BARRACK/graybar @128,244
+text L3 "Attack:" font=Goudy12 Bold Black @132,252 rgba=32,32,32,255
+text L3 "Defense:" font=Goudy12 Bold Black @236,252 rgba=32,32,32,255
+text L3 "Mobility:" font=Goudy12 Bold Black @340,252 rgba=32,32,32,255
+text L3 "Siege Type:" font=Goudy12 Bold Black @444,252 rgba=32,32,32,255
+sprite L3 BARRACK/ia_ov @472,204
+sprite L3 COMMELE2/aw_r_ot @492,224
+sprite L3 COMMELE2/aw_l_ot @492,256
+sprite L3 BARRACK/frame @635,91
+sprite L3 BARRACK/titlebar @654,106
+text L3 "LOCATION" font=Goudy14(22) white @658,108 rgba=32,32,32,255
+sprite L3 BARRACK/goldbar @654,206
+sprite L3 BARRACK/titlebar @654,218
+text L3 "TOTAL SIEGE WEAPONS" font=Goudy14(22) white @658,220 rgba=32,32,32,255
+sprite L3 BARRACK/goldbar @654,477
+sprite L3 BARRACK/titlebar @654,489
+text L3 "COST" font=Goudy14(22) white @658,491 rgba=32,32,32,255
+sprite L3 BARRACK/goldbar @654,557
+sprite L3 BARRACK/titlebar @654,569
+sprite L3 BARRACK/b_ot @651,702
+sprite L3 BARRACK/check @656,710
+text L3 "BUILD" font=Goudy14(22) white @691,712
+sprite L3 BARRACK/b_ot @814,702
+sprite L3 BARRACK/cross @819,710
+text L3 "CANCEL" font=Goudy14(22) white @854,712
+sprite L3 BARRACK/h_ot @38,702
+text L3 "HELP" font=Goudy14(22) white @78,712
+text L3 "Cannon (1600 IRON)" font=Goudy14(22) white @132,120
+sprite L3 MESSAGE/icon_1 @52,120
+sprite L3 BARRACK/l_cn @52,120
+sprite L3 MESSAGE/icon_2 @52,120
+sprite L3 BARRACK/att_r @132,168
+sprite L3 BARRACK/att_r @150,168
+sprite L3 BARRACK/att_r @168,168
+sprite L3 BARRACK/att_r @186,168
+sprite L3 BARRACK/att_y @236,168
+sprite L3 BARRACK/att_y @254,168
+sprite L3 BARRACK/att_b @340,168
+sprite L3 BARRACK/att_b @358,168
+sprite L3 BARRACK/att_b @376,168
+text L3 "RANGE" font=Goudy12 Bold Black @444,168 rgba=0,0,0,255
+text L3 "Trebuchet (900 IRON)" font=Goudy14(22) white @132,220
+sprite L3 MESSAGE/icon_1 @52,220
+sprite L3 BARRACK/l_tb @52,220
+sprite L3 MESSAGE/icon_2 @52,220
+sprite L3 BARRACK/att_r @132,268
+sprite L3 BARRACK/att_r @150,268
+sprite L3 BARRACK/att_y @236,268
+sprite L3 BARRACK/att_y @254,268
+sprite L3 BARRACK/att_y @272,268
+sprite L3 BARRACK/att_y @290,268
+sprite L3 BARRACK/att_y @308,268
+sprite L3 BARRACK/att_b @340,268
+text L3 "RANGE" font=Goudy12 Bold Black @444,268 rgba=0,0,0,255
+text L3 "Workshop of Paris" font=Goudy14(22) white @657,133 box=316 align=0 gap=2
+text L3 "0 IRON" font=Goudy14(22) white @657,527 box=316 align=0 gap=2
+text L3 "RESOURCE" font=Goudy14(22) white @658,571 rgba=32,32,32,255
+sprite L3 BARRACK/iron @891,479
+sprite L3 BARRACK/iron @891,559
+text L3 "4000 IRON" font=Goudy14(22) white @657,607 box=316 align=0 gap=2
+sprite L3 MESSAGE/icon_1 @665,248
+sprite L3 BARRACK/n_cn @665,248
+sprite L3 MESSAGE/icon_2 @665,248
+sprite L3 MESSAGE/icon_1 @740,248
+sprite L3 BARRACK/n_cn @740,248
+sprite L3 MESSAGE/icon_2 @740,248
+sprite L3 MESSAGE/icon_1 @815,248
+sprite L3 MESSAGE/icon_2 @815,248
+sprite L3 MESSAGE/icon_1 @890,248
+sprite L3 MESSAGE/icon_2 @890,248
+sprite L3 MESSAGE/icon_1 @665,328
+sprite L3 MESSAGE/icon_2 @665,328
+sprite L3 MESSAGE/icon_1 @740,328
+sprite L3 MESSAGE/icon_2 @740,328
+sprite L3 MESSAGE/icon_1 @815,328
+sprite L3 MESSAGE/icon_2 @815,328
+sprite L3 MESSAGE/icon_1 @890,328
+sprite L3 MESSAGE/icon_2 @890,328
+sprite L3 MESSAGE/icon_1 @665,408
+sprite L3 MESSAGE/icon_2 @665,408
+sprite L3 MESSAGE/icon_1 @740,408
+sprite L3 MESSAGE/icon_2 @740,408
+sprite L3 MESSAGE/icon_1 @815,408
+sprite L3 MESSAGE/icon_2 @815,408
+sprite L3 MESSAGE/icon_1 @890,408
+sprite L3 MESSAGE/icon_2 @890,408
+sprite L3 GPOPUP/frame_tl @207,231 dst 48x48
+sprite L3 GPOPUP/frame_t @255,231 dst 514x48
+sprite L3 GPOPUP/frame_tr @769,231 dst 48x48
+sprite L3 GPOPUP/frame_l @207,279 dst 48x210
+sprite L3 GPOPUP/frame_c @255,279 dst 514x210
+sprite L3 GPOPUP/frame_r @769,279 dst 48x210
+sprite L3 GPOPUP/frame_bl @207,489 dst 48x48
+sprite L3 GPOPUP/frame_b @255,489 dst 514x48
+sprite L3 GPOPUP/frame_br @769,489 dst 48x48
+text L3 "SIEGE PRODUCTION HELP" font=goudy_bold_14 @255,255 box=515 align=1 vbox=20
+sprite L3 GPOPUP/goldbar @255,282
+text L3 "To build siege weapons, highlight the bar of the siege weapon you are interested in building, then left-click on the right arrow to commission the construction of the siege weapon. You can build a maximum of 12 siege weapons, or as much as the current location's resources allow.\r\n \r\nHighlight a siege weapon and left-click on the left arrow to cancel the construction of that siege weapon type. Left-click on the Confirm button to commence construction, or left-click on Cancel to return to your mission.\r\n\r\nOnly general Alencon can build siege weapons using the country's natural resources." font=Goudy12 Bold Black @255,294 box=514 align=0 gap=2
+sprite L3 GPOPUP/goldbar @255,465
+sprite L3 GPOPUP/b_ot @426,477
+text L3 "CLOSE" font=Goudy14(22) white @426,477 box=172 align=1 vbox=36

@@ -24,15 +24,16 @@ import (
 // sim RNG in a fixed order: attackers ascending recno, then victims ascending
 // recno, then projectiles in spawn order.
 type combatSim struct {
-	ps    *playSession
-	rng   *rng.LCG
-	dc    rules.DamageConsts
-	cc    rules.CombatConsts
-	arw   resources.ProjectileParams
-	projs map[string]resources.ProjectileParams // THROWI rows by family prefix
-	items *resources.ItemCatalogue
-	aim   rules.AimConsts
-	diffD float32
+	ps      *playSession
+	ladders []ladderItem // class-0xB stage items (ladder_play.go)
+	rng     *rng.LCG
+	dc      rules.DamageConsts
+	cc      rules.CombatConsts
+	arw     resources.ProjectileParams
+	projs   map[string]resources.ProjectileParams // THROWI rows by family prefix
+	items   *resources.ItemCatalogue
+	aim     rules.AimConsts
+	diffD   float32
 	// jumpMaxD is JUMPMAXD (ms of key hold that ends the jump charge).
 	jumpMaxD int
 	// minDexS/maxDexS are MINDEXS/MAXDEXS (dexterity speed bonus range).
@@ -96,6 +97,9 @@ type combatSim struct {
 	// contents and KegBlasts the unit halves of keg explosions.
 	structs                         *structure.Set
 	StructHits, BoxDrops, KegBlasts int
+	// TreasureDrops / BoxContents count items put on the floor
+	// (ground_pickup.go).
+	TreasureDrops, BoxContents int
 }
 
 // swing is one attack clip's hit resolution state.
@@ -1039,30 +1043,34 @@ func (cb *combatSim) shoot(shooter, target int) bool {
 }
 
 // ArrowDistanceLimit is the 0x507FC0 rewrite of an arrow's DL from the
-// RANGE_DISTANCE fold rng: rng*dl/100, or dl unchanged when rng is 0 [H].
-func ArrowDistanceLimit(dl, rng int) int {
-	if rng == 0 {
-		return dl
-	}
-	return rng * dl / 100
-}
+// RANGE_DISTANCE fold rng: rng*dl/100 with integer division, unconditionally
+// (dis 0x50808B..0x5080B6: imul, cltd, idiv 100) [C i33 1.4]. A fold of 0
+// gives DL 0.
+func ArrowDistanceLimit(dl, rng int) int { return rng * dl / 100 }
 
 // launchArrow fires an arrow from s toward the point to. For family 0,
-// 0x507FC0 scales the travel-distance limit by the shooter's RANGE_DISTANCE
-// fold: DL = 0x497E10(0x10) * DL / 100 (integer) [C i33 1.4]. A fold of 0 (no
-// bow effect 0x10) would remove the arrow on the first sweep; the port keeps
-// the plain DL then, and for unequipped shooters [H: shipped item.res gives
-// RANGE_DISTANCE 25/50/75 to the Rapid-Fire bow, Recurve bow and Long-Range
-// crossbow only; plain bows have none. Known hazard: a plain bow plus a range
-// gem (fold 20) gets DL 600, below the fallback 3000].
+// 0x507FC0 rewrites the travel-distance limit with the shooter's
+// RANGE_DISTANCE fold (0x497E10(0x10), start 0, c += (c+100)*v/100):
+// DL = fold * DL / 100 [C i33 1.4]. The fold has no fallback in the original:
+// a plain bow (no effect 0x10, e.g. BOW, ENGLISH_BOW) gives DL 0 and its
+// arrow is removed by the first sweep that sees it move; a plain bow with a
+// Bkstar gem (20) gets 600, LONGBOW 2400. The original reads the equipment
+// with no null check because every unit carries its unit.res items in the
+// slots; the port's spawned units keep an empty equipment header (weapon-set
+// kind 0, no rings), so for them the plain DL stays [H: port gap, not an
+// original rule].
 func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 	prm := cb.arw
-	if cb.equipment(s) != nil {
+	exact := false
+	if eq := cb.equipment(s); eq != nil && (weaponKind(eq) != 0 || len(cb.ringItems(eq)) > 0) {
 		prm.DL = ArrowDistanceLimit(prm.DL, cb.guarded(s, rules.EnhRange))
+		exact = true
 	}
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.ArrowLaunch(prm, from, to)
-	cb.shots = append(cb.shots, &shot{pr: physics.NewProjectile("ARW", prm, from, l), shooter: s.rec, origin: cb.pos(s)})
+	pr := physics.NewProjectile("ARW", prm, from, l)
+	pr.ExactDL = exact
+	cb.shots = append(cb.shots, &shot{pr: pr, shooter: s.rec, origin: cb.pos(s)})
 	cb.Shots++
 	if s.hero {
 		cb.useAmmo(s) // 0x497490(1): only the controlled hero's shots use up the ammo
@@ -1086,7 +1094,7 @@ func (cb *combatSim) stepShots(dt int) {
 			continue
 		}
 		from, to := sh.pr.Step(int32(dt), ground)
-		if sh.pr.Removed { // swept (beyond DL or past TL) before the step
+		if sh.pr.Removed && from == to { // swept (beyond DL or past TL) before the step
 			sh.dead = true
 			continue
 		}
@@ -1106,6 +1114,10 @@ func (cb *combatSim) stepShots(dt int) {
 		}
 		if best != nil {
 			cb.arrowHit(sh, best)
+			sh.dead = true
+			continue
+		}
+		if sh.pr.Removed { // swept inside the step after flying the returned segment
 			sh.dead = true
 			continue
 		}

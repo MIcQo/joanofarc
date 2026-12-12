@@ -1,0 +1,16 @@
+sprite L3 ARMORY/bg1 @0,0
+sprite L3 ARMORY/bg2 @0,0
+sprite L3 ARMORY/frame_bg @28,248
+sprite L3 ARMORY/frame @28,248
+sprite L3 ARMORY/title @314,7
+text L3 "ARMORY" font=Goudy14(22) white @467,11 rgba=0,0,0,255
+sprite L3 ARMORY/l_arrow @397,13
+sprite L3 ARMORY/r_arrow @559,13
+sprite L3 ARMORY/longbar @0,712
+sprite L3 ARMORY/fancybar @156,236
+text L3 "DESCRIPTION" font=Goudy12 Bold Black @156,236 box=200 align=1 vbox=36 rgba=0,0,0,255
+text L3 "YOU HAVE ACQUIRED THE" font=Goudy_bold_18 @0,64 box=1024 align=1 rgba=0,0,0,255
+text L3 "Badelaire" font=Goudy_bold_48 @0,100 box=1024 align=1 rgba=0,0,0,255
+text L3 "A blade." font=Goudy_20 @52,292 box=407 align=0 rgba=0,0,0,255
+text L3 "Level: 3\nBase Damage +30%" font=Goudy_18 @52,464 box=407 align=0 rgba=0,0,0,255
+text L3 "BACK TO MISSION" font=Goudy14(22) white @387,712 box=250 align=1 vbox=31

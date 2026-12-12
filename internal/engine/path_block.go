@@ -32,6 +32,9 @@ type aiPaths struct {
 	nav           *world.World // the stage in stage-local coordinates
 	// Holds / Steps count mover steps spent waiting / following (tests).
 	Holds, Steps int
+	// Skids counts the stop skids of blocked mounted movers (0x4533E0 from
+	// 0x52DAA0), SkidStops those that cleared the horse velocity.
+	Skids, SkidStops int
 }
 
 type pathState struct {
@@ -126,6 +129,7 @@ func (rt *aiRuntime) afterStep(a *missionActor, dtMs int) {
 		// 0x4360D0: the travel heading follows the body velocity, which is
 		// the path direction (the desired heading) [S].
 		st.travel = a.mover.Desired
+		rt.mountedBlockSkid(a)
 	}
 }
 
@@ -269,4 +273,24 @@ func (ps *playSession) mountOf(rec int) int {
 // mountLinked: a rides b or b rides a.
 func (ps *playSession) mountLinked(a, b int) bool {
 	return a != 0 && b != 0 && (ps.mountOf(a) == b || ps.mountOf(b) == a)
+}
+
+// mountedBlockSkid is the mounted branch of the 0x52DAA0 block event: a
+// blocked unit that rides (0x430190) runs the stop skid 0x4533E0 instead of
+// the idle reset; STOP_CC (DAT_00A3CCE4) picks the gallop skid variant.
+// [H] AI movers carry no horse velocity: the walk branch's velocity clear
+// is counted only; the mount action is taken as walk (0x0A: the mover has
+// no gait); the roll uses the AI stream.
+func (rt *aiRuntime) mountedBlockSkid(a *missionActor) {
+	if rt.ps == nil || rt.ps.mountOf(int(a.recno)) == 0 {
+		return
+	}
+	res, ok := physics.HorseStop(mountActWalk, stopCC, func() float32 { return float32(rt.Rand(1<<15)) / (1 << 15) })
+	if !ok {
+		return
+	}
+	rt.paths.Skids++
+	if res.ClearVelocity {
+		rt.paths.SkidStops++
+	}
 }

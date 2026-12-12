@@ -1,0 +1,546 @@
+package engine
+
+import (
+	"math"
+	"strings"
+
+	"joanofarc/internal/entities"
+	"joanofarc/internal/platform"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/ui"
+)
+
+// Facility screens in play: the barrack (recruit) and workshop screens the
+// INTERACT key opens inside a facility, and the armory shown when the
+// controlled hero first acquires a ShowArmoryInterface item
+// (docs/ghidra/i30d G3, i31 4.3-4.4, i32 1.3-1.4, i36 3.5, i41 1.2; the
+// screens are internal/ui barrack.go, workshop.go, armory.go).
+//
+// Openers [C]: the hero controller 0x4343E0 calls 0x43BFE0 (barrack) and
+// 0x43C080 (workshop) when the interact chain found nothing. 0x43BFE0 opens
+// 0x6C0310(1) for the highest-recno RECRUIT facility (class 3, 0x514B80)
+// whose owner place nation (+0x26) is the hero's and whose box holds the
+// hero; 0x43C080 does the same for a WORKSHOP (class 0x10, 0x5156D0) and, for
+// fund modes 1 / 2, also needs the hero to be ALENCON within 1024 of the
+// facility. [H] the original calls both openers; the port opens the barrack
+// first and stops.
+
+// facilityOpen is the INTERACT request picked up by the HUD.
+type facilityOpen struct {
+	Fac      int
+	Workshop bool
+}
+
+// armoryOpen is an armory request: the item type and its level (0x6BBC90).
+type armoryOpen struct{ Type, Level int }
+
+// Facility classes of the openers (savecompat.FacilityClassID).
+const (
+	facClassRecruit  = 3
+	facClassWorkshop = 16
+	workshopSlots    = 12   // +0x7D (0x469FA0)
+	workshopAlencon  = 1024 // 0x43C080 distance (0x9CFC68)
+)
+
+// RecruitListID is search_recruit_list_by_code (gscript.RecruitLister).
+func (m *missionScript) RecruitListID(code string) int {
+	if m.fac == nil {
+		return 0
+	}
+	return m.fac.recruits.IDByCode(code)
+}
+
+// applyWorkshopList is 0x46B840 -> 0x46B730 for a workshop's RECRUIT_LIST:
+// every row (max 4, upsert by type, 0x46A6F0) becomes a buildable type with
+// the requirement +0xB4 = the row's int column and the build time
+// ftol(F * 1000.0) (low 16 bits used by the queue).
+func (m *missionScript) applyWorkshopList(f *liveFacility, code string) {
+	f.ws.Capacity = workshopSlots
+	fr := m.fac
+	id := fr.recruits.IDByCode(code)
+	l, ok := fr.recruits.ByID(id)
+	if !ok || len(l.Rows) == 0 || m.utypes == nil {
+		return
+	}
+	f.listID = id
+	f.ws.Location = l.Location
+	f.ws.Types = f.ws.Types[:0]
+	for _, r := range l.Rows {
+		ut, ok := m.utypes.ByCode(r.Code)
+		if !ok || ut.ID == 0 {
+			continue
+		}
+		ms := int(int16(int32(float64(r.F) * 1000.0)))
+		if i := f.ws.typeIndex(ut.ID); i >= 0 {
+			f.ws.Types[i] = workshopType{Type: ut.ID, Cost: r.N, BuildMs: ms}
+			continue
+		}
+		if len(f.ws.Types) < recruitMaxRows {
+			f.ws.Types = append(f.ws.Types, workshopType{Type: ut.ID, Cost: r.N, BuildMs: ms})
+		}
+	}
+}
+
+// syncRecruitFacility reads barrack_set_recruit_list (spawn facility, list
+// a, list b) for a RECRUIT facility: the linked facility +0x91 and the list
+// +0x81; a new list applies its Level (+0x98, 0x468790) and Population (the
+// owner place's pool and max) once.
+func (m *missionScript) syncRecruitFacility(f *liveFacility) {
+	fs, ok := m.State().Facilities[f.Recno]
+	if !ok {
+		return
+	}
+	if fs.Recruit[0] != 0 && m.fac.get(fs.Recruit[0]) != nil {
+		f.link = fs.Recruit[0]
+	}
+	if fs.Recruit[1] == 0 || fs.Recruit[1] == f.listSeen {
+		return
+	}
+	f.listID, f.listSeen = fs.Recruit[1], fs.Recruit[1]
+	l, ok := m.fac.recruits.ByID(f.listID)
+	if !ok {
+		return
+	}
+	if l.Level > 0 {
+		fs.RecruitLevel = l.Level
+		m.State().Facilities[f.Recno] = fs
+	}
+	if p, ok := m.ents.Places.Get(int32(f.Place)); ok && f.Place != 0 && l.Population > 0 {
+		wrI32(p.Raw[:], placeOffPoolMax, l.Population)
+		wrI32(p.Raw[:], placeOffPool, l.Population)
+	}
+}
+
+// facilityAt is 0x514B80 / 0x5156D0: the highest-recno facility of a class
+// whose owner place has the hero's nation and whose box holds the hero.
+func (m *missionScript) facilityAt(class uint16, pos [3]float32, nation int) *liveFacility {
+	for i := len(m.fac.list) - 1; i >= 0; i-- {
+		f := m.fac.list[i]
+		if f.Class != class {
+			continue
+		}
+		p, ok := m.ents.Places.Get(int32(f.Place))
+		if !ok || f.Place == 0 || rdI32(p.Raw[:], 0x26) != nation {
+			continue
+		}
+		in := true
+		for k := 0; k < 3; k++ {
+			if pos[k] < f.Box[k] || pos[k] > f.Box[3+k] {
+				in = false
+			}
+		}
+		if in {
+			return f
+		}
+	}
+	return nil
+}
+
+// facilityScreens is the 0x43BFE0 / 0x43C080 fallback of the interact chain.
+func (ps *playSession) facilityScreens(h interactHero) bool {
+	sc := ps.mp.script
+	if sc == nil || sc.fac == nil {
+		return false
+	}
+	u, ok := sc.ents.Units.Get(int32(h.Recno))
+	if !ok {
+		return false
+	}
+	nation := int(u.NationID)
+	if f := sc.facilityAt(facClassRecruit, h.Pos, nation); f != nil {
+		sc.fac.open = &facilityOpen{Fac: f.Recno}
+		return true
+	}
+	f := sc.facilityAt(facClassWorkshop, h.Pos, nation)
+	if f == nil || f.ws == nil {
+		return false
+	}
+	if f.ws.FundMode != PayNormal {
+		dx, dy, dz := float64(h.Pos[0]-f.X), float64(h.Pos[1]-f.Y), float64(h.Pos[2]-f.Z)
+		if !strings.EqualFold(unitCode(sc, u), "ALENCON") || math.Sqrt(dx*dx+dy*dy+dz*dz) >= workshopAlencon {
+			return false
+		}
+	}
+	sc.fac.open = &facilityOpen{Fac: f.Recno, Workshop: true}
+	return true
+}
+
+// GiveItem wraps the equipment store with the armory opener of 0x65C5F0:
+// the controlled hero receiving (not the troop variant) a ShowArmoryInterface
+// item not yet in the unique registry 0x472A90 registers it (0x4729C0) and
+// opens the armory. [H] the ground pickup opener 0x49DA30 is not hooked.
+func (m *missionScript) GiveItem(u, typeID, level, qty int, troop bool) {
+	m.unitsHost.GiveItem(u, typeID, level, qty, troop)
+	if !troop && qty > 0 && u == m.MainUnit() {
+		m.armoryAcquired(typeID, level)
+	}
+}
+
+// armoryAcquired is the shared tail of 0x65C5F0 and the pickup 0x49DA30
+// for the controlled hero: a ShowArmoryInterface (+0x1E8) item not yet in the
+// unique registry is registered and the armory requested. The ground pickup
+// (ground_pickup.go addToHero) should call it after a successful add.
+func (m *missionScript) armoryAcquired(typeID, level int) {
+	if m.fac == nil || m.items == nil {
+		return
+	}
+	d, ok := m.items.ByID(typeID)
+	if !ok || !d.ShowArmoryInterface || m.fac.armorySeen[typeID] {
+		return
+	}
+	if m.fac.armorySeen == nil {
+		m.fac.armorySeen = map[int]bool{}
+	}
+	m.fac.armorySeen[typeID] = true
+	m.fac.armory = &armoryOpen{Type: typeID, Level: level}
+}
+
+// ---- unit type fields the screens show ---------------------------------------
+
+func unitRaw(ut entities.UnitType, key string) string {
+	if v, ok := ut.Def.Raw[strings.ToLower(key)]; ok {
+		return strings.TrimSpace(v)
+	}
+	return strings.TrimSpace(ut.Def.Raw[key])
+}
+
+func unitRawInt(ut entities.UnitType, key string) int { return atoiC(unitRaw(ut, key)) }
+
+// unitRanged is type +0x177 >= 1: SRangeWeaponId names an item.
+func (m *missionScript) unitRanged(ut entities.UnitType) bool {
+	c := unitRaw(ut, "SRangeWeaponId")
+	return c != "" && !strings.EqualFold(c, "NONE") && m.ItemTypeID(c) != 0
+}
+
+// ---- HUD side ------------------------------------------------------------------
+
+// econScreens is the open facility screen or armory of the HUD.
+type econScreens struct {
+	fac       *liveFacility
+	ws        *ui.WorkshopModel
+	bk        *ui.BarrackModel
+	ar        *ui.ArmoryModel
+	rightDown bool
+	// closed keeps the frame that closed a screen modal, so its Esc does not
+	// also open the ingame menu (cleared by the next econInput).
+	closed bool
+}
+
+func (e *econScreens) isOpen() bool { return e.ws != nil || e.bk != nil || e.ar != nil }
+
+// modal is true while a screen is open and on the frame that closed it.
+func (e *econScreens) modal() bool { return e.isOpen() || e.closed }
+
+func (e *econScreens) close() { *e = econScreens{rightDown: e.rightDown, closed: true} }
+
+// workshopModel is the open 0x6EA020 over the live workshop.
+func (h *hudRuntime) workshopModel(sc *missionScript, f *liveFacility) *ui.WorkshopModel {
+	var rows []ui.WorkshopRow
+	for _, t := range f.ws.Types {
+		ut, ok := sc.utypes.ByID(t.Type)
+		if !ok {
+			continue
+		}
+		rows = append(rows, ui.WorkshopRow{Code: ut.Code, Name: unitRaw(ut, "Name"), Gold: unitRawInt(ut, "Gold"),
+			Resource: unitRawInt(ut, "Resource"), Ranged: sc.unitRanged(ut), Attack: unitRawInt(ut, "Dexterity"),
+			Defense: unitRawInt(ut, "Defense"), Mobility: ut.Def.RunSpeed, Built: t.Built})
+	}
+	budget := f.ws.Fund
+	if f.ws.FundMode == PayNormal {
+		budget = sc.State().Gold
+	}
+	return ui.NewWorkshop(int(f.ws.FundMode), f.ws.Location, budget, f.ws.Capacity, rows)
+}
+
+// barrackModel is the open 0x6BDA00 with the controlled hero as the leader.
+func (h *hudRuntime) barrackModel(sc *missionScript, ps *playSession, f *liveFacility) *ui.BarrackModel {
+	sc.syncRecruitFacility(f)
+	var rows []ui.BarrackRow
+	loc := ""
+	if l, ok := sc.fac.recruits.ByID(f.listID); ok {
+		loc = l.Location
+		for _, r := range l.Rows {
+			ut, ok := sc.utypes.ByCode(r.Code)
+			if !ok {
+				continue
+			}
+			rows = append(rows, ui.BarrackRow{Code: ut.Code, Name: unitRaw(ut, "Name"), Gold: unitRawInt(ut, "Gold"),
+				Ranged: sc.unitRanged(ut), Strength: unitRawInt(ut, "Strength"), Dex: unitRawInt(ut, "Dexterity"),
+				Defense: unitRawInt(ut, "Defense")})
+		}
+	}
+	pool := 0
+	if p, ok := sc.ents.Places.Get(int32(f.Place)); ok && f.Place != 0 {
+		pool = rdI32(p.Raw[:], placeOffPool)
+	}
+	u, leader := sc.ents.Units.Get(ps.recno)
+	var have [6]int
+	name, teamMax := "", 20
+	if leader {
+		name = cString(u.Raw[unitOffLongName : unitOffLongName+0x40])
+		have = sc.barrackHave(f, u)
+		n := 0
+		for _, c := range have {
+			n += c
+		}
+		if cu := ps.cbUnit(); cu != nil {
+			teamMax = ps.cb.troopCapacity(cu, n)
+		}
+	}
+	return ui.NewBarrack(loc, pool, sc.State().Gold, rows, leader, name, have, teamMax)
+}
+
+// barrackSlotOfClass maps a unit class (type +2) to the slot of 0x6BD4B0.
+func barrackSlotOfClass(class string) int {
+	switch strings.ToUpper(class) {
+	case "LIGHT_INFANTRY":
+		return 0
+	case "HEAVY_INFANTRY":
+		return 1
+	case "MACEMAN":
+		return 2
+	case "POLEMAN":
+		return 3
+	case "ARCHER":
+		return 4
+	case "CROSSBOW_MAN":
+		return 5
+	}
+	return -1
+}
+
+// barrackHave is 0x6BD4B0: per class, the leader's team members, the linked
+// facility's queued garrison units of the leader's group and the barrack's
+// pending records of that group.
+func (m *missionScript) barrackHave(f *liveFacility, leader *entities.Unit) [6]int {
+	var have [6]int
+	add := func(typ, n int) {
+		if ut, ok := m.utypes.ByID(typ); ok {
+			if s := barrackSlotOfClass(unitRaw(ut, "UnitClass")); s >= 0 {
+				have[s] += n
+			}
+		}
+	}
+	if leader.Sub33 != nil {
+		for _, r := range teamList(leader.Sub33[:]) {
+			if mu, ok := m.ents.Units.Get(int32(r)); ok {
+				add(unitTypeID(mu), 1)
+			}
+		}
+	}
+	group := rdI16(leader.Raw[:], unitOffGroupID)
+	if l := m.fac.get(f.link); l != nil && l.g.Group == group {
+		for _, e := range l.g.Queue {
+			add(e.Type, e.Count)
+		}
+	}
+	for _, r := range f.pending {
+		if r.Group == group {
+			add(r.Type, r.N)
+		}
+	}
+	return have
+}
+
+// armoryModel is 0x6BA8B0: the item name, the ITEM_DES\ text and the
+// expanded Description.
+func (h *hudRuntime) armoryModel(sc *missionScript, req *armoryOpen) *ui.ArmoryModel {
+	d, ok := sc.items.ByID(req.Type)
+	if !ok {
+		return nil
+	}
+	m := &ui.ArmoryModel{Name: itemName(d), Desc: " ", Effect: ui.ItemDescText(d, req.Level)}
+	if fn := strings.TrimSpace(d.Raw["detaildescriptionfilename"]); fn != "" && h.e.FS != nil {
+		if b, err := h.e.FS.ReadFile("item_des/" + fn); err == nil {
+			r := make([]rune, len(b))
+			for i, c := range b {
+				r[i] = rune(c)
+			}
+			m.Desc = string(r)
+		}
+	}
+	return m
+}
+
+// econInput drives an open facility screen or armory and picks up new
+// requests; true while one is open (the world is paused like by the buy
+// screen: 0x6C0310 / 0x6ED3E0 / 0x6BA4B0 clear DAT_00A500D2).
+func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missionScript, ps *playSession) bool {
+	e := &h.sc.econ
+	e.closed = false
+	fr := sc.fac
+	if fr == nil {
+		return false
+	}
+	if !e.isOpen() {
+		switch {
+		case fr.armory != nil:
+			e.ar = h.armoryModel(sc, fr.armory)
+		case fr.open != nil:
+			if f := fr.get(fr.open.Fac); f != nil {
+				e.fac = f
+				if fr.open.Workshop && f.ws != nil {
+					e.ws = h.workshopModel(sc, f)
+				} else if !fr.open.Workshop {
+					e.bk = h.barrackModel(sc, ps, f)
+				}
+			}
+		}
+		fr.armory, fr.open = nil, nil
+		if !e.isOpen() {
+			return false
+		}
+	}
+	x, y, ok := h.canvasMouse(in)
+	esc := in.IsKeyPressed(platform.KeyEscape)
+	enter := in.IsKeyPressed(platform.KeyEnter)
+	hit := func(bs []ui.Button) string {
+		if !ok {
+			return ""
+		}
+		id, _ := ui.HitButton(bs, x, y)
+		return id
+	}
+	pressed := in.MouseDown[platform.MouseLeft]
+	switch {
+	case e.ar != nil:
+		id := hit(ui.ArmoryButtons(h.assets, ui.Default))
+		e.ar.Hover = id
+		if esc || (click && id == ui.ArmoryBack) {
+			e.close()
+		}
+	case e.ws != nil:
+		m := e.ws
+		if m.Help != nil { // modal: only CLOSE (flags 4) closes it, Esc / Enter do nothing
+			id := hit(ui.WorkshopButtons(h.assets, ui.Default, m))
+			m.Help.Hover, m.Help.Pressed = id, pressed
+			if click && id == ui.PopupThird {
+				m.Help = nil
+			}
+			return true
+		}
+		m.HoverRow = -1
+		if ok {
+			m.HoverRow = ui.FacHoverRow(len(m.Rows), x, y)
+		}
+		id := hit(ui.WorkshopButtons(h.assets, ui.Default, m))
+		m.Hover, m.Pressed = id, pressed
+		switch {
+		case esc || (click && id == ui.FacCancel):
+			e.close()
+		case enter || (click && id == ui.FacOK):
+			h.workshopConfirm(sc, e.fac, m)
+			e.close()
+		case click && id == ui.FacHelp:
+			m.Help = ui.WorkshopHelpPopup(h.assets, h.desFile(ui.WorkshopHelpFile(m.Mode)))
+		case click:
+			if i, add, ok := ui.FacRowArrow(id); ok {
+				if add {
+					m.Add(i)
+				} else {
+					m.Remove(i)
+				}
+			}
+		}
+	case e.bk != nil:
+		m := e.bk
+		m.HoverRow = -1
+		if ok {
+			m.HoverRow = ui.FacHoverRow(len(m.Rows), x, y)
+		}
+		id := hit(ui.BarrackButtons(h.assets, m))
+		m.Hover, m.Pressed = id, pressed
+		switch {
+		case esc || (click && id == ui.FacCancel):
+			e.close()
+		case enter || (click && id == ui.FacOK):
+			h.barrackConfirmModel(sc, ps, e.fac, m)
+			e.close()
+		case click:
+			if i, add, ok := ui.FacRowArrow(id); ok {
+				if add {
+					m.Add(i)
+				} else {
+					m.Remove(i)
+				}
+			}
+		}
+	}
+	return true
+}
+
+// workshopConfirm is 0x6EA1A0 on the live queue.
+func (h *hudRuntime) workshopConfirm(sc *missionScript, f *liveFacility, m *ui.WorkshopModel) {
+	if f == nil || f.ws == nil {
+		return
+	}
+	ws := sc.State()
+	ws.Gold = f.ws.confirm(m.Wanted(), m.Pending, ws.Gold, sc.fac.clock, true)
+}
+
+// barrackConfirmModel is 0x6BDC00: the recruits join the hero's group.
+func (h *hudRuntime) barrackConfirmModel(sc *missionScript, ps *playSession, f *liveFacility, m *ui.BarrackModel) {
+	if f == nil {
+		return
+	}
+	group := 0
+	if u, ok := sc.ents.Units.Get(ps.recno); ok && m.Leader {
+		group = rdI16(u.Raw[:], unitOffGroupID) // [H] a hero in group 0 recruits for 9999 (barrackConfirm's fallback)
+	}
+	sc.barrackConfirm(f, m.Wanted, group, m.Pending)
+}
+
+// econDraw draws the open screen; false when none is open.
+func (h *hudRuntime) econDraw() bool {
+	e := &h.sc.econ
+	switch {
+	case e.ar != nil:
+		h.renderer.Draw(ui.BuildArmory(h.assets, ui.Default, e.ar))
+	case e.ws != nil:
+		h.renderer.Draw(ui.BuildWorkshop(h.assets, ui.Default, e.ws))
+	case e.bk != nil:
+		h.renderer.Draw(ui.BuildBarrack(h.assets, ui.Default, e.bk))
+	default:
+		return false
+	}
+	return true
+}
+
+// buyRightClick is the direct sale 0x594360 [S: the right button]: a right
+// press on a bag item while nothing is carried sells it.
+func (h *hudRuntime) buyRightClick(in platform.InputSnapshot, id string) {
+	e := &h.sc.econ
+	down := in.MouseDown[platform.MouseRight]
+	press := down && !e.rightDown
+	e.rightDown = down
+	b := h.sc.buy
+	if !press || b == nil || b.Carry != nil || b.Msg != 0 {
+		return
+	}
+	if side, i, ok := ui.ParseBuyRow(id); ok && side == 1 {
+		b.Sell(i)
+	}
+}
+
+// buyQuote prices a bag item for the open shop (sell_price.go): the shop
+// kind is the sell list's Type (POTION 0, WEAPON 1, 0x4CE630 -> +0x1B [S:
+// shop +0x8D is that byte]).
+func buyQuote(l resources.SellList) func(ui.BagItem) (int, bool) {
+	kind := 0 // 0x4CE630 clears +0x1B, POTION keeps 0
+	if strings.EqualFold(strings.TrimSpace(l.Type), "WEAPON") {
+		kind = 1
+	}
+	ratio := l.SellingRatio
+	return func(it ui.BagItem) (int, bool) {
+		return sellPrice(sellItem{Price: it.Price, Qty: max(1, it.Stack), MaxQty: it.MaxQty, Level: it.Level,
+			MinLevel: it.MinLevel, ItemType: it.ItemType, CanSell: it.CanSell}, ratio, kind)
+	}
+}
+
+// cbUnit is the controlled hero's combat unit (nil without a combat sim).
+func (ps *playSession) cbUnit() *cunit {
+	if ps.cb == nil {
+		return nil
+	}
+	return ps.cb.get(int(ps.recno))
+}

@@ -31,8 +31,9 @@ type stagePreview struct {
 	play    *playSession    // M3/VS1: player control (-play)
 	voice   *dialogVoice
 	caption *ui.Caption
-	hud     *hudRuntime  // M11 in-mission UI (-hud, default on for windowed play)
-	flow    *missionFlow // game over, ending, quit fade and the front-end hooks
+	hud     *hudRuntime   // M11 in-mission UI (-hud, default on for windowed play)
+	flow    *missionFlow  // game over, ending, quit fade and the front-end hooks
+	objs    *worldObjects // structures, ground items, grass (world_objects.go)
 }
 
 // refreshActors hands the populated units and the -actor to the scene.
@@ -44,6 +45,7 @@ func (pv *stagePreview) refreshActors() {
 	if pv.actor != nil {
 		planes = pv.actor.planes(planes)
 	}
+	planes = pv.objs.planes(planes)
 	pv.stage.Scene.Actors = planes
 }
 
@@ -324,6 +326,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 	})
 
 	add("finish", 52, func() error {
+		pv.objs = e.newWorldObjects(pv)
 		pv.refreshActors()
 
 		e.Logger.Info("loaded M2 static stage preview",

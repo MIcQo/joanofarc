@@ -3,9 +3,9 @@ package engine
 // Workshop production queue (docs/ghidra/i30a top gap 5, i31 4.3, i41 1.2):
 // enqueue 0x46AB40, cancel 0x46AE20, per-frame update 0x46A040 and the UI
 // confirm 0x6EA1A0. The workshop's buildable types come from its RECRUIT_LIST
-// (0x46B840 -> 0x46B730); the recruit-list table (0x4CAD00 / 0x469520) is
-// not loaded by the port, so a live workshop offers no type yet and the
-// queue is reachable only through setTypes [H].
+// (0x46B840 -> 0x46B730); the recruit-list table (0x4CAD00 / 0x469520)
+// is unit\recruit.res (resources.RecruitLists, applied by applyWorkshopList
+// in facility_screens.go).
 
 const (
 	workshopMaxRows    = 80 // +0x112 capacity 0x50
@@ -18,6 +18,10 @@ const (
 type workshopType struct {
 	Type, Cost, BuildMs int
 	Count               int
+	// Built is the per-type built counter +0xDC (0x46A040 increments it on
+	// completion; the screen's slot total starts from it). [H] no decrement
+	// was found (a destroyed engine keeps its slot).
+	Built int
 }
 
 // workshopRow is one 0x93-byte queue row: type, started byte, stamp, start
@@ -35,11 +39,18 @@ type workshopRow struct {
 type workshopQueue struct {
 	Types []workshopType
 	Rows  []workshopRow
-	// Funds is +0xF0 (i16), the enqueue's own budget cap [S]; FundMode is
+	// Funds is +0xF0 (i16): the count of units assigned to the workshop
+	// (0x46A8A0 adds one, max 8; 0x46A980 removes one and cancels every type
+	// whose requirement +0xB4 (Cost, the list row's int column) it no longer
+	// meets) [C]; corrects the earlier "budget cap" reading. FundMode is
 	// +0x79 (0 gold, 1 iron, 2 wood) and Fund the workshop fund +0x2F0A.
 	Funds    int
 	FundMode PayKind
 	Fund     int
+	// Capacity is the screen's slot count +0x7D (12, set by the workshop
+	// init 0x469FA0); Location the list's Location text (+0x2B).
+	Capacity int
+	Location string
 	last     uint32 // +0x2F06
 }
 
@@ -125,8 +136,11 @@ func (w *workshopQueue) update(clock uint32, spawn func(typ, group int), voice f
 		return
 	}
 	w.Rows = append(w.Rows[:run], w.Rows[run+1:]...)
-	if i := w.typeIndex(r.Type); i >= 0 && w.Types[i].Count > 0 {
-		w.Types[i].Count--
+	if i := w.typeIndex(r.Type); i >= 0 {
+		if w.Types[i].Count > 0 {
+			w.Types[i].Count--
+		}
+		w.Types[i].Built++
 	}
 	if spawn != nil {
 		spawn(r.Type, r.Group)

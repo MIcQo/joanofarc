@@ -2,172 +2,493 @@ package world
 
 import (
 	"math"
+	"strconv"
 	"strings"
 
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/resources"
 )
 
-// Dynamic grass (doc 06 §3: "generate grass", "grass merge grid planes",
-// "change grass alpha"): item\DynGrass.res lists, per terrain texture, the
-// vegetation models scattered over ground painted with it. The field fills
-// 1024-unit scene sectors around the camera on demand and drops far ones.
+// Dynamic grass (dyngrass.cpp, docs/ghidra/i39 2.1, tick 0x464740, patch
+// generation 0x465A20, merge 0x466560). The field covers the camera's
+// surroundings with 192-unit patches (3 x 3 terrain cells of 64). A patch
+// takes the majority texture of its 9 cells and scatters the DYNGRASS.RES
+// models of that texture; every random number comes from the gameplay RNG
+// (0xA45FA8, the port's Sim stream), so grass generation and the wind gusts
+// advance the same sequence as combat and AI, in the original order:
 //
-// [H] semantics: a model line "path : count : percent : a : b" places count
-// instances per scene sector, each kept with percent % probability, on cells
-// whose base texture (.gri plane 11) is the entry's texture; a and b are not
-// interpreted. Placement uses a per-sector LCG seeded from the Cosmetic seed
-// and the sector index, so a sector looks the same whenever it is rebuilt and
-// the result does not depend on the order sectors are visited.
+//   - patches every 3 cells for gx in [ceil(floor((cx-R)/64)/3)*3,
+//     floor(floor((cx+R)/64)/3)*3], x outer, y inner, ascending;
+//   - a kept patch moves to the new list unchanged; a missing one is built
+//     while the per-tick budget lasts (1, or trunc((R/192*2+2)^2) while the
+//     list holds fewer than 2 patches); the rest is destroyed;
+//   - per model line (file order): rand(100) < b, n = max(1, a*density/100)
+//     instances, each drawing its rotation (tilt first, then yaw), then
+//     x = rand(192), y = rand(192), before any rejection;
+//   - wind on the scaled clock, dt = min(ms*0.001, 0.05) s, one gust
+//     random draw set per tick.
+//
+// Coordinates are world units; the terrain origin (+0x44/+0x48) converts them
+// to cells. The render side draws each instance with the two-bone sway
+// weight SwayWeight and displaces bone 1 by Wind().
 
-// GrassSectorSize is the scene-sector edge in world units (16 cells of 64).
-const GrassSectorSize = 1024
+// Grass constants (0x9D0748 64.0, 0x9D0754 192.0, 0x9CF9C4 100.0).
+const (
+	GrassCell        = 64
+	GrassPatchCells  = 3
+	GrassPatchSize   = GrassCell * GrassPatchCells // 192
+	GrassNearAlpha   = 100                         // full alpha inside this distance
+	GrassMaxVerts    = 0xCCB                       // merge limits of 0x466560
+	GrassMaxIndices  = 0x3332
+	grassMinRadius   = 100
+	grassBoxHalfZ    = 5000 // 0x9CFC34: patch box z range around the camera
+	grassDegToRad    = 0.017453292519943295
+	grassDegToRadF32 = float32(0.017453292) // 0x9CF884
+)
 
-// GrassInstance is one placed vegetation model.
+// GrassModelDef is one DYNGRASS.RES model line (0x487F70, 14 bytes): a =
+// instances per patch at density 100, b = percent chance per patch, c = yaw
+// (radians, negative = random), d = tilt (radians, 0 = none).
+type GrassModelDef struct {
+	Path string
+	A, B int
+	C, D float32
+}
+
+// GrassInstance is one placed model.
 type GrassInstance struct {
-	Model   string
-	Pos     [3]float32 // stage-local
-	Heading float32    // degrees
-	Alpha   float32    // distance fade, 0–1
+	Model string
+	// Pos is the world position (z already lowered by 10 on medium slopes).
+	Pos [3]float32
+	// Yaw and Tilt are the rotation 0x60BF40(yaw, tilt) in radians [S: rotation
+	// about Z, then about the local X axis].
+	Yaw, Tilt float32
 }
 
-// GrassField generates grass for one stage's terrain.
+// GrassPatch is one 192-unit patch (record 0x66 bytes).
+type GrassPatch struct {
+	GX, GY int // cell coordinates of the patch corner (multiples of 3)
+	// X0, Y0 are the world corner (gx*64, gy*64).
+	X0, Y0 float32
+	// Instances is the merged content (nil: empty patch, no actor).
+	Instances []GrassInstance
+	// Texture is the voted terrain texture index (-1: no vote / no record).
+	Texture int
+	Verts   int
+	Indices int
+	// Visible, Alpha and Translucent are the per-tick distance fade
+	// (plane flag +0x104 = Translucent).
+	Visible     bool
+	Alpha       uint8
+	Translucent bool
+}
+
+// HasActor reports whether the patch built geometry (patch +0x28 != 0).
+func (p *GrassPatch) HasActor() bool { return len(p.Instances) > 0 }
+
+// GrassField is the dyngrass object (0x4641A0).
 type GrassField struct {
-	GRI  *resources.GRI
-	Seed uint32
-	// FadeStart/FadeEnd are the distance fade band (defaults match the M2
-	// blade grass: 600–1200).
-	FadeStart, FadeEnd float32
-	// Radius is how far from the centre sectors are kept (default 2048).
-	Radius float32
+	GRI *resources.GRI
+	// OriginX/OriginY are the terrain origin in world units (+0x44/+0x48).
+	OriginX, OriginY int32
+	// StageType is DAT_00A58FA7 (record "<texture>_M<stage type>").
+	StageType int
+	// Enabled is CONFIG +0x9F; Radius R = max(CONFIG +0xA0, 100); Density is
+	// CONFIG +0xA4.
+	Enabled bool
+	Radius  float32
+	Density int
+	// RNG is the gameplay generator (0xA45FA8).
+	RNG *rng.LCG
+	// Resolve reports whether a model loads (item type != 0); nil = all do.
+	// A model that does not resolve skips its rand(100) draw.
+	Resolve func(path string) bool
+	// ModelSize returns a model's vertex and index counts for the merge
+	// limits; nil = no limit.
+	ModelSize func(path string) (verts, indices int)
 
-	byTexture map[int][]resources.GrassModel // .gri texture index → models
-	sectors   map[[2]int][]GrassInstance
+	defs    map[string][]GrassModelDef // lower-cased record code
+	patches []*GrassPatch
+	built   int // patches generated so far (tests)
+
+	w, v, g [3]float32 // wind offset +0x1A9, velocity +0x1B5, gust +0x1C1
+	t       float32    // gust timer +0x1CD
 }
 
-// NewGrassField matches DynGrass entries to the .gri texture list by name
-// (case-insensitive).
-func NewGrassField(g *resources.GRI, defs []resources.GrassDef, seed uint32) *GrassField {
-	f := &GrassField{GRI: g, Seed: seed, FadeStart: 600, FadeEnd: 1200, Radius: 2048,
-		byTexture: map[int][]resources.GrassModel{}, sectors: map[[2]int][]GrassInstance{}}
-	for i, tex := range g.Textures {
-		for _, d := range defs {
-			if strings.EqualFold(strings.TrimSpace(tex[0]), strings.TrimSpace(d.Code)) {
-				f.byTexture[i] = d.Models
-			}
+// NewGrassField builds the field. defs are the DYNGRASS.RES records; the
+// model line fields "path : a : b : c : d" are read from GrassModel (Count =
+// a, Percent = b, A = c degrees, B = d degrees).
+func NewGrassField(g *resources.GRI, defs []resources.GrassDef, r *rng.LCG) *GrassField {
+	f := &GrassField{GRI: g, RNG: r, Radius: 800, Density: 100, defs: map[string][]GrassModelDef{}}
+	f.w = [3]float32{10, 0, 0}
+	for _, d := range defs {
+		var ms []GrassModelDef
+		for _, m := range d.Models {
+			ms = append(ms, GrassModelDef{Path: m.Path, A: m.Count, B: m.Percent,
+				C: float32(float64(m.A) * grassDegToRad), D: float32(float64(m.B) * grassDegToRad)})
 		}
+		f.defs[strings.ToLower(strings.TrimSpace(d.Code))] = ms
 	}
 	return f
 }
 
-// Textures returns how many of the stage's terrain textures carry grass.
-func (f *GrassField) Textures() int { return len(f.byTexture) }
+// SetRadius applies the grass-distance option: R = max(v, 100).
+func (f *GrassField) SetRadius(v float32) { f.Radius = max(v, grassMinRadius) }
 
-func (f *GrassField) sectorRNG(sx, sy int) *rng.LCG {
-	h := f.Seed ^ uint32(sx*73856093) ^ uint32(sy*19349663)
-	return rng.New(h)
+// SetEnabled is 0x464600: turning grass off destroys every patch.
+func (f *GrassField) SetEnabled(on bool) {
+	f.Enabled = on
+	if !on {
+		f.patches = nil
+	}
 }
 
-// Sector generates (or returns the cached) instances of scene sector (sx, sy).
-func (f *GrassField) Sector(sx, sy int) []GrassInstance {
-	key := [2]int{sx, sy}
-	if inst, ok := f.sectors[key]; ok {
-		return inst
+// Patches returns the live patches in list order.
+func (f *GrassField) Patches() []*GrassPatch { return f.patches }
+
+// Built returns how many patches were generated so far.
+func (f *GrassField) Built() int { return f.built }
+
+// Wind returns the wind offset W (bone 1 translation of every patch).
+func (f *GrassField) Wind() [3]float32 { return f.w }
+
+// SwayWeight is the bone-0 weight 1 - k*(z/H)^2 of a vertex at model height z
+// in a model of top height H (H = max(1, highest vertex z)): k = 0 from H 80
+// up, (80-H)/40 from 40 to 80, H/40 below 40 (0x9CFC38 80.0, 0x9CFF38 40.0).
+// The vertex moves by (1 - weight) * Wind().
+func SwayWeight(z, h float32) float32 {
+	h = max(h, 1)
+	var k float32
+	switch {
+	case h >= 80:
+		k = 0
+	case h >= 40:
+		k = (80 - h) / 40
+	case h >= 0:
+		k = h / 40
 	}
+	r := z / h
+	return 1 - k*r*r
+}
+
+// randf is 0x5906F0: (b - a) * (r / 32767.0) + a.
+func randf(g *rng.LCG, a, b float32) float32 {
+	r := float64(g.Next15())
+	return float32((float64(b)-float64(a))*(r/32767.0) + float64(a))
+}
+
+func (f *GrassField) rand(n uint32) int { return int(f.RNG.Range(n)) }
+
+// gridLo/gridHi are the patch range bounds: ceil / floor of floor(c/64)/3,
+// times 3.
+func gridLo(c float32) int {
+	return int(math.Ceil(math.Floor(float64(c/GrassCell))/3)) * 3
+}
+
+func gridHi(c float32) int {
+	return int(math.Floor(math.Floor(float64(c/GrassCell))/3)) * 3
+}
+
+// Tick is 0x464740 for camera (cx, cy, cz) (world) and dtMs of scaled game
+// time. It does nothing while disabled or without a terrain.
+func (f *GrassField) Tick(cx, cy, cz float32, dtMs int) {
+	if !f.Enabled || f.GRI == nil || f.RNG == nil {
+		return
+	}
+	R := f.Radius
+	x0, y0 := gridLo(cx-R), gridLo(cy-R)
+	x1, y1 := gridHi(cx+R), gridHi(cy+R)
+	budget := 1
+	if len(f.patches) < 2 {
+		q := float64(R)/GrassPatchSize*2 + 2
+		budget = int(q * q)
+	}
+	var next []*GrassPatch
+	for gx := x0; gx <= x1; gx += 3 {
+		for gy := y0; gy <= y1; gy += 3 {
+			if i := f.find(gx, gy); i >= 0 {
+				next = append(next, f.patches[i])
+				f.patches = append(f.patches[:i], f.patches[i+1:]...)
+				continue
+			}
+			if budget <= 0 {
+				continue
+			}
+			budget--
+			p := &GrassPatch{GX: gx, GY: gy, X0: float32(gx * GrassCell), Y0: float32(gy * GrassCell), Texture: -1}
+			f.generate(p)
+			f.built++
+			next = append(next, p)
+		}
+	}
+	f.patches = next
+	f.wind(dtMs)
+	for _, p := range f.patches {
+		if !p.HasActor() {
+			continue
+		}
+		mx, my := p.X0+GrassPatchSize/2, p.Y0+GrassPatchSize/2
+		d := float32(math.Sqrt(float64((cy-my)*(cy-my) + (cx-mx)*(cx-mx))))
+		switch {
+		case d > R:
+			p.Visible, p.Alpha, p.Translucent = false, 0, false
+		case d > GrassNearAlpha:
+			a := int((d-GrassNearAlpha)/(R-GrassNearAlpha)*-128.0 + 255.0) // 0x9D074C -128.0
+			p.Visible, p.Alpha, p.Translucent = true, uint8(max(0, min(255, a))), true
+		default:
+			p.Visible, p.Alpha, p.Translucent = true, 255, false
+		}
+	}
+}
+
+func (f *GrassField) find(gx, gy int) int {
+	for i, p := range f.patches {
+		if p.GX == gx && p.GY == gy {
+			return i
+		}
+	}
+	return -1
+}
+
+// terrainOverlaps is 0x429090 for the patch box: a terrain is found when the
+// box overlaps the terrain rectangle [H: the scene terrain lookup is reduced to
+// the stage's own grid].
+func (f *GrassField) terrainOverlaps(p *GrassPatch) bool {
+	ox, oy := float32(f.OriginX), float32(f.OriginY)
+	w, h := float32(f.GRI.W*GrassCell), float32(f.GRI.H*GrassCell)
+	return p.X0+GrassPatchSize >= ox && p.X0 <= ox+w && p.Y0+GrassPatchSize >= oy && p.Y0 <= oy+h
+}
+
+// cDiv64 is the C integer division by 64 (truncation toward zero) of the
+// compiled (v + (v >> 31 & 63)) >> 6.
+func cDiv64(v int) int {
+	if v < 0 {
+		v += 63
+	}
+	return v >> 6
+}
+
+// record finds the grass record of a texture: "<texture>_M<stage type>",
+// else "<texture>" (0x488210, 0x488190; case-insensitive).
+func (f *GrassField) record(tex string) ([]GrassModelDef, bool) {
+	t := strings.ToLower(strings.TrimSpace(tex))
+	if ms, ok := f.defs[t+"_m"+strconv.Itoa(f.StageType)]; ok {
+		return ms, true
+	}
+	ms, ok := f.defs[t]
+	return ms, ok
+}
+
+// ModelsFor returns the model lines a terrain texture uses on this stage
+// type (nil when it has no record).
+func (f *GrassField) ModelsFor(tex string) []GrassModelDef {
+	ms, _ := f.record(tex)
+	return ms
+}
+
+// generate is 0x465A20.
+func (f *GrassField) generate(p *GrassPatch) {
 	g := f.GRI
-	r := f.sectorRNG(sx, sy)
-	cells := GrassSectorSize / int(resources.GridCellSize)
-	var out []GrassInstance
-	// Per texture present in the sector, scatter its models over the cells
-	// painted with it.
-	type cell struct{ x, y int }
-	byTex := map[int][]cell{}
-	var order []int
-	for cx := sx * cells; cx < (sx+1)*cells && cx < g.W; cx++ {
-		for cy := sy * cells; cy < (sy+1)*cells && cy < g.H; cy++ {
-			if cx < 0 || cy < 0 || !g.CellPresent(cx, cy) {
+	if !f.terrainOverlaps(p) {
+		return
+	}
+	ci0 := cDiv64(p.GX*GrassCell - int(f.OriginX))
+	cj0 := cDiv64(p.GY*GrassCell - int(f.OriginY))
+	// Texture vote over the 3 x 3 cells clipped to the terrain (the original
+	// clips only the upper bound [H: negative cells skipped]).
+	counts := make([]int, len(g.Textures))
+	cells := 0
+	for i := 0; i < 3; i++ {
+		x := ci0 + i
+		if x >= g.W || x < 0 {
+			continue
+		}
+		for j := 0; j < 3; j++ {
+			y := cj0 + j
+			if y >= g.H || y < 0 {
 				continue
 			}
-			ti := int(g.BaseTex(cx, cy))
-			if _, ok := f.byTexture[ti]; !ok {
+			if t := int(g.BaseTex(x, y)); t < len(counts) {
+				counts[t]++
+			}
+			cells++
+		}
+	}
+	best, bestN := 0, 0
+	for i, n := range counts {
+		if bestN < n {
+			best, bestN = i, n
+		}
+	}
+	if bestN < cells/2 || best >= len(g.Textures) {
+		return
+	}
+	models, ok := f.record(g.Textures[best][0])
+	if !ok {
+		return
+	}
+	p.Texture = best
+	const cw, ch = float32(GrassCell), float32(GrassCell)
+	limX, limY := cw*0.4, ch*0.4 // 0x9CFBB8
+	midX := cw * 0.3             // 0x9CFC4C
+	for _, m := range models {
+		if f.Resolve != nil && !f.Resolve(m.Path) {
+			continue // item type 0: no draw
+		}
+		if f.rand(100) >= m.B {
+			continue
+		}
+		n := max(1, m.A*f.Density/100)
+		for k := 0; k < n; k++ {
+			var yaw, tilt float32
+			switch {
+			case m.C >= 0 && m.D == 0:
+				yaw = float32(f.rand(10)-20)*grassDegToRadF32 + m.C
+			case m.C >= 0:
+				tilt = float32(f.rand(5)-10)*grassDegToRadF32 + m.D
+				yaw = float32(f.rand(10)-20)*grassDegToRadF32 + m.C
+			case m.D == 0:
+				yaw = float32(float64(f.rand(32)) * 6.2831855 / 32) // table 0xA38790
+			default:
+				tilt = float32(f.rand(5)-10)*grassDegToRadF32 + m.D
+				yaw = float32(f.rand(360)) * grassDegToRadF32
+			}
+			x := float32(f.rand(GrassPatchSize)) + p.X0
+			y := float32(f.rand(GrassPatchSize)) + p.Y0
+			u := (x - float32(f.OriginX)) / cw
+			v := (y - float32(f.OriginY)) / ch
+			ci, cj := int(int32(u)), int(int32(v))
+			if ci > g.W || cj > g.H {
 				continue
 			}
-			if _, seen := byTex[ti]; !seen {
-				order = append(order, ti)
+			z := griTriangle(g, u, v, (ci+cj)&1 == 0)
+			sx, sy := griSlope(g, u, v)
+			if !(fabs32(sx) < limX && fabs32(sy) < limY) {
+				continue
 			}
-			byTex[ti] = append(byTex[ti], cell{cx, cy})
+			if midX <= fabs32(sx) || limY <= fabs32(sy) {
+				z -= 10 // 0x9CFC20
+			}
+			f.merge(p, GrassInstance{Model: m.Path, Pos: [3]float32{x, y, z}, Yaw: yaw, Tilt: tilt})
 		}
 	}
-	for _, ti := range order {
-		cs := byTex[ti]
-		for _, m := range f.byTexture[ti] {
-			n := m.Count * len(cs) / (cells * cells)
-			for i := 0; i < n; i++ {
-				c := cs[r.Range(uint32(len(cs)))]
-				fx, fy := r.Float32(), r.Float32()
-				heading := r.Float32() * 360
-				if int(r.Range(100)) >= m.Percent {
-					continue
-				}
-				x := (float32(c.x) + fx) * resources.GridCellSize
-				y := (float32(c.y) + fy) * resources.GridCellSize
-				out = append(out, GrassInstance{Model: m.Path, Pos: [3]float32{x, y, griHeight(g, x, y)}, Heading: heading})
-			}
-		}
-	}
-	f.sectors[key] = out
-	return out
 }
 
-// griHeight bilinearly samples the .gri heights at stage-local (x, y).
-func griHeight(g *resources.GRI, x, y float32) float32 {
-	fx, fy := x/resources.GridCellSize, y/resources.GridCellSize
-	ix, iy := int(fx), int(fy)
-	if ix >= g.W {
-		ix = g.W - 1
+// merge is 0x466560's limit check: an instance that would take the patch
+// over 0xCCB vertices or 0x3332 indices is dropped [H: tested before the
+// append].
+func (f *GrassField) merge(p *GrassPatch, in GrassInstance) {
+	if f.ModelSize != nil {
+		v, i := f.ModelSize(in.Model)
+		if p.Verts+v > GrassMaxVerts || p.Indices+i > GrassMaxIndices {
+			return
+		}
+		p.Verts += v
+		p.Indices += i
 	}
-	if iy >= g.H {
-		iy = g.H - 1
-	}
-	u, v := fx-float32(ix), fy-float32(iy)
-	h := func(a, b int) float32 { return float32(g.Height(a, b)) }
-	return h(ix, iy)*(1-u)*(1-v) + h(ix+1, iy)*u*(1-v) + h(ix, iy+1)*(1-u)*v + h(ix+1, iy+1)*u*v
+	p.Instances = append(p.Instances, in)
 }
 
-// Update keeps the sectors within Radius of centre (stage-local), drops the
-// rest, refreshes alpha and returns the visible instances (alpha > 0).
-func (f *GrassField) Update(cx, cy float32, out []GrassInstance) []GrassInstance {
-	r := f.Radius
-	sx0 := int(math.Floor(float64((cx - r) / GrassSectorSize)))
-	sx1 := int(math.Floor(float64((cx + r) / GrassSectorSize)))
-	sy0 := int(math.Floor(float64((cy - r) / GrassSectorSize)))
-	sy1 := int(math.Floor(float64((cy + r) / GrassSectorSize)))
-	for k := range f.sectors {
-		if k[0] < sx0 || k[0] > sx1 || k[1] < sy0 || k[1] > sy1 {
-			delete(f.sectors, k)
+func fabs32(v float32) float32 { return float32(math.Abs(float64(v))) }
+
+// griTriangle is the triangulated terrain height 0x4C7B70 over the .gri
+// vertex heights (cell index clamped, fraction not; see world.gridTriangle).
+func griTriangle(g *resources.GRI, fx, fy float32, even bool) float32 {
+	w, h := g.W, g.H
+	if w < 1 || h < 1 {
+		return 0
+	}
+	ix := min(max(int(int32(fx)), 0), w-1)
+	iy := min(max(int(int32(fy)), 0), h-1)
+	u := float64(fx - float32(ix))
+	v := float64(fy - float32(iy))
+	h00 := float64(g.Height(ix, iy))
+	h10 := float64(g.Height(ix+1, iy))
+	h01 := float64(g.Height(ix, iy+1))
+	h11 := float64(g.Height(ix+1, iy+1))
+	var z float64
+	if !even {
+		if u+v > 1 {
+			z = (1-u)*(h01-h11) + (1-v)*(h10-h11) + h11
+		} else {
+			z = (h01-h00)*v + (h10-h00)*u + h00
+		}
+	} else {
+		if v-u > 0 {
+			z = (h11-h01)*u + (1-v)*(h00-h01) + h01
+		} else {
+			z = (h11-h10)*v + (1-u)*(h00-h10) + h10
 		}
 	}
-	maxS := (f.GRI.W + GrassSectorSize/int(resources.GridCellSize) - 1) / (GrassSectorSize / int(resources.GridCellSize))
-	for sx := max(sx0, 0); sx <= sx1 && sx < maxS; sx++ {
-		for sy := max(sy0, 0); sy <= sy1 && sy < maxS; sy++ {
-			inst := f.Sector(sx, sy)
-			for i := range inst {
-				d := float32(math.Hypot(float64(inst[i].Pos[0]-cx), float64(inst[i].Pos[1]-cy)))
-				a := float32(1)
-				if d >= f.FadeEnd {
-					a = 0
-				} else if d > f.FadeStart {
-					a = 1 - (d-f.FadeStart)/(f.FadeEnd-f.FadeStart)
-				}
-				inst[i].Alpha = a
-				if a > 0 {
-					out = append(out, inst[i])
-				}
+	return float32(z)
+}
+
+// griSlope is the terrain slope 0x4C7100 as the height change across one
+// cell in x and in y of the triangle under (fx, fy) [H: the vertex and edge
+// cases of 0x4C7100 are not ported].
+func griSlope(g *resources.GRI, fx, fy float32) (sx, sy float32) {
+	ix := min(max(int(int32(fx)), 0), max(g.W-1, 0))
+	iy := min(max(int(int32(fy)), 0), max(g.H-1, 0))
+	even := (ix+iy)&1 == 0
+	z := griTriangle(g, fx, fy, even)
+	const e = 1.0 / 64
+	zx := griTriangle(g, fx+e, fy, even)
+	zy := griTriangle(g, fx, fy+e, even)
+	return (zx - z) / e, (zy - z) / e
+}
+
+// wind integrates the wind state (0x464740 second half).
+func (f *GrassField) wind(dtMs int) {
+	dt := float32(float64(dtMs) * 0.001)
+	if dt > 0.05 {
+		dt = 0.05
+	}
+	for i := range f.w {
+		f.w[i] += f.v[i] * dt
+	}
+	if l2 := f.w[0]*f.w[0] + f.w[1]*f.w[1] + f.w[2]*f.w[2]; l2 > 100 {
+		l := float32(math.Sqrt(float64(l2)))
+		for i := range f.w {
+			f.w[i] = f.w[i] / l * 10
+		}
+	}
+	var acc [3]float32
+	for i := range acc {
+		acc[i] = f.w[i]*-4.38 + f.v[i]*-0.15 // 0xC08C28F6, 0xBE19999A
+	}
+	if f.t <= 0 {
+		if f.t >= -10 {
+			f.t -= randf(f.RNG, 0, dt+0.001) * 5.0
+		} else {
+			strong := f.rand(10) < 3
+			var mag float32
+			if strong {
+				mag = randf(f.RNG, 20, 30)
+			} else {
+				mag = randf(f.RNG, 15, 25)
+			}
+			ang := float64(randf(f.RNG, 0, 6.2831855))
+			f.g = [3]float32{float32(math.Cos(ang)) * mag, float32(math.Sin(ang)) * mag, 0}
+			if strong {
+				f.t = randf(f.RNG, 5, 10)
+			} else {
+				f.t = randf(f.RNG, 10, 15)
+			}
+		}
+	} else {
+		step := dt
+		if f.t <= dt {
+			step, f.t = f.t, 0
+		} else {
+			f.t -= dt
+		}
+		if dt > 0 {
+			for i := range acc {
+				acc[i] += f.g[i] * (step / dt)
 			}
 		}
 	}
-	return out
+	for i := range f.v {
+		f.v[i] += acc[i] * dt
+	}
 }
-
-// Cached returns the number of generated sectors held.
-func (f *GrassField) Cached() int { return len(f.sectors) }

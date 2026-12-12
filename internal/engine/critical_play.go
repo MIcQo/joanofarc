@@ -1,28 +1,36 @@
 package engine
 
 import (
+	"joanofarc/internal/animation"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/ui"
 )
 
 // criticalStrip is the combo-strip state machine of 0x462810 on the object
-// 0xA4F820 [C: i40 sec 6.2]: while the script switch (set_critical_attack_enabled,
+// 0xA4F820 [C: i40 sec 6.2, i16 Q4.5]: while the script switch (set_critical_attack_enabled,
 // +0x38) is on, every hero attack press first clears the hero's critical flag
 // (+0x1B4); with the strip armed (+0x18) the press is compared with the
 // displayed sequence (letters +0x1F, length +0x25): a match advances (+0x1D),
 // a mismatch resets it, and the last letter plays CRITATT, disarms the strip,
 // raises the CRITICAL banner (+0x19) and sets the flag for the swing.
 //
-// Nothing in the image arms the strip that the decompile could attribute (the
-// writer of +0x1F / +0x25 was not found; i40 sec 6.2 only names the
-// completion), so in play it stays unarmed and the banner is unreachable
-// until Arm is called [U]; tests drive it through Arm.
+// The strip is armed by 0x462970, called from the hero per-frame 0x416680
+// when the main character lost more than CRI_DIFF HP since the last arming
+// (critical_armer.go); it expires CRI_TIME ms after arming (0x45FAE0).
 type criticalStrip struct {
 	seq      []byte
 	progress int
 	armed    bool
 	fired    bool // completion not yet turned into a banner by the HUD
 	banner   ui.CriticalBanner
+	// list is the eligible combo rows (+0x39, built once by 0x45F860(0));
+	// listBuilt latches the build.
+	list      []*animation.Action
+	listBuilt bool
+	// stampMs is the arming time (+0x27, game clock ms).
+	stampMs int64
+	// Arms counts 0x462970 calls that copied a sequence (tests).
+	Arms int
 }
 
 // Arm displays a combo sequence ('A' light, 'B' heavy letters) and arms the strip.

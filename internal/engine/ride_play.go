@@ -17,9 +17,10 @@ import (
 // physics.HorseServo, whose friction settles the speed at 4.53 / 6.23 m/s;
 // releasing it runs the stop skid (walk: instant stop; gallop: the horse
 // coasts on friction). The ridden horse copies the rider's position and
-// heading every tick. Not ported: the mounted clips (the hero keeps its foot
-// clips), back / strafe on the horse, the mounting animation and the mount
-// gate 0x42A4D0 (the script builtin sets the link directly) [H].
+// heading every tick. The back key runs the walk slot backwards (H_BACK),
+// the strafe keys turn the horse, and the mounted clips H_IDLE / H_WALK /
+// H_RUN / H_BACK replace the foot clips; INTERACT mounts and dismounts
+// (mount_play.go).
 
 // rideSubMs is the servo substep [H: the original integrates once per frame;
 // a fixed 2 ms step (the original's limiter period) keeps the friction decay
@@ -33,6 +34,7 @@ const stopCC float32 = 0.3
 const (
 	mountActGallop = 0x09
 	mountActWalk   = 0x0A
+	mountActBack   = 0x10
 )
 
 // rideState is the mounted hero's servo state.
@@ -41,6 +43,7 @@ type rideState struct {
 	vel     [3]float32 // horse body velocity, m/s
 	carryMs int
 	moving  bool
+	back    bool
 	gallop  bool
 	// Stops counts stop skids (tests).
 	Stops int
@@ -54,10 +57,14 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 		return false
 	}
 	st := &ps.ride
-	moving := in.Forward > 0
+	back := in.Forward < 0
+	moving := in.Forward > 0 || back
 	if st.moving && !moving {
 		act := mountActWalk
-		if st.gallop {
+		switch {
+		case st.back:
+			act = mountActBack
+		case st.gallop:
 			act = mountActGallop
 		}
 		rand01 := func() float32 { return 0 }
@@ -71,16 +78,32 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 			}
 		}
 	}
-	st.moving = moving
-	rad := float64(ps.heading) * math.Pi / 180
-	dir := [2]float32{float32(math.Cos(rad)), float32(math.Sin(rad))}
+	if back != st.back && moving {
+		st.move = physics.HorseMove{} // the walk slot restarts in the new direction [H]
+	}
+	st.moving, st.back = moving, back
 	var disp [2]float32
 	st.carryMs += dtMs
 	for st.carryMs >= rideSubMs {
 		st.carryMs -= rideSubMs
+		// Strafe keys on the horse turn the rider's desired heading to that
+		// side (0x43DAB0 key angle 0 / 180 -> heading -+ 90) and the body
+		// turner 0x4F2190 follows at the rider's rate [H: the horse turns at
+		// the default shape rate, 20 deg per 33 ms].
+		if in.Strafe != 0 {
+			ps.heading, _ = physics.BodyTurn(ps.heading, ps.heading-float32(in.Strafe)*90, rideSubMs, physics.TurnRateForShape(0), physics.TurnCap(0))
+		}
+		rad := float64(ps.heading) * math.Pi / 180
+		dir := [2]float32{float32(math.Cos(rad)), float32(math.Sin(rad))}
+		if back {
+			dir = [2]float32{-dir[0], -dir[1]}
+		}
 		capMS, accel, ok := st.move.Step(moving, rideSubMs)
 		if !ok {
 			capMS, accel = 0, 0 // no slot push: the horse coasts on friction
+		}
+		if back && ok {
+			capMS, accel = physics.HorseWalkCap, physics.HorseWalkAccel // [H] H_BACK never gallops
 		}
 		st.gallop = ok && capMS == physics.HorseGallopCap
 		var d [3]float32
@@ -96,10 +119,18 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 	ps.bodyStepped = true
 	ps.followRider(int(ps.recno), horse)
 	ps.placeHeroSafe()
-	if st.vel[0] != 0 || st.vel[1] != 0 {
-		ps.setAnim(ps.anims["RUN"], true)
-	} else {
-		ps.setAnim(ps.anims["IDLE"], true)
+	if a := ps.cb.actionOf(int(ps.recno)); a >= actHMntL && a <= actHDmntR && ps.oneShotMount() {
+		return true // the mounting clip plays (no movement clips, 0x43C5C0)
+	}
+	switch {
+	case !st.horseMoving():
+		ps.setAnim(ps.rideClip("H_IDLE", "IDLE"), true)
+	case back:
+		ps.setAnim(ps.rideClip("H_BACK", "BACK"), true)
+	case st.gallop:
+		ps.setAnim(ps.rideClip("H_RUN", "RUN"), true)
+	default:
+		ps.setAnim(ps.rideClip("H_WALK", "WALK"), true)
 	}
 	return true
 }

@@ -138,7 +138,10 @@ func (f Fade) Done(clock uint32) bool {
 
 // Proto is the type record part the structures read.
 type Proto struct {
-	TypeID           int
+	TypeID int
+	// Dir is the VFS directory of the .pro (item\<dir of T+0x10>), where the
+	// level models are loaded from (0x4A3F20).
+	Dir              string
 	Class            int
 	Struction        int
 	HP               int32 // T+0x5E
@@ -160,7 +163,7 @@ type Proto struct {
 // NewProto builds the proto of an object type of a structure class.
 func NewProto(t resources.ObjectType, class int) *Proto {
 	p := &Proto{
-		TypeID: t.ID, Class: class, Struction: StructionID(t.Proto.StructionType),
+		TypeID: t.ID, Dir: protoDir(t.Code), Class: class, Struction: StructionID(t.Proto.StructionType),
 		HP: int32(t.Proto.HP), NotBlock: t.Proto.NotBlock != 0, NeedKey: t.Proto.NeedKey,
 		Levels: t.Proto.Levels, Model: t.Proto.Model, Width: t.Proto.Width, Height: t.Proto.Height,
 		Damage: int32(t.Damage), OpenWithInteract: t.OpenWithInteract,

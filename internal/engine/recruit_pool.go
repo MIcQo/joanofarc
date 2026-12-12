@@ -30,8 +30,10 @@ const (
 	PayWood                  // the facility resource counter +0x2F0A [S: meaning]
 )
 
-// recruitRow is one recruit row: the type id (+0xA4), two shorts (+0xAC,
-// +0xB4: entry[3] and typeRecord+0x161 in 0x46B730) and the count (+0xBC).
+// recruitRow is one recruit row: the type id (+0xA4), two shorts (+0xAC =
+// typeRecord+0x161 Gold, +0xB4 = the list row's int column; dis 0x46A6F0
+// stack order) and +0xBC = ftol(row float * 1000.0) (dis 0x46B7AB: the
+// build time in ms of a workshop row).
 type recruitRow struct {
 	Type, A, B int
 	Count      int
@@ -147,8 +149,7 @@ func atoiC(s string) int {
 
 // setList is 0x46B730: an empty list record changes nothing; else the list
 // id is stored, the rows are cleared and every entry is added with addRow.
-// [H] the ftol argument that becomes the row count was not disassembled; the
-// entry's Count is passed through.
+// The entry's Count is passed through (the caller supplies ftol(F * 1000)).
 func (f *recruitFacility) setList(listID int, entries []recruitRow) {
 	if len(entries) == 0 {
 		return

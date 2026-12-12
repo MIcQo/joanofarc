@@ -4,6 +4,8 @@ import (
 	"image/color"
 	"strconv"
 	"strings"
+
+	"joanofarc/internal/resources"
 )
 
 // Inventory draw (0x6D6740) [C: i29 sec 1.3].
@@ -200,6 +202,28 @@ func highlights(out *DrawList, d *InvData, it ItemInfo, mx, my int) {
 	}
 }
 
+// ItemDescText is the item's Description (+0x20) expanded at a level with
+// [weapon value 0x4A41C0, each secondary effect value, each requirement]
+// (0x5A4C30, shared by the tooltip and the armory 0x6BA8B0); "" without one.
+func ItemDescText(d resources.ItemDef, level int) string {
+	desc := d.Raw["description"]
+	if desc == "" {
+		return ""
+	}
+	dl := level - d.MinLevel
+	vals := []any{d.WeaponValue(level)}
+	for i, e := range d.Effects {
+		if i > 0 {
+			vals = append(vals, e.Value+e.Inc*dl)
+		}
+	}
+	for _, r := range d.Requirements {
+		vals = append(vals, r.Value+r.Inc*dl)
+	}
+	// item.res writes line breaks as the two characters '\' 'n' [H: 0x5A4C30 expands them].
+	return strings.ReplaceAll(Format(desc, vals...), `\n`, "\n")
+}
+
 // ItemTooltipBody is the body text of an item tooltip: Description (+0x20)
 // expanded with [weapon value 0x4A41C0, each secondary effect value, each
 // requirement threshold] at the hover level, then "\n\n" + the use hint
@@ -217,25 +241,13 @@ func ItemTooltipBody(a Assets, it ItemInfo, level int) string {
 	case it.Type == ItemTypeLetter:
 		hint = a.String(TableInventory, 15)
 	}
-	desc := it.Def.Raw["description"]
-	if desc == "" {
+	body := ItemDescText(it.Def, level)
+	if body == "" {
 		if hint == "" {
 			return " "
 		}
 		return hint
 	}
-	dl := level - it.Def.MinLevel
-	vals := []any{it.Def.WeaponValue(level)}
-	for i, e := range it.Def.Effects {
-		if i > 0 {
-			vals = append(vals, e.Value+e.Inc*dl)
-		}
-	}
-	for _, r := range it.Def.Requirements {
-		vals = append(vals, r.Value+r.Inc*dl)
-	}
-	// item.res writes line breaks as the two characters '\' 'n' [H: 0x5A4C30 expands them].
-	body := strings.ReplaceAll(Format(desc, vals...), `\n`, "\n")
 	if hint != "" {
 		body += "\n\n" + hint
 	}

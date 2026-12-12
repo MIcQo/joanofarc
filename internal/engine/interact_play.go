@@ -12,10 +12,10 @@ import (
 // i33 8.1): the hero controller 0x4343E0 runs, on action 0x11, the chain
 // free-prisoner 0x43BEF0(100) -> talk 0x43BD40(100) -> bribe 0x43BE40(200) ->
 // mount 0x43C210(100) -> item 0x43BC50(200); the first one that finds a
-// target ends the chain. [H] The mount search (0x48DFB0) and the dismount
-// fallback (0x43BFE0 / 0x43C080) are not ported, ladders are not interact
-// targets (no ladder items in the port) and the item search only sees the
-// stage structures (gates, boxes).
+// target ends the chain. The item search sees the stage structures (gates,
+// boxes) and the class-0xB ladders (ladder_play.go); the mount step is
+// mount_play.go. [H] The dismount fallback (0x43BFE0 / 0x43C080 place
+// prompts) is not ported.
 
 // Unit record fields of the interact flow.
 const (
@@ -56,9 +56,10 @@ func (ps *playSession) interact() bool {
 	case ps.freePrisoner(h, cands):
 	case ps.talk(h, cands):
 	case ps.bribe(h, cands):
+	case ps.mountInteract(): // 0x43C210 mount / dismount (mount_play.go)
 	case ps.interactItem(h):
 	default:
-		return false
+		return ps.facilityScreens(h) // 0x43BFE0 / 0x43C080 (facility_screens.go)
 	}
 	return true
 }
@@ -223,11 +224,11 @@ func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 // (locked, foreign or out of reach) is stored in the hero's +0x2E5 (i31 4.1).
 func (ps *playSession) interactItem(h interactHero) bool {
 	set := ps.cb.structs
-	if set == nil {
+	if set == nil && len(ps.cb.ladders) == 0 {
 		return false
 	}
 	var items []interactItem
-	for _, s := range set.All() {
+	for _, s := range setAll(set) {
 		if s.Removed {
 			continue
 		}
@@ -248,8 +249,15 @@ func (ps *playSession) interactItem(h interactHero) bool {
 	}
 	yaw := float64(ps.heading) * math.Pi / 180
 	fwd := [3]float32{float32(math.Cos(yaw)), float32(math.Sin(yaw)), 0}
+	items = mergeItems(items, ps.ladderCandidates()) // class 0xB ladders (ladder_play.go)
 	t := interactItemTarget(h, fwd, items, interactItemR)
 	if t <= 0 {
+		return false
+	}
+	if _, ok := ps.ladderByRecno(t); ok {
+		return ps.interactLadder(h, fwd, t)
+	}
+	if set == nil {
 		return false
 	}
 	s := set.Get(t)

@@ -91,6 +91,7 @@ func (cb *combatSim) attachStructures(vf *vfs.FS) {
 		set = buildStructures(vf, cb.ps.mp.world)
 	}
 	cb.structs = set
+	cb.ladders = buildLadders(vf, cb.ps.mp.world) // ladder_play.go
 	set.MissionID = cb.ps.scenario
 	set.GatewayBlocked = cb.gatewayBlocked
 	set.Sound = func(code string, pos [3]float32) {
@@ -100,6 +101,7 @@ func (cb *combatSim) attachStructures(vf *vfs.FS) {
 	}
 	set.Drop = func(*structure.Structure) { cb.BoxDrops++ }
 	set.UnitBlast = func([3]float32, float32, int) { cb.KegBlasts++ }
+	cb.attachDrops() // treasure and box content to the floor (ground_pickup.go)
 	if sc != nil {
 		sc.unitsHost.structs = set
 	}

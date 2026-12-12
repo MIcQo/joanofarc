@@ -7,6 +7,7 @@ import (
 
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/savecompat"
 	"joanofarc/internal/world"
 )
@@ -74,6 +75,10 @@ type liveFacility struct {
 	pending []pendingRecruit
 	link    int
 	ws      *workshopQueue
+	// listID is the recruit list of a RECRUIT facility (barrack +0x81, set
+	// by barrack_set_recruit_list) or of a workshop (+0xEC); listSeen is the
+	// list whose Level / Population were last applied (facility_screens.go).
+	listID, listSeen int
 }
 
 // facilityRuntime holds the live facilities of a mission.
@@ -90,6 +95,13 @@ type facilityRuntime struct {
 	// the script-delete unique drops (unique_drop.go).
 	stats       interactStats
 	UniqueDrops int
+	// recruits is unit\recruit.res (nil without data); open is the facility
+	// screen the INTERACT key asked for, armory the armory request, armorySeen
+	// the unique-item registry 0x472A90 / 0x4729C0 (facility_screens.go).
+	recruits   *resources.RecruitLists
+	open       *facilityOpen
+	armory     *armoryOpen
+	armorySeen map[int]bool
 }
 
 func (fr *facilityRuntime) get(recno int) *liveFacility {
@@ -107,6 +119,9 @@ func (fr *facilityRuntime) get(recno int) *liveFacility {
 func (m *missionScript) seedFacilities(w *world.World) {
 	fr := &facilityRuntime{}
 	m.fac = fr
+	if m.unitsHost != nil && m.fsys != nil {
+		fr.recruits, _ = resources.LoadRecruitLists(m.fsys)
+	}
 	if w == nil {
 		return
 	}
@@ -150,6 +165,7 @@ func (m *missionScript) seedFacilities(w *world.World) {
 					f.ws.FundMode = k
 				}
 				f.ws.Fund = atoiC(strings.TrimSpace(pd.WorkshopRes))
+				m.applyWorkshopList(f, strings.TrimSuffix(strings.TrimSpace(pd.RecruitList), ";"))
 			}
 			fr.list = append(fr.list, f)
 			if f.Name != "" {
@@ -227,6 +243,9 @@ func (ps *playSession) tickFacilities(dtMs int) {
 		fr.spawn = ps.garrisonSpawn
 	}
 	for _, f := range fr.list {
+		if f.Class == facClassRecruit {
+			sc.syncRecruitFacility(f) // barrack_set_recruit_list: link +0x91, list +0x81
+		}
 		ps.barrackTick(sc, f)
 		fr.garrisonTick(sc, f)
 		if f.ws != nil {

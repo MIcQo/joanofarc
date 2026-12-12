@@ -91,6 +91,9 @@ func (cb *combatSim) drink(v *cunit, kind, amount int) bool {
 		return false
 	}
 	cb.syncRecord(v)
+	if r := cb.record(v); r != nil && kind != ai.PotionBlue {
+		r.MaxHP = int32(v.hp) // 0x50B4F0 / 0x50BCD0: HP mirror +0x139 = new HP (the CRITICAL armer's base)
+	}
 	return true
 }
 

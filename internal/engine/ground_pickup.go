@@ -1,0 +1,242 @@
+package engine
+
+import (
+	"encoding/binary"
+	"math"
+	"strings"
+
+	"joanofarc/internal/ai"
+	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/resources"
+	"joanofarc/internal/ui"
+)
+
+// Ground items: the treasure drop at death (0x50AFE0, docs/ghidra/i23 7.4,
+// i14 Q1.7), the box content (0x48A1F0 at level 0, i31 4.6) and the
+// walk-over pick-up scan 0x49DA30 (i24, i10).
+//
+// 0x49DA30 runs for a hero (+0x104 > 3) with a model: every item lying on
+// the floor (+0xA2 record) whose type is pickable (+0x1C4) and within reach
+// (planar distance <= item model radius * scale + unit radius * scale, |dz|
+// <= the unit height) is handled by its type / class:
+//   - type 0x15 (Red Potion) while the missing HP exceeds the potion value
+//     (type +0x4E): drunk at once (0x50B4F0), item removed;
+//   - class 0xF named S7_food*: refused with MESSAGE 3 while the script flag
+//     (set_food_can_be_picked) is clear, else removed and FoodPicked++;
+//   - class 8 (GOLD): gold += (count ? count : 1) * Price (T+0x2E), SMS 3
+//     for the controlled hero, item removed;
+//   - anything else: 0x495F40 (inventory add); a non-zero result removes it
+//     and posts SMS 3.
+//
+// [H] Only the controlled hero scans (the AI heroes do not pick up); the item
+// model radius is not read (pickupItemR = 0, like dropToGround); the unit height is 78; the class
+// 0xF barrel-of-gold quest branch (hidden condition) is not modelled and such
+// items go to the inventory; the item level of a floor item the port did not
+// spawn is its MinLevel and its count 1; the "new item" pop-up flow
+// (0x6BBC90) and the PICKUP sound are not played.
+
+const (
+	pickupItemR    = 0  // [H] item model radius * scale, not read (as dropToGround: a drop lands 15 units outside reach)
+	pickupHeight   = 78 // [H] anim +0xF4 (unit height)
+	itemOffNation  = 0x08
+	itemTypeRedPot = ai.PotionRed
+	itemClassGold  = 8
+	itemClassMiss  = 0xF
+	smsPickedUp    = 3
+)
+
+// floorItem is what the port knows about an item it put on the floor.
+type floorItem struct{ level, count, owner int }
+
+// spawnFloorItem creates item type id at the world position pos with the
+// 0x52 pick-up data (level, count, owner) and the nation at +8; the tail
+// record makes it lie on the floor (+0xA2). Returns the item recno.
+func (m *missionScript) spawnFloorItem(id, level, count int, pos [3]float32, nation, owner int) int {
+	if m == nil || m.unitsHost == nil || id <= 0 {
+		return 0
+	}
+	rec := m.NewItem(id)
+	it, ok := m.ents.Items.Get(int32(rec))
+	if !ok {
+		return 0
+	}
+	for k, v := range pos {
+		binary.LittleEndian.PutUint32(it.Raw[uniqueDropPos+4*k:], math.Float32bits(v))
+	}
+	binary.LittleEndian.PutUint16(it.Raw[itemOffNation:], uint16(nation))
+	it.Tail = new(uint16)
+	it.SyncToRaw()
+	if m.floor == nil {
+		m.floor = map[int32]floorItem{}
+	}
+	m.floor[int32(rec)] = floorItem{level: level, count: count, owner: owner}
+	return rec
+}
+
+// attachDrops wires the death treasure and the box content to the floor.
+func (cb *combatSim) attachDrops() {
+	sc := cb.ps.mp.script
+	if sc == nil {
+		return
+	}
+	o := cb.ps.mp.stage.Origin
+	cb.dropTreasure = func(v *cunit, id, level int, pos [3]float32) {
+		nation := 0
+		if r := cb.record(v); r != nil {
+			nation = int(r.NationID)
+		}
+		// z = ragdoll top + 0.2 when the body exists, else the unit z [H: the
+		// feet z]; count = the type's stack default [H: Quantity].
+		if sc.spawnFloorItem(id, level, sc.itemQuantity(id), [3]float32{o[0] + pos[0], o[1] + pos[1], pos[2]}, nation, v.rec) != 0 {
+			cb.TreasureDrops++
+		}
+	}
+	if cb.structs != nil {
+		cb.structs.Drop = func(s *structure.Structure) {
+			cb.BoxDrops++
+			// The content item at the box position with the box nation
+			// [H: the unique re-roll 0x472740 is not modelled].
+			if s.Content > 0 && sc.spawnFloorItem(s.Content, s.ContentLevel, sc.itemQuantity(s.Content), s.Pos, s.Nation, 0) != 0 {
+				cb.BoxContents++
+			}
+		}
+	}
+}
+
+// itemQuantity is the type's default count (T+0x2A) [H: item.res Quantity].
+func (m *missionScript) itemQuantity(id int) int {
+	if d := m.itemDef(id); d != nil {
+		if q := atoi(d.Raw["quantity"]); q > 0 {
+			return q
+		}
+	}
+	return 1
+}
+
+// pickupState is the pick-up scan's HUD hand-off (a food refusal waiting
+// for MESSAGE 3) and its counters.
+type pickupState struct {
+	foodRefused bool
+	// Picked counts pick-ups (tests).
+	Picked, Gold, Drunk int
+}
+
+// pickupScan is 0x49DA30 for the controlled hero, once per world tick.
+func (ps *playSession) pickupScan() {
+	if ps.mp == nil || ps.mp.ents == nil || ps.cb == nil || ps.mp.script == nil || ps.mp.stage == nil {
+		return
+	}
+	sc := ps.mp.script
+	cu := ps.cb.get(int(ps.recno))
+	if cu == nil || !ps.cb.alive(cu) {
+		return
+	}
+	o := ps.mp.stage.Origin
+	hx, hy, hz := o[0]+ps.pos[0], o[1]+ps.pos[1], ps.pos[2]
+	reach := float64(pickupItemR + ps.heroRadius())
+	items := ps.mp.ents.Items
+	for i := items.Slots(); i >= 1; i-- {
+		it, ok := items.Get(int32(i))
+		if !ok || it.Tail == nil {
+			continue
+		}
+		id := rdI16(it.Raw[:], 0x0A)
+		d := sc.itemDef(id)
+		if d == nil || !d.Pickable {
+			continue
+		}
+		x := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos:]))
+		y := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+4:]))
+		z := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+8:]))
+		if math.Hypot(float64(hx-x), float64(hy-y)) > reach || math.Abs(float64(hz-z)) > pickupHeight {
+			continue
+		}
+		ps.pickupOne(sc, cu, int32(i), id)
+	}
+}
+
+// pickupOne handles one item in reach.
+func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int) {
+	d := sc.itemDef(id)
+	fl, known := sc.floor[rec]
+	if !known {
+		fl = floorItem{level: max(1, d.MinLevel), count: 1}
+	}
+	class, typ := ui.ItemClassID(d.ItemClass), ui.ItemTypeID(d.ItemType)
+	ws := sc.State()
+	take := func(sms bool) {
+		sc.DeleteItem(int(rec))
+		delete(sc.floor, rec)
+		ps.pick.Picked++
+		if sms {
+			ws.Notices = append(ws.Notices, gscript.SMSNotice{Row: smsPickedUp, Arg: d.Raw["name"]})
+		}
+	}
+	switch {
+	case typ == itemTypeRedPot && d.Damage < ps.cb.effMaxH(cu)-cu.hp:
+		ps.cb.drink(cu, ai.PotionRed, d.Damage)
+		ps.pick.Drunk++
+		take(false)
+	case class == itemClassMiss && len(d.Code) >= 7 && strings.EqualFold(d.Code[:7], "S7_food"):
+		if !ws.FoodCanBePicked {
+			ps.pick.foodRefused = true
+			return
+		}
+		ws.FoodPicked++
+		take(false)
+	case class == itemClassGold:
+		n := fl.count
+		if n == 0 {
+			n = 1
+		}
+		amount := n * atoi(d.Raw["price"])
+		ws.Gold += amount
+		ps.pick.Gold += amount
+		take(true)
+	default:
+		if ps.addToHero(id, fl.level, fl.count) != 0 {
+			take(true)
+		}
+	}
+}
+
+// addToHero is 0x495F40 on the hero's equipment.
+func (ps *playSession) addToHero(id, level, count int) int {
+	sc := ps.mp.script
+	u, ok := sc.ents.Units.Get(ps.recno)
+	if !ok || u.Equipment == nil || sc.unitsHost.items == nil {
+		return 0
+	}
+	code := ""
+	if ut, ok := sc.unitsHost.utypes.ByID(unitTypeID(u)); ok {
+		code = ut.Code
+	}
+	inv := decodeInventory(u.Equipment, sc.unitsHost.items, code)
+	if inv == nil {
+		return 0
+	}
+	r := inv.AddItem(id, level, count, [3]uint32{})
+	if r != 0 {
+		encodeInventory(u.Equipment, inv)
+		ps.refreshEquipment(int(ps.recno))
+	}
+	return r
+}
+
+// pickupNotices turns a food refusal into the MESSAGE 3 attention pop-up.
+func (h *hudRuntime) pickupNotices(ps *playSession) {
+	if ps == nil || !ps.pick.foodRefused {
+		return
+	}
+	ps.pick.foodRefused = false
+	h.foodPickupRefused("S7_food", false)
+}
+
+// itemDef is the item.res row of type id (nil when unknown).
+func (h *unitsHost) itemDef(id int) *resources.ItemDef {
+	if h == nil || h.items == nil || id < 1 || id > len(h.items.Items) {
+		return nil
+	}
+	return &h.items.Items[id-1]
+}

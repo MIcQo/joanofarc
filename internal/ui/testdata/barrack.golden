@@ -1,0 +1,105 @@
+sprite L3 BARRACK/bg @0,0
+sprite L3 BARRACK/i_ot @36,104
+sprite L3 BARRACK/graybar @128,144
+text L3 "Attack:" font=Goudy12 Bold Black @132,152 rgba=32,32,32,255
+text L3 "Defense:" font=Goudy12 Bold Black @236,152 rgba=32,32,32,255
+text L3 "Dexterity:" font=Goudy12 Bold Black @340,152 rgba=32,32,32,255
+text L3 "Unit Type:" font=Goudy12 Bold Black @444,152 rgba=32,32,32,255
+sprite L3 BARRACK/ia_ov @472,104
+sprite L3 COMMELE2/aw_r_ot @492,124
+sprite L3 COMMELE2/aw_l_ot @492,156
+sprite L3 BARRACK/i_ot @36,204
+sprite L3 BARRACK/graybar @128,244
+text L3 "Attack:" font=Goudy12 Bold Black @132,252 rgba=32,32,32,255
+text L3 "Defense:" font=Goudy12 Bold Black @236,252 rgba=32,32,32,255
+text L3 "Dexterity:" font=Goudy12 Bold Black @340,252 rgba=32,32,32,255
+text L3 "Unit Type:" font=Goudy12 Bold Black @444,252 rgba=32,32,32,255
+sprite L3 BARRACK/ia_ov @472,204
+sprite L3 COMMELE2/aw_r_ot @492,224
+sprite L3 COMMELE2/aw_l_ot @492,256
+sprite L3 BARRACK/frame @635,91
+sprite L3 BARRACK/titlebar @654,106
+text L3 "LOCATION" font=Goudy14(22) white @658,108 rgba=32,32,32,255
+sprite L3 BARRACK/goldbar @654,206
+sprite L3 BARRACK/titlebar @654,218
+text L3 "ABLE CITIZENS" font=Goudy14(22) white @658,220 rgba=32,32,32,255
+sprite L3 BARRACK/goldbar @654,338
+sprite L3 BARRACK/titlebar @654,350
+text L3 "Joan of Arc" font=Goudy14(22) white @658,352
+sprite L3 BARRACK/titlebar @654,378
+text L3 "TOTAL UNITS (MAX: 12 )" font=Goudy14(22) white @658,380 rgba=32,32,32,255
+sprite L3 BARRACK/goldbar @654,501
+sprite L3 BARRACK/titlebar @654,513
+text L3 "RECRUITMENT COST" font=Goudy14(22) white @658,515 rgba=32,32,32,255
+sprite L3 BARRACK/goldbar @654,561
+sprite L3 BARRACK/titlebar @654,573
+text L3 "GOLD" font=Goudy14(22) white @658,575 rgba=32,32,32,255
+sprite L3 BARRACK/b_ot @651,702
+sprite L3 BARRACK/check @656,710
+text L3 "RECRUIT" font=Goudy14(22) white @691,712
+sprite L3 BARRACK/b_ot @814,702
+sprite L3 BARRACK/cross @819,710
+text L3 "CANCEL" font=Goudy14(22) white @854,712
+text L3 "Light Infantry (50 GOLD)" font=Goudy14(22) white @132,120
+sprite L3 BARRACK/att_r @132,168
+sprite L3 BARRACK/att_r @150,168
+sprite L3 BARRACK/att_r @168,168
+sprite L3 BARRACK/att_r @186,168
+sprite L3 BARRACK/att_r @204,168
+sprite L3 BARRACK/att_y @236,168
+sprite L3 BARRACK/att_y @254,168
+sprite L3 BARRACK/att_y @272,168
+sprite L3 BARRACK/att_y @290,168
+sprite L3 BARRACK/att_b @340,168
+sprite L3 BARRACK/att_b @358,168
+sprite L3 BARRACK/att_b @376,168
+text L3 "MELEE" font=Goudy12 Bold Black @444,168 rgba=0,0,0,255
+sprite L3 MESSAGE/icon_1 @52,120
+sprite L3 MESSAGE/flinf @52,120
+sprite L3 MESSAGE/icon_2 @52,120
+text L3 "Crossbowman (90 GOLD)" font=Goudy14(22) white @132,220
+sprite L3 BARRACK/att_r @132,268
+sprite L3 BARRACK/att_r @150,268
+sprite L3 BARRACK/att_r @168,268
+sprite L3 BARRACK/att_y @236,268
+sprite L3 BARRACK/att_y @254,268
+sprite L3 BARRACK/att_b @340,268
+sprite L3 BARRACK/att_b @358,268
+sprite L3 BARRACK/att_b @376,268
+sprite L3 BARRACK/att_b @394,268
+sprite L3 BARRACK/att_b @412,268
+sprite L3 BARRACK/att_b @430,268
+text L3 "RANGE" font=Goudy12 Bold Black @444,268 rgba=0,0,0,255
+sprite L3 MESSAGE/icon_1 @52,220
+sprite L3 MESSAGE/fcross @52,220
+sprite L3 MESSAGE/icon_2 @52,220
+text L3 "Orleans" font=Goudy14(22) white @657,133 box=316 align=0 gap=2
+text L3 "POPULATION 30" font=Goudy14(22) white @657,185 box=316 align=0 gap=2
+text L3 "90 GOLD" font=Goudy14(22) white @657,541 box=316 align=0 gap=2
+sprite L3 BARRACK/gold @891,503
+text L3 "500 GOLD" font=Goudy14(22) white @657,601 box=316 align=0 gap=2
+sprite L3 BARRACK/gold @891,563
+sprite L3 BARRACK/citizen @657,241
+sprite L3 BARRACK/citizen @687,241
+sprite L3 BARRACK/citizen @717,241
+sprite L3 BARRACK/citizen @747,241
+sprite L3 BARRACK/citizen @777,241
+sprite L3 BARRACK/citizen @807,241
+sprite L3 BARRACK/citizen @837,241
+sprite L3 BARRACK/citizen @867,241
+sprite L3 BARRACK/citizen @897,241
+sprite L3 BARRACK/citizen @927,241
+sprite L3 BARRACK/citizen @657,281
+sprite L3 BARRACK/citizen @687,281
+sprite L3 BARRACK/citizen @717,281
+sprite L3 BARRACK/citizen @747,281
+sprite L3 BARRACK/citizen @777,281
+sprite L3 BARRACK/citizen @807,281
+sprite L3 BARRACK/citizen @837,281
+sprite L3 BARRACK/citizen @867,281
+sprite L3 BARRACK/citizen @897,281
+sprite L3 BARRACK/c_linf @657,406
+sprite L3 BARRACK/c_linf @687,406
+sprite L3 BARRACK/c_linf @717,406
+sprite L3 BARRACK/c_cross @747,406
+sprite L3 BARRACK/n_cross @777,406

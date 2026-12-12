@@ -1173,9 +1173,12 @@ func registerWorld(r Registry, p Predicates) {
 		if code == "" {
 			return Int(0), nil
 		}
+		if rl, ok := c.Host.(RecruitLister); ok {
+			return Int(rl.RecruitListID(code)), nil
+		}
 		w := ws(c)
 		id, ok := w.Recruit[code]
-		if !ok { // the table id is not in the port yet: allocate ids in request order [H]
+		if !ok { // a host without unit\recruit.res: allocate ids in request order [H]
 			id = len(w.Recruit) + 1
 			w.Recruit[code] = id
 		}

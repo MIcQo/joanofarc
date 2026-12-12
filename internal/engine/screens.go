@@ -59,6 +59,7 @@ type screens struct {
 	buyOpen   bool
 	letter    *ui.LetterModel
 	letterKey int
+	econ      econScreens // barrack / workshop / armory (facility_screens.go)
 
 	victory       *ui.VictoryModel
 	victoryOn     bool
@@ -322,7 +323,8 @@ func (b *heroBag) Items() []ui.BagItem {
 			return
 		}
 		out = append(out, ui.BagItem{Code: d.Code, Name: itemName(d), Price: d.Price, Stack: max(1, int(rec[itRecStack])),
-			CanSell: d.CanSell, W: max(1, d.Width), H: max(1, d.Height), Col: int(rec[itRecCol]), Row: int(rec[itRecRow])})
+			CanSell: d.CanSell, W: max(1, d.Width), H: max(1, d.Height), Col: int(rec[itRecCol]), Row: int(rec[itRecRow]),
+			Level: int(rec[itRecLevel]), MinLevel: d.MinLevel, MaxQty: d.MaxQuantity, ItemType: ui.ItemTypeID(d.ItemType)})
 		b.recs = append(b.recs, recno)
 	})
 	return out
@@ -432,6 +434,7 @@ func (h *hudRuntime) buyState(sc *missionScript, ps *playSession) *ui.BuyState {
 	if id := sc.side.Get("selllist:" + strconv.Itoa(ws.BuyShop)); id > 0 && sc.sells != nil {
 		if l, ok := sc.sells.ByID(id); ok {
 			b.Ratio = float32(l.SellingRatio)
+			b.Quote = buyQuote(l)
 			var stock []ui.ShopItem
 			for _, e := range l.Entries {
 				if !e.Enabled {
@@ -735,6 +738,9 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 		id, _ := ui.HitButton(bs, x, y)
 		return id
 	}
+	if h.econInput(in, click, sc, ps) {
+		return true
+	}
 	switch {
 	case ws.Buy.Open:
 		key := [2]int{ws.BuyShop, ws.BuySeller}
@@ -755,6 +761,7 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 				s.buy.PickUp(side, i) // drag and drop: the drop happens on release [C: i30d G2]
 			}
 		}
+		h.buyRightClick(in, id)
 		if s.buy.Carry != nil && !in.MouseDown[platform.MouseLeft] {
 			s.buy.Drop(ui.Default, int(x), int(y))
 		}
@@ -859,6 +866,9 @@ func (h *hudRuntime) drawPage(ps *playSession) bool {
 
 func (h *hudRuntime) drawModal(ws *gscript.WorldState, ps *playSession) {
 	s := &h.sc
+	if h.econDraw() {
+		return
+	}
 	switch {
 	case ws.Buy.Open && s.buy != nil:
 		h.renderer.Draw(ui.BuildBuy(h.assets, ui.Default, s.buy, s.hover))
@@ -917,6 +927,6 @@ func (h *hudRuntime) modalOpen(sc *missionScript) bool {
 		return false
 	}
 	ws := sc.State()
-	return ws.Brief.Open || ws.Buy.Open || ws.Letter.Open ||
+	return h.sc.econ.modal() || ws.Brief.Open || ws.Buy.Open || ws.Letter.Open ||
 		(ws.MissionOver && ws.Result == gscript.ResultWon && !h.sc.victoryDismis)
 }

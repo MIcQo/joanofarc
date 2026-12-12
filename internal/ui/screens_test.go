@@ -310,18 +310,30 @@ func TestBuySellRules(t *testing.T) {
 		t.Fatal("not enough gold -> BUY 8")
 	}
 	b.Msg = 0
-	if b.Sell(0) || b.Msg != 10 {
-		t.Fatal("a mission letter cannot be sold -> BUY 10")
+	n := len(b.Bag.Items())
+	if b.Sell(0) || b.Msg != 0 || len(b.Bag.Items()) != n {
+		t.Fatal("a mission letter cannot be sold, and no message opens")
 	}
-	b.Msg = 0
+	b.PickUp(1, 0)
+	b.Drop(l, ox+buyStockX+20, oy+buyStockY+20)
+	if b.Carry == nil || len(b.Bag.Items()) != n {
+		t.Fatal("a refused item stays carried")
+	}
+	b.Drop(l, ox+10, oy+10)
 	g := b.Gold
 	b.PickUp(1, 1)
-	b.Drop(l, ox+buyStockX+20, oy+buyStockY+20) // bag item dropped on the seller grid: sell
-	if b.Gold != g+40 {                         // 80 * 0.5
+	b.Drop(l, ox+buyStockX+20, oy+buyStockY+20)      // bag item dropped on the seller grid: sell
+	if b.Gold != g+40 || len(b.Bag.Items()) != n-1 { // 80 * 0.5, the entry is gone
 		t.Fatalf("sell price: %d -> %d", g, b.Gold)
 	}
-	if b.SellPrice(101) != 50 {
+	if p, ok := b.SellPrice(BagItem{Price: 101, CanSell: true}); !ok || p != 50 {
 		t.Fatal("selling price truncates")
+	}
+	b.Quote = func(it BagItem) (int, bool) { return it.Stack * 7, it.CanSell }
+	b.Bag.(*bagFake).items = append(b.Bag.(*bagFake).items, BagItem{Code: "ARROW", Stack: 10, CanSell: true})
+	g = b.Gold
+	if !b.Sell(len(b.Bag.Items())-1) || b.Gold != g+70 {
+		t.Fatalf("the quote prices the whole stack: %d", b.Gold-g)
 	}
 	// Packing: 1x1 at (0,0); the 1x4 arrow below it is placed first-fit at (1,0).
 	p := PackStock([]ShopItem{{W: 1, H: 1}, {W: 1, H: 4}, {W: 4, H: 4}, {W: 6, H: 13}})

@@ -41,6 +41,7 @@ type killConsts struct {
 	CritExp, MorChT, MemExp, LdExp float32
 	CBonusL, EBonusL, MBonusL      int
 	EPNor, EPCap, EPGen            int
+	CriDiff, CriTime               int // CRI_DIFF / CRI_TIME of the CRITICAL armer (critical_armer.go)
 }
 
 func killConstsOf(gp *resources.GameplayConfig) killConsts {
@@ -48,6 +49,7 @@ func killConstsOf(gp *resources.GameplayConfig) killConsts {
 		CritExp: gp.CritExp, MorChT: gp.MorChT, MemExp: gp.MemExp, LdExp: gp.LdExp,
 		CBonusL: gp.CBonusL, EBonusL: gp.EBonusL, MBonusL: gp.MBonusL,
 		EPNor: gp.EPNor, EPCap: gp.EPCap, EPGen: gp.EPGen,
+		CriDiff: gp.CriDiff, CriTime: gp.CriTime,
 	}
 }
 

@@ -175,7 +175,7 @@ func ParseItemDef(fallbackCode string, b []byte) (ItemDef, error) {
 		Defense:                   kvInt(doc, "Defense"),
 		Duration:                  kvInt(doc, "Duration"),
 		Pickable:                  kvBool(doc, "Pickable"),
-		CanSell:                   kvBool(doc, "CanSell"),
+		CanSell:                   kvBoolDef(doc, "CanSell", true), // 0x4A0160 presets +0x25D = 1 [C]
 		CanDrop:                   kvBool(doc, "CanDrop"),
 		UniqueItem:                kvBool(doc, "UniqueItem"),
 		UseImmediately:            kvBool(doc, "UseImmediately"),
@@ -593,6 +593,14 @@ func kvFloat32(doc *text.KeyValueDoc, key string) float32 {
 		return 0
 	}
 	return cAtof32(v)
+}
+
+// kvBoolDef is kvBool with a default for a missing key.
+func kvBoolDef(doc *text.KeyValueDoc, key string, def bool) bool {
+	if _, ok := doc.Get(key); !ok {
+		return def
+	}
+	return kvBool(doc, key)
 }
 
 func kvBool(doc *text.KeyValueDoc, key string) bool {

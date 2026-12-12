@@ -1138,6 +1138,18 @@ func (rt *aiRuntime) Describe() string {
 // dropped.
 func (rt *aiRuntime) cancelOrders(rec int) {
 	if en, ok := rt.ents[rec]; ok {
+		if en.cur != nil && rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.ents != nil {
+			if u, ok := rt.ps.mp.ents.Units.Get(int32(rec)); ok {
+				orderCancelBody(u.Raw[:], en.cur.ID) // nits.go
+			}
+			// Order 13 (ApproachItem): the wait counter lives in the detour
+			// state, +0x3F6 = +0x3FA is its MoveRequested.
+			if rt.paths != nil && en.cur.ID == orderCancelWait {
+				if st := rt.paths.units[int32(rec)]; st != nil {
+					st.d.MoveRequested()
+				}
+			}
+		}
 		en.queue.Clear()
 		en.cur, en.started = nil, false
 	}

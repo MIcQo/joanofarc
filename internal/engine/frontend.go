@@ -287,6 +287,7 @@ func (e *Engine) closePreview() {
 		pv.caption.Close()
 	}
 	pv.hud.close()
+	pv.objs.close()
 	if pv.stage != nil {
 		pv.stage.Close()
 	}
