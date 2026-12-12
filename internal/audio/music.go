@@ -117,21 +117,25 @@ func ChooseTrack(rows []resources.MusicRow, typ TrackType, eType string, scenari
 // without rain 0x4B3C70(4, clockMinutes), the first E loop in table order
 // whose STARTMIN..ENDMIN window contains the clock minute; in rain
 // 0x4B3940(4, 4, 0), a uniform random pick among the type-4 rows with E_TYPE
-// R drawn from r even for one row (i50). [H] The port wraps an end <= start
-// window past midnight and skips the R rows without rain; 0x4B3C70 tests
-// m < start || m >= end there, which matches at every minute (FACTS l.781).
+// R drawn from r even for one row (i50). Without rain 0x4B3C70 filters on
+// TYPE alone (+0x64, not E_TYPE), and an end <= start window is not wrapped
+// past midnight: it matches m < start || m >= end [C: 0x4B3C70, dis
+// 0x4B3CCD-0x4B3D4C], i.e. every minute, so such a row wins whenever it is
+// reached. Shipped order (MORNING, AFTERNOON, NIGHT 1400-360, RAIN 0-0)
+// reaches NIGHT only outside 360..1400 and never reaches RAIN, so the
+// result equals a midnight wrap there.
 func ChooseEnvLoop(rows []resources.MusicRow, minutes float32, raining bool, r *rng.LCG) (int, bool) {
 	if raining {
 		return ChooseTrack(rows, TrackEnvLoop, "R", 0, r)
 	}
 	for i, row := range rows {
-		if RowType(row) != TrackEnvLoop || row.EType == "R" {
+		if RowType(row) != TrackEnvLoop {
 			continue
 		}
 		start, end := float32(row.StartMin), float32(row.EndMin)
 		in := minutes >= start && minutes < end
 		if end <= start {
-			in = minutes >= start || minutes < end
+			in = minutes < start || minutes >= end // 0x4B3C70: no midnight wrap
 		}
 		if in {
 			return i, true

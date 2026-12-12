@@ -29,12 +29,14 @@ func (ps *playSession) fillTypeIDs(units []input.ScreenUnit) {
 	}
 }
 
-// attackClass is the attack cursor family of the first selected unit (lowest
-// recno [H]: the original's selection order is its list order); type id 7
-// keeps the previous cursor, no valid unit gives infantry [C i37 sec 10].
+// attackClass is the attack cursor family [C: 0x4450F0, dis
+// 0x445365-0x445487]: the unit type decides only when the current group
+// holds exactly one unit (+0xF9+g == 1) and it is valid (0x408A8A == 0);
+// two or more selected, or none, write INFATT00 (0x9CFF18). Type id 7 keeps
+// the previous cursor [C i37 sec 10].
 func (h *hudRuntime) attackClass(ps *playSession) ui.AttackClass {
 	id := 0
-	if sel := ps.rts.Selection(); len(sel) > 0 {
+	if sel := ps.rts.Selection(); len(sel) == 1 {
 		id = ps.unitTypeIDOf(sel[0])
 	}
 	c, keep := ui.AttackClassOf(id)

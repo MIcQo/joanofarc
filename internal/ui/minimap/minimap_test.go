@@ -89,3 +89,35 @@ func TestPingCentreRotation(t *testing.T) {
 		t.Error("the r2 quirk centre is off the panel")
 	}
 }
+
+// TestNeighbourBlitTable pins blocks of 0x7141A0 where the generic shifted
+// window was wrong: right/down offsets use the neighbour's sprite size and
+// left/up offsets hard-code 200 (W-11+u, u+210).
+func TestNeighbourBlitTable(t *testing.T) {
+	const L = 1024 - 211
+	w := Window{U4: 150, U5: 160, U6: 349, U7: 359} // leaves a 256x256 tile right and down
+	dr := Neighbour{1, 1}
+	// Down-right r3 (l.737-739): x = W-211, y = 10 + nb width - u4.
+	if x, y, sx0, sy0, sx1, sy1 := w.NeighbourBlit(dr, 3, L, 300, 280); x != L || y != 10+300-150 || sx0 != 0 || sy0 != 0 || sx1 != 349-300 || sy1 != 359-280 {
+		t.Fatalf("down-right r3: (%d,%d) src %d,%d-%d,%d", x, y, sx0, sy0, sx1, sy1)
+	}
+	// Down-right r0 and r1 use the neighbour's size too.
+	if x, y, _, _, _, _ := w.NeighbourBlit(dr, 0, L, 300, 280); x != L+300-150 || y != 10+280-160 {
+		t.Fatalf("down-right r0: (%d,%d)", x, y)
+	}
+	if x, y, _, _, _, _ := w.NeighbourBlit(dr, 1, L, 300, 280); x != L+280-160 || y != 10 {
+		t.Fatalf("down-right r1: (%d,%d)", x, y)
+	}
+	// Up-right r2/r3 (l.619-626) are anchored to the 200-px panel edge.
+	up := Window{U4: 150, U5: -40, U6: 349, U7: 159}
+	if x, y, _, sy0, _, _ := up.NeighbourBlit(Neighbour{1, -1}, 3, L, 300, 280); x != L+200-40 || y != 210-150 || sy0 != 280-40 {
+		t.Fatalf("up-right r3: (%d,%d) sy0 %d", x, y, sy0)
+	}
+	if x, y, _, _, _, _ := up.NeighbourBlit(Neighbour{1, -1}, 2, L, 300, 280); x != L || y != 210-40 {
+		t.Fatalf("up-right r2: (%d,%d)", x, y)
+	}
+	// The right/down gates read the last sprite looked up, not the hero tile.
+	if !w.NeighbourGate(Neighbour{1, 0}, 256, 256) || w.NeighbourGate(Neighbour{1, 0}, 400, 256) {
+		t.Fatal("right gate by last sprite width")
+	}
+}

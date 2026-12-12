@@ -241,6 +241,10 @@ func (rt *aiRuntime) searchEnemy(me *aiEnt, r int, o searchOpt) int {
 			break
 		}
 		c := rt.ents[rec]
+		// The scan's own alive test runs first and has no main-character
+		// exemption: skip when HP +0x135 < 1 and +0x120 == 0, or body
+		// +0x114 == -1 [C: 0x54B480 l.315-317]; the exemption inside
+		// 0x5094D0 (l.352) is thus never reached for a dead unit.
 		if rec == me.rec || c == nil || c.dead {
 			continue
 		}
@@ -544,6 +548,38 @@ func (rt *aiRuntime) RotationToItem(u, i int) int {
 	}
 	en := rt.get(u)
 	return int(wrap180(physics.HeadingTo(rt.stagePos(en), rt.structStage(s.Pos)) - rt.heading(en)))
+}
+
+// AimDiffItem is the aim test of 0x544690 (dis 0x544895-0x544913) [C]:
+// a = ftol(heading_deg - rel) (0x653000), rel = wrap180(heading - bearing)
+// (0x505A00, float32), then diff = round_half_away(frac(frac(a/360) -
+// frac(heading_rad/2π)) * 360) (frac = modf, +1 when negative). 0 when the
+// item is gone.
+func (rt *aiRuntime) AimDiffItem(u, i int) int {
+	s := rt.structByID(i)
+	if s == nil {
+		return 0
+	}
+	en := rt.get(u)
+	h := rt.heading(en)
+	rel := wrap180(h - physics.HeadingTo(rt.stagePos(en), rt.structStage(s.Pos)))
+	return aimDiff(h, rel)
+}
+
+// aimDiff is the 0x544690 arithmetic for heading h (degrees) and the
+// 0x505A00 relative angle rel (heading - bearing, degrees).
+func aimDiff(h, rel float32) int {
+	frac := func(v float64) float64 {
+		_, f := math.Modf(v)
+		if f < 0 {
+			f++
+		}
+		return f
+	}
+	a := int32(h - rel) // 0x653000 __ftol
+	hr := float64(h) * math.Pi / 180
+	d := frac(frac(float64(a)/360)-frac(hr/(2*math.Pi))) * 360
+	return int(math.Floor(d + 0.5)) // 0x590A20, d >= 0
 }
 
 // RelAngleItem is 0x65F0F0: ftol(0x5059B0), the item's angle relative to

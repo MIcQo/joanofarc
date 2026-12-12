@@ -225,8 +225,11 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 	}
 	win := minimap.TileWindow(hx, hy, x0, x1, yTop, yBot, tw, th)
 	blit(name, win, win, tw, th)
+	// lw, lh: the sprite last looked up; 0x7141A0 keeps it in one local that
+	// every found neighbour overwrites, and the right/down gates read it.
+	lw, lh := tw, th
 	for _, n := range minimap.NeighbourTable {
-		if !win.Needed(n, tw, th) {
+		if !win.NeighbourGate(n, lw, lh) {
 			continue
 		}
 		nr, nc := hr+n.DRow, hc+n.DCol
@@ -240,27 +243,13 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 				continue // no border record at this zoom: lookup returns 0
 			}
 		}
-		// The window in the neighbour's pixel space: the tile left/above uses
-		// its own size, the tile right/below the current tile's [i24 sec 3, i38].
-		// The original crops with the neighbour's real size on the left/up
-		// side but hard-codes 200 in the destination terms [C i24 s3].
-		dx, dy, ddx, ddy := 0, 0, 0, 0
-		switch {
-		case n.DCol < 0:
-			dx, ddx = ntw, 200
-		case n.DCol > 0:
-			dx, ddx = -tw, -tw
+		lw, lh = ntw, nth
+		x, y, sx0, sy0, sx1, sy1 := win.NeighbourBlit(n, rot, left, ntw, nth)
+		if sx0 > sx1 || sy0 > sy1 {
+			continue
 		}
-		switch {
-		case n.DRow < 0:
-			dy, ddy = nth, 200
-		case n.DRow > 0:
-			dy, ddy = -th, -th
-		}
-		if n.DCol > 0 && n.DRow < 0 && rot == 3 {
-			ddx = -200 // up-right r3 y = 210-u4 hard-codes 200 [C]
-		}
-		blit(nn, win.Shift(dx, dy), win.Shift(ddx, ddy), ntw, nth)
+		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD, Table: table, Sprite: nn, X: x, Y: y,
+			SrcX: sx0, SrcY: sy0, CropW: sx1 - sx0 + 1, CropH: sy1 - sy0 + 1, Turn: turn, Clip: panel, Color: White})
 	}
 	return out
 }

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/platform"
@@ -161,14 +160,15 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					return err
 				}
 				host.Levels = e.LevelTable
-				// The spawn drop roll uses its own stream so it does not shift the sim
-				// RNG order [H: the original shares the one global generator].
-				dropRNG := rng.New(e.RNG.Sim.Seed() ^ 0xD20D20D2)
-				host.DropRand = func(n int) int { return int(dropRNG.Range(uint32(n))) }
 				// 0x590540 on the one global stream (0xA45FA8): the script's
 				// random_number and search_for_unit draw from the sim RNG (i21).
 				simRand := func(n int) int { return int(e.RNG.Sim.Intn(int32(n))) }
 				host.SearchRand = simRand
+				// The treasure draws share that stream [C: dis 0x4F8B79 (the
+				// 0x4F8550 rand(100) roll), dis 0x464056 (the 0x464030 list
+				// draw)]: they run at unit creation (mission seeding, script
+				// spawns) and at the death / box re-roll, in sim order.
+				host.DropRand = simRand
 				scenario, err = newMissionScript(opts.MissionScript, e.FS.ReadFile, mw, host, e.RNG.Sim.Seed(), e.Logger, e.Paused,
 					func(c *gscript.Config) { c.Rand = simRand })
 				if err != nil {

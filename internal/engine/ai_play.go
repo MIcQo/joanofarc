@@ -35,9 +35,12 @@ type aiRuntime struct {
 	clock uint32 // ms of simulated play time
 	ents  map[int]*aiEnt
 	order []int // recnos of AI-run units, ascending (deterministic iteration)
-	hero  int
-	names []string
-	dt    int // ms of the tick being run
+	// pendingOrders are orders posted on a unit created this frame, before
+	// its actor joins the runtime (garrison rally order, 0x467590).
+	pendingOrders map[int][]ai.Order
+	hero          int
+	names         []string
+	dt            int // ms of the tick being run
 
 	idle2Ch, idle3Ch float32 // GAMEPLAY IDLE2_CH / IDLE3_CH
 
@@ -227,9 +230,27 @@ func (rt *aiRuntime) addActor(a *missionActor) {
 	en.seed = rules.AttackReseed(en.ranking, en.class)
 	en.behaviour, en.state = ai.BehaviourNearest, "DEFAULT"
 	rt.ents[en.rec] = en
+	for _, o := range rt.pendingOrders[en.rec] {
+		en.queue.Add(o)
+	}
+	delete(rt.pendingOrders, en.rec)
 	if en.hasRow && en.aiID != 0 {
 		rt.order = append(rt.order, en.rec)
 	}
+}
+
+// postOrder is 0x4BAC60 on unit u: queued now when the unit's actor is
+// known, else when it joins (addActor).
+func (rt *aiRuntime) postOrder(u int, o ai.Order) {
+	if en, ok := rt.ents[u]; ok {
+		en.queue.Cur = en.cur
+		en.queue.Add(o)
+		return
+	}
+	if rt.pendingOrders == nil {
+		rt.pendingOrders = map[int][]ai.Order{}
+	}
+	rt.pendingOrders[u] = append(rt.pendingOrders[u], o)
 }
 
 // unitClassID maps the unit.res UnitClass value to type +2 (h3 §1).

@@ -1891,17 +1891,25 @@ func miscDefs(ru regFn) {
 		}
 		return Int(1), nil
 	})
-	ru("facility_barrack_add_leader_order", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x654D70: +0x101 = order id of arg 1
+	// 0x654D70 (fac, order, prio, -, p1, p2, p3, p4, time-out): +0x101 order
+	// id, +0x105 prio byte, +0x106..+0x112 p1..p4 from args 5..8, +0x11E the
+	// time-out from arg 9; arg 4 is pushed but not stored (dis 0x64ADBC).
+	ru("facility_barrack_add_leader_order", func(h UnitHost, c *Ctx, a Args) (Value, error) {
 		k := "barrack_order:" + itoa(s16(a.Int(0)))
-		h.Side().Set(k, fscript.OrderID(a.Str(1)))
-		h.Side().Set(k+":flag", a.Int(2)&0xFF)
-		for i := 3; i <= 6; i++ {
-			h.Side().Set(k+":"+itoa(i), a.Int(i))
+		id, prio := fscript.OrderID(a.Str(1)), int(int8(a.Int(2)))
+		p := [4]int{a.Int(4), a.Int(5), a.Int(6), a.Int(7)}
+		h.Side().Set(k, id)
+		h.Side().Set(k+":flag", prio&0xFF)
+		if g, ok := h.(GarrisonHost); ok {
+			g.GarrisonOrder(s16(a.Int(0)), id, prio, p, a.Int(8))
 		}
 		return Int(1), nil
 	})
 	ru("set_facility_follow_unit_recno", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x654AE0: facility +0x13C
 		h.Side().Set("facility_follow:"+itoa(a.Int(0)), a.Int(1))
+		if g, ok := h.(GarrisonHost); ok {
+			g.GarrisonFollow(a.Int(0), a.Int(1))
+		}
 		return Int(1), nil
 	})
 	ru("get_unit_facility_distance", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6549C0 (unit, facility); 0xFFFF when invalid

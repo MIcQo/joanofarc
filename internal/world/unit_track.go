@@ -189,10 +189,16 @@ func (t *Track) snap(p [3]float32) int {
 // It returns the node positions in travel order (start node ... goal node)
 // followed by the goal point, or nil when no route was found.
 //
-// [H] the secondary keys of 0x45D0F0 (node +0x48 weights) are taken as 0,
-// the re-parent propagation 0x4892D0 is not modelled, and the endpoints and
-// post-processing of the path list (0x66E640, the tail of 0x4D3790) are
-// reduced to "nodes, then the goal point".
+// Tie keys [C: 0x45D0F0 -> 0x4EEA00, 0x4ED040 l.45-52/87-94, 0x4EBD50
+// l.35]: the order key is (max node weight +0x4A along the path, then f);
+// the weight is the node short +0x48, which the track loader leaves 0 (it
+// memsets the 0x54-byte node array and writes only recno, type, x, y, z
+// and the adjacency), so every key reduces to f and a new node goes before
+// the first one with an f not smaller.
+// [H] the re-parent propagation 0x4892D0 (closed nodes with children
+// +0x36 > 0) is not modelled, and the endpoints and post-processing of the
+// path list (0x66E640, the tail of 0x4D3790) are reduced to "nodes, then the
+// goal point".
 func (t *Track) Route(from, to [3]float32, budget int) [][3]float32 {
 	if t == nil || len(t.Nodes) == 0 {
 		return nil

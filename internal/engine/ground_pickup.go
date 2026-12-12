@@ -111,7 +111,11 @@ func (cb *combatSim) attachDrops() {
 				putU16(r.Raw[:], unitOffTreasureV, uint16(level))
 			}
 			if id <= 0 {
-				return // [H] the original creates item 0; the port drops nothing
+				// [C: 0x50AFE0, 0x464030, 0x425CE0] the original would create
+				// item 0, whose type record is base-0x2BF, memory before the
+				// type table (undefined). Unreachable with shipped data: the
+				// unique list never draws 0 (TestRealDropData). Drop nothing.
+				return
 			}
 		}
 		// z = ragdoll top + 0.2 when the body exists, else the unit z [H: the
@@ -123,17 +127,32 @@ func (cb *combatSim) attachDrops() {
 	if cb.structs != nil {
 		cb.structs.Drop = func(s *structure.Structure) {
 			cb.BoxDrops++
-			// The content item at the box position with the box nation; a
-			// unique content already handed out is re-rolled first (0x48BA70,
-			// unique_drop.go).
-			if s.Content > 0 {
-				s.Content, s.ContentLevel = sc.rerollUnique(s.Content, s.ContentLevel)
-			}
-			if s.Content > 0 && sc.spawnFloorItem(s.Content, s.ContentLevel, sc.itemQuantity(s.Content), s.Pos, s.Nation, 0) != 0 {
+			// The content item at the box position with the box nation
+			// (boxContent).
+			if sc.boxContent(s) && sc.spawnFloorItem(s.Content, s.ContentLevel, sc.itemQuantity(s.Content), s.Pos, s.Nation, 0) != 0 {
 				cb.BoxContents++
 			}
 		}
 	}
+}
+
+// boxContent decides a box's content drop. A unique content already handed
+// out: an OpenWithInteract box re-rolls it (0x48BA70, unique_drop.go,
+// writing +0xC2/+0xC4); a box broken by an attack drops nothing (0x48A1F0
+// l.99-102 tests T+0x25B and 0x472740 and skips the spawn: no re-roll, no
+// draw).
+func (m *missionScript) boxContent(s *structure.Structure) bool {
+	if s.Content <= 0 {
+		return false
+	}
+	if m.unitsHost == nil {
+		return true
+	}
+	if s.Proto != nil && s.Proto.OpenWithInteract {
+		s.Content, s.ContentLevel = m.rerollUnique(s.Content, s.ContentLevel)
+		return s.Content > 0
+	}
+	return !m.uniqueItem(s.Content) || !m.uniqueHandedOut(s.Content)
 }
 
 // itemQuantity is the type's default count (T+0x2A) [H: item.res Quantity].

@@ -11,6 +11,8 @@ package script
 type GarrisonHost interface {
 	GarrisonLeader(fac, typ, group, level int, name, short string)
 	GarrisonMember(fac, typ, group, n, level int)
+	GarrisonOrder(fac, id, prio int, p [4]int, timeout int)
+	GarrisonFollow(fac, rec int)
 }
 
 // SetupGarrisonUnit is the team part of the garrison spawner 0x467590 for a

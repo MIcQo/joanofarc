@@ -625,9 +625,11 @@ func (st *Set) boxEvent(s *Structure, ev Event, r *Result) {
 		ok = !s.Proto.OpenWithInteract && ev.Sub == 1 && reach(a, s, 0) && a.Valid && hero
 	case EvInteract:
 		// 0x48A1F0 l.210-218 -> 0x48BA00: type +0x25E (OpenWithInteract),
-		// level +0x52 >= 1 (tested below) and item byte +0xC8 == 0. [H] the
-		// +0xC8 byte (writer not traced) is not held by the port: taken as 0.
-		ok = s.Proto.OpenWithInteract && ev.Sub == 1
+		// level +0x52 >= 1 (tested below) and box byte +0xC8 == 0. +0xC8 is
+		// the .pro NeedKey (T+0x66), copied by the box init 0x489FB0 and
+		// written nowhere else (the script setter 0x6525F0 writes gate
+		// +0xCE only): a NeedKey box never opens by interaction.
+		ok = s.Proto.OpenWithInteract && ev.Sub == 1 && s.NeedKey == 0
 	case EvArrow, EvFire:
 		ok = !s.Proto.OpenWithInteract && ev.Sub == 1 && hero
 	case EvSiege:

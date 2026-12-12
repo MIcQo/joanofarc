@@ -240,6 +240,14 @@ func TestBoxHeroNationAndDrop(t *testing.T) {
 	if st.Post(b2, Event{Kind: EvInteract, Sub: 1}); b2.Level != 0 {
 		t.Fatal("interact did not open the box")
 	}
+	// 0x48BA00: box +0xC8 (the .pro NeedKey, 0x489FB0) != 0 refuses it.
+	p3 := boxProto()
+	p3.OpenWithInteract, p3.NeedKey = true, 1
+	b3 := New(3, p3, [3]float32{}, 0, 0)
+	st.Add(b3)
+	if st.Post(b3, Event{Kind: EvInteract, Sub: 1}); b3.Level != 1 || b3.Opening {
+		t.Fatal("a NeedKey box opened by interaction")
+	}
 }
 
 // runFrames advances the set from its clock to end in steps of dt.

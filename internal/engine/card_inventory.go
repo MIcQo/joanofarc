@@ -8,7 +8,6 @@ import (
 
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
-	"joanofarc/internal/input"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/ui"
@@ -393,8 +392,9 @@ func (c *cardHost) Socketed(cross ui.ItemInfo) {
 	c.h.attentionMessage(4, cross.Def.Raw["name"])
 }
 
-// GiveTo is the release over another unit: 0x6FFD90 picks the unit under the
-// cursor, which must have ranking +0x104 > 3, prisoner byte +0x2E1 == 0,
+// GiveTo is the release over another unit: 0x6FFD90 (this = 0xA4D618, dis
+// 0x6DB59B) picks the hero-strip portrait under the release point
+// (stripPick), not a world unit; it must have ranking +0x104 > 3, prisoner byte +0x2E1 == 0,
 // +0x2F == 0, lie inside the zoom-0 minimap window around the hero
 // (0x717A90) and accept the item through 0x495F40 (0x6D8AC0 l.871-879).
 func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
@@ -402,20 +402,26 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 	if ps.pv == nil || ps.mp == nil {
 		return false, false
 	}
-	_, pick := ps.screenPick(&input.Frame{CursorX: c.h.card.winX, CursorY: c.h.card.winY})
-	if pick.Unit == nil {
-		return false, false
-	}
-	t, ok := ps.mp.ents.Units.Get(pick.Unit.Recno)
+	rec, ok := ps.stripPick(x, y)
 	if !ok {
 		return false, false
 	}
+	t, ok := ps.mp.ents.Units.Get(rec)
+	if !ok {
+		return false, false
+	}
+	pos := ps.pos
+	if rec != ps.recno && ps.cb != nil {
+		if v := ps.cb.get(int(rec)); v != nil {
+			pos = ps.cb.pos(v)
+		}
+	}
 	if int32(binary.LittleEndian.Uint32(t.Raw[entities.UnitOffTier:])) <= 3 || t.Raw[unitOffPrisoner] != 0 || t.Raw[0x2F] != 0 ||
-		!c.h.minimapWindow(ps, pick.Unit.Pos) {
+		!c.h.minimapWindow(ps, pos) {
 		return true, false
 	}
 	d := c.d
-	if pick.Unit.Recno != c.h.cardRec(ps) {
+	if rec != c.h.cardRec(ps) {
 		d = c.h.invData(ps, t)
 		if d == nil {
 			return true, false
@@ -432,7 +438,7 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 			t.Equipment = &entities.Equipment{}
 		}
 		encodeInventory(t.Equipment, d)
-		ps.refreshEquipment(int(pick.Unit.Recno))
+		ps.refreshEquipment(int(rec))
 	}
 	return true, true
 }

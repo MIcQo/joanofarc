@@ -353,3 +353,32 @@ func TestSoundVariantFromInstall(t *testing.T) {
 		t.Errorf("HIT_H = %+v", h)
 	}
 }
+
+// TestMorphRowsOnePerModel: 0x4B18D0 (l.90-113) appends every MORPH row whose
+// MODEL_NAME matches (stricmp); the port keeps one row per model, which is
+// the same only while no shipped model has two rows.
+func TestMorphRowsOnePerModel(t *testing.T) {
+	root := os.Getenv("JOA_DATA_DIR")
+	if root == "" {
+		t.Skip("JOA_DATA_DIR not set")
+	}
+	fsys, err := vfs.OpenDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	std, err := LoadSTDSet(fsys)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, r := range std.Morph {
+		k := strings.ToLower(strings.TrimSpace(r.ModelName))
+		if seen[k] {
+			t.Fatalf("model %q has two MORPH rows; the port must keep both", k)
+		}
+		seen[k] = true
+	}
+	if len(seen) == 0 {
+		t.Fatal("no MORPH rows")
+	}
+}

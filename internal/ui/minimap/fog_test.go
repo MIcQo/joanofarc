@@ -51,15 +51,31 @@ func TestFogShapes(t *testing.T) {
 	if !f.Cell(10, 10) || !f.Cell(30, 50) || f.Cell(31, 20) || f.Cell(9, 20) || f.Cell(20, 51) {
 		t.Fatal("rect bounds")
 	}
+	// 0x719900 does not normalise: swapped x corners give c1 < c0.
+	f.Clear()
+	f.Reveal(Shape{Kind: 0, P: [8]int{300, 1500, 100, 1900}})
+	if f.Cell(20, 20) || len(f.HiddenRuns()) != FogN {
+		t.Fatal("reversed rect revealed cells")
+	}
 	f.Clear()
 	f.Reveal(Shape{Kind: 1, P: [8]int{1000, 1000, 100}})
 	if !f.Cell(100, 100) || f.Cell(115, 100) {
 		t.Fatal("circle")
 	}
 	f.Clear()
-	f.Reveal(Shape{Kind: 2, P: [8]int{500, 1500, 700, 1500, 700, 1300, 500, 1300}})
-	if !f.Cell(60, 60) || f.Cell(40, 60) || f.Cell(60, 80) {
+	// 0x719E60 scanline: the rising edge (yi < yj in mask space) bounds the
+	// left side with trunc, the other edges the right side with trunc(+0.5).
+	// Mask points (50,50) (50,70) (70,70) (70,50): left 50, right 70, rows
+	// trunc(50+0.5)..trunc(70).
+	f.Reveal(Shape{Kind: 2, P: [8]int{500, 1500, 500, 1300, 700, 1300, 700, 1500}})
+	if !f.Cell(50, 50) || !f.Cell(70, 70) || !f.Cell(60, 60) || f.Cell(49, 60) || f.Cell(71, 60) || f.Cell(60, 71) || f.Cell(60, 49) {
 		t.Fatal("quad")
+	}
+	// The same quad wound the other way gives right < left: nothing.
+	f.Clear()
+	f.Reveal(Shape{Kind: 2, P: [8]int{500, 1500, 700, 1500, 700, 1300, 500, 1300}})
+	if n := len(f.HiddenRuns()); n != FogN || f.Cell(60, 60) {
+		t.Fatal("reversed quad revealed cells")
 	}
 }
 

@@ -132,8 +132,10 @@ func (f *Fog) RevealCircle(x, y, r int) {
 
 // RevealRect is 0x719900(x1, y1, x2, y2) (x1 < x2, y1 < y2 in world space):
 // columns ftol(left*kx + 0.5) .. ftol(right*kx), rows ftol(top*ky + 0.5) ..
-// ftol(bottom*ky) [H: which corner local feeds which ftol was read from the
-// clamp order; the +0.5 sits on the start column and row].
+// ftol(bottom*ky) [C: dis 0x719988-0x719A38: c0 = ftol((x1-X0)*kx + 0.5),
+// c1 = ftol((x2-X0)*kx), r0 = ftol((YTop-y2)*ky + 0.5), r1 =
+// ftol((YTop-y1)*ky)]. Corners are taken as given: reversed corners fail
+// the gate or give an empty row (the original memsets c1-c0+1 bytes).
 func (f *Fog) RevealRect(x1, y1, x2, y2 int) {
 	l, r := float32(x1)-f.X0, float32(x2)-f.X0
 	t, b := f.YTop-float32(y2), f.YTop-float32(y1)
@@ -147,9 +149,17 @@ func (f *Fog) RevealRect(x1, y1, x2, y2 int) {
 	}
 }
 
-// RevealQuad is 0x719E60 (four world points). [H] the original routine was
-// not re-read; a cell is revealed when its centre lies inside the convex
-// quad (either winding).
+// RevealQuad is 0x719E60 (four world points) [C: 0x719E60, dis
+// 0x719F90-0x71A28E, 0x9CF77C = 0.5]. Points map to mask space; the quad is
+// skipped unless some x >= 0, some x < 200 and rows trunc(minY+0.5) ..
+// trunc(maxY) meet 0..199. Per row r: left 0, right 199; for each edge
+// i->i+1 with yi != yj and t = (r-yi)/(yj-yi) in [0,1], a rising edge
+// (yi < yj) gives col = trunc(xi+(xj-xi)*t) (>= 200 skips the row, else
+// left = max), any other edge col = trunc(xi+(xj-xi)*t+0.5) (< 0 skips the
+// row, else right = min). The rule depends on the winding: a reversed quad
+// gives right < left. The original then memsets right-left+1 bytes, which
+// is 0 or negative (a negative count would crash it); the port fills
+// nothing then.
 func (f *Fog) RevealQuad(pts [4][2]int) {
 	var px, py [4]float32
 	for i, p := range pts {
@@ -157,29 +167,47 @@ func (f *Fog) RevealQuad(pts [4][2]int) {
 		py[i] = (f.YTop - float32(p[1])) * f.Ky
 	}
 	minY, maxY := py[0], py[0]
-	for _, v := range py[1:] {
-		minY, maxY = min(minY, v), max(maxY, v)
+	anyGE0, anyLT200 := false, false
+	for i := range 4 {
+		minY, maxY = min(minY, py[i]), max(maxY, py[i])
+		anyGE0 = anyGE0 || px[i] >= 0
+		anyLT200 = anyLT200 || px[i] < FogN
 	}
-	r0, r1 := clampRows(int(minY), int(maxY))
+	r0, r1 := int(int32(minY+0.5)), int(int32(maxY))
+	if r1 < 0 || r0 >= FogN || !anyGE0 || !anyLT200 {
+		return
+	}
+	r0, r1 = max(r0, 0), min(r1, FogN-1)
 	for row := r0; row <= r1; row++ {
-		cy := float32(row) + 0.5
-		lo, hi := float32(math.Inf(1)), float32(math.Inf(-1))
-		for i := 0; i < 4; i++ {
-			j := (i + 1) % 4
-			y0, y1 := py[i], py[j]
-			if (cy < y0) == (cy < y1) {
+		left, right, hit := 0, FogN-1, false
+		for i := range 4 {
+			j := (i + 1) & 3
+			if py[i] == py[j] {
 				continue
 			}
-			x := px[i] + (cy-y0)*(px[j]-px[i])/(y1-y0)
-			lo, hi = min(lo, x), max(hi, x)
+			t := (float32(row) - py[i]) / (py[j] - py[i])
+			if !(t >= 0 && t <= 1) {
+				continue
+			}
+			hit = true
+			if py[i] < py[j] {
+				col := int(int32(px[i] + (px[j]-px[i])*t))
+				if col >= FogN {
+					hit = false
+					break
+				}
+				left = max(left, col)
+			} else {
+				col := int(int32(px[i] + (px[j]-px[i])*t + 0.5))
+				if col < 0 {
+					hit = false
+					break
+				}
+				right = min(right, col)
+			}
 		}
-		if lo > hi {
-			continue
-		}
-		c0 := int(math.Ceil(float64(lo - 0.5)))
-		c1 := int(math.Floor(float64(hi - 0.5)))
-		if c1 >= c0 {
-			f.fillRow(row, c0, c1)
+		if hit && right >= left {
+			f.fillRow(row, left, right)
 		}
 	}
 }

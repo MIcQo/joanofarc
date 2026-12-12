@@ -67,4 +67,16 @@ func TestRealDropData(t *testing.T) {
 	if d.Lists[0].Total != 0 {
 		t.Error("DEFAULT list should draw nothing")
 	}
+	// Item-0 drops (0x50AFE0 / 0x464030): the re-roll writes id 0 only for
+	// an empty draw; the shipped unique list has positive weights summing
+	// to Total, so every r in 1..Total lands on an entry with an item.
+	ul := d.Lists[d.Index("unique_random_list")-1]
+	if ul.Total <= 0 {
+		t.Fatal("unique_random_list is empty")
+	}
+	for r := 0; r < ul.Total; r++ {
+		if id, _ := d.Draw(37, func(int) int { return r }); id <= 0 {
+			t.Fatalf("unique_random_list draw %d gives item %d", r, id)
+		}
+	}
 }

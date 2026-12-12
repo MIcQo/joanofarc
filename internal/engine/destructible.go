@@ -261,12 +261,14 @@ func (cb *combatSim) tickStructures() {
 // structure model's .AM2 library (<dir>/anim/<model>.am2): EndMs - StartMs of
 // the clip whose name matches (case-insensitive); a missing model, library or
 // clip is 0 ms (structure.DefaultClipMs) [C: 0x41D280, 0x48C890, 0x48A070;
-// i53]. [H] the base model's library is used for every level (level model
-// swaps of ObjectLevel.Model are not followed).
+// i53]. The library is that of the current level's model (Structure.Model,
+// 0x4A3F20): 0x48A070 looks the clip up on the item's model object +0x86
+// (0x5B4A00(name, 1, +0x86)), which a ModelName level swap replaces before
+// the clip is started (setLevel then play).
 func structClipLengths(vf *vfs.FS) func(*structure.Structure, string) uint32 {
 	libs := map[string]*meshfmt.AM2{}
 	lib := func(s *structure.Structure) *meshfmt.AM2 {
-		m := strings.TrimSpace(s.Proto.Model)
+		m := strings.TrimSpace(s.Model())
 		if vf == nil || m == "" || strings.EqualFold(m, "none") {
 			return nil
 		}

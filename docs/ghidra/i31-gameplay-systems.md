@@ -350,12 +350,13 @@ Truncation toward zero. Gold is the screen copy `+0x57` (written back to the glo
 - arrows (0x40 / 0x2000): `OpenWithInteract == 0`, sub-kind 1, attacker of the hero's nation.
 - siege (0x4000): sub-kind 2.
 - Transition kinds 0 (SetLevel + clip), 1 (SetLevel), 2 (SetLevel + clip); no fade here.
+- **Correction 2026-12-12 (i54):** the fade and the content re-roll apply only to OpenWithInteract boxes (0x48BA70). Broken boxes (OpenWithInteract == 0) are deleted when their clip ends (0x48B900); their content is not re-rolled, and a unique that has been handed out is skipped without a draw (0x48A1F0 l.99-102).
 - At level 0: if content type `box+0xC2 != 0` and (content not unique `T'+0x25B == 0` or not yet handed out `0x472740`): create the content item at the box position with the box nation and yaw, pick-up sphere from its model, and a 0x52 carried-item record `0x456CD0(type, level box+0xC4, T'+0x2A, 0,0,0)`; then box collision off (`model+0xB8 = 0`, body disabled) and sound `T+0x231`.
-- The per-frame method `0x48BA70` (FACTS 679) handles the unique-content re-roll and the -0.5 fade (2000 ms, see 1.4), then `+0xC9 = 1` removes the box.
+- The per-frame method `0x48BA70` (FACTS 679) handles the unique-content re-roll and the -0.5 fade (2000 ms, see 1.4), then `+0xC9 = 1` removes the box. **Correction 2026-12-12 (i54): this holds for OpenWithInteract boxes only; broken boxes are not faded (see the note above).**
 
 Explosive chain (KEG, FACTS 680, [C] not re-read): a keg hit by 0x2000 (sub 1) or 0x4000 (sub 2) while level > 0 steps down and posts two area events of kind 0x4000 at its position, radius 200.0: one for structures (sub 2) and one for units. Consequences from section 1.3: the structure event damages GATE (closed only), OBSTACLE, HOUSE and WALL with `d = float(keg+0x72)` and opens BOXes; another keg inside 200 units receives 0x4000 sub 2 and explodes in turn in the same event pass. The chain is limited only by each keg's level count.
 
-**Go spec.** Box: `Level--` per accepted hit (hero-nation attackers only for melee and arrows); at 0 spawn the content once, disable collision, play the sound, fade 2000 ms, delete. Keg: on 0x2000/0x4000 step and post both radius-200 events.
+**Go spec.** Box: `Level--` per accepted hit (hero-nation attackers only for melee and arrows); at 0 spawn the content once, disable collision, play the sound, fade 2000 ms, delete (**corrected 2026-12-12 by i54:** the fade is for OpenWithInteract boxes only; broken boxes are deleted when the clip ends). Keg: on 0x2000/0x4000 step and post both radius-200 events.
 
 ---
 

@@ -87,6 +87,7 @@ type World interface {
 	ItemHP(i int) int                             // class 1: +0xC2, class 4: +0xC6 of the item's sub-record
 	ItemSize(i int) int                           // short(item type +0x24)
 	RotationToItem(u, i int) int                  // 0x653000: bearing to the item (TURN argument)
+	AimDiffItem(u, i int) int                     // 0x544690 aim test: round((bearing - heading) mod 360), 0..360
 	RelAngleItem(u, i int) int                    // 0x65F0F0: relative angle to the item, truncated
 	GateState(i int) int                          // 0x6524A0: gate +0xD1 (0 closed), -1 not a gate
 

@@ -120,10 +120,11 @@ func TestProjectileSoundsBoundedAndReleased(t *testing.T) {
 	if !r.sys.PlayCode("UI") {
 		t.Fatal("UI cue after the volley failed")
 	}
-	// A stale handle whose slot was reused by another sound leaves it alone.
+	// 0x4551F0 stops the record's slot unconditionally: a stale handle whose
+	// slot was reused by another sound stops that sound too.
 	r.sys.StopProjectileSound(vs[0])
-	if !r.mix.Slot(1).Active {
-		t.Fatal("stale arrow handle stopped the UI cue")
+	if r.mix.Slot(1).Active {
+		t.Fatal("stale arrow handle left the reused slot playing (0x4551F0 has no owner check)")
 	}
 }
 

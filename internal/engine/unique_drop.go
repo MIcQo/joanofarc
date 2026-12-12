@@ -35,7 +35,7 @@ func (m *missionScript) DropUnique(u int) {
 		putU16(up.Raw[:], unitOffTreasure, uint16(id))
 		putU16(up.Raw[:], unitOffTreasureV, uint16(nlvl))
 		if id <= 0 {
-			return // [C: 0x50AFE0] the original creates item 0; the port drops nothing
+			return // [C: 0x50AFE0] item 0 would read before the type table (0x425CE0); unreachable with shipped data
 		}
 	}
 	lvl = rdI16(up.Raw[:], unitOffTreasureV)

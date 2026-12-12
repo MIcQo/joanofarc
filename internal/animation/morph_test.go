@@ -143,13 +143,20 @@ func TestMorphAnimWeights(t *testing.T) {
 }
 
 func TestSpeechWeights(t *testing.T) {
-	w := SpeechWeights("2[30]|3[50]", 3)
+	names := []string{"rest", "Mouth_A", "mouth_o"}
+	w := SpeechWeights("MOUTH_A[30]|mouth_o[50.9]", names) // stricmp names, integer atoi
 	if math.Abs(float64(w[0]-0.2)) > 1e-6 || w[1] != 0.3 || w[2] != 0.5 {
 		t.Fatalf("w = %v", w)
 	}
-	w = SpeechWeights("3", 3)
+	w = SpeechWeights("mouth_o", names)
 	if w[0] != 0 || w[2] != 1 {
 		t.Fatalf("plain = %v", w)
+	}
+	// An unknown name writes nowhere but its pct still counts; empty
+	// tokens are skipped; a space is part of the name.
+	w = SpeechWeights("||nope[40]| mouth_o[10]", names)
+	if math.Abs(float64(w[0]-0.5)) > 1e-6 || w[2] != 0 {
+		t.Fatalf("unknown = %v", w)
 	}
 	s, d := SpeechRowTiming(5000, 100, 400, 700)
 	if s != 5300 || d != 300 {

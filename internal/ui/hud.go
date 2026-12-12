@@ -288,3 +288,17 @@ func HoldButtonRect(l Layout, n, k int) Rect {
 	i := maxHeroSlots - min(n, maxHeroSlots) + k
 	return Rect{tbl64C(i) + l.W - 800, l.H - 90, 24, 28}
 }
+
+// HeroPortraitHit is the slot test of the hero-strip picker 0x6FFD90: slot k
+// of n (strip order) is hit when the canvas point lies within 36 px (float
+// sqrt <= 36.0, 0x9DE900) of its centre (tbl66C(i) - 800 + W, H - 58), with
+// i = 8 - n + k and tbl66C = 0x9DE66C = 115 + 92i.
+func HeroPortraitHit(l Layout, n, k, x, y int) bool {
+	n = min(n, maxHeroSlots)
+	if k < 0 || k >= n {
+		return false
+	}
+	i := maxHeroSlots - n + k
+	dx, dy := 115+92*i-800+l.W-x, l.H-58-y
+	return dx*dx+dy*dy <= 36*36
+}

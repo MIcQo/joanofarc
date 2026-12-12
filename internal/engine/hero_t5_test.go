@@ -12,6 +12,7 @@ import (
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/ui"
 )
 
 // jumpSession is a hero standing on flat ground at 0 m with a jump about to
@@ -376,4 +377,23 @@ func TestCardSwitchForcesInventoryForNonHero(t *testing.T) {
 		}
 	}
 	t.Skip("no non-hero unit")
+}
+
+// 0x6FFD90 (this = 0xA4D618) is the hero-strip portrait picker, not a world
+// pick: the card switches only on a press within 36 px of a strip portrait
+// centre (115 + 92i - 800 + W, H - 58).
+func TestCardSwitchPicksStripPortrait(t *testing.T) {
+	_, ps := bootPlay(t, 1, false)
+	l := ui.Default
+	n := len(ps.holdSlots())
+	cx, cy := 115+92*(8-n)-800+l.W, l.H-58
+	if rec, ok := ps.stripPick(cx+36, cy); !ok || rec != ps.recno {
+		t.Fatalf("portrait edge: %d %v", rec, ok)
+	}
+	if _, ok := ps.stripPick(cx+26, cy+26); ok { // 36.8 px away
+		t.Fatal("outside the 36 px circle picked")
+	}
+	if _, ok := ps.stripPick(l.W/2, l.H/2); ok {
+		t.Fatal("a world point picked a unit")
+	}
 }

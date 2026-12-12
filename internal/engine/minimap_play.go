@@ -93,7 +93,7 @@ func revealers(units []fogUnit, heroNation int, allied func(nation int) bool) []
 
 // territoryShapes converts a territory's areas to reveal shapes (the
 // +0x48[i] kinds: 0 rect, 1 circle, 2 quad), offset into the minimap frame.
-// [H] rectangle corners are normalised to (min, max).
+// Rectangle corners are passed as given, not normalised [C: 0x719900].
 func territoryShapes(d resources.TerritoryDef, dx, dy float32) []minimap.Shape {
 	t := territoryFromDef(d, 0)
 	var out []minimap.Shape
@@ -104,8 +104,6 @@ func territoryShapes(d resources.TerritoryDef, dx, dy float32) []minimap.Shape {
 		}
 		switch s.Kind {
 		case shapeRect:
-			s.P[0], s.P[2] = min(s.P[0], s.P[2]), max(s.P[0], s.P[2])
-			s.P[1], s.P[3] = min(s.P[1], s.P[3]), max(s.P[1], s.P[3])
 			s.P[0], s.P[1], s.P[2], s.P[3] = s.P[0]-int(dx), s.P[1]-int(dy), s.P[2]-int(dx), s.P[3]-int(dy)
 		case shapeCircle:
 			s.P[0], s.P[1], s.P[2] = int(t.Coord[0][i])-int(dx), int(t.Coord[1][i])-int(dy), int(t.Coord[8][i])

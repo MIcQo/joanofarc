@@ -1,12 +1,16 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"joanofarc/internal/animation"
+	meshfmt "joanofarc/internal/format/mesh"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/world"
 )
 
@@ -202,5 +206,43 @@ func TestPlaySessionSharesStructures(t *testing.T) {
 	}
 	if s := all[0]; sh.Structure(s.ID) != s {
 		t.Fatal("Structure(id) mismatch")
+	}
+}
+
+// TestStructClipLengthsFollowLevelModel: 0x48A070 reads the clip on the
+// item's current model (+0x86), so a level with its own ModelName times its
+// clip from that model's .am2, not the base model's.
+func TestStructClipLengthsFollowLevelModel(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, ms float32) {
+		b, err := meshfmt.MarshalAM2(&meshfmt.AM2{Clips: []meshfmt.AM2Clip{{Name: "break", StartMs: 0, EndMs: ms}}, TotalMs: ms})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(dir, "item", "box", "anim")
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, name+".am2"), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("base", 500)
+	write("broken", 1200)
+	vf, err := vfs.OpenDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &structure.Proto{Class: structure.ClassBox, Dir: "item/box", Model: "base.smo",
+		Levels: []resources.ObjectLevel{{Kind: 2, Model: "broken.smo", Anim: "break"}, {Kind: 0, Anim: "break"}}}
+	s := structure.New(1, p, [3]float32{}, 0, 0)
+	clip := structClipLengths(vf)
+	s.Level = 1 // level 1 uses ModelName "broken"
+	if ms := clip(s, "break"); ms != 1200 {
+		t.Fatalf("level-1 clip %d ms, want the level model's 1200", ms)
+	}
+	s.Level = 0
+	if ms := clip(s, "break"); ms != 500 {
+		t.Fatalf("level-0 clip %d ms, want the base model's 500", ms)
 	}
 }

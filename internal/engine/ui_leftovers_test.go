@@ -383,4 +383,10 @@ func TestRTSAttackCursorFamilyByTypeID(t *testing.T) {
 	if c, keep := ui.AttackClassOf(7); !keep || c != ui.AttackInfantry {
 		t.Fatal("type 7 keeps the previous cursor")
 	}
+	// 0x4450F0 (dis 0x445365): two selected units write INFATT00 whatever
+	// their types, without keeping the previous family.
+	ps.rts.Selected[ps.recno+1000] = true
+	if got := h.attackClass(ps); got != ui.AttackInfantry || h.sc.rtsAttack != ui.AttackInfantry {
+		t.Fatalf("two selected: family %v, want infantry", got)
+	}
 }

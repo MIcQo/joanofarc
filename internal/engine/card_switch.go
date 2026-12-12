@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 
 	"joanofarc/internal/entities"
-	"joanofarc/internal/input"
 	"joanofarc/internal/ui"
 )
 
@@ -18,26 +17,41 @@ import (
 // makes the card show that unit; the inventory page is forced (0x6F7F20(1))
 // only when the unit is not a party hero (0x42FF90 == 0, 0x6F7780
 // l.99-106; [H] heroTypeCodes stands in for the run-time table 0x9F861C).
+// The unit is picked by 0x6FFD90 (this = 0xA4D618, the HUD), which is not a
+// world pick: it tests the hero-strip portraits (ui.HeroPortraitAt), so only
+// a press on a strip portrait switches the card [C: 0x6FFD90, dis 0x6F7B1A].
 // It reports whether the press switched the unit (0x6F7780 returns 1).
 func (h *hudRuntime) cardSwitch(ps *playSession, press bool) bool {
 	c := &h.card
 	if !press || c.inv.Holding() || ps == nil || ps.pv == nil || ps.mp == nil {
 		return false
 	}
-	_, pick := ps.screenPick(&input.Frame{CursorX: c.winX, CursorY: c.winY})
-	if pick.Unit == nil {
+	rec, ok := ps.stripPick(c.mx, c.my)
+	if !ok {
 		return false
 	}
-	t, ok := ps.mp.ents.Units.Get(pick.Unit.Recno)
+	t, ok := ps.mp.ents.Units.Get(rec)
 	if !ok || int32(binary.LittleEndian.Uint32(t.Raw[entities.UnitOffTier:])) <= 3 {
 		return false
 	}
-	c.shown = pick.Unit.Recno
+	c.shown = rec
 	if cardForcesInventory(ps.mp.script, t) {
 		c.right = ui.RightInventory
 	}
 	c.inv = ui.InvState{HoverIdx: -1, MovedMs: c.movedMs}
 	return true
+}
+
+// stripPick is 0x6FFD90: the strip hero whose portrait holds the canvas
+// point; a slot whose unit is gone (0x428B70 != 0) is skipped.
+func (ps *playSession) stripPick(x, y int) (int32, bool) {
+	slots := ps.holdSlots()
+	for k, rec := range slots {
+		if _, ok := ps.mp.ents.Units.Get(int32(rec)); ok && ui.HeroPortraitHit(ui.Default, len(slots), k, x, y) {
+			return int32(rec), true
+		}
+	}
+	return 0, false
 }
 
 // cardForcesInventory is the 0x42FF90 test of 0x6F7780 l.99-106: the

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"joanofarc/internal/entities"
+	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources"
 )
 
@@ -87,5 +88,28 @@ func TestPlacedTreasureListFirst(t *testing.T) {
 	h.initPlaced(&v, resources.UnitPlacement{Treasure: "fd_bread_meat", TreasureLevel: -1})
 	if rdI16(v.Raw[:], 0x1C5) != 1 || draws != 1 {
 		t.Fatal("an unknown name must keep the spawn roll and draw nothing")
+	}
+}
+
+// TestBoxContentUniqueRule: an OpenWithInteract box re-rolls a handed-out
+// unique content (0x48BA70); a box broken by an attack skips it without a
+// draw (0x48A1F0 l.99-102).
+func TestBoxContentUniqueRule(t *testing.T) {
+	h := uniqueHost()
+	draws := 0
+	h.DropRand = func(n int) int { draws++; return 0 }
+	h.noteUnique(2)
+	m := &missionScript{unitsHost: h}
+	broken := &structure.Structure{Proto: &structure.Proto{Class: structure.ClassBox}, Content: 2, ContentLevel: 7}
+	if m.boxContent(broken) || draws != 0 || broken.Content != 2 {
+		t.Fatalf("broken box: dropped a handed-out unique or drew (%d draws)", draws)
+	}
+	open := &structure.Structure{Proto: &structure.Proto{Class: structure.ClassBox, OpenWithInteract: true}, Content: 2, ContentLevel: 7}
+	if !m.boxContent(open) || draws != 1 || open.Content != 3 || open.ContentLevel != 4 {
+		t.Fatalf("interact box: content %d/%d draws %d, want the re-roll 3/4", open.Content, open.ContentLevel, draws)
+	}
+	plain := &structure.Structure{Proto: &structure.Proto{Class: structure.ClassBox}, Content: 2, ContentLevel: 7}
+	if !(&missionScript{unitsHost: uniqueHost()}).boxContent(plain) {
+		t.Fatal("a unique not yet handed out is dropped")
 	}
 }

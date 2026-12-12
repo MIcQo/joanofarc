@@ -155,6 +155,7 @@ func (w *fakeWorld) ItemClass(i int) int                   { return w.itClass }
 func (w *fakeWorld) ItemHP(i int) int                      { return w.itemHP }
 func (w *fakeWorld) ItemSize(i int) int                    { return w.itemSize }
 func (w *fakeWorld) RotationToItem(u, i int) int           { return w.rotItem }
+func (w *fakeWorld) AimDiffItem(u, i int) int              { return ((w.rotItem % 360) + 360) % 360 }
 func (w *fakeWorld) RelAngleItem(u, i int) int             { return w.relItem }
 func (w *fakeWorld) GateState(i int) int                   { return w.gate }
 func (w *fakeWorld) CurrentOrder(u int) int                { return w.units[u].cur }

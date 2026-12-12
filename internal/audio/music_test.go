@@ -119,7 +119,10 @@ func TestChooseTrackIsUniformAndDeterministic(t *testing.T) {
 	}
 }
 
-func TestEnvLoopWindowsWrapMidnight(t *testing.T) {
+// TestEnvLoopWindowsInTableOrder: the night row (1400-360) matches at
+// every minute (0x4B3C70, no wrap); it is picked at night only because the
+// fixture lists it after the morning and afternoon rows.
+func TestEnvLoopWindowsInTableOrder(t *testing.T) {
 	rows := musicRows()
 	for min, want := range map[float32]string{400: "ENV_MORNING", 790: "ENV_AFTERNOON", 1399: "ENV_AFTERNOON", 1400: "ENV_NIGHT", 100: "ENV_NIGHT", 359: "ENV_NIGHT"} {
 		idx, ok := ChooseEnvLoop(rows, min, false, nil)
@@ -405,6 +408,28 @@ func TestMusicFadeIsFrameLengthIndependent(t *testing.T) {
 		}
 		if elapsed < MusicFadeMs-dt || elapsed > MusicFadeMs+2*dt {
 			t.Fatalf("dt %d: fade took %d ms, want about %d", dt, elapsed, MusicFadeMs)
+		}
+	}
+}
+
+// TestEnvLoopNoMidnightWrap: 0x4B3C70 tests m < start || m >= end for an
+// end <= start window, which matches every minute, so a night row listed
+// first shadows the day rows.
+func TestEnvLoopNoMidnightWrap(t *testing.T) {
+	rows := musicRows()
+	night := -1
+	for i, r := range rows {
+		if r.Code == "ENV_NIGHT" {
+			night = i
+		}
+	}
+	if night < 0 || rows[night].EndMin > rows[night].StartMin {
+		t.Skip("fixture has no wrapping night row")
+	}
+	rows = append([]resources.MusicRow{rows[night]}, rows...)
+	for _, min := range []float32{100, 400, 790, 1399, 1400} {
+		if idx, ok := ChooseEnvLoop(rows, min, false, nil); !ok || idx != 0 {
+			t.Fatalf("minute %v -> row %d, want the first (wrapping) row", min, idx)
 		}
 	}
 }

@@ -207,20 +207,14 @@ func cannonRTSItem(w World, u int) int {
 			return 1
 		}
 		// 0x544690 (dis 0x544895-0x544913): a = 0x653000 = ftol(heading_deg -
-		// 0x5059B0 rel), i.e. the absolute bearing (dis 0x653023-0x653041:
-		// fsubrl gives heading - (heading - bearing)); then
-		// diff = round_half_away(frac(frac(a/360) - frac(heading/2π)) * 360),
-		// SHOOT when diff < 2 || diff > 358, else TURN to a. The heading is
-		// subtracted once (i53's "double subtraction" misread 0x653000 as the
-		// relative angle). The port's RotationToItem is already the bearing
-		// minus the heading (the port's TURN argument), so diff is that value
-		// wrapped to 0..359 [H: the original truncates the absolute bearing,
-		// the port the relative angle; they differ by < 1 degree].
+		// 0x5059B0 rel) with rel = wrap180(heading - bearing) (0x505A00: the
+		// angle object difference 0x5775B0(this = heading, bearing)), i.e.
+		// the absolute bearing; diff = round_half_away(frac(frac(a/360) -
+		// frac(heading_rad/2π)) * 360) (World.AimDiffItem); SHOOT when diff
+		// < 2 || diff > 358, else TURN. The heading is subtracted once: i53's
+		// "subtracted twice" misread 0x653000 as the relative angle (i54).
 		a := w.RotationToItem(u, i)
-		diff := roundAway(math.Mod(float64(a), 360))
-		if diff < 0 {
-			diff += 360
-		}
+		diff := w.AimDiffItem(u, i)
 		if diff <= 1 || diff >= 359 {
 			order(w, u, OrderShoot, 3, 2, i, 0, 0, 1500)
 		} else {

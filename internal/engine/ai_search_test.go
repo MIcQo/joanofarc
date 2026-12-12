@@ -315,3 +315,41 @@ func TestSearchCitizenRangeBelow400(t *testing.T) {
 		t.Fatal("citizen below 400 was always auto-taken")
 	}
 }
+
+// TestAimDiffItem pins the 0x544690 aim arithmetic: the absolute bearing is
+// truncated (0x653000), not the relative angle, and the heading is
+// subtracted once.
+func TestAimDiffItem(t *testing.T) {
+	for _, c := range []struct {
+		h, bearing float32
+		want       int
+	}{
+		{10.2, 12.1, 2}, // a = 12, 12 - 10.2 = 1.8 -> 2 (the relative angle 1.9 truncates to 1)
+		{10.0, 11.6, 1}, // a = 11
+		{359.6, 0.5, 0}, // wraps: a = 360, d = 0.4
+		{90, 80.5, 350}, // a = 80, -10 -> 350
+	} {
+		if got := aimDiff(c.h, wrap180(c.h-c.bearing)); got != c.want {
+			t.Errorf("h %v bearing %v: diff %d want %d", c.h, c.bearing, got, c.want)
+		}
+	}
+}
+
+// TestSearchDeadHeroSkipped: 0x54B480 l.315 skips dead candidates before
+// the hostility test 0x5094D0, so its main-character exemption never lets a
+// dead hero through.
+func TestSearchDeadHeroSkipped(t *testing.T) {
+	w, me := newPolicyWorld(t, []int{50}, []float32{100})
+	rt := w.rt
+	old := rt.hero
+	rt.hero = 100
+	defer func() { rt.hero = old }()
+	if got := rt.Search(me.rec, "E", 1000); got != 100 {
+		t.Fatalf("live candidate not found: %d", got)
+	}
+	me.target = 0
+	rt.ents[100].dead = true
+	if got := rt.Search(me.rec, "E", 1000); got != 0 {
+		t.Fatalf("dead main character picked: %d", got)
+	}
+}

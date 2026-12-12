@@ -120,7 +120,9 @@ func (wo *worldObjects) setupDecorMorphs() {
 type morphSource struct{ mda, ma string }
 
 // morphRows indexes the STD.SET MORPH rows by lower-case model name (nil
-// without data); the first row of a model wins [H: no shipped model has two].
+// without data). 0x4B18D0 keeps every matching row; one row per model is
+// the same for the shipped data, where no model has two (resources
+// TestMorphRowsOnePerModel).
 func (e *Engine) morphRows() map[string]resources.MorphRow {
 	if e == nil || e.FS == nil {
 		return nil

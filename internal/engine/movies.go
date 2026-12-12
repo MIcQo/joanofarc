@@ -47,9 +47,10 @@ type moviesMode struct {
 	sink   *movieSink
 
 	// GPU side, created on first use.
-	batch    *rendering.Batch2D
-	stateC   *rendering.StateCache
-	shaders  *rendering.ShaderCache
+	// scene holds the 2D batch, state and shader caches; its FlushUI maps
+	// the frame through the CONFIG gamma ramp (ramp).
+	scene    *rendering.Scene
+	ramp     rendering.GammaRamp
 	video    *rendering.StreamTexture
 	logo     platform.TextureID
 	logoW    int
@@ -156,10 +157,8 @@ func packedPix(img *image.RGBA) []byte {
 }
 
 func (m *moviesMode) ensureBatch(dev platform.RenderDevice) {
-	if m.batch == nil {
-		m.batch = rendering.NewBatch2D(dev)
-		m.stateC = rendering.NewStateCache(dev)
-		m.shaders = rendering.NewShaderCache(dev)
+	if m.scene == nil {
+		m.scene = rendering.NewScene(dev)
 	}
 }
 
@@ -173,10 +172,10 @@ func (m *moviesMode) releaseGPU() {
 		dev.DeleteTexture(m.logo)
 	}
 	m.logo = 0
-	if m.batch != nil && dev != nil {
-		m.batch.Destroy(dev)
+	if m.scene != nil {
+		m.scene.Close()
 	}
-	m.batch, m.stateC, m.shaders = nil, nil, nil
+	m.scene = nil
 }
 
 // Input is 0x6D6130: any key, or a mouse button, stops the current movie and
@@ -401,15 +400,18 @@ func (m *moviesMode) uploadFrame() {
 		m.video.Update(packedPix(f))
 		// A texture upload may rebind unit 0 behind the cache's back (the
 		// black-video bug on the GL device): forget the cached bindings.
-		if m.stateC != nil {
-			m.stateC.Reset()
+		if m.scene != nil {
+			m.scene.State.Reset()
 		}
 		m.gotFrame = true
 	}
 }
 
 // Render is 0x6D5AE0: black; the centered movie frame while one plays; the
-// fading TREVOR logo in state 2.
+// fading TREVOR logo in state 2. The frame goes through the CONFIG gamma
+// ramp: 0x6D5AE0 draws with the UI primitives 0x6332B0 / 0x632A70 on the
+// D3D device whose SetGammaRamp (0x602CD0) maps every presented frame, and
+// no movie path resets the ramp (0x602CD0 callers, i49) [C].
 func (m *moviesMode) Render(w platform.Window) {
 	w.Clear(0, 0, 0, 1)
 	dev := w.RenderDevice()
@@ -417,21 +419,25 @@ func (m *moviesMode) Render(w platform.Window) {
 		return
 	}
 	m.ensureBatch(dev)
+	batch := m.scene.UI2D
 	switch m.state {
 	case 1, 3:
 		if m.player != nil && m.video != nil && m.gotFrame {
 			vw, vh := m.player.Size()
 			x, y, dw, dh := rendering.FitRect(float32(vw), float32(vh), rendering.VirtualWidth, rendering.VirtualHeight)
-			m.batch.DrawQuad(x, y, dw, dh, 0, 0, 1, 1, [4]float32{1, 1, 1, 1}, m.video.ID())
+			batch.DrawQuad(x, y, dw, dh, 0, 0, 1, 1, [4]float32{1, 1, 1, 1}, m.video.ID())
 		}
 	case 2:
 		if m.logo != 0 {
 			a := float32(logoAlpha(m.e.Clock.GameTimeMS-m.stamp)) / 255
-			m.batch.DrawQuad(logoX, logoY, float32(m.logoW), float32(m.logoH), 0, 0, 1, 1, [4]float32{1, 1, 1, a}, m.logo)
+			batch.DrawQuad(logoX, logoY, float32(m.logoW), float32(m.logoH), 0, 0, 1, 1, [4]float32{1, 1, 1, a}, m.logo)
 		}
 	}
 	fw, fh := w.FramebufferSize()
-	if _, err := m.batch.Flush(m.stateC, m.shaders, fw, fh, m.e.Rules.WidescreenUI); err != nil {
+	b, ct, g := m.e.configDat().Gamma()
+	m.ramp = rendering.ConfigGammaRamp(b, ct, g)
+	m.scene.Ramp = &m.ramp
+	if _, err := m.scene.FlushUI(fw, fh, m.e.Rules.WidescreenUI); err != nil {
 		m.e.Logger.Warn("mode 14 render failed", "err", err)
 	}
 }

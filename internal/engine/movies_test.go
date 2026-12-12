@@ -178,6 +178,12 @@ func TestMoviesLogoFadeRamp(t *testing.T) {
 	if r.eng.Modes.Current() == ModeMovies && r.mm().logoW != 8 {
 		t.Fatalf("logo texture size %dx%d", r.mm().logoW, r.mm().logoH)
 	}
+	// 0x6D5AE0 draws on the device whose SetGammaRamp (0x602CD0) maps every
+	// presented frame: mode 14 goes through the CONFIG ramp too.
+	b, ct, g := r.eng.configDat().Gamma()
+	if m := r.mm(); m.scene == nil || m.scene.Ramp == nil || *m.scene.Ramp != rendering.ConfigGammaRamp(b, ct, g) {
+		t.Fatal("the movie frame is not mapped through the CONFIG gamma ramp")
+	}
 }
 
 func TestMoviesPlayBothThenMenu(t *testing.T) {

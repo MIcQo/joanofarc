@@ -320,11 +320,12 @@ func (s *System) MoveProjectileSound(v Voice, pos [3]float32) {
 }
 
 // StopProjectileSound is 0x4CEA40 on the record's slot when the throw record
-// is destroyed (0x4551F0: hit, rest or TL expiry). [C: 0x4551F0 l.28-32, 0x4CEA40] The original stops the
-// slot unconditionally; here only while the slot still holds this row, so a
-// slot reaped and reused by another sound is left alone.
+// is destroyed (0x4551F0: hit, rest or TL expiry). [C: 0x4551F0 l.28-32,
+// 0x4CEA40] The original stops the slot unconditionally (`if +0x10 != 0`),
+// with no check of what the slot now holds: a slot reaped (0x470F80) and
+// reused by another sound is stopped too.
 func (s *System) StopProjectileSound(v Voice) {
-	if s.ownsSlot(v) {
+	if v.Slot != 0 {
 		s.mix.StopSlot(v.Slot)
 	}
 }

@@ -93,3 +93,20 @@ func TestShippedTrk(t *testing.T) {
 		t.Errorf("non-empty .trk %d, want 9", nonEmpty)
 	}
 }
+
+// TestRouteTieNewFirst: with every node weight 0 (0x4EBD50 memsets the
+// nodes) the 0x45D0F0 key is f alone and a new node goes before an equal
+// one, so of two equal-cost routes the one through the later-inserted
+// neighbour wins.
+func TestRouteTieNewFirst(t *testing.T) {
+	tr := &Track{Nodes: []TrackNode{
+		{Pos: [3]float32{0, 0, 0}, Adj: []int{1, 2}},     // s
+		{Pos: [3]float32{100, 0, 0}, Adj: []int{0, 3}},   // a (inserted first)
+		{Pos: [3]float32{0, 100, 0}, Adj: []int{0, 3}},   // b (inserted second, f ties a)
+		{Pos: [3]float32{100, 100, 0}, Adj: []int{1, 2}}, // g
+	}}
+	r := tr.Route([3]float32{0, 0, 0}, [3]float32{100, 100, 0}, 100)
+	if len(r) != 4 || r[1] != tr.Nodes[2].Pos {
+		t.Fatalf("route %v, want s, b, g, goal", r)
+	}
+}

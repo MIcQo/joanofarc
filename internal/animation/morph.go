@@ -2,7 +2,6 @@ package animation
 
 import (
 	"math"
-	"strconv"
 	"strings"
 )
 
@@ -249,43 +248,70 @@ func (a *MorphAnim) Apply(m *Morph, t float32, loop bool, now uint32) {
 	m.SetWeights(a.Weights(t, loop, nil), now)
 }
 
-// SpeechWeights parses one model field of a speech-script row (0x4D1BE0):
-// "FRAME[pct]|FRAME[pct]|..." with w[frame-1] = pct / 100 (1.0 without
-// brackets); frame 1 receives the remainder, w[0] += 1 - sum. n is the frame
-// count of the morph. Unparsable parts are ignored. [H] parsing of malformed
-// cells (the original's tokenizer details were not read).
-func SpeechWeights(field string, n int) []float32 {
-	w := make([]float32, n)
+// SpeechWeights parses one model field of a speech-script row [C: 0x4D1BE0
+// l.130-150, 0x5C90A0, 0x7C07B0]: strtok(cell, "|") (empty tokens are
+// skipped, no trimming); a token with '[' takes pct = atoi(text after '[')
+// / 100.0 (integer atoi) and is cut at '[', else pct = 1.0; the rest is a
+// frame NAME looked up case-insensitively among the MDA frame names (1-based,
+// 0 = not found). w[idx-1] = pct, sum += pct, then w[0] += 1 - sum. The
+// original writes w[-1] for an unknown name (out of bounds; skipped here,
+// the pct still counts in the sum) and dereferences null for a '[' with no
+// ']' (the port treats the rest of the token as the number). No shipped
+// speech script uses it (i49).
+func SpeechWeights(field string, names []string) []float32 {
+	w := make([]float32, len(names))
 	var sum float32
-	for _, part := range strings.Split(field, "|") {
-		part = strings.TrimSpace(part)
-		if part == "" {
+	for _, tok := range strings.Split(field, "|") {
+		if tok == "" {
 			continue
 		}
 		pct := float32(1)
-		if i := strings.IndexByte(part, '['); i >= 0 {
-			j := strings.IndexByte(part[i:], ']')
-			if j < 0 {
-				continue
+		if i := strings.IndexByte(tok, '['); i >= 0 {
+			num := tok[i+1:]
+			if j := strings.IndexByte(num, ']'); j >= 0 {
+				num = num[:j]
 			}
-			v, err := strconv.ParseFloat(strings.TrimSpace(part[i+1:i+j]), 32)
-			if err != nil {
-				continue
+			pct = float32(cAtoi(num)) / 100.0
+			tok = tok[:i]
+		}
+		idx := 0
+		for k, n := range names {
+			if strings.EqualFold(n, tok) {
+				idx = k + 1
+				break
 			}
-			pct = float32(v) / 100.0
-			part = part[:i]
 		}
-		fr, err := strconv.Atoi(strings.TrimSpace(part))
-		if err != nil || fr < 1 || fr > n {
-			continue
+		if idx > 0 {
+			w[idx-1] = pct
 		}
-		w[fr-1] = pct
 		sum += pct
 	}
-	if n > 0 {
+	if len(w) > 0 {
 		w[0] += 1 - sum
 	}
 	return w
+}
+
+// cAtoi is the MSVC atoi: leading white space, an optional sign, then
+// decimal digits up to the first other character (0 when none).
+func cAtoi(s string) int {
+	i := 0
+	for i < len(s) && (s[i] == ' ' || s[i] >= '\t' && s[i] <= '\r') {
+		i++
+	}
+	neg := false
+	if i < len(s) && (s[i] == '-' || s[i] == '+') {
+		neg = s[i] == '-'
+		i++
+	}
+	v := 0
+	for ; i < len(s) && s[i] >= '0' && s[i] <= '9'; i++ {
+		v = v*10 + int(s[i]-'0')
+	}
+	if neg {
+		return -v
+	}
+	return v
 }
 
 // SpeechRowTiming is the timed set of the next speech row: start = obj+0x18

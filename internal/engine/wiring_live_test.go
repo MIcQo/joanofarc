@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"joanofarc/internal/ai"
 	"joanofarc/internal/entities"
 	fscript "joanofarc/internal/format/script"
 	gscript "joanofarc/internal/gameplay/script"
@@ -425,6 +426,17 @@ func TestSellPrice(t *testing.T) {
 	if _, ok := sellPrice(it, 0.5, 0); ok {
 		t.Fatal("CanSell 0 sold")
 	}
+	// 24-bit x87 chain (dis 0x6C731F-0x6C7375): 1*0.9f*(2/3)*5 rounds to
+	// exactly 3.0 per float32 step; a float64 chain gives 2.99999992 -> 2.
+	it = sellItem{Price: 1, Qty: 2, MaxQty: 3, Level: 5, MinLevel: 1, ItemType: 1, CanSell: true}
+	if p, _ := sellPrice(it, 0.9, 1); p != 3 {
+		t.Fatalf("float32 chain price %d, want 3", p)
+	}
+	// No zero guard: qty/0 = +inf, __ftol gives 0x80000000.
+	it.MaxQty = 0
+	if p, _ := sellPrice(it, 0.9, 1); p != math.MinInt32 {
+		t.Fatalf("MaxQty 0 price %d, want 0x80000000", p)
+	}
 }
 
 // TestScriptDeleteDropsUniqueLive: del_unit of a unit above level 3 drops its
@@ -533,5 +545,66 @@ func TestAIGateOpenPostsToGate(t *testing.T) {
 	runTicks(ps, 1)
 	if g.State != structure.GateOpening {
 		t.Fatalf("GATE_OPEN event: gate state %d", g.State)
+	}
+}
+
+// TestGarrisonRallyOrderAndFollow: 0x467590 posts the block's order template
+// +0x101 (set by facility_barrack_add_leader_order 0x654D70, whose fourth
+// argument is not stored) on the leader and on each member, with deadline
+// clock + the time-out; a member also gets the task FOLLOW_UNIT (10, prio 5)
+// on the facility's +0x13C unit.
+func TestGarrisonRallyOrderAndFollow(t *testing.T) {
+	_, ps := bootPlay(t, 2, false)
+	sc := ps.mp.script
+	f := garrisonFacility(t, ps)
+	lt, ok := sc.utypes.ByCode("FRENCH_LIGHT_INFANTRY_CAPTAIN")
+	mt, ok2 := sc.utypes.ByCode("FRENCH_LIGHT_INFANTRY")
+	if !ok || !ok2 || ps.ai == nil {
+		t.Skip("unit types or AI missing")
+	}
+	runLiveScript(t, sc, fmt.Sprintf(`{ INT f
+		f = FUNC("search_facility_by_name", "%s")
+		FUNC("facility_barrack_add_leader", f, %d, 78, 3, "Rally Leader", "Leader")
+		FUNC("facility_barrack_add_member", f, %d, 78, 2, 1)
+		FUNC("facility_barrack_add_leader_order", f, "IDLE", 3, 99, 11, 22, 33, 44, 600000)
+		FUNC("set_facility_follow_unit_recno", f, %d) }`, f.Name, lt.ID, mt.ID, ps.recno))
+	if r := f.g.Rally; r.ID != ai.OrderIdle || r.Prio != 3 || r.P != [4]int{11, 22, 33, 44} || r.Timeout != 600000 || f.follow != int(ps.recno) {
+		t.Fatalf("template %+v follow %d", r, f.follow)
+	}
+	clock := ps.ai.clock
+	runTicks(ps, 3)
+	leader := f.g.LeaderRecno
+	if leader == 0 {
+		t.Fatal("leader not spawned")
+	}
+	has := func(u int) bool {
+		en := ps.ai.ents[u]
+		if en == nil {
+			return false
+		}
+		if c := en.cur; c != nil && c.ID == ai.OrderIdle && c.P == [4]int{11, 22, 33, 44} && c.Deadline >= clock+600000 {
+			return true
+		}
+		return en.queue.Has(ai.OrderIdle)
+	}
+	if !has(leader) {
+		t.Fatal("leader did not get the rally order")
+	}
+	if id, _ := ps.ai.taskOf(leader); id == ai.TaskFollowUnit {
+		t.Fatal("the leader got the member's FOLLOW_UNIT task")
+	}
+	ps.mp.actorByRecno(int32(leader)).pos[0] += 1000
+	runTicks(ps, 2)
+	member := 0
+	for i := 1; i <= sc.ents.Units.Slots(); i++ {
+		if u, ok := sc.ents.Units.Get(int32(i)); ok && i != leader && rdI16(u.Raw[:], unitOffGroupID) == 78 {
+			member = i
+		}
+	}
+	if member == 0 || !has(member) {
+		t.Fatalf("member %d did not get the rally order", member)
+	}
+	if id, p := ps.ai.taskOf(member); id != ai.TaskFollowUnit || p[0] != int(ps.recno) {
+		t.Fatalf("member task %d %v, want FOLLOW_UNIT on the hero", id, p)
 	}
 }
