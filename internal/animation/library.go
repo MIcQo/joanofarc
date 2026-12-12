@@ -81,6 +81,9 @@ type Library struct {
 	// TODO(ghidra g9 Q3.3): consumer of the effect list and alpha scaling unresolved.
 	Materials []resources.AM2Material
 	byClip    map[string]int
+	// local are the parent-space runtime keys (rebase.go); nil while the
+	// library evaluates its Affine Tracks in model space.
+	local [][]QuatKey
 }
 
 // NewLibrary builds a Library from a loaded clip library.
@@ -108,6 +111,9 @@ func NewLibrary(name string, cl *resources.ClipLibrary) (*Library, error) {
 		lib.Clips = append(lib.Clips, Clip{Name: c.Name, StartMs: c.StartMs, EndMs: c.EndMs})
 	}
 	lib.indexClips()
+	// A clip library always comes with its .AM3 here, and the original
+	// re-bases every library that has one (0x5B6A90 -> 0x5B6B30, i39 2.3).
+	lib.EnableParentSpace()
 	return lib, nil
 }
 

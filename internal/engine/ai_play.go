@@ -732,6 +732,14 @@ func clipFor(a *missionActor, k animation.ActionKey) *animation.Action {
 func (rt *aiRuntime) playClip(en *aiEnt, act *animation.Action, loop bool) {
 	id, _ := animation.ActionID(act.Row.Movement)
 	loop = loop || animation.LoopForAction(id)
+	// 0x501190 begins with 0x459970: the unit's current order id is mirrored
+	// onto its linked unit as an action [H: hooked at the AI clip start, the
+	// only action start the AI order loop has; the hero path is not hooked].
+	if en.cur != nil {
+		if cu := rt.cb.units[en.rec]; cu != nil {
+			rt.cb.mirrorLinked(cu, en.cur.ID)
+		}
+	}
 	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, BlendMs: act.BlendMs()})
 	en.Effects = effectsOf(act)
 	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)

@@ -197,6 +197,9 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 	default:
 		if ps.addToHero(id, fl.level, fl.count) != 0 {
 			take(true)
+			// 0x49DA30: +0x1E8 item not yet in the unique registry, controlled
+			// hero (only that hero scans here): 0x6BBC90 + 0x6BA4B0 armory.
+			sc.armoryAcquired(id, fl.level)
 		}
 	}
 }

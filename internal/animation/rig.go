@@ -62,6 +62,18 @@ func (r *Rig) Unbound(lib *Library) []int {
 // clip) into pose, indexed by rig bone. Unbound bones get Identity.
 func (r *Rig) SampleClip(lib *Library, clip Clip, localMs float32, pose []Affine) {
 	t := clip.StartMs + clampF(localMs, 0, clip.DurationMs())
+	if lib.ParentSpace() {
+		model := make([]Affine, len(lib.Tracks))
+		lib.SampleModel(t, model)
+		for i, j := range r.Binding(lib) {
+			if j < 0 {
+				pose[i] = Identity
+				continue
+			}
+			pose[i] = model[j]
+		}
+		return
+	}
 	for i, j := range r.Binding(lib) {
 		if j < 0 {
 			pose[i] = Identity

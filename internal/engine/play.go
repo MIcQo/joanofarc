@@ -111,6 +111,9 @@ type playSession struct {
 	pick   pickupState     // ground pick-up scan (ground_pickup.go)
 	attn   attentionStack  // attention pop-ups (nits.go)
 	auto   autoTargetState // melee auto-target (auto_target.go)
+	// lightning is the rain thunder-bolt state (render_lightning.go); nil
+	// when GAMEPLAY.RES could not be read.
+	lightning *lightningRT
 }
 
 var heroAnimKeys = map[string]animation.ActionKey{
@@ -223,6 +226,9 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		return nil, err
 	}
 	ps.cb = cb
+	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
+		ps.lightning = newLightningRT(gp, 1) // render_lightning.go
+	}
 	// CONFIG.DAT MeleeAutoTargetOff (auto_target.go)
 	ps.auto.enabled = e.meleeAutoTargetOn
 	cb.attachStructures(e.FS) // destructible.go
@@ -465,6 +471,7 @@ func (ps *playSession) tick(dtMs int) {
 	ps.pickupScan()    // 0x49DA30 walk-over pick-up (ground_pickup.go)
 	ps.syncPose()
 	ps.tickWorldObjects(dtMs) // grass and tower fire (world_objects.go)
+	ps.stepLightning()        // rain thunder bolts (render_lightning.go)
 	ps.updateCapture()
 	ps.updateAudio(dtMs)
 }

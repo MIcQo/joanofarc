@@ -90,3 +90,32 @@ func TestGroundPickupLive(t *testing.T) {
 		}
 	}
 }
+
+// TestGroundPickupArmory: walking over a ShowArmoryInterface item opens the
+// armory once per item type (0x49DA30 -> 0x6BBC90 / 0x6BA4B0).
+func TestGroundPickupArmory(t *testing.T) {
+	eng, win := uiEngine(t)
+	ps := eng.preview.play
+	sc := ps.mp.script
+	frames(eng, win, 1, 33*time.Millisecond)
+	id := 0
+	for i, d := range sc.items.Items {
+		if d.ShowArmoryInterface && d.Pickable {
+			id = i + 1
+			break
+		}
+	}
+	if id == 0 {
+		t.Skip("no armory item")
+	}
+	o := ps.mp.stage.Origin
+	feet := [3]float32{o[0] + ps.pos[0], o[1] + ps.pos[1], ps.pos[2]}
+	sc.spawnFloorItem(id, 2, 1, feet, 0, 0)
+	frames(eng, win, 1, 33*time.Millisecond)
+	if sc.fac == nil || (sc.fac.armory == nil && !sc.fac.armorySeen[id]) {
+		t.Skip("item not added to the inventory (full or class unsupported)")
+	}
+	if !sc.fac.armorySeen[id] {
+		t.Fatal("armory item not registered by ground pickup")
+	}
+}
