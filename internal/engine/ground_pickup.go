@@ -89,8 +89,21 @@ func (cb *combatSim) attachDrops() {
 	o := cb.ps.mp.stage.Origin
 	cb.dropTreasure = func(v *cunit, id, level int, pos [3]float32) {
 		nation := 0
-		if r := cb.record(v); r != nil {
+		r := cb.record(v)
+		if r != nil {
 			nation = int(r.NationID)
+		}
+		// 0x50AFE0: a unique treasure already handed out is re-rolled
+		// (unique_drop.go); the result is written back to +0x1C5 / +0x1C7.
+		if nid, nlvl := sc.rerollUnique(id, level); nid != id || nlvl != level {
+			id, level = nid, nlvl
+			if r != nil {
+				putU16(r.Raw[:], unitOffTreasure, uint16(id))
+				putU16(r.Raw[:], unitOffTreasureV, uint16(level))
+			}
+			if id <= 0 {
+				return // [H] the original creates item 0; the port drops nothing
+			}
 		}
 		// z = ragdoll top + 0.2 when the body exists, else the unit z [H: the
 		// feet z]; count = the type's stack default [H: Quantity].
@@ -101,8 +114,12 @@ func (cb *combatSim) attachDrops() {
 	if cb.structs != nil {
 		cb.structs.Drop = func(s *structure.Structure) {
 			cb.BoxDrops++
-			// The content item at the box position with the box nation
-			// [H: the unique re-roll 0x472740 is not modelled].
+			// The content item at the box position with the box nation; a
+			// unique content already handed out is re-rolled first (0x48BA70,
+			// unique_drop.go).
+			if s.Content > 0 {
+				s.Content, s.ContentLevel = sc.rerollUnique(s.Content, s.ContentLevel)
+			}
 			if s.Content > 0 && sc.spawnFloorItem(s.Content, s.ContentLevel, sc.itemQuantity(s.Content), s.Pos, s.Nation, 0) != 0 {
 				cb.BoxContents++
 			}
@@ -285,6 +302,7 @@ func (ps *playSession) addToHero(id, level, count int) int {
 	}
 	r := inv.AddItem(id, level, count, [3]uint32{})
 	if r != 0 {
+		sc.noteUnique(id) // 0x495F40 -> 0x472620 (unique_drop.go)
 		encodeInventory(u.Equipment, inv)
 		ps.refreshEquipment(int(ps.recno))
 	}

@@ -141,8 +141,9 @@ func TestLoopSequenceStopsAfterMaxSpawns(t *testing.T) {
 }
 
 // TestPSystemEndAndLazyUpdate: an emitter past its end time stops emitting
-// and is dropped once empty; an invisible one is stepped only after the
-// ID*100 + 10000 ms period.
+// and is dropped once empty; one out of view whose plane holds quads is
+// stepped only after the ID*100 + 10000 ms period, that lazy step builds no
+// quads, so the next update takes the full step again (0x41AB50).
 func TestPSystemEndAndLazyUpdate(t *testing.T) {
 	d := testPSystemDef(t)
 	g := &testLCG{seed: 3}
@@ -151,24 +152,36 @@ func TestPSystemEndAndLazyUpdate(t *testing.T) {
 	now := uint32(0)
 	for i := 0; i < 200 && alive; i++ {
 		now += 33
-		alive = s.Tick(now, 33, g)
+		alive = s.Tick(now, 33, true, g)
 	}
 	if alive || now > 2000 {
 		t.Fatalf("system not dropped (alive %v at %d ms)", alive, now)
 	}
 	s = NewPSystem(d, [3]float32{}, 0, 0, 0, 2)
-	s.Tick(33, 33, g)
+	s.Tick(33, 33, true, g)
 	n := s.Seqs[1].Live()
-	s.Visible = false
+	if !s.HasQuads() {
+		t.Fatal("full step built no quads")
+	}
 	for now := uint32(66); now <= 10166; now += 33 {
-		s.Tick(now, 33, g)
+		s.Tick(now, 33, false, g)
 	}
 	if s.lastMs != 33 || s.Seqs[1].Live() != n {
 		t.Fatalf("invisible emitter stepped early: last %d", s.lastMs)
 	}
-	s.Tick(10300, 33, g)
-	if s.lastMs != 10300 {
-		t.Fatalf("lazy step missing: last %d", s.lastMs)
+	s.Tick(10300, 33, false, g)
+	if s.lastMs != 10300 || s.HasQuads() {
+		t.Fatalf("lazy step missing or built quads: last %d quads %v", s.lastMs, s.HasQuads())
+	}
+	s.Tick(10333, 33, false, g)
+	if s.lastMs != 10333 {
+		t.Fatalf("empty plane did not take the full step: last %d", s.lastMs)
+	}
+	// Without quads an emitter out of view is stepped every update.
+	e := NewPSystem(d, [3]float32{}, 0, 100000, 0, 3)
+	e.Tick(100000, 33, false, g)
+	if e.lastMs != 100000 {
+		t.Fatalf("first step skipped: last %d", e.lastMs)
 	}
 }
 
@@ -178,7 +191,7 @@ func TestParticleSimDeterministic(t *testing.T) {
 		g := &testLCG{seed: 11}
 		s := NewPSystem(d, [3]float32{1, 2, 3}, 0, 0, 0, 1)
 		for now := uint32(33); now < 1500; now += 33 {
-			s.Tick(now, 33, g)
+			s.Tick(now, 33, true, g)
 		}
 		return append(append([]Particle(nil), s.Seqs[0].Slots()...), s.Seqs[1].Slots()...)
 	}

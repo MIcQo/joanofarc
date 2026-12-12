@@ -119,7 +119,7 @@ func TestQ1ComboStepsNeedTheSkill(t *testing.T) {
 		t.Skip("no AAAAA row with COMBOAVAIL N")
 	}
 	uh := ps.mp.script.unitsHost
-	uh.Skills = &entities.SkillTable{}
+	uh.putSkills(int(ps.recno), &entities.SkillTable{Entries: []entities.SkillEntry{}})
 	if ps.comboStepAllowed(locked) {
 		t.Fatal("AAAAA chains without the skill")
 	}
@@ -138,11 +138,11 @@ func TestQ1ComboStepsNeedTheSkill(t *testing.T) {
 	if item == 0 {
 		t.Skip("no NEW_COMBO UPITEM row for AAAAA")
 	}
-	uh.Skills.Entries = []entities.SkillEntry{{Item: item, Slots: 1, Taken: 0, Learned: 1}}
+	uh.putSkills(int(ps.recno), &entities.SkillTable{Entries: []entities.SkillEntry{{Item: item, Slots: 1, Taken: 0, Learned: 1}}})
 	if ps.comboStepAllowed(locked) {
 		t.Fatal("a purchasable (not taken) skill must not unlock the step")
 	}
-	uh.Skills.Entries[0].Taken = 1
+	uh.putSkills(int(ps.recno), &entities.SkillTable{Entries: []entities.SkillEntry{{Item: item, Slots: 1, Taken: 1, Learned: 1}}})
 	if !ps.comboStepAllowed(locked) {
 		t.Fatal("learned AAAAA skill does not unlock the step")
 	}

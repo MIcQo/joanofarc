@@ -254,3 +254,62 @@ func TestSearch3DDistance(t *testing.T) {
 		t.Fatalf("3-D distance ignored: %d", got)
 	}
 }
+
+// Class-0 range reduction of 0x54B480 (i48 #2, dis 0x54C3CE..0x54C3E5): for a
+// class-0 (citizen) candidate and r >= 400 the range becomes trunc(r/1.2)
+// for that candidate's range gate and take test, and is restored after it.
+func TestSearchCitizenRangeAtLeast400(t *testing.T) {
+	// r 500 -> rc 416: a citizen at 410 is in, one at 420 is out, while a
+	// class-1 unit at 420 is in (the full r).
+	for _, c := range []struct {
+		dist float32
+		cls  int
+		want int
+	}{{410, rules.ClassCitizen, 100}, {420, rules.ClassCitizen, 0}, {420, 1, 100}} {
+		w, me := newPolicyWorld(t, []int{50}, []float32{c.dist})
+		w.cb.units[100].class, w.rt.ents[100].class = c.cls, c.cls
+		if got := w.rt.Search(me.rec, "E", 500); got != c.want {
+			t.Fatalf("class %d at %v, r 500: got %d want %d", c.cls, c.dist, got, c.want)
+		}
+	}
+	// r exactly 400 -> rc 333: a citizen at 350 is out.
+	w, me := newPolicyWorld(t, []int{50}, []float32{350})
+	w.cb.units[100].class, w.rt.ents[100].class = rules.ClassCitizen, rules.ClassCitizen
+	if got := w.rt.Search(me.rec, "E", 400); got != 0 {
+		t.Fatalf("citizen at 350, r 400 (rc 333): got %d", got)
+	}
+	// Mode 1 take test (line 483) uses the reduced rc*rc: a class-1 unit at
+	// 450 sets bestD 202500; a citizen at 300 then has rc*rc = 416^2 =
+	// 173056 <= bestD and is taken without the 51% roll (unreduced 250000
+	// would leave it to the roll). The restored r keeps later gates at 500.
+	w, me = newPolicyWorld(t, []int{50, 50}, []float32{450, 300})
+	w.cb.units[101].class, w.rt.ents[101].class = rules.ClassCitizen, rules.ClassCitizen
+	for i := 0; i < 50; i++ {
+		me.target = 0
+		if got := w.rt.Search(me.rec, "E", 500); got != 101 {
+			t.Fatalf("call %d: citizen at 300 not auto-taken: %d", i, got)
+		}
+	}
+}
+
+// r < 400: no reduction for a citizen (the gate is cmp r,0x190; jl).
+func TestSearchCitizenRangeBelow400(t *testing.T) {
+	w, me := newPolicyWorld(t, []int{50}, []float32{398})
+	w.cb.units[100].class, w.rt.ents[100].class = rules.ClassCitizen, rules.ClassCitizen
+	if got := w.rt.Search(me.rec, "E", 399); got != 100 {
+		t.Fatalf("citizen at 398, r 399: got %d", got)
+	}
+	// Mode 1 with the full r: class-1 at 350 (bestD 122500), citizen at 300:
+	// r*r = 159201 > bestD, so the citizen is only taken by the 51% roll and
+	// some seeds keep 100.
+	w, me = newPolicyWorld(t, []int{50, 50}, []float32{350, 300})
+	w.cb.units[101].class, w.rt.ents[101].class = rules.ClassCitizen, rules.ClassCitizen
+	kept := false
+	for i := 0; i < 50 && !kept; i++ {
+		me.target = 0
+		kept = w.rt.Search(me.rec, "E", 399) == 100
+	}
+	if !kept {
+		t.Fatal("citizen below 400 was always auto-taken")
+	}
+}

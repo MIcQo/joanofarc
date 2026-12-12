@@ -22,9 +22,9 @@ func TestLightningCameraAxes(t *testing.T) {
 
 func TestStepLightningNilSafe(t *testing.T) {
 	ps := &playSession{}
-	ps.stepLightning() // no lightning state, no session parts: no panic
-	ps.lightning = newLightningRT(&resources.GameplayConfig{}, 1)
-	ps.stepLightning()
+	ps.stepLightning(33) // no lightning state, no session parts: no panic
+	ps.lightning = newLightningRT(&resources.GameplayConfig{}, 0, 1, 1)
+	ps.stepLightning(33)
 }
 
 // TestThunderSoundCodes: the three thunder samples resolve as SOUND codes in
@@ -46,5 +46,30 @@ func TestThunderSoundCodes(t *testing.T) {
 		if _, ok := std.SoundByCode(rendering.ThunderSound(n)); !ok {
 			t.Errorf("%s not a sound code", rendering.ThunderSound(n))
 		}
+	}
+}
+
+// The video options apply live (0x74A700): a changed CONFIG brightness /
+// contrast / gamma reaches the scene ramp on the next frame; an unchanged
+// CONFIG gamma leaves a flash gamma in place.
+func TestSceneRampFollowsConfig(t *testing.T) {
+	lt := newLightningRT(&resources.GameplayConfig{}, 0, 1.44, 0.85)
+	b, c, g := float32(0), float32(1.44), float32(0.85)
+	lt.cfg = func() (float32, float32, float32) { return b, c, g }
+	if r := lt.sceneRamp(); r.Contrast != 1.44 || r.Gamma != 0.85 || r.Off != [3]int32{20, 15, 7} {
+		t.Fatalf("start ramp %+v", *r)
+	}
+	lt.l.Gamma = 2 // a flash swapped the gamma
+	if r := lt.sceneRamp(); r.Gamma != 2 {
+		t.Fatalf("flash gamma overridden: %v", r.Gamma)
+	}
+	b, c, g = -0.2, 1.1, 1.0 // the 0x45A010 defaults
+	r := lt.sceneRamp()
+	if r.Bright != -0.2 || r.Contrast != 1.1 || r.Gamma != 1 {
+		t.Fatalf("options not applied: %+v", *r)
+	}
+	// The defaults give a near-identity table (within 10 of i at mid grey).
+	if v := int(r.Entry(1, 128) >> 8); v < 118 || v > 138 {
+		t.Fatalf("default ramp G(128) = %d", v)
 	}
 }

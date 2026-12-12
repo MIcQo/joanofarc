@@ -146,12 +146,29 @@ func (rt *aiRuntime) searchKeep(me *aiEnt, ctr [3]float32, r int, o searchOpt) b
 
 // searchOrder lists every record the scan visits in a fixed order: recno
 // ascending stands in for the grid cell / body list order of 0x5EF610 [H].
+//
+// The sorted list is cached and rebuilt only when the set of records
+// changed (same count and every cached record still present means the same
+// set), so a scan neither allocates nor sorts per call. Callers only read it.
 func (rt *aiRuntime) searchOrder() []int {
-	recs := make([]int, 0, len(rt.ents))
+	if len(rt.order0) == len(rt.ents) {
+		same := true
+		for _, rec := range rt.order0 {
+			if _, ok := rt.ents[rec]; !ok {
+				same = false
+				break
+			}
+		}
+		if same {
+			return rt.order0
+		}
+	}
+	recs := make([]int, 0, len(rt.ents)) // fresh: an older list may still be iterated
 	for rec := range rt.ents {
 		recs = append(recs, rec)
 	}
 	sort.Ints(recs)
+	rt.order0 = recs
 	return recs
 }
 

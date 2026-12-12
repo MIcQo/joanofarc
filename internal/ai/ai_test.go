@@ -110,10 +110,10 @@ func TestFleeNoNativeCode(t *testing.T) {
 
 func TestQueuePriorityDedupExpire(t *testing.T) {
 	var q OrderQueue
-	q.Add(Order{ID: 6, Prio: 1, Deadline: 100})
+	q.Add(Order{ID: 6, Prio: 1, Deadline: 200})
 	q.Add(Order{ID: 4, Prio: 3, Deadline: 50})
 	q.Add(Order{ID: 10, Prio: 1, Deadline: 100})
-	q.Add(Order{ID: 6, Prio: 1, P: [4]int{9}, Deadline: 200}) // refresh
+	q.Add(Order{ID: 6, Prio: 1, P: [4]int{9}, Deadline: 300}) // pending same kind: ignored (0x4BAC60)
 	got := []int{}
 	for _, o := range q.Orders() {
 		got = append(got, o.ID)
@@ -121,8 +121,8 @@ func TestQueuePriorityDedupExpire(t *testing.T) {
 	if !reflect.DeepEqual(got, []int{4, 6, 10}) {
 		t.Fatalf("order %v", got)
 	}
-	if q.Orders()[1].P[0] != 9 || q.Orders()[1].Deadline != 200 {
-		t.Error("dedupe refreshes params and deadline")
+	if q.Orders()[1].P[0] != 0 || q.Orders()[1].Deadline != 200 {
+		t.Error("a pending same-kind order is not refreshed")
 	}
 	q.Expire(100) // deadline < now dropped: 50 only
 	if q.Len() != 2 || q.Has(4) {
@@ -131,6 +131,42 @@ func TestQueuePriorityDedupExpire(t *testing.T) {
 	q.Expire(101)
 	if q.Len() != 1 {
 		t.Error("expire strict")
+	}
+}
+
+// TestQueueAddCurrent is 0x4BAC60 against the running order: same kind is
+// ignored, BLOCK refreshes its deadline, APPROACH_ENEMY with new p1..p3
+// restarts with the new params (priority and deadline kept).
+func TestQueueAddCurrent(t *testing.T) {
+	var q OrderQueue
+	q.Add(Order{ID: OrderFollowFormation, Prio: -2, P: [4]int{1, 2, 0, 0}, Deadline: 100})
+	cur := q.items[0]
+	q.Cur = &cur
+	q.Add(Order{ID: OrderFollowFormation, Prio: 5, P: [4]int{7, 8, 0, 0}, Deadline: 900})
+	if q.Len() != 1 || cur.P[0] != 1 || cur.Deadline != 100 || q.items[0].Prio != -2 {
+		t.Fatalf("same kind as current must be ignored: %+v %+v", cur, q.items)
+	}
+
+	q = OrderQueue{}
+	q.Add(Order{ID: OrderBlock, Prio: 2, Deadline: 100})
+	blk := q.items[0]
+	q.Cur = &blk
+	q.Add(Order{ID: OrderBlock, Prio: 9, P: [4]int{3}, Deadline: 700})
+	if blk.Deadline != 700 || q.items[0].Deadline != 700 || blk.P[0] != 0 || q.Len() != 1 {
+		t.Fatalf("BLOCK deadline refresh: %+v %+v", blk, q.items)
+	}
+
+	q = OrderQueue{}
+	q.Add(Order{ID: OrderApproachEnemy, Prio: 1, P: [4]int{5, 60, 60, 0}, Deadline: 100})
+	ap := q.items[0]
+	q.Cur = &ap
+	q.Add(Order{ID: OrderApproachEnemy, Prio: 4, P: [4]int{5, 60, 60, 9}, Deadline: 800})
+	if ap.Restart || ap.P[3] != 0 {
+		t.Fatalf("same p1..p3: no restart, p4 not taken: %+v", ap)
+	}
+	q.Add(Order{ID: OrderApproachEnemy, Prio: 4, P: [4]int{6, 60, 60, 9}, Deadline: 800})
+	if !ap.Restart || ap.P != [4]int{6, 60, 60, 9} || ap.Deadline != 100 || ap.Prio != 1 || q.items[0].P[0] != 6 {
+		t.Fatalf("changed target: restart with new params: %+v %+v", ap, q.items)
 	}
 }
 

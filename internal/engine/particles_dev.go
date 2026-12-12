@@ -45,9 +45,14 @@ func (fx *particleFX) devSpawn(pivot [3]float32) {
 	if v, err := strconv.Atoi(os.Getenv("JOA_FX_MS")); err == nil && v >= 0 {
 		ms = v
 	}
+	// The warm-up runs on a private generator so the dev hook does not move
+	// the gameplay stream before play starts.
+	g := fx.g
+	fx.g = rng.New(0x46580000)
 	for t := 0; t < ms; t += 33 {
 		fx.tick(33)
 	}
+	fx.g = g
 }
 
 // devSelect (JOA_SELECT=n): switches the play session to RTS mode and

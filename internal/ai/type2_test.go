@@ -22,16 +22,17 @@ func TestTeamPropagationLeaderAndCurrentOrder(t *testing.T) {
 	if w.units[1].q.Has(OrderFollowFormation) {
 		t.Error("leader gets no FOLLOW_FORMATION")
 	}
-	// order 12: a member with 12 queued but not running still gets it; one
-	// running 12 is skipped.
+	// order 12: a member with 12 queued but not running gets the copy, which
+	// the insert 0x4BAC60 then drops (same kind pending); one running 12 is
+	// skipped.
 	w = newFake()
 	w.add(1, &fu{leader: 1})
 	m2 := w.add(2, &fu{leader: 1})
 	m3 := w.add(3, &fu{leader: 1, cur: OrderApproachEnemy})
 	m2.q.Add(Order{ID: OrderApproachEnemy, Prio: 7, P: [4]int{4}})
 	Issue(w, 1, OrderApproachEnemy, 1, false, 8, 60, 60, 0, 100)
-	if o, _ := m2.q.Head(); o.P[0] != 8 || o.Prio != 7 {
-		t.Errorf("queued (not running) 12 is refreshed, prio kept: %+v", o)
+	if o, _ := m2.q.Head(); o.P[0] != 4 || o.Prio != 7 || m2.q.Len() != 1 {
+		t.Errorf("queued (not running) 12 is kept unchanged: %+v", o)
 	}
 	if m3.q.Len() != 0 {
 		t.Error("member running 12 skipped")

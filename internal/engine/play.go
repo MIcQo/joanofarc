@@ -234,7 +234,10 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	}
 	ps.cb = cb
 	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
-		ps.lightning = newLightningRT(gp, 1) // render_lightning.go
+		b, c, g := e.configDat().Gamma()
+		ps.lightning = newLightningRT(gp, b, c, g) // render_lightning.go
+		// The video options apply live (0x74A700).
+		ps.lightning.cfg = func() (float32, float32, float32) { return e.configDat().Gamma() }
 	}
 	// CONFIG.DAT MeleeAutoTargetOff (auto_target.go)
 	ps.auto.enabled = e.meleeAutoTargetOn
@@ -338,6 +341,7 @@ func (ps *playSession) setAnim(a *animation.Action, loop bool) {
 	ps.ClipEffects = effectsOf(a)
 	ps.hero.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, PinRoot: ps.rootClip, BlendMs: a.BlendMs()})
 	ps.audio.actionSounds(int(ps.recno), ps.pos, a, false) // action change only (0x5124B0)
+	ps.mirrorAction(int(ps.recno), a)                      // 0x501190 -> 0x459970 (ai_play.go)
 }
 
 func (ps *playSession) placeHero() {
@@ -387,7 +391,8 @@ func (ps *playSession) tick(dtMs int) {
 			ps.stepAudio(dtMs, false) // directors and fades keep running in the pause
 			return
 		}
-		ps.pv.stepDayClock(sc.State(), dtMs) // 0x476BB0 runs before the script VM
+		ps.pv.stepDayClock(sc.State(), dtMs)                        // 0x476BB0 runs before the script VM
+		ps.stepLightFlicker(uint32(ps.mm.clock)+uint32(dtMs), dtMs) // 0x4B0780 next (render_flicker.go)
 		if err := ps.runMissionScript(sc, dtMs); err != nil {
 			sc.failure = err
 			sc.log.Error("mission script stopped", "err", err)
@@ -397,6 +402,7 @@ func (ps *playSession) tick(dtMs int) {
 		ps.stepCutCamera(sc, dtMs)
 	} else if ps.pv != nil {
 		ps.pv.stepDayClock(nil, dtMs)
+		ps.stepLightFlicker(uint32(ps.mm.clock)+uint32(dtMs), dtMs)
 		ps.pv.syncDayLight(nil)
 	}
 	ps.Ticks++
@@ -486,10 +492,11 @@ func (ps *playSession) tick(dtMs int) {
 	ps.stepBodyAlone(dtMs)
 	ps.cb.tick(dtMs)
 	ps.critHeroFrame() // 0x416680 CRITICAL armer (critical_armer.go)
+	ps.terrainFX()     // 0x416680 terrain emitter (particles_hooks.go)
 	ps.pickupScan()    // 0x49DA30 walk-over pick-up (ground_pickup.go)
 	ps.syncPose()
-	ps.tickWorldObjects(dtMs) // grass and tower fire (world_objects.go)
-	ps.stepLightning()        // rain thunder bolts (render_lightning.go)
+	ps.updateHandArrows()     // shot arrow in the hand, 0x7C7AB0 (hero_shot_swap.go)
+	ps.tickWorldObjects(dtMs) // grass, weather and bolts, particles (world_objects.go)
 	ps.updateCapture()
 	ps.updateAudio(dtMs)
 }

@@ -47,6 +47,32 @@ func (e *Engine) stagePropModel() func(resources.StageProp) (string, string) {
 	return func(p resources.StageProp) (string, string) { return propModelOf(types, p) }
 }
 
+// stagePropDecor is the static bake's PropDecor hook: the stage objects
+// whose type is class 6 ("Grass Terrain Object", type+0x02 == 6), merged per
+// sector and faded by distance (i39 2.7) (nil without types).
+func (e *Engine) stagePropDecor() func(resources.StageProp) bool {
+	if e == nil || e.FS == nil {
+		return nil
+	}
+	types, err := loadObjectTypes(e.FS)
+	if err != nil {
+		return nil
+	}
+	return func(p resources.StageProp) bool {
+		ty, ok := types.Lookup(p.Path, p.ObjectFile)
+		return ok && strings.EqualFold(strings.TrimSpace(ty.ItemType), "Grass Terrain Object")
+	}
+}
+
+// stagePropTransparent reports stage objects whose type has CanTransparent.
+func stagePropTransparent(types *resources.ObjectTypes, p resources.StageProp) bool {
+	if types == nil {
+		return false
+	}
+	ty, ok := types.Lookup(p.Path, p.ObjectFile)
+	return ok && ty.CanTransparent
+}
+
 // propDraw is one skinned stage object drawn live.
 type propDraw struct {
 	prop resources.StageProp

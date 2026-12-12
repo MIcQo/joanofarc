@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"strings"
 
 	"joanofarc/internal/animation"
@@ -34,9 +35,10 @@ func rowAvailable(a *animation.Action) bool {
 	return f != "" && (f[0] == 'Y' || f[0] == 'y')
 }
 
-// playerSkills walks the player-wide skill table (0x531360) from the last
-// entry down, as the 0x50D1xx-0x50D4xx readers do, with each entry's UPITEM
-// row; fn returns true to stop. Without a mission script the table is empty.
+// playerSkills walks the controlled hero's skill table (unit +0x1AA, per
+// unit, i46 3) from the last entry down, as the 0x50D1xx-0x50D4xx readers do,
+// with each entry's UPITEM row; fn returns true to stop. Without a mission
+// script the table is empty.
 func (ps *playSession) playerSkills(fn func(e entities.SkillEntry, r resources.UpItemRow) bool) {
 	if ps.mp == nil || ps.mp.script == nil || ps.mp.script.unitsHost == nil {
 		return
@@ -46,12 +48,13 @@ func (ps *playSession) playerSkills(fn func(e entities.SkillEntry, r resources.U
 		uh.stdTry = true
 		uh.std, _ = resources.LoadSTDSet(uh.fsys)
 	}
-	if uh.std == nil || uh.Skills == nil {
+	up, ok := uh.ents.Units.Get(ps.recno)
+	if uh.std == nil || !ok || binary.LittleEndian.Uint32(up.SubPtr4[:]) == 0 {
 		return
 	}
 	rows := uh.std.UpItem
-	for i := len(uh.Skills.Entries) - 1; i >= 0; i-- {
-		e := uh.Skills.Entries[i]
+	for i := len(up.SubPtr4Arr) - 1; i >= 0; i-- {
+		e := skillEntry(up.SubPtr4Arr[i])
 		if e.Item < 1 || e.Item > len(rows) {
 			continue
 		}

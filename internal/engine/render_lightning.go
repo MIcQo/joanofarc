@@ -10,6 +10,7 @@ import (
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
 )
 
 // lightningRT is the thunder-bolt state of a play session (weather object
@@ -18,15 +19,50 @@ import (
 type lightningRT struct {
 	l rendering.Lightning
 	// Visible are the bolts the last draw step returned (start <= now),
-	// drawn by lightningPlanes; l.Gamma drives the scene's flash pass.
+	// drawn by lightningPlanes.
 	Visible []*rendering.LightningBolt
 	art     boltArt
+	// ramp is the device gamma ramp state: the scene maps every frame
+	// through it, as the device keeps the last SetGammaRamp table.
+	ramp rendering.GammaRamp
+	// cfg returns the CONFIG video values (+0xA8 brightness, +0xAC
+	// contrast, +0xB0 gamma), nil for a fixed ramp; cfgGamma is the last
+	// CONFIG gamma seen.
+	cfg      func() (bright, contrast, gamma float32)
+	cfgGamma float32
 }
 
-// newLightningRT seeds the flash restore value with gamma. [H] 1.0 (the
-// CONFIG gamma is not applied by the Go renderer either).
-func newLightningRT(gp *resources.GameplayConfig, gamma float32) *lightningRT {
-	return &lightningRT{l: rendering.Lightning{P: gp.Lightning, Gamma: gamma}}
+// newLightningRT seeds the screen ramp with the CONFIG video values
+// (bright, contrast, gamma: CONFIG +0xA8/+0xAC/+0xB0). The original applies
+// them at start-up: 0x420EA0 loads CONFIG.DAT (0x45AAF0), then the resource
+// load 0x479720 -> 0x46F3A0 builds the option menu (0x73BA80), whose video
+// page constructor 0x748B10 calls 0x602A50 / 0x602AD0 / 0x602B50 and the
+// table build 0x602CD0 (SetGammaRamp, flags 1). The device is always
+// exclusive full screen (present params Windowed 0, 0x5F6C00), where D3D8
+// applies the ramp to the presented frame, so the original's on-screen image
+// carries it. The flash saves this gamma (DAT_00A52717) and restores it.
+func newLightningRT(gp *resources.GameplayConfig, bright, contrast, gamma float32) *lightningRT {
+	ramp := rendering.ConfigGammaRamp(bright, contrast, gamma)
+	return &lightningRT{l: rendering.Lightning{P: gp.Lightning, Gamma: ramp.Gamma}, ramp: ramp, cfgGamma: gamma}
+}
+
+// sceneRamp is the gamma ramp the scene applies: 0x602B50 (clamp) +
+// 0x602CD0 (table) of the current gamma with the renderer's brightness,
+// contrast and channel offsets. The video options apply live (0x74A700
+// calls the same setters and rebuilds the table), so a changed CONFIG
+// value is picked up here; a changed CONFIG gamma replaces the current one
+// like the setter does (a flash still restores its own saved value).
+func (lt *lightningRT) sceneRamp() *rendering.GammaRamp {
+	lt.l.GammaChanged = false
+	if lt.cfg != nil {
+		b, c, g := lt.cfg()
+		lt.ramp.Bright, lt.ramp.Contrast = rendering.ClampBrightness(b), rendering.ClampContrast(c)
+		if g != lt.cfgGamma {
+			lt.cfgGamma, lt.l.Gamma = g, g
+		}
+	}
+	lt.ramp.Gamma = rendering.ClampGamma(lt.l.Gamma)
+	return &lt.ramp
 }
 
 // lightningCamera converts the session camera pose to the bolt placement
@@ -48,28 +84,39 @@ func lightningCamera(p rendering.Pose) rendering.LightningCamera {
 	}
 }
 
-// stepLightning runs the weather roll, the bolt tick and the scene-pass
-// flash start in the original's frame order, once per simulation tick. [H]
-// the original runs them once per rendered frame; Go folds them into the
-// 30 Hz tick so the Sim stream stays frame-rate independent (the 0.001 roll
-// is per call, so the strike rate per second follows the tick rate). [H] the kind 4 shelter area gate of
-// 0x68A170 is not applied (no area kinds in the Go stage data yet).
-func (ps *playSession) stepLightning() {
-	lt := ps.lightning
-	if lt == nil || ps.mp == nil || ps.pv == nil || ps.cb == nil || ps.cb.rng == nil {
+// stepLightning is the weather block of the world update 0x4E5FC0, in its
+// order: 0x68A170(kind 1) steps the rain emitter, rolls for a strike and
+// steps the ripple emitter; 0x68C2A0 ticks the bolts; 0x68A170(kind 2) steps
+// the snow emitter. It runs once per world update (one rendered frame in
+// the original loop, one tick in the fixed mode) with that update's dtMs
+// [C 0x4E5FC0 at 0x4E624D / 0x4E6257]. Every random draw uses the gameplay
+// stream. [H] the frame time of 0x68A170 is the real dt (DAT_00A500B6); Go
+// passes the game dt (they differ only off speed 1). [H] the kind 4 shelter
+// area gate of 0x68A170 is not applied (no area kinds in the Go stage data).
+func (ps *playSession) stepLightning(dtMs int) {
+	if ps.mp == nil || ps.pv == nil || ps.cb == nil || ps.cb.rng == nil {
 		return
 	}
+	lt := ps.lightning
 	now := uint32(ps.mm.clock)
-	// World update 0x4E5FC0 calls the weather roll (0x4E624D) before the bolt
-	// tick (0x4E6257); the scene pass 0x5EBAC0 draws afterwards. Visible
-	// points into the bolt slice and stays valid until the next step.
-	if ps.raining() && !ps.heroDead() {
-		lt.l.Trigger(now, lightningCamera(ps.pv.pose), ps.cb.rng)
+	rain := ps.raining()
+	snow := ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Snow
+	ps.stepWeatherFX(1, rain, dtMs, func() {
+		if lt != nil {
+			lt.l.Trigger(now, lightningCamera(ps.pv.pose), ps.cb.rng)
+		}
+	})
+	if lt != nil {
+		for _, n := range lt.l.Tick(now, ps.cb.rng) {
+			ps.audio.playCode(rendering.ThunderSound(n)) // 0x492C40("Thunder<n>"): Thunder1..3 are SOUND codes
+		}
 	}
-	for _, n := range lt.l.Tick(now, ps.cb.rng) {
-		ps.audio.playCode(rendering.ThunderSound(n)) // 0x492C40("Thunder<n>"): Thunder1..3 are SOUND codes
+	ps.stepWeatherFX(2, snow, dtMs, nil)
+	if lt != nil {
+		// The scene pass 0x5EBAC0 draws afterwards. Visible points into the
+		// bolt slice and stays valid until the next step.
+		lt.Visible = lt.l.Draw(now, lt.Visible[:0])
 	}
-	lt.Visible = lt.l.Draw(now, lt.Visible[:0])
 }
 
 // boltArt is the bolt billboard data, loaded on the first bolt: the unit
@@ -81,40 +128,48 @@ type boltArt struct {
 	size  [4][2]int
 }
 
+// boltArt returns the bolt billboard data, loading it on first use; the
+// load-time prewarm (worldObjects.prewarm) calls it so no bolt texture or
+// quad is created mid-game.
+func (wo *worldObjects) boltArt(lt *lightningRT) *boltArt {
+	art := &lt.art
+	if art.ready {
+		return art
+	}
+	art.ready = true
+	sc := wo.pv.stage.Scene
+	art.quad = unitQuad(sc)
+	for i := range art.tex {
+		name := "thunder0" + strconv.Itoa(i+1)
+		if r := wo.pv.stage.ResolveTexture; r != nil {
+			art.tex[i] = r(name, "texture/misc", "TEXTURE")
+		}
+		if wo.e != nil && wo.e.FS != nil {
+			if b, err := wo.e.FS.ReadFile("texture/misc/" + name + ".dds"); err == nil && len(b) >= 20 {
+				art.size[i] = [2]int{int(binary.LittleEndian.Uint32(b[16:])), int(binary.LittleEndian.Uint32(b[12:]))}
+			}
+		}
+	}
+	return art
+}
+
 // lightningPlanes appends the visible thunder bolts (0x68C440: billboard
 // thunder0N at the bolt position, texture size * s * 0.5, RS 0x11 =
 // SRCALPHA/ONE without Z and with alpha test, LightningFlashMaterial) and
-// hands the flash gamma to the scene.
+// hands the gamma ramp to the scene.
 func (wo *worldObjects) lightningPlanes(out []rendering.RenderPlane) []rendering.RenderPlane {
 	ps := wo.pv.play
 	sc := wo.pv.stage.Scene
-	sc.GammaFlash = 0
+	sc.Ramp = nil
 	if ps == nil || ps.lightning == nil {
 		return out
 	}
 	lt := ps.lightning
-	if lt.l.Gamma > 1 {
-		sc.GammaFlash = lt.l.Gamma
-	}
+	sc.Ramp = lt.sceneRamp()
 	if len(lt.Visible) == 0 {
 		return out
 	}
-	art := &lt.art
-	if !art.ready {
-		art.ready = true
-		art.quad = unitQuad(sc)
-		for i := range art.tex {
-			name := "thunder0" + strconv.Itoa(i+1)
-			if r := wo.pv.stage.ResolveTexture; r != nil {
-				art.tex[i] = r(name, "texture/misc", "TEXTURE")
-			}
-			if wo.e != nil && wo.e.FS != nil {
-				if b, err := wo.e.FS.ReadFile("texture/misc/" + name + ".dds"); err == nil && len(b) >= 20 {
-					art.size[i] = [2]int{int(binary.LittleEndian.Uint32(b[16:])), int(binary.LittleEndian.Uint32(b[12:]))}
-				}
-			}
-		}
-	}
+	art := wo.boltArt(lt)
 	for _, b := range lt.Visible {
 		i := int(b.Tex) - 1
 		if i < 0 || i >= len(art.tex) {

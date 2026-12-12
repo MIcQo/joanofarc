@@ -53,7 +53,7 @@ type combatSim struct {
 	// called by the AI runtime owner after a damaging hit on a living victim;
 	// retarget is false when the victim is mid-attack (step 1 exemptions), bump
 	// is +10 melee, +5 arrow.
-	onHit func(victim, attacker *cunit, retarget bool, bump int)
+	onHit func(victim, attacker *cunit, ranged bool, bump int)
 	// onKnockdown doubles the victim's AI attack chance (+0x2DF <<= 1).
 	onKnockdown func(victim *cunit)
 	clock       uint32
@@ -880,7 +880,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 		if cb.afterDamage(v, a) {
 			return
 		}
-		cb.retaliate(v, a, dmg, 10)
+		cb.retaliate(v, a, dmg, 10, false)
 		// A hit on a downed unit rewrites its action to DNATKED (0x29) via the
 		// 0x501190 filter (the lock is not reset; the DOWN attack zeroes it)
 		// and the launch is scaled x0.7 [C i1 section 1, i4 steps 5/8].
@@ -905,7 +905,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 	cb.applyDamage(v, dmg)
 	died := cb.afterDamage(v, a)
 	if !died {
-		cb.retaliate(v, a, dmg, 10)
+		cb.retaliate(v, a, dmg, 10, false)
 	}
 	if died || dmg == 0 {
 		return // reactions need non-zero damage and a live victim
@@ -969,15 +969,14 @@ func noRetargetAction(a int) bool {
 	return false
 }
 
-// retaliate is 0x75D540 step 1 plus the attack-chance bump: the victim's AI
-// target becomes the attacker (unless it is mid-attack), the attacker's target
-// is filled when empty, and the victim's +0x2DF grows by bump. Only for a hit
-// that did damage and left the victim alive.
-func (cb *combatSim) retaliate(v, a *cunit, dmg, bump int) {
+// retaliate is 0x75D540 step 1 plus the attack-chance bump (aiRuntime.onHit:
+// target writes by hit kind, i44 W5-W9); ranged marks a projectile hit. Only
+// for a hit that did damage and left the victim alive.
+func (cb *combatSim) retaliate(v, a *cunit, dmg, bump int, ranged bool) {
 	if dmg == 0 || !cb.alive(v) || cb.onHit == nil {
 		return
 	}
-	cb.onHit(v, a, !noRetargetAction(v.action), bump)
+	cb.onHit(v, a, ranged, bump)
 }
 
 // faceAttacker is 0x50ABD0 as used by the reaction step: a non-hero victim
@@ -1172,7 +1171,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	if cb.afterDamage(v, a) {
 		return
 	}
-	cb.retaliate(v, a, dmg, 5)
+	cb.retaliate(v, a, dmg, 5, true)
 	if dmg == 0 {
 		return // like melee: stability, reactions and launch need damage
 	}

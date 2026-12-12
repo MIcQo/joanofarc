@@ -147,9 +147,10 @@ func TestArcherTowerShootsBoth(t *testing.T) {
 		w.search["E|900"] = 5
 		w.search["EGC|"+itoa(c.ssRange)] = 6
 		Dispatch(w, c.ai, 1)
-		// Both shots are issued in one think (two rolls); the queue's id
-		// de-duplication leaves the structure shot's parameters.
-		if len(w.randCalls) != 2 || find(u, OrderShoot).P != [4]int{2, 6, 0, 0} {
+		// Both shots are issued in one think (two rolls); the insert
+		// 0x4BAC60 drops the second SHOOT (same kind pending), so the unit
+		// shot's parameters stay.
+		if len(w.randCalls) != 2 || find(u, OrderShoot).P != [4]int{1, 5, 0, 0} {
 			t.Fatalf("type %d: two shots in one think, rolls %v (%v)", c.ai, w.randCalls, u.q.Orders())
 		}
 		if u.behaviour != c.behavior {

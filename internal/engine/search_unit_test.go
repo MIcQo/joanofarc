@@ -35,6 +35,8 @@ func (p *fakePop) Ranking(u int) int           { return p.u[u].rank }
 func (p *fakePop) HP(u int) int                { return p.u[u].hp }
 func (p *fakePop) Behaviour(u int) int         { return p.u[u].beh }
 func (p *fakePop) Target(u int) int            { return p.u[u].target }
+func (p *fakePop) SetTarget(u, t int)          { p.u[u].target = t }
+func (p *fakePop) PlaceValid(place int) bool   { return place != 0 }
 func (p *fakePop) Leader(u int) int            { return p.u[u].leader }
 func (p *fakePop) Main(u int) bool             { return p.u[u].main }
 func (p *fakePop) IsObject(u int) bool         { return p.u[u].obj }
@@ -99,8 +101,8 @@ func TestSearchTargetLeaderPlaceAngles(t *testing.T) {
 		t.Errorf("T: %d", got)
 	}
 	p.u[2].dead = true
-	if got := searchForUnit(p, 1, searchArgs{Filter: "T"}); got != 0 {
-		t.Errorf("T dead: %d", got)
+	if got := searchForUnit(p, 1, searchArgs{Filter: "T"}); got != 2 {
+		t.Errorf("T tests existence only, a dead target is returned: %d", got)
 	}
 	if got := searchForUnit(p, 1, searchArgs{Filter: "L"}); got != -1 {
 		t.Errorf("L no leader: %d", got)

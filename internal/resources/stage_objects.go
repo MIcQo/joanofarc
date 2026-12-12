@@ -77,6 +77,12 @@ type ObjectType struct {
 	// ModifyCamera (.pro, item +0x1E0): the object takes part in the camera
 	// boom ray test of 0x424010 (i33 6, i45 sec 1).
 	ModifyCamera bool
+	// CanTransparent (.pro, item +0x1DF): crossed by the camera boom ray the
+	// object turns translucent instead of blocking (0x424010, i47 section 9).
+	CanTransparent bool
+	// ItemType is the .pro ItemType name (STD.SET ITEMTYPE row, type +0x02):
+	// "Grass Terrain Object" is class 6, the sector decorations (i39 2.7).
+	ItemType string
 	// Proto is the destructible level block and footprint (0x4A0160).
 	Proto ObjectProto
 }
@@ -167,7 +173,8 @@ func LoadObjectTypes(fsys *vfs.FS) (*ObjectTypes, error) {
 		code := strings.TrimSuffix(l.key, path.Ext(l.key))
 		t := ObjectType{ID: itemResRows + 1 + i, Code: objectKey(code), ItemClass: kvStr(doc, "ItemClass"), ModelCode: kvStr(doc, "Code"),
 			Damage: kvInt(doc, "Damage"), Defense: kvInt(doc, "Defense"), Duration: kvInt(doc, "Duration"),
-			OpenWithInteract: kvBool(doc, "OpenWithInteract"), ModifyCamera: kvBool(doc, "ModifyCamera")}
+			OpenWithInteract: kvBool(doc, "OpenWithInteract"), ModifyCamera: kvBool(doc, "ModifyCamera"),
+			CanTransparent: kvBool(doc, "CanTransparent"), ItemType: kvStr(doc, "ItemType")}
 		t.Proto = ParseObjectProto(doc, t.ItemClass)
 		ot.byCode[t.Code] = len(ot.Types)
 		ot.Types = append(ot.Types, t)

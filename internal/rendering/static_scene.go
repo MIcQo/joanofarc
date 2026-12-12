@@ -35,6 +35,10 @@ type StaticStageOptions struct {
 	// and the VFS directory to load it from (the object type's .pro Model in
 	// item\<type dir>). An empty file keeps the ObjectFile lookup.
 	PropModel func(p resources.StageProp) (file, dir string)
+	// PropDecor reports class 6 decorations (type+0x02 == 6, the "Grass
+	// Terrain Object" types): the original merges them per scene sector and
+	// fades that batch with the camera distance (SectorFade, i39 2.7).
+	PropDecor func(p resources.StageProp) bool
 	// Day, when set, is the time-of-day schedule to light the stage with
 	// instead of the stage's own <stage>.day. In a mission the original loads
 	// only the world's MAP\<world>.day (0x4A5020 -> 0x4A7450, path
@@ -236,7 +240,7 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 		}
 		smoCache := make(map[string]*cachedSMO)
 
-		for _, prop := range stg.Props {
+		for propIdx, prop := range stg.Props {
 			fileRef := prop.ObjectFile
 			if fileRef == "" {
 				fileRef = prop.ObjectName
@@ -301,10 +305,13 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 			if cullScale <= 0 {
 				cullScale = 1
 			}
+			decor := opts.PropDecor != nil && opts.PropDecor(prop)
 			for _, tpl := range entry.planes {
 				inst := tpl
 				inst.Name = prop.ObjectName
 				inst.Model = model
+				inst.Prop = int32(propIdx + 1)
+				inst.Decor = decor
 				if inst.Cull[3] > 0 {
 					inst.Cull = [4]float32{prop.X, prop.Y, prop.Z, inst.Cull[3]*cullScale*cullSlack + 1}
 				}
@@ -314,6 +321,9 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 				sec.Planes = append(sec.Planes, inst)
 				expandAABB(&sec.Min, &sec.Max, inst.Min)
 				expandAABB(&sec.Min, &sec.Max, inst.Max)
+				if decor {
+					sec.addDecor(inst.Min, inst.Max)
+				}
 			}
 			ss.PropsLoaded++
 		}

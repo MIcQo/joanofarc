@@ -10,6 +10,7 @@ import (
 	"github.com/go-gl/mathgl/mgl32"
 
 	"joanofarc/internal/animation"
+	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/platform"
@@ -68,6 +69,13 @@ type worldObjects struct {
 	// frame's wind palette.
 	grassFree []platform.MeshID
 	grassPal  [2][16]float32
+
+	// lights are the stage light groups stepped by 0x4B0780 (render_flicker.go).
+	lights []lightGroup
+	// morphs are the morph-animated decorations (render_morph.go); morphMs
+	// is their clock outside play.
+	morphs  []*decorMorph
+	morphMs float64
 }
 
 // framePalette copies pal into the frame's palette arena: the planes keep the
@@ -89,12 +97,16 @@ type structDraw struct {
 func (e *Engine) newWorldObjects(pv *stagePreview) *worldObjects {
 	wo := &worldObjects{e: e, pv: pv, models: map[string]*weaponModel{},
 		grassModels: map[string]*grassModel{}, grassMeshes: map[*world.GrassPatch][]grassPart{}}
-	var seed uint32
+	g := rng.New(0) // [H] engine without streams (tests): a fixed generator
 	if e.RNG != nil {
-		seed = e.RNG.Cosmetic.Seed()
+		g = e.RNG.Sim // particles draw from the gameplay stream 0xA45FA8 (i47 section 9)
 	}
-	wo.fx = newParticleFX(wo, seed)
+	wo.fx = newParticleFX(wo, g)
 	wo.stageFX() // stage CreateParticle emitters (particles_hooks.go)
+	if pv != nil {
+		wo.loadLightGroups()  // CreateLight groups (render_flicker.go)
+		wo.setupDecorMorphs() // .MDA / .MA decorations (render_morph.go)
+	}
 	wo.initGrass()
 	wo.prewarm()
 	if pv != nil {
@@ -126,6 +138,9 @@ func (wo *worldObjects) prewarm() {
 		for _, n := range [...]string{"select", "select2", "select3", "select4"} {
 			wo.model(n+".SMO", "model") // RTS selection indicators (render_select.go)
 		}
+		if lt := wo.pv.play.lightning; lt != nil {
+			wo.boltArt(lt) // thunder bolt quad and textures (render_lightning.go)
+		}
 	}
 }
 
@@ -137,6 +152,7 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 		return out
 	}
 	wo.palArena = wo.palArena[:0]
+	wo.stepDecorMorphs(wo.morphClock())
 	out = wo.structurePlanes(out)
 	out = wo.propPlanes(out)
 	out = wo.groundItemPlanes(out)
@@ -147,14 +163,34 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	return out
 }
 
-// tick runs the per-tick parts (grass on the gameplay RNG, fire particles)
-// with dtMs of game time (nil-safe).
+// morphClock is the game clock of the decoration morphs: the play clock,
+// else the preview's own frame-time clock.
+func (wo *worldObjects) morphClock() uint32 {
+	if ps := wo.pv.play; ps != nil {
+		return uint32(ps.mm.clock)
+	}
+	if wo.e != nil {
+		wo.morphMs += float64(wo.e.RenderDT()) * 1000
+	}
+	return uint32(wo.morphMs)
+}
+
+// tick runs the per-update parts in the world update order of 0x4E5FC0:
+// grass (0x464740, gameplay RNG), the weather block (0x68A170 rain and
+// ripple, bolt tick 0x68C2A0, 0x68A170 snow) and the emitter manager walk
+// 0x41BC60 with the tower fire starts, all with dtMs of game time
+// (nil-safe).
 func (wo *worldObjects) tick(ps *playSession, dtMs int) {
-	if wo == nil || ps == nil {
+	if ps == nil {
 		return
 	}
-	wo.tickGrass(ps, dtMs)
-	wo.tickFires(ps, dtMs)
+	if wo != nil {
+		wo.tickGrass(ps, dtMs)
+	}
+	ps.stepLightning(dtMs)
+	if wo != nil {
+		wo.tickFires(ps, dtMs)
+	}
 }
 
 // close frees the GPU meshes the drawer owns (nil-safe).
@@ -380,6 +416,12 @@ func (wo *worldObjects) tickFires(ps *playSession, dtMs int) {
 		}
 	}
 	wo.fx.tick(dtMs)
+	// The camera of this update (already moved by the play step) is the one
+	// the next update's emitters are tested against: the original moves the
+	// camera (0x5634E0) after the manager walk.
+	if wo.fx != nil && ps.pv != nil {
+		wo.fx.setView(rendering.NewCamera(ps.pv.pose, max(ps.fbW, 1), max(ps.fbH, 1)))
+	}
 }
 
 // ---- ground items -------------------------------------------------------------
@@ -449,7 +491,6 @@ func itemPos(it *entities.Item) [3]float32 {
 // tickWorldObjects is the play tick hook (nil-safe without a preview).
 func (ps *playSession) tickWorldObjects(dtMs int) {
 	if ps.pv != nil {
-		ps.weatherFX() // rain / snow emitters (particles_hooks.go)
 		ps.pv.objs.tick(ps, dtMs)
 	}
 }

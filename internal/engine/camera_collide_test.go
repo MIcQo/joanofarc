@@ -127,3 +127,25 @@ func TestCameraZoomLimitsFrameLength(t *testing.T) {
 		}
 	}
 }
+
+// TestCameraBoomTranslucent: a CanTransparent object crossed by the boom ray
+// does not stop it and is listed translucent; the next cast that misses it
+// clears the mark (0x424010 / 0x4258F0).
+func TestCameraBoomTranslucent(t *testing.T) {
+	cw := &cameraWorld{ps: &playSession{}, built: true, translucent: make([]bool, 3)}
+	wall := boomMesh{c: [3]float32{50, 0, 0}, r: 20, prop: 2, transp: true}
+	a, b, c := [3]float32{50, -10, -10}, [3]float32{50, 10, -10}, [3]float32{50, 0, 10}
+	e1, e2 := sub3f(b, a), sub3f(c, a)
+	wall.tris = []boomTri{{a: a, e1: e1, e2: e2, n: [3]float32{-1, 0, 0}}}
+	cw.meshes = []boomMesh{wall}
+	if _, hit := cw.cast([3]float32{0, 0, 0}, [3]float32{100, 0, 0}); hit {
+		t.Fatal("translucent object stopped the boom")
+	}
+	if !cw.translucent[2] {
+		t.Fatal("crossed object not translucent")
+	}
+	cw.cast([3]float32{0, 50, 0}, [3]float32{100, 50, 0})
+	if cw.translucent[2] {
+		t.Fatal("mark not cleared")
+	}
+}

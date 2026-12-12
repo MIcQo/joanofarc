@@ -18,6 +18,16 @@ var (
 	_ gscript.SearchHost    = (*unitsHost)(nil)
 )
 
+// unitOffTarget is the AI target +0x2D7 (i16 recno, i44).
+const unitOffTarget = 0x2D7
+
+// SetUnitTarget is the TargetSetter hook of set_unit_target_unit_recno.
+func (h *unitsHost) SetUnitTarget(u, t int) {
+	if h.TargetHook != nil {
+		h.TargetHook(u, t)
+	}
+}
+
 // inDangerDefault is INDANGER (GAMEPLAY.RES 0.2, 0x4FD980) when no table is
 // loaded.
 const inDangerDefault = 0.2
@@ -55,7 +65,14 @@ func (h *unitsHost) WorldSetIdle(u int) {
 }
 
 // SearchForUnitEx is search_for_unit (0x54B480) over the packed records.
+// With an AI runtime (SearchHook set) the runtime answers, so the target the
+// search writes is the one the AI reads (search_unit.go).
 func (h *unitsHost) SearchForUnitEx(u int, filter string, rng, fromLeader, place, a1, a2 int) int {
+	if h.SearchHook != nil {
+		if r, ok := h.SearchHook(u, filter, rng, fromLeader, place, a1, a2); ok {
+			return r
+		}
+	}
 	return searchForUnit(unitsSearchPop{h}, u, searchArgs{filter, rng, fromLeader, place, a1, a2})
 }
 
@@ -64,9 +81,9 @@ func (h *unitsHost) SearchForUnit(u int, filter string, rng int) int {
 	return h.SearchForUnitEx(u, filter, rng, 0, 0, 0, 0)
 }
 
-// unitsSearchPop adapts the unit records to searchPop. Target (the sticky
-// current target) and line of sight are not modelled here [H]: the first
-// enemy pass never keeps a target and every candidate is visible.
+// unitsSearchPop adapts the unit records to searchPop. The target is the
+// record's +0x2D7 (the field set_unit_target_unit_recno writes); line of
+// sight is not modelled here [H]: every candidate is visible.
 type unitsSearchPop struct{ h *unitsHost }
 
 func (p unitsSearchPop) unit(u int) *entities.Unit {
@@ -121,7 +138,21 @@ func (p unitsSearchPop) Behaviour(u int) int {
 	}
 	return 1
 }
-func (p unitsSearchPop) Target(u int) int { return 0 }
+func (p unitsSearchPop) Target(u int) int {
+	if up := p.unit(u); up != nil {
+		return rdI16(up.Raw[:], unitOffTarget)
+	}
+	return 0
+}
+func (p unitsSearchPop) SetTarget(u, t int) {
+	if up := p.unit(u); up != nil {
+		putU16(up.Raw[:], unitOffTarget, uint16(t))
+	}
+}
+func (p unitsSearchPop) PlaceValid(place int) bool {
+	_, ok := p.h.ents.Places.Get(int32(place))
+	return ok
+}
 func (p unitsSearchPop) Leader(u int) int {
 	if up := p.unit(u); up != nil {
 		return rdI16(up.Raw[:], entities.UnitOffLeader)

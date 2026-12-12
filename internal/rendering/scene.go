@@ -103,6 +103,12 @@ type RenderPlane struct {
 	// NoDepth draws without the depth test (RS 0x11 Z disable, e.g. the
 	// thunder bolt billboards of 0x68BBB0).
 	NoDepth bool
+	// Prop is the 1-based .stg prop index of a static prop plane (0: none),
+	// the key of Scene.TranslucentProps.
+	Prop int32
+	// Decor marks the planes of a class 6 decoration, faded with its sector
+	// batch (SectorFade).
+	Decor bool
 }
 
 // Sector groups static and dynamic RenderPlanes within a 1024-unit map sector
@@ -116,6 +122,46 @@ type Sector struct {
 	distSq    float32
 	occluded  bool
 	inFrustum bool
+	// decorMin/decorMax bound the sector's class 6 decoration batch (the
+	// merged plane +0x40 / actor +0x3C of 0x4F3DF0); hasDecor false: none.
+	decorMin, decorMax [3]float32
+	hasDecor           bool
+}
+
+// addDecor grows the sector's decoration batch box.
+func (sec *Sector) addDecor(lo, hi [3]float32) {
+	if !sec.hasDecor {
+		sec.decorMin, sec.decorMax, sec.hasDecor = lo, hi, true
+		return
+	}
+	expandAABB(&sec.decorMin, &sec.decorMax, lo)
+	expandAABB(&sec.decorMin, &sec.decorMax, hi)
+}
+
+// decorFade is 0x5F3FE0 / 0x5F41F0 for the sector's decoration batch: the
+// planar distance from the camera eye to the batch box centre gives the
+// alpha (SectorFade). [H] the camera point +0xA4/+0xA8 is taken as the eye.
+func (sec *Sector) decorFade(eye mgl32.Vec3) (alpha uint8, draw bool) {
+	cx, cy := (sec.decorMin[0]+sec.decorMax[0])/2, (sec.decorMin[1]+sec.decorMax[1])/2
+	dx, dy := float64(eye[0]-cx), float64(eye[1]-cy)
+	a, _, ok := SectorFade(float32(math.Sqrt(dx*dx+dy*dy)), 0)
+	return a, ok
+}
+
+// rampIdentity is GammaRamp.Identity cached on the last ramp (768 pow calls).
+func (s *Scene) rampIdentity(r GammaRamp) bool {
+	if r != s.rampLast || (r == GammaRamp{}) {
+		s.rampLast, s.rampIdent = r, r.Identity()
+	}
+	return s.rampIdent
+}
+
+// applyTranslucent is TranslucentOn for one plane drawn by the scene: alpha
+// TranslucentAlpha, transparent pass, soft alpha reference.
+func applyTranslucent(p *RenderPlane) {
+	p.Diffuse[3] *= float32(TranslucentAlpha) / 255
+	p.Transparent = true
+	p.AlphaRef = 0
 }
 
 // WaterOptions configures water rendering levels 0/1/2 and EMBM bump mapping
@@ -168,9 +214,13 @@ type Scene struct {
 	// Optional forced light stage name (e.g. CLI --light-stage override).
 	ForcedLightStage string
 
-	// GammaFlash is the thunder flash gamma of this frame (LG_G while a bolt
-	// flashes); 0 or 1 = no flash (renderGammaFlash).
-	GammaFlash float32
+	// TranslucentProps marks the static props (by .stg index) the camera
+	// boom ray made translucent this frame (0x424010 -> 0x5AE590).
+	TranslucentProps []bool
+	// Ramp is the device gamma ramp (0x602CD0) applied to the whole frame,
+	// nil while the game never set one (device default, identity). The
+	// thunder flash sets it (renderGammaRamp).
+	Ramp *GammaRamp
 
 	// Skybox meshes + scrolling cloud textures (.day).
 	SkyMeshes []RenderPlane
@@ -204,6 +254,9 @@ type Scene struct {
 	whiteTex       platform.TextureID
 	shadowQuadMesh platform.MeshID
 	waterReflRT    platform.RenderTarget
+	rampRT         platform.RenderTarget // frame target of the gamma ramp pass
+	rampLast       GammaRamp             // last ramp tested by Identity
+	rampIdent      bool                  // its Identity result
 	hasWaterRefl   bool
 	savePreviewRT  platform.RenderTarget
 	hasSavePreview bool
@@ -357,6 +410,27 @@ func (s *Scene) renderToTarget(
 		stats.WaterReflected = true
 	}
 
+	// With a gamma ramp the frame is drawn into an offscreen target and
+	// mapped through the ramp at the end (renderGammaRamp).
+	target := fbo
+	ramp := s.Ramp != nil && !s.rampIdentity(*s.Ramp) && s.shadowQuadMesh != 0
+	if ramp {
+		if s.rampRT.FBO == 0 || s.rampRT.Width != winW || s.rampRT.Height != winH {
+			if s.rampRT.FBO != 0 {
+				dev.DeleteRenderTarget(s.rampRT)
+				s.rampRT = platform.RenderTarget{}
+			}
+			if rt, err := dev.CreateRenderTarget(winW, winH, true); err == nil {
+				s.rampRT = rt
+			}
+		}
+		if s.rampRT.FBO != 0 {
+			fbo = s.rampRT.FBO
+		} else {
+			ramp = false
+		}
+	}
+
 	// Bind target framebuffer and clear color/depth/stencil.
 	s.State.BindFramebuffer(fbo)
 	s.State.SetViewport(0, 0, winW, winH)
@@ -394,6 +468,11 @@ func (s *Scene) renderToTarget(
 	shadowCasters := s.shadowScratch[:0]
 	defer func() { s.transScratch, s.shadowScratch = transparents[:0], shadowCasters[:0] }()
 	for _, sec := range visibleSectors {
+		var decorA uint8 = 255
+		decorOn := true
+		if sec.hasDecor {
+			decorA, decorOn = sec.decorFade(eye)
+		}
 		// Group opaque planes in doc 06 §3 PlaneType order:
 		// Wall, Road, Water, Plane2D, Actor, Billboard, Particles, Other.
 		for pt := PlaneWall; pt <= PlaneOther; pt++ {
@@ -401,6 +480,19 @@ func (s *Scene) renderToTarget(
 				p := sec.Planes[i]
 				if p.Type != pt {
 					continue
+				}
+				if p.Decor {
+					if !decorOn {
+						continue // beyond 3072: the batch is not drawn
+					}
+					if decorA < 255 {
+						// alpha into the batch colour, alpha-ref nibble cleared
+						p.Diffuse[3] *= float32(decorA) / 255
+						p.Transparent, p.AlphaRef = true, 0
+					}
+				}
+				if p.Prop > 0 && int(p.Prop) <= len(s.TranslucentProps) && s.TranslucentProps[p.Prop-1] {
+					applyTranslucent(&p)
 				}
 				if p.ShadowMesh != 0 {
 					shadowCasters = append(shadowCasters, p)
@@ -502,35 +594,38 @@ func (s *Scene) renderToTarget(
 		}
 		stats.UI2DDraws = n
 	}
-	if err := s.renderGammaFlash(); err != nil {
-		return stats, err
+	if ramp {
+		if err := s.renderGammaRamp(target, winW, winH); err != nil {
+			return stats, err
+		}
 	}
 
 	return stats, nil
 }
 
-// renderGammaFlash approximates the thunder flash gamma ramp (0x68C440 sets
-// the screen gamma to LG_G while a bolt flashes; D3D applies it to the whole
-// output, UI included): the frame is scaled by 2^(1 - 1/g), the gamma curve's
-// gain at mid grey, through a full-screen DstColor/One quad [H: linear
-// approximation, the original ramp formula of DAT_00A52717 was not read].
-func (s *Scene) renderGammaFlash() error {
-	g := s.GammaFlash
-	if g <= 1 || s.shadowQuadMesh == 0 {
-		return nil
-	}
-	prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowQuad})
+// renderGammaRamp draws the offscreen frame into target through the gamma
+// ramp, the post-pass form of the original's SetGammaRamp (0x602CD0), which
+// D3D applies to the presented frame, UI included.
+func (s *Scene) renderGammaRamp(target platform.FramebufferID, winW, winH int) error {
+	prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderGammaRamp})
 	if err != nil {
 		return err
 	}
-	k := float32(math.Pow(2, 1-1/float64(g))) - 1
+	r := s.Ramp
+	dev := s.State.Device()
+	s.State.BindFramebuffer(target)
+	s.State.SetViewport(0, 0, winW, winH)
+	s.State.SetColorMask(true, true, true, true)
 	s.State.SetDepthState(false, false, platform.CompareAlways)
 	s.State.SetCullState(platform.CullNone)
 	s.State.SetStencilState(platform.StencilState{Enabled: false})
-	s.State.SetBlendState(true, platform.BlendDstColor, platform.BlendOne)
+	s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
 	s.State.UseProgram(prog)
-	s.State.Device().SetUniformVec4(prog, "uShadowColor", [4]float32{k, k, k, 1})
-	s.State.Device().DrawMesh(s.shadowQuadMesh)
+	s.State.BindTexture(0, s.rampRT.Color)
+	dev.SetUniformInt(prog, "uTex0", 0)
+	dev.SetUniformVec4(prog, "uRamp", [4]float32{r.Bright, r.Contrast, 1 / r.Gamma, 0})
+	dev.SetUniformVec4(prog, "uRampOff", [4]float32{float32(r.Off[0]), float32(r.Off[1]), float32(r.Off[2]), 0})
+	dev.DrawMesh(s.shadowQuadMesh)
 	return nil
 }
 
@@ -1193,6 +1288,10 @@ func (s *Scene) Close() {
 	if s.hasWaterRefl {
 		dev.DeleteRenderTarget(s.waterReflRT)
 		s.hasWaterRefl = false
+	}
+	if s.rampRT.FBO != 0 {
+		dev.DeleteRenderTarget(s.rampRT)
+		s.rampRT = platform.RenderTarget{}
 	}
 	if s.hasSavePreview {
 		dev.DeleteRenderTarget(s.savePreviewRT)

@@ -9,6 +9,7 @@ import (
 	"joanofarc/internal/animation"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/ui"
 )
 
 // unitWeaponKeys are the unit.res equipment ids drawn on the body: melee
@@ -172,6 +173,18 @@ func (e *Engine) prewarmWeaponModels() error {
 	}
 	if pv.actor != nil {
 		warm(pv.actor.unit.Code)
+	}
+	// Ammunition: the shot arrow drawn in the hand (hero_shot_swap.go) is
+	// the ammo slot item's model, and any ammo item can reach that slot
+	// (spawn srangeweaponid, pick-ups, the inventory), so all of them load
+	// here rather than on the first shot.
+	for _, it := range items.Items {
+		if !ui.IsAmmo(ui.ItemTypeID(it.ItemType)) {
+			continue
+		}
+		if _, model, ok := attachedModel(it); ok {
+			c.load(model)
+		}
 	}
 	return nil
 }

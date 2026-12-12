@@ -39,6 +39,9 @@ type missionActor struct {
 	// weapons are the rigid item meshes (item.res ModelName .SMO) attached to
 	// bones of the rig, drawn with the bone pose.
 	weapons []unitWeapon
+	// hand is the shot arrow in the hand (slot A during a shot, 0x7C7AB0;
+	// hero_shot_swap.go), nil when none.
+	hand *unitWeapon
 }
 
 // unitWeapon is one attached item model (rigid .SMO or skinned .AM1).
@@ -99,6 +102,9 @@ type missionPreview struct {
 	// paths runs the blocked-path rules around each mover step
 	// (path_block.go); nil moves freely.
 	paths pathHooks
+	// onAction runs when a mover starts (RUN) or ends (IDLE) a unit's clip:
+	// the set-action hook 0x459970 (ai_play.go mirrorAction); nil = none.
+	onAction func(a *missionActor, act *animation.Action)
 }
 
 // pathHooks wraps a mover step: beforeStep reports a unit that holds (waits)
@@ -419,10 +425,14 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 // appendWeapons adds the attached weapon planes at the bone pose (the
 // actor's current Animator.Pose).
 func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animation.Affine) []rendering.RenderPlane {
-	if len(a.weapons) == 0 {
+	ws := a.weapons
+	if a.hand != nil {
+		ws = append(ws[:len(ws):len(ws)], *a.hand)
+	}
+	if len(ws) == 0 {
 		return out
 	}
-	for _, w := range a.weapons {
+	for _, w := range ws {
 		if m, ok := animation.Attachment(a.char.Rig, pose, w.bone); ok {
 			out = w.mesh.appendPlanes(out, "weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))
 		}
@@ -458,6 +468,9 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		if a.mover.StepDT(ground, dtMs) {
 			a.mover = nil
 			a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+			if mp.onAction != nil {
+				mp.onAction(a, a.idle)
+			}
 		} else {
 			a.heading = a.mover.Heading
 		}
@@ -492,6 +505,9 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 	}
 	if a.run != nil {
 		a.anim.Play(a.run.Library, a.run.Clip, animation.PlayOptions{Loop: true, BlendMs: a.run.BlendMs()})
+		if mp.onAction != nil {
+			mp.onAction(a, a.run)
+		}
 	}
 	return true
 }

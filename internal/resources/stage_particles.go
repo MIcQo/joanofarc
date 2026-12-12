@@ -51,5 +51,92 @@ func LoadStageParticles(fsys *vfs.FS, prefix string) []StageParticle {
 	return out
 }
 
+// StageLightGroup is one light group record (0x24 bytes, made by 0x4B0640)
+// built from the CreateLight blocks of a stage (parser 0x49B970): every
+// light with Group >= 0 joins the group of that id (0x4B0810 finds it, else
+// a new one is appended); each light overwrites the group mode with its
+// ModifyEffect keyword (0x4B03E0: RANDOM_ATTENUATION 1, else 0), and a
+// mode 1 light sets min = ATT1 - ModifyRange * ATT1, max = ATT1 +
+// ModifyRange * ATT1 and speed = ModifyRate (0x4AFD20). The flicker value
+// is written to light +0x4C, the linear attenuation ATT1.
+type StageLightGroup struct {
+	ID         int
+	Mode       int32
+	Min, Max   float32
+	Speed      float32
+	Lights     int     // lights in the group
+	Att1       float32 // ATT1 of the last light joined [H: the start value]
+	X, Y, Z    float32 // position of the last light joined
+	Red, Green float32
+	Blue       float32
+	Radius     float32
+}
+
+// LoadStageLightGroups returns the light groups of <prefix>.stg in creation
+// order (the walk 0x4B0780 steps them from the last to the first). A light
+// without a Group key stays out of every group [H: the parser's local is
+// not initialised; -1 assumed].
+func LoadStageLightGroups(fsys *vfs.FS, prefix string) []StageLightGroup {
+	p := prefix
+	if !strings.EqualFold(path.Ext(p), ".stg") {
+		p += ".stg"
+	}
+	b, err := fsys.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	blocks, err := text.ParseCreateBlocks(b)
+	if err != nil {
+		return nil
+	}
+	var out []StageLightGroup
+	for i := range blocks {
+		blk := &blocks[i]
+		if !strings.EqualFold(blk.Kind, "CreateLight") {
+			continue
+		}
+		f := func(k string) float32 {
+			v, _ := blk.Get(k)
+			x, _ := strconv.ParseFloat(strings.TrimSpace(v), 32)
+			return float32(x)
+		}
+		gs, ok := blk.Get("Group")
+		if !ok {
+			continue
+		}
+		id, err := strconv.Atoi(strings.TrimSpace(gs))
+		if err != nil || id < 0 {
+			continue
+		}
+		k := -1
+		for j := len(out) - 1; j >= 0; j-- {
+			if out[j].ID == id {
+				k = j
+				break
+			}
+		}
+		if k < 0 {
+			out = append(out, StageLightGroup{ID: id})
+			k = len(out) - 1
+		}
+		g := &out[k]
+		eff, _ := blk.Get("ModifyEffect")
+		g.Mode = 0
+		if strings.TrimSpace(eff) == "RANDOM_ATTENUATION" {
+			g.Mode = 1
+		}
+		att := f("ATT1")
+		g.Lights++
+		g.Att1 = att
+		g.X, g.Y, g.Z = f("X"), f("Y"), f("Z")
+		g.Red, g.Green, g.Blue, g.Radius = f("Red"), f("Green"), f("Blue"), f("Radius")
+		if g.Mode == 1 {
+			r := f("ModifyRange")
+			g.Min, g.Max, g.Speed = att-r*att, r*att+att, f("ModifyRate")
+		}
+	}
+	return out
+}
+
 // ParseParticleSystem parses one script\pscript\*.txt particle script.
 func ParseParticleSystem(b []byte) (*ParticleSystem, error) { return text.ParseParticleSystem(b) }

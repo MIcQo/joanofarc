@@ -62,6 +62,13 @@ type aiRuntime struct {
 	mission func() int
 	// paths is the blocked-path detour state of the movers (path_block.go).
 	paths *aiPaths
+	// handModel loads an item model for the shot arrow in the hand (nil
+	// headless).
+	handModel func(name string) *weaponModel
+	// shotClips indexes the shot clips per action set (hero_shot_swap.go).
+	shotClips shotClipIndex
+	// order0 is the cached recno-sorted scan order of ents (searchOrder).
+	order0 []int
 }
 
 type aiEnt struct {
@@ -163,9 +170,24 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	}
 	if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
 		sc.unitsHost.TaskSet = rt.onTaskSet
+		sc.unitsHost.SearchHook = rt.scriptSearch
+		sc.unitsHost.TargetHook = func(u, t int) {
+			if en := rt.ents[u]; en != nil {
+				en.target = t
+			}
+		}
 	}
+	ps.mp.onAction = func(a *missionActor, act *animation.Action) { ps.mirrorAction(int(a.recno), act) }
+	rt.handModel = func(name string) *weaponModel { // shot arrow models (hero_shot_swap.go)
+		if ps.pv == nil || ps.pv.stage == nil {
+			return nil
+		}
+		return e.weaponsFor(ps.pv.stage).load(name)
+	}
+	rt.shotClips = shotClipIndex{}
 	for _, a := range ps.mp.actors {
 		rt.addActor(a)
+		rt.shotClips.of(a)
 	}
 	rt.ents[rt.hero] = &aiEnt{rec: rt.hero, nation: ps.heroNation(), typeName: ps.hero.unit.Code}
 	sort.Ints(rt.order)
@@ -318,10 +340,12 @@ func (rt *aiRuntime) Search(u int, filter string, r int) int {
 	}
 	switch filter[0] {
 	case 'T':
-		if t := rt.ents[me.target]; t != nil && !t.dead {
-			if rt.ps.scriptHost() == nil || rt.hostile(me, t) {
-				return t.rec
-			}
+		// 0x54B480: valid(+0x2D7) ? +0x2D7 : 0 -- existence only (0x428B70),
+		// no dead and no hostility test (i44 Q1, i48 2). The port keeps a
+		// dead unit's entry, so a corpse target is returned until a later 'E'
+		// search clears it [H: the original deletes corpse records later].
+		if t := rt.ents[me.target]; t != nil {
+			return t.rec
 		}
 	case 'P':
 		if h := rt.ents[rt.hero]; h != nil && !h.dead && rt.hero != u && rt.Dist(u, rt.hero) <= float32(searchRange(r)) {
@@ -385,28 +409,48 @@ func behaviourMode(b string) int {
 
 func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.ClassCrossbow }
 
-// onHit is the combat hook of 0x75D540 step 1: a living victim that is not
-// the hero takes the attacker as target (unless mid-attack), an empty or
-// dead attacker target becomes the victim, and the victim's attack chance
-// +0x2DF grows by bump (+10 melee, +5 arrow) when it is AI-run (+0x102 != 0,
-// [C i34 1.7]). A running APPROACH_ENEMY or FOLLOW_FORMATION is cancelled
-// (0x75D540: both are always pre-emptible by 0x4BB3E0 [C i42 2.1]).
-func (rt *aiRuntime) onHit(v, a *cunit, retarget bool, bump int) {
+// onHit is the target part of the hit handler 0x75D540 (i44 Q1 W5-W9) plus
+// the attack-chance bump (+0x2DF += bump: +10 melee, +5 arrow, only when the
+// victim is AI-run, +0x102 != 0 [C i34 1.7]):
+//   - melee / throw (events 1, 0x10): the victim takes the attacker only when
+//     its own target record is gone (0x428B70; a dead but existing target
+//     counts as valid) and its action is not one of 0x1C, 0x49, 0x30, 0x32,
+//     0x36, 0x33, 0x39, 0x38;
+//   - projectile / area (events 2, 0x40, 0x2000): the victim takes the
+//     attacker when its target is gone or dead (0x42D0E0), no action gate;
+//     then the victim's leader (0x4216D0, the victim itself when it leads)
+//     takes the attacker when the leader's target record is gone;
+//   - the attacker takes the victim when its own target is gone or dead.
+//
+// The hero is not excluded. A running APPROACH_ENEMY or FOLLOW_FORMATION is
+// cancelled (0x75D540: both are always pre-emptible by 0x4BB3E0 [C i42 2.1]).
+// [H] the port calls this only for a hit that did damage and left the
+// victim alive; the original writes after any damaging hit.
+func (rt *aiRuntime) onHit(v, a *cunit, ranged bool, bump int) {
 	ev, ea := rt.ents[v.rec], rt.ents[a.rec]
-	if ev != nil && !v.hero {
-		if retarget {
+	gone := func(t int) bool { return rt.ents[t] == nil }
+	goneOrDead := func(t int) bool { e := rt.ents[t]; return e == nil || e.dead }
+	if ev != nil {
+		if ranged {
+			if goneOrDead(ev.target) {
+				ev.target = a.rec
+			}
+		} else if gone(ev.target) && !noRetargetAction(v.action) {
 			ev.target = a.rec
+		}
+	}
+	if ea != nil && goneOrDead(ea.target) {
+		ea.target = v.rec
+	}
+	if ranged && ev != nil {
+		if le := rt.ents[rt.Leader(v.rec)]; le != nil && gone(le.target) {
+			le.target = a.rec
 		}
 	}
 	rt.bumpAtk(v, bump, true)
 	if ev != nil && ev.cur != nil && (ev.cur.ID == ai.OrderApproachEnemy || ev.cur.ID == ai.OrderFollowFormation) &&
 		ai.CanPreempt(ev.cur.ID, rt.preemptState(ev)) {
 		rt.cancelRunning(ev)
-	}
-	if ea != nil {
-		if t := rt.ents[ea.target]; ea.target == 0 || t == nil || t.dead {
-			ea.target = v.rec
-		}
 	}
 }
 
@@ -436,6 +480,28 @@ func (rt *aiRuntime) ScenarioIndex() int {
 		return 0
 	}
 	return rt.mission()
+}
+
+// scriptSearch answers the script's search_for_unit for 'E', 'S' and 'T' on
+// a unit the runtime knows (SearchForUnitEx), so script and AI searches
+// share the target +0x2D7.
+func (rt *aiRuntime) scriptSearch(u int, filter string, r, fromLeader, place, a1, a2 int) (int, bool) {
+	if rt.ents[u] == nil || filter == "" {
+		return 0, false
+	}
+	switch filter[0] {
+	case 'E', 'S', 'T':
+		return rt.SearchForUnitEx(u, filter, r, fromLeader, place, a1, a2), true
+	}
+	return 0, false
+}
+
+// Queue hands out u's order queue with the running order marked, so the
+// insert 0x4BAC60 can tell the current order from pending ones (ai.OrderQueue.Add).
+func (rt *aiRuntime) Queue(u int) *ai.OrderQueue {
+	en := rt.get(u)
+	en.queue.Cur = en.cur
+	return &en.queue
 }
 
 // CurrentOrder is the running order id (queue +0x1D), 0 none.
@@ -502,7 +568,6 @@ func (rt *aiRuntime) Mode(u int) ai.Mode           { return rt.get(u).mode }
 func (rt *aiRuntime) SetBehaviour(u int, b string) { rt.get(u).behaviour = b }
 func (rt *aiRuntime) SetState(u int, s string)     { rt.get(u).state = s }
 func (rt *aiRuntime) Range(u, kind int) int        { return rules.UnitRange(rt.get(u).class, kind) }
-func (rt *aiRuntime) Queue(u int) *ai.OrderQueue   { return &rt.get(u).queue }
 func (rt *aiRuntime) AtkChance(u int) int          { return rules.AtkChance(rt.get(u).seed, rt.cb.AIDifficul) }
 func (rt *aiRuntime) AtkSeed(u int) int            { return rt.get(u).seed }
 func (rt *aiRuntime) SetAtkSeed(u, v int)          { rt.get(u).seed = v }
@@ -711,6 +776,42 @@ func (rt *aiRuntime) playIdle(en *aiEnt) {
 	}
 	id, _ := animation.ActionID(act.Row.Movement)
 	a.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: animation.LoopForAction(id), BlendMs: act.BlendMs()})
+	rt.ps.mirrorAction(en.rec, act)
+}
+
+// mirrorAction is 0x459970 as the set-action 0x501190 runs it on every action
+// start of every unit, the hero included: 0x501190 passes the address of its
+// own first argument, the new ACTION id (dis 0x5011B4..0x5011C7), not an order
+// id. When the unit has a valid linked unit (+0x1F9, the driver of a cart, set
+// by set_unit_ride_cart 0x6559E0 -> 0x51A250), that unit is set to IDLE (1) ->
+// CA_IDLE 0x68, WALK (0xA) -> CA_WALK 0x6A, RUN / T_LEFT / T_RIGHT (0xB..0xD)
+// -> CA_RUN 0x69 (i48 3). The linked unit's actor plays the clip when it has
+// the row [H: a unit lacking the row keeps its clip].
+func (ps *playSession) mirrorAction(rec int, act *animation.Action) {
+	if ps == nil || ps.cb == nil || act == nil {
+		return
+	}
+	id, ok := animation.ActionID(act.Row.Movement)
+	if !ok {
+		return
+	}
+	cu := ps.cb.units[rec]
+	if cu == nil || !ps.cb.mirrorLinked(cu, id) {
+		return
+	}
+	r := ps.cb.record(cu)
+	if r == nil || ps.mp == nil {
+		return
+	}
+	mirrored, _ := linkedMirrorAction(id)
+	la := ps.mp.actorByRecno(int32(rdI32(r.Raw[:], unitOffLinkTarget)))
+	if la == nil {
+		return
+	}
+	name := map[int]string{0x68: "CA_IDLE", 0x69: "CA_RUN", 0x6A: "CA_WALK"}[mirrored]
+	if v := clipFor(la, animation.ActionKey{Movement: name}); v != nil && la.anim != nil {
+		la.anim.Play(v.Library, v.Clip, animation.PlayOptions{Loop: animation.LoopForAction(mirrored), BlendMs: v.BlendMs()})
+	}
 }
 
 // clipFor finds the actor's action for the order (nil when the unit has none).
@@ -733,14 +834,9 @@ func clipFor(a *missionActor, k animation.ActionKey) *animation.Action {
 func (rt *aiRuntime) playClip(en *aiEnt, act *animation.Action, loop bool) {
 	id, _ := animation.ActionID(act.Row.Movement)
 	loop = loop || animation.LoopForAction(id)
-	// 0x501190 begins with 0x459970: the unit's current order id is mirrored
-	// onto its linked unit as an action [H: hooked at the AI clip start, the
-	// only action start the AI order loop has; the hero path is not hooked].
-	if en.cur != nil {
-		if cu := rt.cb.units[en.rec]; cu != nil {
-			rt.cb.mirrorLinked(cu, en.cur.ID)
-		}
-	}
+	// 0x501190 begins with 0x459970: the new action id is mirrored onto the
+	// linked unit (mirrorAction).
+	rt.ps.mirrorAction(en.rec, act)
 	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, BlendMs: act.BlendMs()})
 	en.Effects = effectsOf(act)
 	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)
@@ -790,6 +886,16 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 		en.cur, en.started, en.attacking, en.action, en.walking = &o, false, false, aiActionIdle, false
 	}
 	o := en.cur
+	if o.Restart {
+		// 0x4BAC60 -> 0x4378A0: APPROACH_ENEMY re-issued with new params:
+		// the unit stops, idles, and the executor starts over.
+		o.Restart = false
+		rt.stopWalk(en)
+		en.started, en.attacking, en.action, en.walking = false, false, aiActionIdle, false
+		if a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
+			rt.playIdle(en)
+		}
+	}
 	switch o.ID {
 	case ai.OrderShoot:
 		if !en.started {

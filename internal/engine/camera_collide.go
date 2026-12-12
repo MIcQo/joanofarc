@@ -39,6 +39,10 @@ type boomMesh struct {
 	c    [3]float32
 	r    float32
 	tris []boomTri
+	// prop is the .stg prop index; transp marks a CanTransparent object
+	// type: the ray does not stop on it, it turns translucent instead.
+	prop   int
+	transp bool
 }
 
 // cameraWorld is the CPU-side collision geometry of the shown stage.
@@ -46,6 +50,15 @@ type cameraWorld struct {
 	ps     *playSession
 	meshes []boomMesh
 	built  bool
+	// translucent is the stage scene's TranslucentProps (by .stg index).
+	translucent []bool
+}
+
+// markTranslucent lists prop i as translucent for the scene.
+func (cw *cameraWorld) markTranslucent(i int) {
+	if i >= 0 && i < len(cw.translucent) {
+		cw.translucent[i] = true
+	}
 }
 
 // installCameraLimits wires the follow camera's boom collision and terrain
@@ -88,12 +101,18 @@ func (cw *cameraWorld) build(e *Engine) {
 	if pv == nil || pv.stage == nil || pv.stage.Stage == nil || e == nil || e.FS == nil {
 		return
 	}
+	if sc := pv.stage.Scene; sc != nil {
+		cw.translucent = make([]bool, len(pv.stage.Stage.Props))
+		sc.TranslucentProps = cw.translucent
+	}
 	model := e.stagePropModel()
+	types, _ := loadObjectTypes(e.FS)
 	stageDir := path.Dir(strings.ReplaceAll(pv.stage.Prefix, "\\", "/"))
 	type smoTris struct{ v [][3]float32 }
 	cache := map[string]*smoTris{}
-	for _, prop := range pv.stage.Stage.Props {
-		if vegetationProp(prop) {
+	for pi, prop := range pv.stage.Stage.Props {
+		transp := stagePropTransparent(types, prop)
+		if vegetationProp(prop) && !transp {
 			continue
 		}
 		file := prop.ObjectFile
@@ -149,7 +168,7 @@ func (cw *cameraWorld) build(e *Engine) {
 				}
 			}
 		}
-		bm := boomMesh{c: [3]float32{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2}}
+		bm := boomMesh{c: [3]float32{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2}, prop: pi, transp: transp}
 		bm.r = float32(math.Sqrt(float64(sq(hi[0]-lo[0])+sq(hi[1]-lo[1])+sq(hi[2]-lo[2])))) / 2
 		for i := 0; i+2 < len(w); i += 3 {
 			e1, e2 := sub3f(w[i+1], w[i]), sub3f(w[i+2], w[i])
@@ -217,7 +236,13 @@ func (cw *cameraWorld) cast(a, b [3]float32) (boomHit, bool) {
 			}
 		}
 	}
-	// Static stage meshes (Moller-Trumbore, both faces).
+	// Static stage meshes (Moller-Trumbore, both faces). A CanTransparent
+	// object crossed by the ray is listed translucent (0x5AE590 on, alpha
+	// 0x60) and does not shorten the boom; the refresh 0x4258F0 turns the
+	// mode off for objects no longer crossed, so the list is rebuilt per cast.
+	for i := range cw.translucent {
+		cw.translucent[i] = false
+	}
 	for i := range cw.meshes {
 		m := &cw.meshes[i]
 		if !segSphere(a, d, m.c, m.r) {
@@ -225,7 +250,15 @@ func (cw *cameraWorld) cast(a, b [3]float32) (boomHit, bool) {
 		}
 		for j := range m.tris {
 			tr := &m.tris[j]
-			if t, ok := segTri(a, d, tr); ok && t < best.frac {
+			t, ok := segTri(a, d, tr)
+			if !ok {
+				continue
+			}
+			if m.transp {
+				cw.markTranslucent(m.prop)
+				break
+			}
+			if t < best.frac {
 				best = boomHit{frac: t, n: tr.n, world: true}
 			}
 		}

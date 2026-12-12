@@ -42,6 +42,14 @@ type unitsHost struct {
 	// set_idle's 0x508B90 body.
 	SearchRand func(n int) int
 	IdleHook   func(u int)
+	// SearchHook answers search_for_unit before the record search when it
+	// reports ok (the AI runtime: 'E', 'S', 'T' on its units, search_unit.go).
+	SearchHook func(u int, filter string, rng, fromLeader, place, a1, a2 int) (int, bool)
+	// TargetHook runs after set_unit_target_unit_recno stored +0x2D7, so the
+	// AI runtime's target follows the script write.
+	TargetHook func(u, t int)
+	// UniqueGot is the unique item registry B+0x71C (list A, unique_drop.go).
+	UniqueGot []uint16
 	// TaskSet runs after a task was stored (0x527FB0 tail: order queue
 	// dropped, task 15 forces a think); the AI runtime installs it.
 	TaskSet func(u, task int)
@@ -79,28 +87,22 @@ type unitsHost struct {
 	// use from the mounted data (an engine shares one copy).
 	Levels func() *entities.LevelTable
 	levels *entities.LevelTable
-	// Skills is the player-wide skill table (0x531360); std loads the
-	// STD.SET UPGRADE/UPITEM lists on first use. Only the four hero types
-	// feed it [H: the original does it for every leveling unit].
-	Skills *entities.SkillTable
+	// std holds the STD.SET UPGRADE/UPITEM lists, loaded on first use. The
+	// skill tables themselves are per unit (unitSkills).
 	std    *resources.STDSet
 	stdTry bool
 }
 
-// heroUpRows is the resolved UPGRADE list of a hero unit type (nil for any
-// other type or without data).
-func (h *unitsHost) heroUpRows(code string) []entities.UpRow {
-	// The list name is unit.res UpgradeList (JOAN, JEAN, LA_HIRE ... = UPGRADE CODE).
+// upRows is the resolved UPGRADE list of a unit type: unit.res UpgradeList
+// names an UPGRADE CODE (unit type +0x169 = 0x531DF0, case-insensitive), for
+// troops too (i46 3: the M1 autosave holds troop lists). nil without data or
+// when the name resolves to no list [H: 0x531DF0 returns 0 and 0x531E70 then
+// reads the record before the table; the port gives such a type no list].
+// A type without the key uses its own code [H].
+func (h *unitsHost) upRows(code string) []entities.UpRow {
 	list := code
 	if ut, ok := h.utypes.ByCode(code); ok && ut.Def.Raw["upgradelist"] != "" {
 		list = ut.Def.Raw["upgradelist"]
-	}
-	isHero := false
-	for _, c := range heroTypeCodes {
-		isHero = isHero || strings.EqualFold(c, code)
-	}
-	if !isHero {
-		return nil
 	}
 	if h.std == nil && !h.stdTry && h.fsys != nil {
 		h.stdTry = true
@@ -109,15 +111,72 @@ func (h *unitsHost) heroUpRows(code string) []entities.UpRow {
 	if h.std == nil {
 		return nil
 	}
-	rows, _ := h.std.UpgradeTableByCode(list)
+	rows, ok := h.std.UpgradeTableByCode(list)
+	if !ok {
+		return nil
+	}
 	return entities.ResolveUpRows(h.std, rows)
 }
 
-func (h *unitsHost) skillTable() *entities.SkillTable {
-	if h.Skills == nil {
-		h.Skills = &entities.SkillTable{}
+// skillListMark is the value written to the unit's skill list pointer
+// (+0x1AA, saved as SubPtr4) once the list exists. The original stores a heap
+// pointer; its loader only tests it for zero (0x47E640 writes the count and
+// entries only when it is non-zero) [H: any non-zero value].
+const skillListMark = 1
+
+// unitSkills decodes the skill table of a unit: the list object at unit
+// +0x1AA (0x531360 count, 0x5313A0 entry), saved per unit by 0x47E640 as the
+// SubPtr4 pointer plus 8-byte entries {i16 item (UPITEM index, 1-based),
+// slots, taken, learned} (i46 3). The table is a copy; storeUnitSkills writes
+// it back.
+func unitSkills(u *entities.Unit) *entities.SkillTable {
+	t := &entities.SkillTable{}
+	if u == nil || binary.LittleEndian.Uint32(u.SubPtr4[:]) == 0 {
+		return t
 	}
-	return h.Skills
+	for _, e := range u.SubPtr4Arr {
+		t.Entries = append(t.Entries, skillEntry(e))
+	}
+	return t
+}
+
+func skillEntry(e [8]byte) entities.SkillEntry {
+	g := func(o int) int { return int(int16(binary.LittleEndian.Uint16(e[o:]))) }
+	return entities.SkillEntry{Item: g(0), Slots: g(2), Taken: g(4), Learned: g(6)}
+}
+
+// storeUnitSkills writes t into the unit's saved skill list. An empty table
+// leaves a unit without a list untouched (0x5313D0 allocates on the first
+// entry).
+func storeUnitSkills(u *entities.Unit, t *entities.SkillTable) {
+	if u == nil || t == nil {
+		return
+	}
+	if len(t.Entries) == 0 && binary.LittleEndian.Uint32(u.SubPtr4[:]) == 0 {
+		return
+	}
+	binary.LittleEndian.PutUint32(u.SubPtr4[:], skillListMark)
+	u.SubPtr4Arr = u.SubPtr4Arr[:0]
+	for _, e := range t.Entries {
+		var b [8]byte
+		for i, v := range [4]int{e.Item, e.Slots, e.Taken, e.Learned} {
+			binary.LittleEndian.PutUint16(b[2*i:], uint16(int16(v)))
+		}
+		u.SubPtr4Arr = append(u.SubPtr4Arr, b)
+	}
+}
+
+// skillsOf returns a copy of unit u's skill table (empty for an unknown unit).
+func (h *unitsHost) skillsOf(u int) *entities.SkillTable {
+	up, _ := h.ents.Units.Get(int32(u))
+	return unitSkills(up)
+}
+
+// putSkills stores t as unit u's skill table.
+func (h *unitsHost) putSkills(u int, t *entities.SkillTable) {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		storeUnitSkills(up, t)
+	}
 }
 
 // levelTable is the LEVEL table (nil without game data: XP then never levels).
@@ -333,8 +392,26 @@ func levelOr1(l int) int {
 // initPlaced writes the .uni treasure: the item type (by code) into +0x1C5 and
 // its level into +0x1C7; TreasureLevel -1 (or unset) takes the item's default
 // level (0x4A36C0 / item record +0x36).
+//
+// 0x558A60:142-198 resolves the name as a DROPITEM.RES list first (0x463ED0,
+// case-insensitive 0x7C07B0): a list draws the treasure and its level with
+// 0x464030 (game stream 0xA45FA8; TreasureLevel is then ignored). Only a name
+// that is no list is looked up as an item code (0x4A36C0). A name that is
+// neither (S5L1_4.stg "fd_bread_meat") writes nothing, so the spawn roll of
+// rollDrop stays (i48 8). "none" is no list and no item either.
 func (h *unitsHost) initPlaced(u *entities.Unit, pl resources.UnitPlacement) {
 	if pl.Treasure == "" || strings.EqualFold(pl.Treasure, "none") {
+		return
+	}
+	if l := h.drops.Index(pl.Treasure); l != 0 {
+		if h.DropRand == nil {
+			return // no draw stream: no list draw [H]
+		}
+		id, lvl := h.drops.Draw(l, h.DropRand)
+		putU16(u.Raw[:], 0x1C5, uint16(id)) // 0x464030 writes 0 when nothing is drawn
+		if id != 0 {
+			putU16(u.Raw[:], 0x1C7, uint16(lvl))
+		}
 		return
 	}
 	id := h.ItemTypeID(pl.Treasure)
@@ -413,11 +490,14 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	}
 	u.SyncFromRaw()
 	h.rollDrop(u, r)
-	// 0x4F8550: level-0 upgrades become slots and are taken at once.
-	if rows := h.heroUpRows(code); rows != nil {
-		st := h.skillTable()
+	// 0x4F8550: 0x523240(0) makes the level-0 upgrades of the type's list
+	// slots on the unit's own table (+0x1AA), then every entry is taken once
+	// (0x531520 -> 0x5315A0), so they are learned at creation (i46 3).
+	if rows := h.upRows(code); rows != nil {
+		st := unitSkills(u)
 		st.Unlock(0, rows)
 		st.AutoTake()
+		storeUnitSkills(u, st)
 	}
 }
 
@@ -770,10 +850,12 @@ func (h *unitsHost) AddExperience(u, xp int) {
 		if gained > 0 {
 			// 0x523240 runs with the OLD level of every step of the loop.
 			if ut, ok := h.utypes.ByID(int(up.Raw[entities.UnitOffType]) | int(up.Raw[entities.UnitOffType+1])<<8); ok {
-				if rows := h.heroUpRows(ut.Code); rows != nil {
+				if rows := h.upRows(ut.Code); rows != nil {
+					st := unitSkills(up)
 					for l := max(before, 1); l < max(before, 1)+gained; l++ {
-						h.skillTable().Unlock(l, rows)
+						st.Unlock(l, rows) // the unit's own table (i46 3)
 					}
+					storeUnitSkills(up, st)
 				}
 			}
 			if h.OnLevelUp != nil {

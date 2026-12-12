@@ -15,9 +15,33 @@ func oneVertMorph() *Morph {
 
 func TestMorphInstant(t *testing.T) {
 	m := oneVertMorph()
-	m.SetWeights([]float32{0.5, 0.25})
+	m.SetWeights([]float32{0.5, 0.25}, 40)
 	if m.Cur[0] != ([3]float32{5, 5, 0}) {
 		t.Fatalf("cur = %v", m.Cur[0])
+	}
+	// 0x5C9120 also sets start = end = now, duration 0.
+	if m.Start != 40 || m.End != 40 || m.Dur != 0 {
+		t.Fatalf("times %d %d %d", m.Start, m.End, m.Dur)
+	}
+}
+
+// TestMorphAnimWritesOut: an .MA-driven morph (instant sets every step)
+// writes its vertices out on every new clock value (0x5C8960 with the
+// 0x5C9120 times), following the weight curve.
+func TestMorphAnimWritesOut(t *testing.T) {
+	m := oneVertMorph()
+	m.MA = &MorphAnim{Duration: 1000, Tracks: [][]MorphKey{{{T: 0, W: 0}, {T: 1000, W: 1}}, nil}}
+	if !m.Step(500) {
+		t.Fatal("no write-out")
+	}
+	if math.Abs(float64(m.Cur[0][0]-5)) > 1e-4 {
+		t.Fatalf("t 500: %v", m.Cur[0])
+	}
+	if m.Step(500) {
+		t.Fatal("second call at the same clock wrote out")
+	}
+	if !m.Step(750) || math.Abs(float64(m.Cur[0][0]-7.5)) > 1e-4 {
+		t.Fatalf("t 750: %v", m.Cur[0])
 	}
 }
 

@@ -77,8 +77,7 @@ type saveSession struct {
 	scheme int32
 
 	profile   savecompat.ProfileView
-	listA     []uint16 // the profile lists copied into B at mission start
-	listB     []uint16
+	listB     []uint16               // profile list B copied into B at mission start (list A: unitsHost.UniqueGot)
 	worldSrc  savecompat.WorldSource // test override of the section 3 recipe, nil = synthWorld
 	shadow    saveShadow
 	textTab   map[string]string
@@ -124,7 +123,7 @@ func missingSaveState() []string {
 		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H]), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine is approximated (fade-in length open [H], Finish notifications, pinning not modelled)",
 		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; whether a node unload deletes its triggers is open",
 		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [H], heap pointers are zero/constant; facilities = BARRACK (1) and SHOP (2) from the .pla, RECRUIT/WORKSHOP class ids are open and skipped, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
-		"B: bribed counters, profile lists A/B changes (carried from the load only)",
+		"B: bribed counters, profile list B changes (carried from the load only)",
 		"profile roster (surviving heroes with inventories) between missions",
 		"calendar day roll-over, section 2 speed (always 1.0)",
 		"recno-keyed script side state (WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags) has no section of its own in the original: it lives in the unit/item/facility records of sections 8-13 and is lost unless mirrored there",
@@ -214,7 +213,7 @@ func (s *saveSession) battleView() savecompat.BattleView {
 		Result: uint8(ws.Result), Gold: int32(ws.Gold), DelayBeforeWin: uint32(ws.DelayBeforeWin), WinSince: uint32(ws.WinSince),
 		StopUnits:   s.stopUnits,
 		TotalPlayMs: uint32(s.totalPlayMs(clock)),
-		ListA:       s.listA, ListB: s.listB,
+		ListA:       s.m.UniqueGot, ListB: s.listB, // list A is the live unique registry (unique_drop.go)
 	}
 	for i := range b.CountTime {
 		b.CountTime[i] = uint32(ws.CountTime[i])
@@ -270,7 +269,7 @@ func (s *saveSession) applyBattle(b savecompat.BattleView) {
 	ws.Misc.GeneralCount, ws.Misc.Challenge = int(b.GeneralCount), b.Challenge
 	ws.Result, ws.Gold = int(b.Result), int(b.Gold)
 	ws.DelayBeforeWin, ws.WinSince = int(b.DelayBeforeWin), int64(b.WinSince)
-	s.listA, s.listB = append([]uint16(nil), b.ListA...), append([]uint16(nil), b.ListB...)
+	s.m.UniqueGot, s.listB = append([]uint16(nil), b.ListA...), append([]uint16(nil), b.ListB...)
 	s.stopUnits = b.StopUnits
 	// 0x41EA60: the mission real-time clock restarts at the load.
 	ws.Misc.RealStart = s.m.Clock()

@@ -125,7 +125,7 @@ func TestGameOverIdlesWorldOnce(t *testing.T) {
 	ps.gameOver() // a second call is a no-op (+0x9EC)
 }
 
-// grantSkill appends a taken UPITEM skill to the player skill table.
+// grantSkill appends a taken UPITEM skill to the hero's skill table.
 func grantSkill(t *testing.T, ps *playSession, code string) {
 	t.Helper()
 	uh := ps.mp.script.unitsHost
@@ -134,8 +134,9 @@ func grantSkill(t *testing.T, ps *playSession, code string) {
 	}
 	for i, r := range uh.std.UpItem {
 		if strings.EqualFold(strings.TrimSpace(r.Code), code) {
-			st := uh.skillTable()
+			st := uh.skillsOf(int(ps.recno))
 			st.Entries = append(st.Entries, entities.SkillEntry{Item: i + 1, Slots: 1, Taken: 1, Learned: 1})
+			uh.putSkills(int(ps.recno), st)
 			return
 		}
 	}

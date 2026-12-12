@@ -177,7 +177,7 @@ LOS runs from `(u.x, u.y, u.z + eye)` to the candidate's feet. It uses `0x560D80
 
 ---
 
-> **Correction (2026-12-12):** the earlier wording of Q2 mode 1 said class-0 candidates at `r >= 400` are not auto-taken. The decompile of `0x54B480` (dq.py f, line 483) reads `if ((float)(param_3 * param_3) <= local_68) { local_68 = local_ac; local_78 = recno; }`. The left side is the unreduced `r*r`, never `rc*rc` (`rc = trunc(r/1.2)` is used only by the range gate `d2 > rc*rc` before the selection). While `bestD` is still `r*r` the first accepted candidate is therefore taken for every class. Checked against the dump on this date. The Go port should not skip the auto-take for class 0.
+> **Correction (2026-12-12):** param_3 is saved to local_c0 and, for a class-0 candidate with param_3 > 399, reassigned to a reduced range (line 458). The range gate at line 460 and the mode-1 take test at line 483 both use param_3*param_3, i.e. the reduced range for class 0. Because the best distance local_68 starts at the full r squared (line 256), the first class-0 candidate inside the reduced range is taken. The report's original statement that such a candidate is not auto-taken was wrong; an interim correction that said the unreduced range is compared was also wrong.
 
 ## Q3. Formation slot vs own target for a team member
 

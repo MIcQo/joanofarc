@@ -23,7 +23,9 @@ func (h *unitsHost) GiveItem(u, typeID, level, qty int, _ bool) {
 	if d == nil {
 		return
 	}
-	d.AddItem(typeID, level, qty, [3]uint32{}) // bag first, the troop bag second (i32 3.2)
+	if d.AddItem(typeID, level, qty, [3]uint32{}) != 0 { // bag first, the troop bag second (i32 3.2)
+		h.noteUnique(typeID) // 0x65C770 -> 0x50FD90 -> 0x495F40 -> 0x472620 (unique_drop.go)
+	}
 	encodeInventory(up.Equipment, d)
 	if h.equipDirty == nil {
 		h.equipDirty = map[int]bool{}

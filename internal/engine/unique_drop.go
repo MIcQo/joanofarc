@@ -28,6 +28,17 @@ func (m *missionScript) DropUnique(u int) {
 	if id <= 0 {
 		return
 	}
+	// 0x50AFE0: a unique treasure already handed out is re-rolled and the
+	// result written back to +0x1C5 / +0x1C7.
+	lvl := rdI16(up.Raw[:], unitOffTreasureV)
+	if nid, nlvl := m.rerollUnique(id, lvl); nid != id || nlvl != lvl {
+		id = nid
+		putU16(up.Raw[:], unitOffTreasure, uint16(id))
+		putU16(up.Raw[:], unitOffTreasureV, uint16(nlvl))
+		if id <= 0 {
+			return // [H] the original creates item 0; the port drops nothing
+		}
+	}
 	rec := m.NewItem(id)
 	it, ok := m.ents.Items.Get(int32(rec))
 	if !ok {
@@ -42,4 +53,58 @@ func (m *missionScript) DropUnique(u int) {
 		m.fac = &facilityRuntime{}
 	}
 	m.fac.UniqueDrops++
+}
+
+// Unique item registry: game B+0x71C / +0x720, list A of i11 6 (u16 item
+// type ids), copied from the profile at mission start and saved in the
+// battle section (saveSession reads and writes unitsHost.UniqueGot).
+//   - 0x472620 appends a type id (no duplicates) when 0x495F40 puts an item
+//     whose type has UniqueItem (+0x25B) into a unit's inventory;
+//   - 0x472740 tests whether a type id is in the list;
+//   - the death drop 0x50AFE0 and the box drop 0x48BA70 replace a unique
+//     treasure that was already handed out by a draw from the DROPITEM.RES
+//     list "unique_random_list" (0x463ED0 -> 0x464100 -> 0x464030, game
+//     stream 0xA45FA8): the drawn id and level overwrite the stored ones.
+
+// uniqueItem is the item type's UniqueItem flag (+0x25B).
+func (h *unitsHost) uniqueItem(id int) bool {
+	return h.items != nil && id >= 1 && id <= len(h.items.Items) && h.items.Items[id-1].UniqueItem
+}
+
+// uniqueHandedOut is 0x472740.
+func (h *unitsHost) uniqueHandedOut(id int) bool {
+	for _, v := range h.UniqueGot {
+		if int(v) == id {
+			return true
+		}
+	}
+	return false
+}
+
+// noteUnique is the 0x495F40 tail: a unique item type joins the registry
+// (0x472620).
+func (h *unitsHost) noteUnique(id int) {
+	if !h.uniqueItem(id) || h.uniqueHandedOut(id) {
+		return
+	}
+	h.UniqueGot = append(h.UniqueGot, uint16(id))
+}
+
+// rerollUnique is the 0x50AFE0 / 0x48BA70 check: a unique treasure already
+// handed out becomes a draw from unique_random_list. Without a draw stream
+// (DropRand nil) or without the list the treasure is kept [H]; an empty draw
+// yields id 0 and the old level (0x464030 writes only the id).
+func (h *unitsHost) rerollUnique(id, level int) (int, int) {
+	if !h.uniqueItem(id) || !h.uniqueHandedOut(id) || h.DropRand == nil {
+		return id, level
+	}
+	l := h.drops.Index("unique_random_list")
+	if l == 0 {
+		return id, level
+	}
+	nid, nlvl := h.drops.Draw(l, h.DropRand)
+	if nid == 0 {
+		return 0, level
+	}
+	return nid, nlvl
 }

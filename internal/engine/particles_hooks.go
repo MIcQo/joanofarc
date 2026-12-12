@@ -1,7 +1,11 @@
 package engine
 
 import (
+	"strings"
+
 	"joanofarc/internal/animation"
+	"joanofarc/internal/platform"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
 )
@@ -14,16 +18,24 @@ import (
 // StartTime ms and ending EndTime ms from now. Slot use:
 //   - 0 and 1: the action start (0x501190 after 0x50DB80 posted the action
 //     sounds); slot 1 is attached to the unit actor (0x41BD60 / 0x41B0D0);
-//   - 2 and 3: weapon emitters (0x4991E0, weapon type +0x1D5/+0x1D6) [not
-//     ported: they follow the weapon model];
+//   - 2 and 3: weapon emitters (0x4991E0, weapon type +0x1D5/+0x1D6): at the
+//     weapon item position, attached to the weapon actor node; the port
+//     places them at the unit and attaches them to the unit [H: no weapon
+//     node in the simulation; the two-handle reuse of 0x4991E0 is not
+//     modelled];
 //   - 4: on the victim when a melee hit is not blocked (0x5048B0);
 //   - 5 of the DEFEND script: on the blocking victim (0x5048B0, 0x5051E0).
 // The record's EmitterFlag (+0x75) gates every slot; a "none" name or a
-// script that does not exist spawns nothing (0x4C2060 returns 0).
+// script that does not exist spawns nothing (0x4C2060 returns 0). A record
+// with TerrainEmitterFlag (+0x76) takes the terrain path of 0x41B640
+// (terrainSlot), also run every update for the hero's current action by
+// 0x416680 (terrainFX).
 
 const (
 	fxSlotStart    = 0
 	fxSlotAttached = 1
+	fxSlotWeapon0  = 2
+	fxSlotWeapon1  = 3
 	fxSlotHit      = 4
 	fxSlotBlock    = 5
 )
@@ -47,8 +59,27 @@ func (cb *combatSim) spawnSlot(h *resources.AnimScript, slot int, cu *cunit, att
 	if !em.Used() {
 		return
 	}
+	name := em.FileName
+	if h.TerrainEmitterFlag != 0 {
+		if name = cb.ps.terrainScript(h, slot, cu.rec, cb.pos(cu)); name == "" {
+			return
+		}
+		attach = attach || em.LockType != 0
+	}
 	off := [3]float32{em.X, em.Y, em.Z}
-	f := fx.spawn(em.FileName, cb.pos(cu), off, cb.heading(cu), em.StartTime, em.EndTime, 0)
+	yaw := cb.heading(cu)
+	if slot == fxSlotWeapon0 || slot == fxSlotWeapon1 {
+		yaw = 0 // 0x4991E0 passes yaw 0 (push at 0x502314)
+	}
+	f := fx.spawn(name, cb.pos(cu), off, yaw, em.StartTime, em.EndTime, 0)
+	if f != nil && slot != fxSlotWeapon0 && slot != fxSlotWeapon1 {
+		// 0x41A2A0 sets the unit's emitter clock +0x3A4 on every 0x41B640
+		// spawn (the terrain gate reads it).
+		if fx.dustAt == nil {
+			fx.dustAt = map[int]uint32{}
+		}
+		fx.dustAt[cu.rec] = uint32(cb.ps.mm.clock)
+	}
 	if f == nil || !attach {
 		return
 	}
@@ -67,6 +98,95 @@ func (cb *combatSim) actionStartFX(cu *cunit, act *animation.Action) {
 	}
 	cb.spawnSlot(&act.Hit.AnimScript, fxSlotStart, cu, false)
 	cb.spawnSlot(&act.Hit.AnimScript, fxSlotAttached, cu, true)
+	// 0x501190 then the weapon slots 2 and 3 (0x4991E0, yaw 0 pushed at
+	// 0x502314), only when the hand item exists and has an actor (+0x86)
+	// [H: taken as the unit showing a weapon model; attached to the unit,
+	// not the weapon node].
+	if cb.hasWeaponModel(cu) {
+		cb.spawnSlot(&act.Hit.AnimScript, fxSlotWeapon0, cu, true)
+		cb.spawnSlot(&act.Hit.AnimScript, fxSlotWeapon1, cu, true)
+	}
+}
+
+// hasWeaponModel reports whether unit cu shows a weapon model (the hand
+// item with an actor, 0x501190 gate local_48 / +0x86) [H].
+func (cb *combatSim) hasWeaponModel(cu *cunit) bool {
+	if cu.act != nil {
+		return len(cu.act.weapons) > 0
+	}
+	ps := cb.ps
+	return ps.pv != nil && ps.hero != nil && ps.hero.weapon != nil
+}
+
+// terrainScript is the terrain gate and name of 0x41B640 for slot of a
+// TerrainEmitterFlag record and unit rec at pos; "" when nothing spawns:
+//   - the unit made a terrain emitter less than MinSeparateDist ms ago
+//     (unit +0x3A4, compared as milliseconds);
+//   - the unit stands below a water surface (0x469D10);
+//   - the unit is not the controlled hero (DAT_00A5B9E8);
+//   - it rains or snows (0x41BF10(1) / (2));
+//   - the ground texture is "none" (0x560EE0, case-insensitive).
+//
+// The name is "<slot name>_" + mud | snow | other (strstr on the ground
+// texture name, case-sensitive, mud first) + ".txt", and must exist. On
+// success the unit's terrain clock is set (0x41A2A0 writes +0x3A4). [H] the
+// mount checks of the ridden mount (+0x1FE / +0x20E) are not modelled.
+func (ps *playSession) terrainScript(h *resources.AnimScript, slot, rec int, pos [3]float32) string {
+	fx := ps.fx()
+	if fx == nil || slot >= len(h.Emitters) || ps.mp == nil || ps.pv == nil || ps.pv.stage == nil {
+		return ""
+	}
+	em := h.Emitters[slot]
+	now := uint32(ps.mm.clock)
+	if fx.dustAt == nil {
+		fx.dustAt = map[int]uint32{}
+	}
+	if now-fx.dustAt[rec] < uint32(int32(em.MinSeparateDist)) {
+		return ""
+	}
+	if inWater(ps.waterRegions(), pos) || rec != int(ps.recno) {
+		return ""
+	}
+	if ps.raining() || (ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Snow) {
+		return ""
+	}
+	tex := terrainTextureAt(ps.pv.stage.GRI, pos[0], pos[1])
+	if strings.EqualFold(tex, "none") {
+		return ""
+	}
+	kind := "other"
+	switch {
+	case strings.Contains(tex, "mud"):
+		kind = "mud"
+	case strings.Contains(tex, "snow"):
+		kind = "snow"
+	}
+	name := strings.TrimSpace(em.FileName) + "_" + kind + ".txt"
+	if fx.def(name) == nil {
+		return ""
+	}
+	return name
+}
+
+// terrainFX is the terrain part of 0x416680 for the controlled hero, run
+// every update outside RTS mode: when the current action's record has
+// EmitterFlag, TerrainEmitterFlag and a slot 0 name other than "none", slot
+// 0 goes through 0x41B640 (terrainScript) at the hero, attached by its lock
+// type. [H] the water splash of 0x416680 needs a water box with two
+// ParticleEffect entries (box +0x2C >= 2, script entry count - 1); no
+// shipped CreateWater block has a second entry, so it never fires and is
+// not ported.
+func (ps *playSession) terrainFX() {
+	if ps.rts.Active || ps.cb == nil || ps.current == nil || ps.current.Hit == nil {
+		return
+	}
+	h := &ps.current.Hit.AnimScript
+	if h.EmitterFlag == 0 || h.TerrainEmitterFlag != 1 || len(h.Emitters) == 0 || !h.Emitters[0].Used() {
+		return
+	}
+	if cu := ps.cb.get(int(ps.recno)); cu != nil {
+		ps.cb.spawnSlot(h, fxSlotStart, cu, false)
+	}
 }
 
 // hitFX spawns slot 4 of the attacker's script on the victim.
@@ -107,37 +227,95 @@ func (ps *playSession) levelUpFX(rec int) {
 	}
 }
 
-// weatherFX keeps the rain.txt / snow.txt emitters of the weather object
-// (0x68B380 / 0x68B600, created once by 0x689CA0, stepped by 0x68A170): while
-// it rains the rain emitter sits 250 above the controlled hero (above the
-// mount when riding, [H] the mount height is not added), while it snows the
-// snow emitter at 250 - 250 = the hero height; the other one stops and its
-// particles run out. [H] the kind 4 shelter gate (0x60D5F0) and the water
-// ripple emitter (ripple.txt, 0x68B900) are not ported.
-func (ps *playSession) weatherFX() {
+// Weather emitters of the weather object 0x689CA0 (rain 0x68B380, snow
+// 0x68B600, ripple 0x68B900): they live outside the emitter manager and are
+// stepped by the weather update 0x68A170 itself (0x675E90 with the frame
+// time), only while their kind is on and the hero is outside a shelter;
+// otherwise they are frozen and not drawn (0x68A010 detaches the planes,
+// 0x42CF20(0) hides them) [C].
+const (
+	fxRain = iota
+	fxRipple
+	fxSnow
+)
+
+var weatherScripts = [...]string{fxRain: "rain.txt", fxRipple: "ripple.txt", fxSnow: "snow.txt"}
+
+// weatherSys returns weather emitter i, made on first use (nil when the
+// script does not exist). The ripple starts stopped [H: 0x68B900 sets the
+// started flag 0x41B170 but never 0x677250].
+func (fx *particleFX) weatherSys(i int) *fxSystem {
+	if fx == nil {
+		return nil
+	}
+	if s := fx.weather[i]; s != nil {
+		return s
+	}
+	d := fx.def(weatherScripts[i])
+	if d == nil {
+		return nil
+	}
+	s := &fxSystem{sys: rendering.NewPSystem(d, [3]float32{}, 0, 0, 0, 0), meshes: make([]platform.MeshID, len(d.Seqs))}
+	if i == fxRipple {
+		// Started but stopped, so StepDirect does not start it.
+		s.sys.Restart(0)
+		s.sys.Stop()
+	}
+	fx.weather[i] = s
+	return s
+}
+
+// stepWeatherFX is the particle part of one 0x68A170(kind) call: kind 1 rain
+// (rain emitter 250 above the hero, then roll() - the lightning roll - then
+// the ripple), kind 2 snow (at the hero height). It returns whether kind 1
+// ran its body (the lightning roll is made in between by the caller via
+// roll). [H] the kind 4 shelter areas (0x60D5F0) are not modelled (never
+// sheltered) and the mount height (+0x218 of the ridden mount) is not added.
+func (ps *playSession) stepWeatherFX(kind int, on bool, dtMs int, roll func()) {
 	fx := ps.fx()
-	if fx == nil || ps.mp == nil || ps.mp.env == nil {
+	heroOK := !ps.heroDead() // 0x428B70(hero) == 0 and the hero actor
+	idx := fxRain
+	if kind == 2 {
+		idx = fxSnow
+	}
+	if !on {
+		// 0x68A010: the planes of a kind that is off are detached.
+		if fx != nil && fx.weather[idx] != nil {
+			fx.weather[idx].sys.Hidden = true
+		}
+		if kind == 1 && fx != nil && fx.weather[fxRipple] != nil {
+			fx.weather[fxRipple].sys.Hidden = true
+		}
 		return
 	}
-	kind := ps.mp.env.Weather.Kind
-	for _, w := range [...]struct {
-		tag, script string
-		on          bool
-		dz          float32
-	}{{"weather:rain", "rain.txt", kind == world.Rain, 250}, {"weather:snow", "snow.txt", kind == world.Snow, 0}} {
-		f := fx.byTag(w.tag)
-		switch {
-		case w.on && f == nil:
-			dz := w.dz
-			if f = fx.spawn(w.script, ps.pos, [3]float32{0, 0, dz}, 0, 0, 0, 0); f != nil {
-				f.tag = w.tag
-				f.attach = func() ([3]float32, bool) {
-					return [3]float32{ps.pos[0], ps.pos[1], ps.pos[2] + dz}, true
-				}
+	g := ps.cb.rng
+	if kind == 1 {
+		if heroOK {
+			if s := fx.weatherSys(fxRain); s != nil {
+				s.sys.Pos = [3]float32{ps.pos[0], ps.pos[1], ps.pos[2] + 250}
+				s.sys.Hidden = false
+				s.sys.StepDirect(dtMs, fx.nowMs, g)
 			}
-		case !w.on && f != nil:
-			f.sys.Stop()
-			f.tag, f.attach = "", nil
+			if roll != nil {
+				roll() // 0x590660 > 0.999 -> 0x68C600(rand(2, 5))
+			}
+			if s := fx.weatherSys(fxRipple); s != nil {
+				// 0x469D10 at the hero: a water box with its byte +2 set
+				// restarts the ripple at the water z + 0.1, else it stops.
+				// [H] byte +2 is taken as the CreateWater "Ripple" key, 0 in
+				// every shipped block, so the ripple never emits.
+				s.sys.Stop()
+				s.sys.Hidden = false
+				s.sys.StepDirect(dtMs, fx.nowMs, g)
+			}
+		}
+		return
+	}
+	if heroOK {
+		if s := fx.weatherSys(fxSnow); s != nil {
+			s.sys.Pos = ps.pos
+			s.sys.Hidden = false
+			s.sys.StepDirect(dtMs, fx.nowMs, g)
 		}
 	}
 }

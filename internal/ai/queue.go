@@ -11,12 +11,22 @@ type Order struct {
 	Deadline uint32 // clock + timeoutMs
 	Team     bool
 	Issuer   int
+	// Restart is set on the running order when Add restarted it in place
+	// (APPROACH_ENEMY with new params, 0x4BAC60 -> 0x4378A0); the executor
+	// clears it and starts over.
+	Restart bool
 }
 
 // OrderQueue is the per-unit queue (unit +0x2A1). Higher priority sorts first,
 // FIFO among equals. TODO(ghidra g5): sort direction of 0x4BAE70 inferred from
 // "head is promoted / higher priority pre-empts".
-type OrderQueue struct{ items []Order }
+type OrderQueue struct {
+	items []Order
+	// Cur is the unit's running order (unit +0x1D record), nil when none.
+	// The port keeps the running order in items as well; the World sets Cur
+	// before handing the queue out so Add can tell current from pending.
+	Cur *Order
+}
 
 func (q *OrderQueue) Len() int        { return len(q.items) }
 func (q *OrderQueue) Clear()          { q.items = nil }
@@ -40,13 +50,29 @@ func (q *OrderQueue) Head() (Order, bool) {
 	return q.items[0], true
 }
 
-// Add de-duplicates an identical order id (refreshing params and deadline;
-// priority and flag stay [C i38 2.3]) otherwise inserts sorted by priority
-// (0x4BAC60).
+// Add is the order insert 0x4BAC60 (i44 Q3, i48 2). The kind compare
+// 0x4BB9D0 tests the kind dword only:
+//   - same kind as the running order (Cur): ignored, except BLOCK (4), whose
+//     deadline is refreshed, and APPROACH_ENEMY (12) with a changed p1, p2
+//     or p3, which takes the new p1..p4 and restarts (0x4378A0: the unit
+//     stops and idles, the executor starts over; priority and deadline stay);
+//   - same kind already pending: ignored (the in-place refresh after the
+//     pending scan is dead code);
+//   - otherwise inserted sorted by priority, FIFO among equals.
 func (q *OrderQueue) Add(o Order) {
+	if c := q.Cur; c != nil && c.ID == o.ID {
+		switch {
+		case o.ID == OrderBlock:
+			c.Deadline = o.Deadline
+			q.update(c.ID, func(e *Order) { e.Deadline = o.Deadline })
+		case o.ID == OrderApproachEnemy && (c.P[0] != o.P[0] || c.P[1] != o.P[1] || c.P[2] != o.P[2]):
+			c.P, c.Restart = o.P, true
+			q.update(c.ID, func(e *Order) { e.P = o.P })
+		}
+		return
+	}
 	for i := range q.items {
 		if q.items[i].ID == o.ID {
-			q.items[i].P, q.items[i].Deadline = o.P, o.Deadline
 			return
 		}
 	}
@@ -57,6 +83,16 @@ func (q *OrderQueue) Add(o Order) {
 	q.items = append(q.items, Order{})
 	copy(q.items[i+1:], q.items[i:])
 	q.items[i] = o
+}
+
+// update applies fn to the queued entry of kind id (the running order's copy).
+func (q *OrderQueue) update(id int, fn func(*Order)) {
+	for i := range q.items {
+		if q.items[i].ID == id {
+			fn(&q.items[i])
+			return
+		}
+	}
 }
 
 // SetParam rewrites param i (0..3) of the queued order with the given id: the

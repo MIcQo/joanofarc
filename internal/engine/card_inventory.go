@@ -423,6 +423,9 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 		return true, false
 	}
 	if d != c.d {
+		if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
+			sc.noteUnique(e.ID) // 0x6D8AC0 -> 0x495F40 -> 0x472620 (unique_drop.go)
+		}
 		if t.Equipment == nil {
 			t.Equipment = &entities.Equipment{}
 		}
@@ -529,10 +532,11 @@ func upKind(t string) int {
 	return 0
 }
 
-// skills returns the player skill table and the UPITEM rows.
-func (h *hudRuntime) skills(ps *playSession) (*entities.SkillTable, []resources.UpItemRow) {
+// skills returns a copy of the card unit's skill table (unit +0x1AA, per
+// unit, i46 3) and the UPITEM rows; storeUnitSkills writes a change back.
+func (h *hudRuntime) skills(ps *playSession, u *entities.Unit) (*entities.SkillTable, []resources.UpItemRow) {
 	sc := ps.mp.script
-	if sc == nil || sc.unitsHost == nil {
+	if sc == nil || sc.unitsHost == nil || u == nil {
 		return nil, nil
 	}
 	uh := sc.unitsHost
@@ -541,9 +545,9 @@ func (h *hudRuntime) skills(ps *playSession) (*entities.SkillTable, []resources.
 		uh.std, _ = resources.LoadSTDSet(uh.fsys)
 	}
 	if uh.std == nil {
-		return uh.skillTable(), nil
+		return unitSkills(u), nil
 	}
-	return uh.skillTable(), uh.std.UpItem
+	return unitSkills(u), uh.std.UpItem
 }
 
 // comboModel is 0x6F0FE0: the skill table sorted by display name, kinds
@@ -556,7 +560,7 @@ func (h *hudRuntime) comboModel(ps *playSession, u *entities.Unit) *ui.ComboMode
 	if u != nil {
 		m.ComboPoints = entities.UnitComboPoints(u)
 	}
-	st, rows := h.skills(ps)
+	st, rows := h.skills(ps, u)
 	if st == nil || rows == nil {
 		return m
 	}
@@ -603,7 +607,7 @@ func (h *hudRuntime) comboClick(ps *playSession, u *entities.Unit) {
 	m := h.comboModel(ps, u)
 	act := m.ComboClick(h.card.mx, h.card.my)
 	h.card.learnTop = m.LearnScroll
-	st, rows := h.skills(ps)
+	st, rows := h.skills(ps, u)
 	if st == nil {
 		return
 	}
@@ -627,6 +631,7 @@ func (h *hudRuntime) comboClick(ps *playSession, u *entities.Unit) {
 			h.card.learnTop = 0
 		}
 	}
+	storeUnitSkills(u, st)
 }
 
 // cardFill adds the live parts of the card model: cursor, inventory, combo

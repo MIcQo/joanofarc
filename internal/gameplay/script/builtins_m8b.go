@@ -787,6 +787,9 @@ func registerM8b(r Registry) {
 		}
 		r.s16(uTarget, a.Int(1))
 		h.Touch(TabUnit, a.Int(0))
+		if ts, ok := h.(TargetSetter); ok {
+			ts.SetUnitTarget(a.Int(0), int(s16(a.Int(1))))
+		}
 		return Int(s16(a.Int(0))), nil
 	})
 	ru("reset_unit_hp", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6568D0: HP = +0x13D (the base maximum); always 1
@@ -1656,4 +1659,11 @@ func FacingEquals(dx, dy, desiredDeg float32) bool {
 // search filter.
 func RelAngleDeg(headingRad, ux, uy, tx, ty float64) float64 {
 	return relAngleDeg(headingRad, ux, uy, tx, ty)
+}
+
+// TargetSetter is an optional UnitHost extension: the host mirrors a
+// set_unit_target_unit_recno write (+0x2D7) into its AI state, which reads
+// the target from there (i44 W4).
+type TargetSetter interface {
+	SetUnitTarget(u, t int)
 }

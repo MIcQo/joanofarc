@@ -150,6 +150,8 @@ Go spec: click-to-move style helper: a move request is refused in actions 0x3B/0
 ### 3.10 Linked unit pair (0x51A8A0, 0x459970)
 
 ANSWER: 0x51A8A0(other): with other == 0 and a link present (`+0x1F9 != 0`): clear the link, reset action (`0x508B90(0,1)`), restore the body: `model+0xB8 = type+0x1C3`, re-create the physics body with kind 6 (`0x6AF370(body, body+0x27A, 6, 0, 2, 1)`), set `+0x102 = 1`, return 1. With a valid other and no link: `+0x1F9 = other`, reset action, copy `other+0x102` into `+0x102`, `+0x3F6 = +0x3FA` (blocked-path wait reset), return 1. Otherwise 0.
+> **Correction (2026-12-12, i48 3):** the argument `0x501190` passes to `0x459970` is its own first argument (`lea 0x8(%ebp)`, `dis 0x5011C0..0x5011C7`), i.e. the new ACTION id, not an order id. The ids below are action ids (IDLE 1, WALK 0xA, RUN 0xB, T_LEFT 0xC, T_RIGHT 0xD), and "order" in this section and in the table row for 0x459970 is wrong.
+
 0x459970(order record) from 0x501190: when the unit has a link, the linked unit gets `0x501190(action, 0, 1)`: order id 10 -> 0x6A, 11 -> 0x69, 12 or 13 -> 0x69, 1 -> 0x68.
 CONFIDENCE: [C] for values; [S] that the pair is rider and mount (the function was not traced to the mount code).
 Go spec: mirror table {1: 0x68, 10: 0x6A, 11: 0x69, 12: 0x69, 13: 0x69} applied to the linked unit when the owner enters the listed id.

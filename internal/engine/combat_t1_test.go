@@ -136,7 +136,7 @@ func TestRetaliationTargetsAndAttackChanceBumps(t *testing.T) {
 	rt.ents[a.rec].target = 99
 	rt.ents[v.rec].target = 0
 	v.action = 0x1C
-	cb.onHit(v, a, !noRetargetAction(v.action), 10)
+	cb.onHit(v, a, false, 10)
 	if rt.ents[v.rec].target != 0 || rt.ents[a.rec].target != 99 || rt.ents[v.rec].seed != 70 {
 		t.Fatalf("exempt/filled: %d %d %d", rt.ents[v.rec].target, rt.ents[a.rec].target, rt.ents[v.rec].seed)
 	}

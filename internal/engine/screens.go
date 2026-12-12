@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -148,6 +149,7 @@ func (b *saveDirBackend) refresh() {
 	type item struct {
 		file string
 		slot ui.SaveSlot
+		ft   uint64 // header slot +0x108: FILETIME UTC, the sort key
 	}
 	var items []item
 	for _, e := range ents {
@@ -163,18 +165,27 @@ func (b *saveDirBackend) refresh() {
 			continue
 		}
 		items = append(items, item{e.Name(), ui.SaveSlot{Name: f.Header.SaveName(), Mission: int(f.Header.MissionNumber),
-			Saved: fileTimeToTime(f.Header.SaveTimeLocal), Auto: f.Header.AutoSaveFlag != 0}})
+			Saved: fileTimeToTime(f.Header.SaveTimeLocal), Auto: f.Header.AutoSaveFlag != 0}, f.Header.SaveTimeUTC})
 	}
-	// newest first
-	for i := 1; i < len(items); i++ {
-		for j := i; j > 0 && items[j].slot.Saved.After(items[j-1].slot.Saved); j-- {
-			items[j], items[j-1] = items[j-1], items[j]
-		}
-	}
+	sortSaveItems(items, func(i int) uint64 { return items[i].ft })
 	for _, it := range items {
 		b.files = append(b.files, it.file)
 		b.slots = append(b.slots, it.slot)
 	}
+}
+
+// sortSaveItems is the save list order of 0x4770A0: entries are read in
+// reverse directory order (the loop runs from the last file found down) and
+// sorted by the comparator 0x477BD0, descending on the 64-bit header FILETIME
+// UTC at slot +0x108 (high dword +0x10C first), ties -1. The key is the full
+// 100 ns value, not the local time in seconds. [H] Ties keep the reverse
+// directory order (the CRT qsort order of tied entries was not reproduced;
+// two saves with the same 100 ns stamp do not occur in practice).
+func sortSaveItems[T any](items []T, key func(i int) uint64) {
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
+	sort.SliceStable(items, func(a, b int) bool { return key(a) > key(b) })
 }
 
 func (b *saveDirBackend) Slots() []ui.SaveSlot { return b.slots }

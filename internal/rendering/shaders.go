@@ -27,6 +27,7 @@ const (
 	ShaderShadowVolume
 	ShaderShadowQuad
 	ShaderUI2D
+	ShaderGammaRamp
 )
 
 // ShaderKey uniquely identifies a GLSL 330 core program permutation assembled
@@ -114,6 +115,8 @@ func GenerateGLSL(key ShaderKey) (vertSrc, fragSrc string) {
 		return genShadowVolumeShaders(key.Skinned)
 	case ShaderShadowQuad:
 		return genShadowQuadShaders()
+	case ShaderGammaRamp:
+		return genGammaRampShaders()
 	case ShaderSky:
 		return genSkyShaders(key.ClipPlane)
 	case ShaderWater:
@@ -563,6 +566,35 @@ uniform vec4 uShadowColor;
 out vec4 FragColor;
 void main() {
     FragColor = uShadowColor;
+}
+`
+	return vert, frag
+}
+
+// genGammaRampShaders is the post pass of the gamma ramp (GammaRamp, the
+// 0x602CD0 table): every channel c of the frame, as the 8-bit index
+// i = c * 255, maps to pow(max(128 * bright + (i + off) * contrast, 0) /
+// 255, 1 / gamma), clamped to 0..1.
+func genGammaRampShaders() (string, string) {
+	vert := `#version 330 core
+layout(location = 0) in vec2 aPos;
+out vec2 vUV;
+void main() {
+    vUV = aPos * 0.5 + 0.5;
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+`
+	frag := `#version 330 core
+in vec2 vUV;
+uniform sampler2D uTex0;
+uniform vec4 uRamp;   // brightness, contrast, 1 / gamma, unused
+uniform vec4 uRampOff; // R, G, B index offsets
+out vec4 FragColor;
+void main() {
+    vec3 c = texture(uTex0, vUV).rgb;
+    vec3 i = floor(c * 255.0 + 0.5);
+    vec3 x = max(vec3(128.0 * uRamp.x) + (i + uRampOff.rgb) * uRamp.y, vec3(0.0));
+    FragColor = vec4(clamp(pow(x / 255.0, vec3(uRamp.z)), 0.0, 1.0), 1.0);
 }
 `
 	return vert, frag

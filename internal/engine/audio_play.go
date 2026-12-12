@@ -147,9 +147,12 @@ func (ps *playSession) battleNow() bool {
 // stream [H: deviation kept for determinism]. A candidate is a live hostile
 // unit (0x5094D0), not class 8, within r in 3-D of the centre (the hero's
 // leader when fromLeader applies, else the hero), with the citizen range
-// r/1.2 for r >= 400; line of sight counts as clear (the port models no
-// obstacle quads, as in searchLOS) and the type mask / 'F' operator rules are
-// not modelled [H]. Every selection mode of 0x54B480 returns non-zero once a
+// r/1.2 for r >= 400, and in sight: 0x4E6FE0 calls 0x54B480 directly with
+// nothing on top, so the line-of-sight test is the search's own (0x560D80
+// from the hero's eye, i48 7), run through the same searchLOS stand-in as
+// the AI search. While that stand-in has no obstacle quads (rt.los nil) every
+// ray is clear and the result is unchanged [H]. The type mask / 'F' operator
+// rules are not modelled [H]. Every selection mode of 0x54B480 returns non-zero once a
 // candidate passes, so existence is the director's test.
 func (ps *playSession) enemyInBattleRange(hero *cunit, r int) bool {
 	cb := ps.cb
@@ -170,11 +173,24 @@ func (ps *playSession) enemyInBattleRange(hero *cunit, r int) bool {
 		if u.class == rules.ClassCitizen && r >= 400 {
 			rc = int(float64(r) / 1.2) // double 1.2 at 0x9D7568, __ftol
 		}
-		if searchD2(ctr, cb.pos(u)) <= float32(rc*rc) {
+		if searchD2(ctr, cb.pos(u)) <= float32(rc*rc) && ps.battleLOS(hero, u) {
 			return true
 		}
 	}
 	return false
+}
+
+// battleLOS is the 'E' line-of-sight filter of 0x54B480 between the hero and
+// a candidate (searchLOS); without an AI runtime every ray is clear.
+func (ps *playSession) battleLOS(hero, c *cunit) bool {
+	if ps.ai == nil {
+		return true
+	}
+	he, ce := ps.ai.ents[hero.rec], ps.ai.ents[c.rec]
+	if he == nil || ce == nil {
+		return true
+	}
+	return ps.ai.searchLOS(he, ce)
 }
 
 // raining is 0x41BF10(1): the day cycle's current weather is rain.

@@ -212,6 +212,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			EnableGrass:    true,
 			TextureQuality: e.textureQuality(), SetTextureQuality: true,
 			PropModel: e.stagePropModel(), // world_props.go
+			PropDecor: e.stagePropDecor(), // world_props.go: class 6 sector fade
 			Day:       day,
 		})
 		if err != nil {

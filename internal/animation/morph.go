@@ -52,11 +52,13 @@ func fma3(dst *[3]float32, w float32, v [3]float32) {
 	dst[2] = float32(w*v[2]) + dst[2]
 }
 
-// SetWeights is the instant weighted set 0x5C9120: cur = base + sum_i
-// w[i] * frame[i].delta (zero weights skipped); +0x70 = 0. A pending timed
-// blend is left alone and keeps stepping.
-func (m *Morph) SetWeights(w []float32) {
+// SetWeights is the instant weighted set 0x5C9120 at game clock now: cur =
+// base + sum_i w[i] * frame[i].delta (zero weights skipped); +0x70 = 0, and
+// start = end = now with duration 0 (+0x48/+0x4C/+0x50), which ends a
+// pending timed blend and lets the next Step write the vertices out.
+func (m *Morph) SetWeights(w []float32, now uint32) {
 	m.Settled = 0
+	m.Start, m.End, m.Dur = now, now, 0
 	for v := range m.Cur {
 		p, n := m.Base[v], m.BaseN[v]
 		for i := 0; i < len(m.Frames) && i < len(w); i++ {
@@ -72,7 +74,7 @@ func (m *Morph) SetWeights(w []float32) {
 // BlendWeights is the timed weighted set 0x5C9350(w, start, dur).
 func (m *Morph) BlendWeights(w []float32, start uint32, dur int32, now uint32) {
 	if dur == 0 || start+uint32(dur) <= now {
-		m.SetWeights(w)
+		m.SetWeights(w, now)
 		return
 	}
 	if m.Dur != 0 && m.Last < m.End {
@@ -244,7 +246,7 @@ func (a *MorphAnim) Apply(m *Morph, t float32, loop bool, now uint32) {
 	if m.Last == now {
 		return
 	}
-	m.SetWeights(a.Weights(t, loop, nil))
+	m.SetWeights(a.Weights(t, loop, nil), now)
 }
 
 // SpeechWeights parses one model field of a speech-script row (0x4D1BE0):
