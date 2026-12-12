@@ -20,26 +20,17 @@ func straightShot(p resources.ProjectileParams) *Projectile {
 	return NewProjectile("ARW", p, [3]float32{100, 50, 400}, Launch{Velocity: [3]float32{10, 0, 0}})
 }
 
-// i33 1.3: the sweep removes a projectile once its planar distance from the
-// launch point exceeds DL; the launch height does not count.
-func TestProjectileDistanceLimitSweep(t *testing.T) {
+// i43 [S+]: DL never removes a projectile; the launch point is still kept.
+func TestProjectileDistanceLimitInert(t *testing.T) {
 	pr := straightShot(resources.ProjectileParams{TL: 100000, DL: 1000})
 	if pr.Launch != [3]float32{100, 50, 0} {
 		t.Fatalf("launch %v", pr.Launch)
 	}
-	for i := 0; i < 300 && !pr.Removed; i++ {
+	for i := 0; i < 300; i++ {
 		pr.Step(10, nil)
 	}
-	if !pr.Removed || !pr.Landed {
-		t.Fatal("never swept")
-	}
-	d := math.Hypot(float64(pr.Pos[0]-100), float64(pr.Pos[1]-50))
-	if d <= 1000 || d > 1000+461*0.01+1e-3 {
-		t.Fatalf("swept at planar distance %v", d)
-	}
-	from, to := pr.Step(10, nil)
-	if from != to {
-		t.Fatal("a swept projectile must not move")
+	if pr.Removed || pr.Pos[0]-100 < 1000 {
+		t.Fatalf("removed %v at x %v", pr.Removed, pr.Pos[0])
 	}
 }
 
@@ -59,19 +50,18 @@ func TestProjectileLifetimeSweep(t *testing.T) {
 	}
 }
 
-// Frame-length independence: the removal distance agrees within one step of
-// travel between 2 ms and 33 ms frames.
+// Frame-length independence: the TL removal agrees within one step between
+// 2 ms and 33 ms frames.
 func TestProjectileSweepFrameLength(t *testing.T) {
-	run := func(dt int32) (float64, int32) {
-		pr := straightShot(resources.ProjectileParams{TL: 100000, DL: 3000})
+	run := func(dt int32) int32 {
+		pr := straightShot(resources.ProjectileParams{TL: 3000, DL: 100})
 		for !pr.Removed {
 			pr.Step(dt, nil)
 		}
-		return float64(pr.Pos[0] - 100), pr.AgeMs
+		return pr.AgeMs
 	}
-	a, ta := run(2)
-	b, tb := run(33)
-	if math.Abs(a-b) > 461*0.033+1e-3 || math.Abs(float64(ta-tb)) > 33 {
-		t.Fatalf("2 ms: %v at %d ms, 33 ms: %v at %d ms", a, ta, b, tb)
+	a, b := run(2), run(33)
+	if a < 3000 || b < 3000 || math.Abs(float64(a-b)) > 33 {
+		t.Fatalf("2 ms: %d ms, 33 ms: %d ms", a, b)
 	}
 }

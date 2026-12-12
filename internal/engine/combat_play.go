@@ -1052,8 +1052,9 @@ func ArrowDistanceLimit(dl, rng int) int { return rng * dl / 100 }
 // 0x507FC0 rewrites the travel-distance limit with the shooter's
 // RANGE_DISTANCE fold (0x497E10(0x10), start 0, c += (c+100)*v/100):
 // DL = fold * DL / 100 [C i33 1.4]. The fold has no fallback in the original:
-// a plain bow (no effect 0x10, e.g. BOW, ENGLISH_BOW) gives DL 0 and its
-// arrow is removed by the first sweep that sees it move; a plain bow with a
+// a plain bow (no effect 0x10, e.g. BOW, ENGLISH_BOW) gives DL 0, but DL
+// never removes an arrow (the sweep measures from obj+0x56, fixed at launch;
+// i43 [S+]): arrows end on a hit or TL; a plain bow with a
 // Bkstar gem (20) gets 600, LONGBOW 2400. The original reads the equipment
 // with no null check because every unit carries its unit.res items in the
 // slots; the port's spawned units keep an empty equipment header (weapon-set
@@ -1061,15 +1062,12 @@ func ArrowDistanceLimit(dl, rng int) int { return rng * dl / 100 }
 // original rule].
 func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 	prm := cb.arw
-	exact := false
 	if eq := cb.equipment(s); eq != nil && (weaponKind(eq) != 0 || len(cb.ringItems(eq)) > 0) {
 		prm.DL = ArrowDistanceLimit(prm.DL, cb.guarded(s, rules.EnhRange))
-		exact = true
 	}
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.ArrowLaunch(prm, from, to)
 	pr := physics.NewProjectile("ARW", prm, from, l)
-	pr.ExactDL = exact
 	cb.shots = append(cb.shots, &shot{pr: pr, shooter: s.rec, origin: cb.pos(s)})
 	cb.Shots++
 	if s.hero {

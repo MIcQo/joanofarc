@@ -28,82 +28,55 @@ func TestArrowDistanceLimit(t *testing.T) {
 	}
 }
 
-// An exact DL of 0 removes the arrow on the first sweep after it moved; a
-// hand-built DL of 0 without ExactDL stays unlimited.
-func TestArrowExactDLZeroSwept(t *testing.T) {
+// i43 [S+]: the sweep 0x4913C0 measures from item obj+0x56, written once at
+// launch and never updated in flight, so DL never removes an arrow. A DL 0
+// arrow flies until TL, whatever the tick length.
+func TestArrowDLNeverRemoves(t *testing.T) {
 	prm := resources.ProjectileParams{TL: 7000, DL: 0, M: 1, GL: 0}
-	from := [3]float32{0, 0, 20}
-	mk := func(exact bool) *physics.Projectile {
-		pr := physics.NewProjectile("ARW", prm, from, physics.Launch{Velocity: [3]float32{20, 0, 0}})
-		pr.ExactDL = exact
-		return pr
-	}
-	ground := func(x, y float32) (float32, bool) { return -1000, true }
-	a, b := mk(true), mk(false)
-	if a.Swept() {
-		t.Fatal("swept before it moved")
-	}
-	a.Step(33, ground)
-	a.Step(33, ground)
-	b.Step(33, ground)
-	b.Step(33, ground)
-	if !a.Removed {
-		t.Fatal("exact DL 0 arrow survived the sweep")
-	}
-	if b.Removed {
-		t.Fatal("unlimited arrow removed")
-	}
-}
-
-// A DL-0 arrow flies one sweep period whatever the tick length.
-func TestArrowExactDLFrameIndependent(t *testing.T) {
-	prm := resources.ProjectileParams{TL: 7000, DL: 0, M: 1, GL: 0}
-	ground := func(x, y float32) (float32, bool) { return -1000, true }
-	run := func(dt int32) float32 {
+	run := func(dt int32) (float32, int32) {
 		pr := physics.NewProjectile("ARW", prm, [3]float32{0, 0, 20}, physics.Launch{Velocity: [3]float32{20, 0, 0}})
-		pr.ExactDL = true
-		var flown float32
-		for i := 0; i < 10 && !pr.Removed; i++ {
-			from, to := pr.Step(dt, ground)
-			flown += to[0] - from[0]
+		for !pr.Removed {
+			pr.Step(dt, nil)
 		}
-		return flown
+		return pr.Pos[0], pr.AgeMs
 	}
-	a, b := run(2), run(33)
-	if a <= 0 || a != b {
-		t.Fatalf("2 ms flew %v, 33 ms flew %v", a, b)
+	xa, ta := run(2)
+	xb, tb := run(33)
+	if ta < 7000 || tb < 7000 || tb > 7000+33+1 || xa < 1000 {
+		t.Fatalf("removed early: 2 ms at %d ms (x %v), 33 ms at %d ms (x %v)", ta, xa, tb, xb)
 	}
 }
 
-// Live path: a spawned AI unit (empty equipment header) keeps the plain DL
-// [H port gap]; a hero with populated equipment and no range effect gets the
-// exact DL 0.
+// A hero with a plain BOW (no effect 0x10: fold 0, so DL 0) shoots an arrow
+// that flies until a hit or TL; an AI unit keeps the plain DL [H port gap].
 func TestArrowDLLive(t *testing.T) {
 	eng, _ := uiEngine(t)
 	ps := eng.preview.play
 	cb := ps.cb
-	var ai *cunit
-	for _, r := range cb.order {
-		if cu := cb.units[r]; cu != nil && !cu.hero {
-			ai = cu
-			break
-		}
-	}
-	if ai == nil {
-		t.Skip("no AI unit")
-	}
-	cb.launchArrow(ai, [3]float32{0, 0, 0})
-	if sh := cb.shots[len(cb.shots)-1]; sh.pr.ExactDL || sh.pr.Params.DL != cb.arw.DL {
-		t.Fatalf("AI arrow DL %d exact %v", sh.pr.Params.DL, sh.pr.ExactDL)
-	}
 	hero := cb.get(int(ps.recno))
 	eq := cb.equipment(hero)
 	if eq == nil {
 		t.Skip("hero has no equipment")
 	}
-	eq.Raw[0], eq.Raw[1] = 1, 0 // weapon-set kind 1, no range effect
+	eq.Raw[0], eq.Raw[1] = 1, 0 // weapon-set kind 1, no range effect (plain bow)
 	cb.launchArrow(hero, [3]float32{0, 0, 0})
-	if sh := cb.shots[len(cb.shots)-1]; !sh.pr.ExactDL || sh.pr.Params.DL != 0 {
-		t.Fatalf("hero arrow DL %d exact %v", sh.pr.Params.DL, sh.pr.ExactDL)
+	pr := cb.shots[len(cb.shots)-1].pr
+	if pr.Params.DL != 0 {
+		t.Fatalf("hero arrow DL %d, want 0", pr.Params.DL)
+	}
+	for _, dt := range []int32{2, 33} {
+		q := *pr
+		for q.AgeMs < int32(q.Params.TL) {
+			q.Step(dt, nil)
+			if q.Removed {
+				t.Fatalf("dt %d: DL 0 arrow removed at %d ms, before TL", dt, q.AgeMs)
+			}
+		}
+		for i := 0; i < 40 && !q.Removed; i++ {
+			q.Step(dt, nil)
+		}
+		if !q.Removed {
+			t.Fatalf("dt %d: arrow not removed after TL", dt)
+		}
 	}
 }
