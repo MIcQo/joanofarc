@@ -135,3 +135,22 @@ func lastPathElem(p string) string {
 	}
 	return p
 }
+
+// 0x55A090: every PARKING_X/Y/Z/DIR group up to PARKING_END is a slot, in
+// file order; trigger tokens of unit.res OR into the +0x11C mask (0x525080).
+func TestParsePlaceParkingsAndTriggerMask(t *testing.T) {
+	places, err := ParsePlaces([]byte("CreatePlace\n{\nPLACE_NAME:P;\nENTRANCE_END;\nPARKING_X:10;\nPARKING_Y:20;\nPARKING_Z:3;\nPARKING_DIR:90;\nPARKING_X:30;\nPARKING_Y:40;\nPARKING_Z:5;\nPARKING_DIR:180;\nPARKING_END;\nKINGDOM:english;\n}\n"))
+	if err != nil || len(places) != 1 {
+		t.Fatal(places, err)
+	}
+	pk := places[0].Parkings
+	if len(pk) != 2 || pk[0] != (PlaceParking{Pos: [3]float32{10, 20, 3}, Dir: 90}) || pk[1] != (PlaceParking{Pos: [3]float32{30, 40, 5}, Dir: 180}) {
+		t.Fatalf("parkings %+v", pk)
+	}
+	if m := ParseTriggerMask("TRIGGER_INTERACT TRIGGER_ATTACK trigger_stone_attack TRIGGER_END TRIGGER_THROW"); m != 0x241 {
+		t.Fatalf("mask %#x", m)
+	}
+	if ParseTriggerMask("TRIGGER_END") != 0 || ParseTriggerMask("TRIGGER_ATTACKX") != 0 {
+		t.Fatal("unknown / end tokens")
+	}
+}

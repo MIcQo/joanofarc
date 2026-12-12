@@ -117,7 +117,8 @@ type PushHost interface {
 	Occupy(u, w, slot int) // 0x657670 success path
 	// ReleaseSlot clears the crew link of u (+0x384/+0x388 = 0, +0x380 = -1)
 	// and its slot (0x535020 dead engine; the caller clears the queue; the
-	// weapon unequip / re-equip 0x50A480 / 0x65B9B0 are not modelled [H]).
+	// weapon unequip / re-equip 0x50A480 / 0x65B9B0 are cosmetic and not
+	// modelled; confirmed against 0x535020).
 	ReleaseSlot(u int)
 	// SeatIndex is u+0x388, the slot u occupies.
 	SeatIndex(u int) int

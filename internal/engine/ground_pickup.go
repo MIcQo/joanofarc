@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"joanofarc/internal/ai"
+	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources"
@@ -18,25 +19,33 @@ import (
 // i14 Q1.7), the box content (0x48A1F0 at level 0, i31 4.6) and the
 // walk-over pick-up scan 0x49DA30 (i24, i10).
 //
-// 0x49DA30 runs for a hero (+0x104 > 3) with a model: every item lying on
-// the floor (+0xA2 record) whose type is pickable (+0x1C4) and within reach
-// (planar distance <= item model radius * scale + unit radius * scale, |dz|
-// <= the unit height) is handled by its type / class:
+// 0x49DA30 runs from the per-unit update 0x52C490 (param_2 == 0, l.47-50)
+// for every unit with ranking +0x104 > 3, +0x22 < 4, a world cell and a
+// model (l.17-25): AI generals and kings pick items up too. Every item lying
+// on the floor (+0xA2 record) whose type is pickable (+0x1C4) and within
+// reach (planar distance <= item model radius * scale + unit radius *
+// scale, |dz| <= the unit model height +0xF4) is handled by its type /
+// class (l.61-199):
 //   - type 0x15 (Red Potion) while the missing HP exceeds the potion value
 //     (type +0x4E): drunk at once (0x50B4F0), item removed;
 //   - class 0xF named S7_food*: refused with MESSAGE 3 while the script flag
 //     (set_food_can_be_picked) is clear, else removed and FoodPicked++;
-//   - class 8 (GOLD): gold += (count ? count : 1) * Price (T+0x2E), SMS 3
-//     for the controlled hero, item removed;
-//   - anything else: 0x495F40 (inventory add); a non-zero result removes it
-//     and posts SMS 3.
+//   - class 8 (GOLD): the player's gold += (count ? count : 1) * Price
+//     (T+0x2E) whoever picks, SMS 3 for the controlled hero, item removed;
+//   - anything else: 0x495F40 (inventory add of the picker); a non-zero
+//     result removes it and posts SMS 3 for the controlled hero; a
+//     ShowArmoryInterface (+0x1E8) type not yet registered is registered
+//     (0x4729C0) for any picker and opens the armory (0x6BBC90) for the
+//     controlled hero only.
 //
 // The reach is the item's collision sphere radius (model +0xC8, set by
 // 0x41E850: 10 for the ammunition types 0xD..0x12, else the bounding sphere
 // of the item's world model; itemPickRadius) plus the unit cylinder radius.
 //
-// [H] Only the controlled hero scans (the AI heroes do not pick up); both
-// model scales are 1; the unit height is 78; the class
+// [H] Both model scales are 1; the unit radius and height (+0xF0 / +0xF4)
+// are the unit.res CylinderRadius / Height (78 when missing); the nation
+// record test (0x41B3F0()+2) is taken as passed; the pickers run in recno
+// order and dead units do not scan; the class
 // 0xF barrel-of-gold quest branch (hidden condition) is not modelled and such
 // items go to the inventory; the item level of a floor item the port did not
 // spawn is its MinLevel and its count 1; the "new item" pop-up flow
@@ -44,7 +53,7 @@ import (
 
 const (
 	pickupAmmoR    = 10 // 0x41E850: item types 0xD..0x12 get a sphere of radius 10 at the origin
-	pickupHeight   = 78 // [H] anim +0xF4 (unit height)
+	pickupHeight   = 78 // [H] unit height when unit.res has none
 	itemOffNation  = 0x08
 	itemTypeRedPot = ai.PotionRed
 	itemClassGold  = 8
@@ -146,18 +155,40 @@ type pickupState struct {
 	Picked, Gold, Drunk int
 }
 
-// pickupScan is 0x49DA30 for the controlled hero, once per world tick.
+// pickupScan is 0x49DA30 for every picker (ranking +0x104 > 3, +0x22 < 4),
+// once per world tick.
 func (ps *playSession) pickupScan() {
 	if ps.mp == nil || ps.mp.ents == nil || ps.cb == nil || ps.mp.script == nil || ps.mp.stage == nil {
 		return
 	}
 	sc := ps.mp.script
-	cu := ps.cb.get(int(ps.recno))
-	if cu == nil || !ps.cb.alive(cu) {
-		return
-	}
 	o := ps.mp.stage.Origin
-	hx, hy, hz := o[0]+ps.pos[0], o[1]+ps.pos[1], ps.pos[2]
+	for _, rec := range ps.cb.order {
+		cu := ps.cb.units[rec]
+		if cu == nil || !ps.cb.alive(cu) {
+			continue
+		}
+		r := ps.cb.record(cu)
+		if r == nil || rdI32(r.Raw[:], entities.UnitOffTier) <= 3 || rdI32(r.Raw[:], 0x22) >= 4 {
+			continue
+		}
+		p := ps.cb.pos(cu)
+		if cu.hero {
+			p = ps.pos
+		}
+		ps.pickupFor(sc, cu, [3]float32{o[0] + p[0], o[1] + p[1], p[2]})
+	}
+}
+
+// pickupFor scans the floor items around one picker at world position at.
+func (ps *playSession) pickupFor(sc *missionScript, cu *cunit, at [3]float32) {
+	uR, uH := cu.radius, cu.height
+	if cu.hero {
+		uR = ps.heroRadius()
+	}
+	if uH <= 0 {
+		uH = pickupHeight
+	}
 	items := ps.mp.ents.Items
 	for i := items.Slots(); i >= 1; i-- {
 		it, ok := items.Get(int32(i))
@@ -172,8 +203,8 @@ func (ps *playSession) pickupScan() {
 		x := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos:]))
 		y := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+4:]))
 		z := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+8:]))
-		reach := float64(ps.itemPickRadius(id) + ps.heroRadius())
-		if math.Hypot(float64(hx-x), float64(hy-y)) > reach || math.Abs(float64(hz-z)) > pickupHeight {
+		reach := float64(ps.itemPickRadius(id) + uR)
+		if math.Hypot(float64(at[0]-x), float64(at[1]-y)) > reach || math.Abs(float64(at[2]-z)) > float64(uH) {
 			continue
 		}
 		ps.pickupOne(sc, cu, int32(i), id)
@@ -250,7 +281,7 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 		sc.DeleteItem(int(rec))
 		delete(sc.floor, rec)
 		ps.pick.Picked++
-		if sms {
+		if sms && cu.hero { // SMS 3 only for the controlled hero
 			ws.Notices = append(ws.Notices, gscript.SMSNotice{Row: smsPickedUp, Arg: d.Raw["name"]})
 		}
 	}
@@ -276,19 +307,25 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 		ps.pick.Gold += amount
 		take(true)
 	default:
-		if ps.addToHero(id, fl.level, fl.count) != 0 {
+		if ps.addToUnit(cu.rec, id, fl.level, fl.count) != 0 {
 			take(true)
-			// 0x49DA30: +0x1E8 item not yet in the unique registry, controlled
-			// hero (only that hero scans here): 0x6BBC90 + 0x6BA4B0 armory.
-			sc.armoryAcquired(id, fl.level)
+			// 0x49DA30 l.174-199: a +0x1E8 type not in the unique registry is
+			// registered for any picker; the controlled hero also gets the
+			// armory (0x6BBC90 + 0x6BA4B0).
+			sc.armoryRegister(id, fl.level, cu.hero)
 		}
 	}
 }
 
 // addToHero is 0x495F40 on the hero's equipment.
 func (ps *playSession) addToHero(id, level, count int) int {
+	return ps.addToUnit(int(ps.recno), id, level, count)
+}
+
+// addToUnit is 0x495F40 on unit rec's equipment.
+func (ps *playSession) addToUnit(rec, id, level, count int) int {
 	sc := ps.mp.script
-	u, ok := sc.ents.Units.Get(ps.recno)
+	u, ok := sc.ents.Units.Get(int32(rec))
 	if !ok || u.Equipment == nil || sc.unitsHost.items == nil {
 		return 0
 	}
@@ -304,7 +341,7 @@ func (ps *playSession) addToHero(id, level, count int) int {
 	if r != 0 {
 		sc.noteUnique(id) // 0x495F40 -> 0x472620 (unique_drop.go)
 		encodeInventory(u.Equipment, inv)
-		ps.refreshEquipment(int(ps.recno))
+		ps.refreshEquipment(rec)
 	}
 	return r
 }

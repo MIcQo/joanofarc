@@ -228,8 +228,8 @@ func (m *missionScript) addPlaceCount(f *liveFacility, n int) {
 // tickFacilities runs the facility passes of one world frame in the order of
 // 0x4E5FC0: the place pool tick (0x4C55D0 -> 0x4C3330), then every
 // facility's per-frame method (0x46D4A0: barrack tick, garrison spawner,
-// workshop update). [H] The port runs the script VM before these passes (the
-// original runs it after the territory ping).
+// workshop update). The script VM runs after these passes and the territory
+// ping (0x4E5FC0 l.29-32, playSession.tick).
 func (ps *playSession) tickFacilities(dtMs int) {
 	sc := ps.mp.script
 	if sc == nil || sc.fac == nil {

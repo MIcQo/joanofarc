@@ -145,7 +145,9 @@ func TestSearchSiegeLetter(t *testing.T) {
 	}
 }
 
-// Item searches (0x6519D0) find nothing in the AI runtime [H].
+// Item searches (0x6519D0 -> 0x503680) run over the structures; a world
+// without structures finds nothing (TestPlaySearchItemGatesAndWalls covers
+// the live search).
 func TestSearchItemEmpty(t *testing.T) {
 	w, me := newPolicyWorld(t, []int{50}, []float32{100})
 	for _, f := range []string{"EC", "EGC", "EK"} {

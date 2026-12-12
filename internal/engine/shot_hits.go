@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"math"
+
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
+	"joanofarc/internal/rules"
 )
 
 // Projectile hits by collision shape and by family (docs/ghidra/i34 3.6,
@@ -12,17 +15,20 @@ import (
 // shipped unit.res; physics.Shape): the earliest segment parameter wins, as
 // in 0x68DE40. A type without a block keeps the radius test.
 //
-// Families: the launch action picks the family (0x507FC0 [C]); siege engines
-// that shoot without such an action use their Special kind [H]. Structure
-// events by family [C: 0x514C40 item branch and 0x4FCC00 ground impact]:
+// Families: the 0x507FC0 key is the ammo item class its only caller 0x4EA700
+// (from SHTOUT in 0x7C7AB0) passes: 0xD/0x10 ARW, 0xE/0x11 PROJ, 0xF/0x12
+// EXPL, 0x13 CAN, 0x14 STC (i51). The port keys it on the launch action;
+// siege engines that shoot without one use their Special kind [H: the
+// engines' own fire path was not found]. 0x4EEF00 takes the target table as
+// its second argument (1 = units, routed by 0x4EF090 to 0x75D540; 2 =
+// items) and the source kind as its fourth (1 = a unit source, the
+// structure events' Sub). Structure events of a hit (0x514C40 item branch):
 // EXPL (2) posts 0x2000 (fire) and STM / STC / CAN (3-5) post 0x40 to the
-// items within 150 units of the impact (sub 1, the structure side) plus a
-// sub-2 post aimed at the hit item, which the structure handlers ignore
-// (they take 0x40 / 0x2000 as sub 1 only); the ground impact posts the
-// 150-unit events for EXPL and STM / STC only (CAN has none in 0x4FCC00).
+// items within 150 units of the impact plus a post aimed at the hit item.
+// Ground impact (0x4FCC00 l.139-210): EXPL posts 0x2000 to units and to
+// items, STM / STC post 0x40 to units only, CAN posts nothing.
 // 0x4000 (sub 2) comes only from exploding kegs (0x48FA50), which the
-// structure set already chains; siege shots do not post it. The unit-side
-// area events (sub 1 to units) of fire and siege shots are not posted [H].
+// structure set already chains; siege shots do not post it.
 
 // shotAreaRadius is the 150.0 (0x43160000) radius of the impact events.
 const shotAreaRadius = 150
@@ -198,25 +204,126 @@ func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32, limit float32)
 	return true
 }
 
-// shotLanded is the ground impact of 0x4FCC00: EXPL posts the 0x2000 area
-// event and STM / STC the 0x40 one, radius 150 [C]; other families nothing.
+// shotLanded is the ground impact of 0x4FCC00 (l.139-210, once per shot,
+// radius 150.0 = 0x43160000): EXPL posts 0x2000 to the units and then to the
+// items; STM / STC post 0x40 to the units only; other families nothing. The
+// EXPLOSIVEHIT1-3 rand(3) sound pick is not drawn [H: sound only, from the
+// gameplay stream in the original].
 func (cb *combatSim) shotLanded(sh *shot, at [3]float32) {
-	var kind int
+	a := cb.units[sh.shooter]
+	if a == nil {
+		return
+	}
 	switch sh.fam {
 	case physics.FamEXPL:
-		kind = structure.EvFire
+		cb.shotAreaUnits(sh, a, at, rules.KindExplosive)
+		if cb.structs == nil {
+			return
+		}
+		cb.structs.Clock, cb.structs.HeroNation = cb.clock, cb.structHeroNation()
+		w := cb.structWorld(at)
+		cb.structs.Area(w, shotAreaRadius, structure.Event{Kind: structure.EvFire, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: w})
 	case physics.FamSTM, physics.FamSTC:
-		kind = structure.EvArrow
-	default:
+		cb.shotAreaUnits(sh, a, at, rules.KindSiege)
+	}
+}
+
+// shotAreaUnits is the unit half of an area event (0x4EF090 l.180-245):
+// recnos from the highest down, skipping the source, units whose type mask
+// +0x11C lacks the event bit (0x40 TRIGGER_STONE_ATTACK, 0x2000
+// TRIGGER_EXPLOSIVE_ARROW_ATTACK), and units outside the volume: planar
+// d^2 <= r^2 and |dz| <= r. Types with collision kind 2 test a box instead
+// [H: the port uses the cylinder for every type]. A unit in 0x40-0x42
+// (0x508FB0) is still hit when the event has no hit script (+0x10 == 0),
+// which siege events never carry.
+func (cb *combatSim) shotAreaUnits(sh *shot, a *cunit, at [3]float32, kind int) {
+	for i := len(cb.order) - 1; i >= 0; i-- {
+		v := cb.units[cb.order[i]]
+		if v == nil || v == a || !cb.alive(v) || cb.trigMask(v)&uint32(kind) == 0 {
+			continue
+		}
+		p := cb.pos(v)
+		dx, dy, dz := p[0]-at[0], p[1]-at[1], p[2]-at[2]
+		if dx*dx+dy*dy > shotAreaRadius*shotAreaRadius || dz > shotAreaRadius || dz < -shotAreaRadius {
+			continue
+		}
+		cb.areaHit(sh, a, v, kind)
+	}
+}
+
+// trigMask is the victim type's +0x11C mask (unit.res TriggerType).
+func (cb *combatSim) trigMask(v *cunit) uint32 {
+	switch {
+	case v.hero && cb.ps != nil && cb.ps.hero != nil:
+		return cb.ps.hero.unit.TriggerMask
+	case v.act != nil:
+		return v.act.unit.TriggerMask
+	}
+	return 0
+}
+
+// areaHit is 0x75D540 for an area event 0x40 / 0x2000 from a unit source:
+//   - the prisoner gate (hitRefused); 0x2000 draws the deflect roll first
+//     (rand(100) < 0x497E10(10), l.225-229), 0x40 draws nothing;
+//   - damage 0x5051E0(src, kind, kind == 0x2000): no damage on the source
+//     itself, on actions 0x2A / 0x1E-0x21 / 0x53, with invincibility, from a
+//     non-hostile source; a guard facing the source blocks; 0x40 also spares
+//     victims in 0x29 / 0x40-0x42 / 0x4E; zero damage ends the event;
+//   - target writes (retaliate, before the death test);
+//   - 0x2000: explosiveReaction when not in 0x40-0x42, else DNATKED 0x29;
+//     0x40: unless the victim is idle (+0x2E1), the 0x509000 knock-down when
+//     not mounted, else the angle flinch (l.395-440);
+//   - the 3000 / 500 launch from the source (x3 on H_DROP, x0.7 on 0x29).
+func (cb *combatSim) areaHit(sh *shot, a, v *cunit, kind int) {
+	if cb.hitRefused(v) {
 		return
 	}
-	a := cb.units[sh.shooter]
-	if cb.structs == nil || a == nil {
+	if kind == rules.KindExplosive && int(cb.rng.Range(100)) < cb.guarded(v, rules.EnhArrowDeflect) {
 		return
 	}
-	cb.structs.Clock, cb.structs.HeroNation = cb.clock, cb.structHeroNation()
-	w := cb.structWorld(at)
-	cb.structs.Area(w, shotAreaRadius, structure.Event{Kind: kind, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: w})
+	if rules.UntouchableAction(v.action) || v.action == rules.ActionDie || rules.Invulnerable(v.invinc, 0) || !cb.hostile(v, a) {
+		return
+	}
+	if kind == rules.KindSiege && (rules.InDownState(v.action) || v.action == rules.ActionDownAttacked || v.action == rules.ActionHDrop) {
+		return
+	}
+	rel := cb.relAngle(v, a)
+	if cb.dc.Blocked(v.action, rel) {
+		cb.Blocks++
+		cb.ps.audio.playCodeAt("GUARDARR", cb.pos(v))
+		cb.blockSound(v)
+		return
+	}
+	p := cb.pos(v)
+	dist := float32(math.Hypot(float64(p[0]-sh.origin[0]), float64(p[1]-sh.origin[1])))
+	dmg := cb.dc.RangedDamage(cb.fighter(a, 0), cb.fighter(v, 0), dist, kind, cb.diffD, rules.PierceFor(rel, 0, 0))
+	if dmg == 0 {
+		return
+	}
+	cb.AreaHits++
+	cb.applyDamage(v, dmg)
+	cb.retaliate(v, a, dmg, 5, true)
+	if cb.afterDamage(v, a) {
+		return
+	}
+	fk := rules.ForceArrow
+	if kind == rules.KindExplosive {
+		fk = rules.ForceExplosive
+		if v.action >= rules.ActionKnockDn && v.action <= rules.ActionKnockDn+2 {
+			v.downHit = true
+			v.action = rules.ActionDownAttacked
+			cb.play(v, "DNATKED", false)
+		} else {
+			cb.explosiveReaction(v, sh.origin, 0)
+		}
+	} else if !cb.idleMode(v) {
+		if !cb.mounted(v) {
+			cb.knockDown(v, sh.origin, 0)
+		} else if !rules.InDownState(v.action) {
+			cb.angleFlinch(v, sh.origin)
+		}
+	}
+	cb.knockBack(v, sh.origin, 3000, 500, rules.KnockScaleFor(v.action, fk))
 }
 
 // structWorld converts a combat (stage-local) position into the structure

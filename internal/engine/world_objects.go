@@ -193,7 +193,7 @@ func (wo *worldObjects) tick(ps *playSession, dtMs int) {
 	if wo != nil {
 		wo.tickGrass(ps, dtMs)
 	}
-	ps.stepLightning(dtMs)
+	ps.stepLightning(wo.realMs(dtMs))
 	if wo != nil {
 		wo.tickFires(ps, dtMs)
 	}
@@ -492,6 +492,19 @@ func itemPos(it *entities.Item) [3]float32 {
 		p[k] = math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[itemOffPos+4*k:]))
 	}
 	return p
+}
+
+// realMs is the real frame time of a world update of dtMs game time (the
+// game dt divided by the clock speed; DAT_00A500B6 for 0x68A170). Speed 1,
+// 0 or no engine: dtMs.
+func (wo *worldObjects) realMs(dtMs int) int {
+	if wo == nil || wo.e == nil || wo.e.Clock == nil {
+		return dtMs
+	}
+	if s := wo.e.Clock.TimeScale; s > 0 && s != 1 {
+		return int(math.Round(float64(dtMs) / float64(s)))
+	}
+	return dtMs
 }
 
 // tickWorldObjects is the play tick hook (nil-safe without a preview).

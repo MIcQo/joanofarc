@@ -107,9 +107,13 @@ type PlaceDef struct {
 	HasParking    bool
 	Parking       [3]float32
 	ParkingDir    float32
-	RecruitList   string
-	WorkshopType  string
-	WorkshopRes   string
+	// Parkings lists every parking x, y, z + PARKING_DIR group up to
+	// PARKING_END in file order (0x55A090: the place slots 0x438420, at
+	// most 13).
+	Parkings     []PlaceParking
+	RecruitList  string
+	WorkshopType string
+	WorkshopRes  string
 }
 
 // TerritoryArea is one area of a territory: a circle (centre + radius) or a
@@ -285,6 +289,13 @@ func ParseUnitPlacements(b []byte) ([]UnitPlacement, error) {
 	return out, nil
 }
 
+// PlaceParking is one parking slot of a place: stage position and the
+// PARKING_DIR value in degrees.
+type PlaceParking struct {
+	Pos [3]float32
+	Dir float32
+}
+
 // LoadPlaces reads map/<dir>/<stage>.pla (missing file → none).
 func LoadPlaces(fsys *vfs.FS, mapDir, stage string) ([]PlaceDef, error) {
 	p := path.Join("map", mapDir, stage+".pla")
@@ -323,6 +334,24 @@ func ParsePlaces(b []byte) ([]PlaceDef, error) {
 			pl.HasParking = true
 			pl.Parking = [3]float32{f32("PARKING_X"), f32("PARKING_Y"), f32("PARKING_Z")}
 			pl.ParkingDir = f32("PARKING_DIR")
+		}
+		for _, it := range blk.Items {
+			v, err := strconv.ParseFloat(strings.TrimSpace(it.Value), 32)
+			if err != nil {
+				v = 0
+			}
+			n := len(pl.Parkings)
+			switch {
+			case it.Marker:
+			case it.Key == "PARKING_X":
+				pl.Parkings = append(pl.Parkings, PlaceParking{Pos: [3]float32{float32(v)}})
+			case n > 0 && it.Key == "PARKING_Y":
+				pl.Parkings[n-1].Pos[1] = float32(v)
+			case n > 0 && it.Key == "PARKING_Z":
+				pl.Parkings[n-1].Pos[2] = float32(v)
+			case n > 0 && it.Key == "PARKING_DIR":
+				pl.Parkings[n-1].Dir = float32(v)
+			}
 		}
 		out = append(out, pl)
 	}

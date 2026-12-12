@@ -10,6 +10,7 @@ import (
 	"joanofarc/internal/animation"
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/format/res"
+	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
@@ -67,6 +68,9 @@ type aiRuntime struct {
 	handModel func(name string) *weaponModel
 	// shotClips indexes the shot clips per action set (hero_shot_swap.go).
 	shotClips shotClipIndex
+	// items0 / items1: the item recno-sorted structures of the item search
+	// (itemOrder).
+	items0, items1 []*structure.Structure
 	// order0 is the cached recno-sorted scan order of ents (searchOrder).
 	order0 []int
 }
@@ -90,6 +94,11 @@ type aiEnt struct {
 	target int
 	seed   int
 	dead   bool
+	// noAtkTrig: the type mask +0x11C lacks TRIGGER_ATTACK (bit 0, 0x525080);
+	// the 'E' search skips such units (0x54B480).
+	noAtkTrig bool
+	// itemTarget is the item target +0x2D9 (0x503680 writes it).
+	itemTarget int
 
 	behaviour, state string
 
@@ -115,8 +124,10 @@ type aiEnt struct {
 	// teamInit the leader's last dealt membership.
 	walking   bool
 	placeGoal [3]float32
-	teamSig   uint64
-	teamInit  bool
+	// shot is the running 0x7C7AB0 shot chain (ai_shoot.go).
+	shot     shotChain
+	teamSig  uint64
+	teamInit bool
 
 	// Effects holds the AM2 effects scheduled by the last clip started
 	// (animation.EffectsForClip); no particle system renders them yet.
@@ -170,6 +181,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	}
 	if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
 		sc.unitsHost.TaskSet = rt.onTaskSet
+		sc.unitsHost.ItemHook = rt.SearchItemEx
 		sc.unitsHost.SearchHook = rt.scriptSearch
 		sc.unitsHost.TargetHook = func(u, t int) {
 			if en := rt.ents[u]; en != nil {
@@ -189,13 +201,15 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		rt.addActor(a)
 		rt.shotClips.of(a)
 	}
-	rt.ents[rt.hero] = &aiEnt{rec: rt.hero, nation: ps.heroNation(), typeName: ps.hero.unit.Code}
+	rt.ents[rt.hero] = &aiEnt{rec: rt.hero, nation: ps.heroNation(), typeName: ps.hero.unit.Code,
+		noAtkTrig: ps.hero.unit.TriggerMask&1 == 0}
 	sort.Ints(rt.order)
 	return rt
 }
 
 func (rt *aiRuntime) addActor(a *missionActor) {
-	en := &aiEnt{rec: int(a.recno), act: a, nation: a.nation, typeName: a.unit.Code}
+	en := &aiEnt{rec: int(a.recno), act: a, nation: a.nation, typeName: a.unit.Code,
+		noAtkTrig: a.unit.TriggerMask&1 == 0}
 	raw := a.unit.Raw
 	en.class = unitClassID(raw["unitclass"])
 	en.ranking = rankingID(raw["ranking"])
@@ -424,8 +438,8 @@ func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.Cla
 //
 // The hero is not excluded. A running APPROACH_ENEMY or FOLLOW_FORMATION is
 // cancelled (0x75D540: both are always pre-emptible by 0x4BB3E0 [C i42 2.1]).
-// [H] the port calls this only for a hit that did damage and left the
-// victim alive; the original writes after any damaging hit.
+// It runs for every damaging hit, a killing blow included (0x75D540
+// l.369-395 / l.511-540: no death test before the writes).
 func (rt *aiRuntime) onHit(v, a *cunit, ranged bool, bump int) {
 	ev, ea := rt.ents[v.rec], rt.ents[a.rec]
 	gone := func(t int) bool { return rt.ents[t] == nil }
@@ -689,8 +703,10 @@ func (rt *aiRuntime) tick(dtMs int) {
 	for _, rec := range rt.order {
 		en := rt.ents[rec]
 		if en.dead {
+			en.shot = shotChain{}
 			continue
 		}
+		rt.stepShot(en)      // the 0x7C7AB0 shot chain runs from the action state
 		if rt.cb.busy(rec) { // executors abort while hit/down/standing up
 			if en.cur != nil {
 				en.queue.Remove(en.cur.ID)
@@ -706,6 +722,8 @@ func (rt *aiRuntime) tick(dtMs int) {
 		}
 		if en.cur != nil && en.cur.ID == ai.OrderBlock {
 			en.queue.ExpireKeep(rt.clock, ai.OrderBlock) // the BLOCK executor ends itself
+		} else if en.cur != nil && en.cur.ID == ai.OrderShoot && en.shot.move != "" {
+			en.queue.ExpireKeep(rt.clock, ai.OrderShoot) // held while the shot chain runs [H]
 		} else {
 			en.queue.Expire(rt.clock)
 		}
@@ -828,9 +846,10 @@ func clipFor(a *missionActor, k animation.ActionKey) *animation.Action {
 // playClip starts an action on the actor and records its AM2 effects.
 //
 // The loop flag comes from the 0x4FF9F0 action-id table (animation.LoopForAction).
-// The caller's loop argument only forces a loop for locomotion and guard clips,
-// which the original starts through its own movement paths rather than that
-// table [H].
+// The caller's loop argument forces a loop for locomotion clips (WALK / RUN
+// 0x0A / 0x0B are loop ids in that table anyway); GUARD 0x2B is started
+// without it (0x4BF240 -> 0x501190 -> 0x4FF9F0: no loop; 0x7C7AB0 l.277-279
+// holds the finished clip).
 func (rt *aiRuntime) playClip(en *aiEnt, act *animation.Action, loop bool) {
 	id, _ := animation.ActionID(act.Row.Movement)
 	loop = loop || animation.LoopForAction(id)
@@ -898,28 +917,7 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 	}
 	switch o.ID {
 	case ai.OrderShoot:
-		if !en.started {
-			en.started = true
-			t := o.P[1]
-			if rt.ents[t] == nil || rt.cb.dead(t) {
-				t = rt.Search(en.rec, ai.FilterEnemy, 0)
-			}
-			if t == 0 || !rt.cb.shoot(en.rec, t) {
-				rt.pop(en)
-				return
-			}
-			if act := clipFor(a, animation.ActionKey{Movement: "SHTOUT"}); act != nil {
-				a.mover = nil
-				rt.playClip(en, act, false)
-				en.attacking, en.action = true, aiActionAttack
-				return
-			}
-			rt.pop(en)
-			return
-		}
-		if a.anim.Finished() {
-			rt.pop(en)
-		}
+		rt.shootOrder(en, o) // 0x4BD090 (ai_shoot.go)
 	case ai.OrderComboAttack:
 		rt.comboChain(en, o)
 	case ai.OrderDownAttack, ai.OrderEnergyAttack, ai.OrderRushAttack:
@@ -1169,7 +1167,7 @@ func (rt *aiRuntime) block(en *aiEnt, o *ai.Order) {
 		en.started = true
 		if act := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "GUARD1"}); act != nil {
 			a.mover = nil
-			rt.playClip(en, act, true)
+			rt.playClip(en, act, false) // 0x2B plays once and holds (0x4FF9F0)
 		}
 		rt.cb.setGuard(en.rec, true)
 		return

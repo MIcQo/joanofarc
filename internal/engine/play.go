@@ -103,7 +103,8 @@ type playSession struct {
 	// Hero action state (hero_actions.go): the bow range mode, the forward
 	// double-tap clock that arms the rush chord, and the airborne time.
 	bow       heroBow
-	fwdEdgeAt uint32
+	fwdEdgeAt uint32       // ctl+0x86: clock of the last keyboard-event frame
+	tapKey    input.Action // ctl+0x82: first edge-pressed of keys 4..7 on that frame (0 none)
 	rushUntil uint32
 	airMs     int
 	// jumpPhase is U+0x213 == 1: only a hero jump sets it, and the port has no
@@ -115,9 +116,10 @@ type playSession struct {
 	SwitchRequests int
 	SwitchTarget   int
 	rebind         func(rec int)
-	bodyStepped    bool         // locomote stepped the vertical body this tick
-	over           bool         // game over interface shown (+0x9EC)
-	mm             minimapState // minimap zoom, fog and territory pings (minimap_play.go)
+	onMap          func(p [3]float32) bool // 0x717A90 (hudRuntime.minimapWindow); nil: true
+	bodyStepped    bool                    // locomote stepped the vertical body this tick
+	over           bool                    // game over interface shown (+0x9EC)
+	mm             minimapState            // minimap zoom, fog and territory pings (minimap_play.go)
 
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
 	drift     bool
@@ -406,13 +408,6 @@ func (ps *playSession) tick(dtMs int) {
 		}
 		ps.pv.stepDayClock(sc.State(), dtMs)                        // 0x476BB0 runs before the script VM
 		ps.stepLightFlicker(uint32(ps.mm.clock)+uint32(dtMs), dtMs) // 0x4B0780 next (render_flicker.go)
-		if err := ps.runMissionScript(sc, dtMs); err != nil {
-			sc.failure = err
-			sc.log.Error("mission script stopped", "err", err)
-			return
-		}
-		ps.pv.syncDayLight(sc.State()) // 0x4A7F70 in the camera update
-		ps.stepCutCamera(sc, dtMs)
 	} else if ps.pv != nil {
 		ps.pv.stepDayClock(nil, dtMs)
 		ps.stepLightFlicker(uint32(ps.mm.clock)+uint32(dtMs), dtMs)
@@ -425,6 +420,17 @@ func (ps *playSession) tick(dtMs int) {
 	ps.mm.clock += int64(dtMs)
 	ps.tickFacilities(dtMs)            // facility_play.go: 0x4C55D0, 0x46D4A0
 	ps.stepTerritoryPings(ps.mm.clock) // 0x4E4BB0: one territory per world tick
+	// 0x4E5FC0 l.20-32: the scenario / script step 0x471620 runs after the
+	// unit passes, the place pool, the facilities and the territory ping.
+	if sc := ps.mp.script; sc != nil {
+		if err := ps.runMissionScript(sc, dtMs); err != nil {
+			sc.failure = err
+			sc.log.Error("mission script stopped", "err", err)
+			return
+		}
+		ps.pv.syncDayLight(sc.State()) // 0x4A7F70 in the camera update
+		ps.stepCutCamera(sc, dtMs)
+	}
 	f := ps.sampler.Tick()
 	ps.mm.zoomKey(&f, ps.rts.Active, ps.audio.playCode) // 0x70EB20, action 0x2D
 	if f.IsPressed(input.ActCloseMessage) {

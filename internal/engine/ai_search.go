@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 
+	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/rules"
 )
@@ -118,18 +119,61 @@ func (rt *aiRuntime) searchAng2Fails(me, c *aiEnt, ang2 int) bool {
 	return ang2 != 0 && iabs(int(searchElevation(rt.stagePos(me), rt.stagePos(c)))) > ang2
 }
 
+// searchFOperator is the 'F'-operator skip of 0x54B480 (l.155-163 keep
+// pass, l.373-385 scan): c crews a valid engine (+0x384, 0x428B70) whose
+// type kind +0x118 is 11 (BATTERING_RAM) on a slot whose kind byte
+// type+0x1B9[+0x388] is 2 (usage F).
+func (rt *aiRuntime) searchFOperator(c int) bool {
+	r := rt.rec(c)
+	if r == nil {
+		return false
+	}
+	w := rdI32(r.Raw[:], unitOffAttEngine)
+	if w == 0 || rt.rec(w) == nil {
+		return false
+	}
+	d, ok := rt.engineDef(w)
+	if !ok || specialKind(d.Raw["special"]) != 11 {
+		return false
+	}
+	i := rdI32(r.Raw[:], unitOffAttIndex)
+	return i >= 0 && i < len(d.AttachPoints) && slotKind(d.AttachPoints[i].Usage) == 2
+}
+
+// searchEFilter is the 'E' candidate filter of the 0x54B480 scan after
+// hostility and LOS (l.350-385): prisoner byte +0x2E1 (0x432B90, dis
+// 0x54C056: the candidate) != 2, type mask +0x11C & 1 (TRIGGER_ATTACK), not
+// class 8 and not an 'F' operator. The same-building / room rule (l.318-340)
+// needs the body building +0x212 and room +0x20E, which the port does not
+// model; it is not applied [H].
+func (rt *aiRuntime) searchEFilter(c *aiEnt, cls int) bool {
+	if c.noAtkTrig || cls == rules.ClassSiege {
+		return false
+	}
+	if r := rt.rec(c.rec); r != nil && r.Raw[unitOffPrisoner] == 2 {
+		return false
+	}
+	return !rt.searchFOperator(c.rec)
+}
+
 // searchKeep is the 'E' keep pre-pass of 0x54B480 (i44 Q2). It reports
 // whether the current target +0x2D7 is kept (the search then returns it
 // without scanning). A target whose record is gone is left untouched; every
 // other failure clears it. The 96% roll is drawn only after the alive and
 // 3-D range tests pass; hostility, type mask and ang1 are not re-checked.
-// The same-building and 'F'-operator rules are not modelled [H].
+// After the roll the 'F'-operator rule drops the target (0x54B480
+// l.155-166); the same-building rule before it (l.140-154) is not modelled
+// (no body building/room data) [H].
 func (rt *aiRuntime) searchKeep(me *aiEnt, ctr [3]float32, r int, o searchOpt) bool {
 	t := rt.ents[me.target]
 	if me.target == 0 || t == nil {
 		return false // 0x428B70 invalid: no clear
 	}
 	if t.dead || !(searchD2(ctr, rt.stagePos(t)) < float32(r*r)) || rt.Rand(100) >= 96 {
+		me.target = 0
+		return false
+	}
+	if rt.searchFOperator(t.rec) {
 		me.target = 0
 		return false
 	}
@@ -218,10 +262,10 @@ func (rt *aiRuntime) searchEnemy(me *aiEnt, r int, o searchOpt) int {
 				continue
 			}
 		} else {
-			// 'E': LOS, 0x432B90 != 2 and type mask & 1 (not modelled [H]),
-			// not class 8, not an 'F' operator (not modelled [H]), place only
-			// when it exists.
-			if !rt.searchLOS(me, c) || cls == rules.ClassSiege {
+			// 'E': LOS, then searchEFilter (prisoner != 2, TRIGGER_ATTACK,
+			// not class 8, not an 'F' operator), place only when it exists
+			// (0x54B480 l.350-395).
+			if !rt.searchLOS(me, c) || !rt.searchEFilter(c, cls) {
 				continue
 			}
 			if o.inPlace && rt.searchPlaceValid(o.place) && !rt.searchInPlace(o.place, c) {
@@ -302,18 +346,215 @@ func (rt *aiRuntime) searchEnemy(me *aiEnt, r int, o searchOpt) int {
 	return best
 }
 
-// SearchItem is 0x6519D0 (item search: "EC", "EGC", "EK"). The AI runtime
-// has no item population (gates, walls, siege targets), so nothing is found
-// [H]; before i34 these filters went through the unit search and returned
-// enemy units.
-func (rt *aiRuntime) SearchItem(u int, filter string, r int) int { return 0 }
+// SearchItem is 0x6519D0 with the third argument 0 (the AI tasks' "EC",
+// "EGC", "EK" searches): SearchItemEx(u, filter, r, 0).
+func (rt *aiRuntime) SearchItem(u int, filter string, r int) int {
+	return rt.SearchItemEx(u, filter, r, 0)
+}
 
-// Item queries of the siege and archer item tasks. No item records are
-// modelled by the AI runtime [H]: every item reads as invalid.
-func (rt *aiRuntime) ItemDist(u, i int) int       { return 0 }
-func (rt *aiRuntime) ItemClass(i int) int         { return 0 }
-func (rt *aiRuntime) ItemHP(i int) int            { return 0 }
-func (rt *aiRuntime) ItemSize(i int) int          { return 0 }
-func (rt *aiRuntime) RotationToItem(u, i int) int { return 0 }
-func (rt *aiRuntime) RelAngleItem(u, i int) int   { return 0 }
-func (rt *aiRuntime) GateState(i int) int         { return rt.gateState(i) }
+// SearchItemEx is 0x6519D0(unit, filter, range, flag) -> 0x503680 (l.1-300)
+// over the port's structures (gates, walls, kegs: the item records with a
+// structure object):
+//   - no world sector (+0x335) finds nothing [H: every placed unit has one];
+//     'T' returns the current item target +0x2D9 when valid;
+//   - the centre is the unit, or its leader when flag != 0 and the unit has
+//     a leader other than itself (flag is then kept: the metric is from the
+//     unit);
+//   - 'E' keep pass, when +0x2D9 is a valid item of a hostile nation
+//     (0x509590: nation 0 never): "EG?" keeps a gate within range (strict)
+//     that is closed with HP ('C') or open ('O'); "EC" keeps a closed gate
+//     with HP or a wall with HP; other 'E' filters keep any item within range
+//     on rand(100) < 96, a wall only with HP;
+//   - the scan: 'E' needs class 1 (gate), 4 (wall) or 0x12 (keg) and a
+//     hostile nation; 'G' gates ('C' closed with HP, 'O' open), 'C' closed
+//     gates with HP or walls with HP, 'W' walls with HP, 'K' kegs. 'F' needs
+//     a nation friendly to the player (0x509670), 'G' gates, 'W' walls. Any
+//     other first letter takes every item. Accepted items within range
+//     (3-D, inclusive) are taken first-come, a nearer one replacing the best
+//     on rand(100) < 51;
+//   - 'E' ends with rand(100) < 51: the result is written to +0x2D9, unless
+//     the current item target is valid and nothing was found.
+//
+// The item cells 0x429090 / lists 0x54F890 are visited in item recno order
+// [H: the grid order is a run-time insertion order, as for the unit scan].
+func (rt *aiRuntime) SearchItemEx(u int, filter string, r, flag int) int {
+	me := rt.ents[u]
+	if me == nil || me.dead || filter == "" || rt.cb == nil || rt.cb.structs == nil {
+		return 0
+	}
+	if filter[0] == 'T' {
+		if rt.structByID(me.itemTarget) != nil {
+			return me.itemTarget
+		}
+		return 0
+	}
+	letter := func(i int) byte {
+		if i < len(filter) {
+			return filter[i]
+		}
+		return 0
+	}
+	ctr := rt.worldPos(u)
+	if l := rt.Leader(u); flag != 0 && l != 0 && l != u {
+		ctr = rt.worldPos(l)
+	} else {
+		flag = 0
+	}
+	r2 := float32(r * r)
+	nation := rt.nation(me)
+	hostile := func(n int) bool { return n != 0 && rt.ps.nationsHostile(nation, int16(n)) }
+	gateClosedHP := func(s *structure.Structure) bool { return s.State == structure.GateClosed && s.HP > 0 }
+	if cur := rt.structByID(me.itemTarget); cur != nil && filter[0] == 'E' && hostile(cur.Nation) {
+		d2 := searchD2(ctr, cur.Pos)
+		cls := cur.Proto.Class
+		switch letter(1) {
+		case 'G':
+			if d2 < r2 && cls == structure.ClassGate &&
+				(letter(2) == 'C' && gateClosedHP(cur) || letter(2) == 'O' && cur.State == structure.GateOpen) {
+				return me.itemTarget
+			}
+		case 'C':
+			if d2 < r2 && (cls == structure.ClassGate && gateClosedHP(cur) || cls == structure.ClassWall && cur.HP > 0) {
+				return me.itemTarget
+			}
+		default:
+			if d2 < r2 && rt.Rand(100) < 96 && (cls != structure.ClassWall || cur.HP > 0) {
+				return me.itemTarget
+			}
+		}
+	}
+	best, bestD := 0, float32(-1)
+	for _, s := range rt.itemOrder() {
+		cls := s.Proto.Class
+		switch filter[0] {
+		case 'E':
+			if cls != structure.ClassGate && cls != structure.ClassWall && cls != structure.ClassKeg || !hostile(s.Nation) {
+				continue
+			}
+			switch letter(1) {
+			case 'G':
+				if cls != structure.ClassGate || letter(2) == 'C' && !gateClosedHP(s) || letter(2) == 'O' && s.State != structure.GateOpen {
+					continue
+				}
+			case 'C':
+				if !(cls == structure.ClassGate && gateClosedHP(s) || cls == structure.ClassWall && s.HP != 0) {
+					continue
+				}
+			case 'W':
+				if cls != structure.ClassWall || s.HP == 0 {
+					continue
+				}
+			case 'K':
+				if cls != structure.ClassKeg {
+					continue
+				}
+			}
+		case 'F':
+			if !rt.itemFriendly(s.Nation) || letter(1) == 'G' && cls != structure.ClassGate || letter(1) == 'W' && cls != structure.ClassWall {
+				continue
+			}
+		}
+		d2 := searchD2(ctr, s.Pos)
+		if !(d2 <= r2) {
+			continue
+		}
+		if flag != 0 {
+			d2 = searchD2(rt.worldPos(u), s.Pos)
+		}
+		if bestD == -1 {
+			bestD, best = d2, s.ID
+		}
+		if d2 < bestD && rt.Rand(100) < 51 {
+			bestD, best = d2, s.ID
+		}
+	}
+	if filter[0] == 'E' && rt.Rand(100) < 51 {
+		if rt.structByID(me.itemTarget) == nil || best != 0 {
+			me.itemTarget = best
+		}
+	}
+	return best
+}
+
+// itemFriendly is 0x509670: the item nation is the player's or allied to it
+// (relation > 3) [H: allied read as "not hostile", nation 0 never].
+func (rt *aiRuntime) itemFriendly(n int) bool {
+	hn := rt.ps.heroNation()
+	return n != 0 && hn != 0 && (int16(n) == hn || !rt.ps.nationsHostile(hn, int16(n)))
+}
+
+// itemOrder lists the live structures in item recno order (cached per
+// structure count).
+func (rt *aiRuntime) itemOrder() []*structure.Structure {
+	all := rt.cb.structs.All()
+	if len(rt.items0) != len(all) {
+		rt.items0 = append(rt.items0[:0], all...)
+		sort.Slice(rt.items0, func(i, j int) bool { return rt.items0[i].ID < rt.items0[j].ID })
+	}
+	out := rt.items1[:0]
+	for _, s := range rt.items0 {
+		if !s.Removed {
+			out = append(out, s)
+		}
+	}
+	rt.items1 = out
+	return out
+}
+
+// Item queries of the siege and archer item tasks over the structures; an
+// item without a live structure reads as invalid (0).
+
+// ItemDist is 0x653060: the truncated 3-D distance from the unit to item
+// +0x56, 0 when either is invalid.
+func (rt *aiRuntime) ItemDist(u, i int) int {
+	s := rt.structByID(i)
+	if s == nil || rt.ents[u] == nil {
+		return 0
+	}
+	return int(math.Sqrt(float64(searchD2(rt.worldPos(u), s.Pos))))
+}
+
+// ItemClass is item +0x4E (1 gate, 4 wall, 10 box, 0x12 keg), 0 invalid.
+func (rt *aiRuntime) ItemClass(i int) int {
+	if s := rt.structByID(i); s != nil {
+		return s.Proto.Class
+	}
+	return 0
+}
+
+// ItemHP is the gate +0xC2 / wall +0xC6 HP of the item's structure object.
+func (rt *aiRuntime) ItemHP(i int) int {
+	if s := rt.structByID(i); s != nil {
+		return int(s.HP)
+	}
+	return 0
+}
+
+// ItemSize is short(item type +0x24): not loaded [H], 0.
+func (rt *aiRuntime) ItemSize(i int) int { return 0 }
+
+// RotationToItem is 0x653000: ftol(heading - 0x5059B0) (dis 0x653023-
+// 0x653041), the bearing to the item; the port's TURN takes the rotation
+// from the heading, so the bearing minus the heading is returned (as
+// RotationTo).
+func (rt *aiRuntime) RotationToItem(u, i int) int {
+	s := rt.structByID(i)
+	if s == nil {
+		return 0
+	}
+	en := rt.get(u)
+	return int(wrap180(physics.HeadingTo(rt.stagePos(en), rt.structStage(s.Pos)) - rt.heading(en)))
+}
+
+// RelAngleItem is 0x65F0F0: ftol(0x5059B0), the item's angle relative to
+// the facing; 0 when either is invalid.
+func (rt *aiRuntime) RelAngleItem(u, i int) int {
+	s := rt.structByID(i)
+	if s == nil || rt.ents[u] == nil {
+		return 0
+	}
+	en := rt.get(u)
+	return int(wrap180(rt.heading(en) - physics.HeadingTo(rt.stagePos(en), rt.structStage(s.Pos))))
+}
+
+func (rt *aiRuntime) GateState(i int) int { return rt.gateState(i) }

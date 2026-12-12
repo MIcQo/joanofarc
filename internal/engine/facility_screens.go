@@ -22,8 +22,9 @@ import (
 // whose owner place nation (+0x26) is the hero's and whose box holds the
 // hero; 0x43C080 does the same for a WORKSHOP (class 0x10, 0x5156D0) and, for
 // fund modes 1 / 2, also needs the hero to be ALENCON within 1024 of the
-// facility. [H] the original calls both openers; the port opens the barrack
-// first and stops.
+// facility. Both openers run unconditionally (0x4343E0 l.148-149), the
+// workshop after the barrack. [H] a workshop request replaces a barrack one
+// of the same frame (one screen at a time).
 
 // facilityOpen is the INTERACT request picked up by the HUD.
 type facilityOpen struct {
@@ -147,18 +148,19 @@ func (ps *playSession) facilityScreens(h interactHero) bool {
 		return false
 	}
 	nation := int(u.NationID)
+	opened := false
 	if f := sc.facilityAt(facClassRecruit, h.Pos, nation); f != nil {
 		sc.fac.open = &facilityOpen{Fac: f.Recno}
-		return true
+		opened = true
 	}
 	f := sc.facilityAt(facClassWorkshop, h.Pos, nation)
 	if f == nil || f.ws == nil {
-		return false
+		return opened
 	}
 	if f.ws.FundMode != PayNormal {
 		dx, dy, dz := float64(h.Pos[0]-f.X), float64(h.Pos[1]-f.Y), float64(h.Pos[2]-f.Z)
 		if !strings.EqualFold(unitCode(sc, u), "ALENCON") || math.Sqrt(dx*dx+dy*dy+dz*dz) >= workshopAlencon {
-			return false
+			return opened
 		}
 	}
 	sc.fac.open = &facilityOpen{Fac: f.Recno, Workshop: true}
@@ -168,7 +170,7 @@ func (ps *playSession) facilityScreens(h interactHero) bool {
 // GiveItem wraps the equipment store with the armory opener of 0x65C5F0:
 // the controlled hero receiving (not the troop variant) a ShowArmoryInterface
 // item not yet in the unique registry 0x472A90 registers it (0x4729C0) and
-// opens the armory. [H] the ground pickup opener 0x49DA30 is not hooked.
+// opens the armory. The ground pickup 0x49DA30 calls armoryRegister.
 func (m *missionScript) GiveItem(u, typeID, level, qty int, troop bool) {
 	m.unitsHost.GiveItem(u, typeID, level, qty, troop)
 	if !troop && qty > 0 && u == m.MainUnit() {
@@ -176,11 +178,14 @@ func (m *missionScript) GiveItem(u, typeID, level, qty int, troop bool) {
 	}
 }
 
-// armoryAcquired is the shared tail of 0x65C5F0 and the pickup 0x49DA30
-// for the controlled hero: a ShowArmoryInterface (+0x1E8) item not yet in the
-// unique registry is registered and the armory requested. The ground pickup
-// (ground_pickup.go addToHero) should call it after a successful add.
-func (m *missionScript) armoryAcquired(typeID, level int) {
+// armoryAcquired is the tail of 0x65C5F0 for the controlled hero.
+func (m *missionScript) armoryAcquired(typeID, level int) { m.armoryRegister(typeID, level, true) }
+
+// armoryRegister is the shared tail of 0x65C5F0 and the pickup 0x49DA30
+// (l.174-199): a ShowArmoryInterface (+0x1E8) item not yet in the unique
+// registry (0x472A90) is registered (0x4729C0); the armory is requested
+// (0x6BBC90) only when open is set (the picker is the controlled hero).
+func (m *missionScript) armoryRegister(typeID, level int, open bool) {
 	if m.fac == nil || m.items == nil {
 		return
 	}
@@ -192,7 +197,9 @@ func (m *missionScript) armoryAcquired(typeID, level int) {
 		m.fac.armorySeen = map[int]bool{}
 	}
 	m.fac.armorySeen[typeID] = true
-	m.fac.armory = &armoryOpen{Type: typeID, Level: level}
+	if open {
+		m.fac.armory = &armoryOpen{Type: typeID, Level: level}
+	}
 }
 
 // ---- unit type fields the screens show ---------------------------------------

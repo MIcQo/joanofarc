@@ -4,6 +4,8 @@ import (
 	"math"
 	"strings"
 
+	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/rules"
 )
@@ -14,8 +16,8 @@ import (
 // mount 0x43C210(100) -> item 0x43BC50(200); the first one that finds a
 // target ends the chain. The item search sees the stage structures (gates,
 // boxes) and the class-0xB ladders (ladder_play.go); the mount step is
-// mount_play.go. [H] The dismount fallback (0x43BFE0 / 0x43C080 place
-// prompts) is not ported.
+// mount_play.go. When the chain finds nothing, 0x4343E0 runs the barrack
+// and workshop openers 0x43BFE0 / 0x43C080 (facility_screens.go).
 
 // Unit record fields of the interact flow.
 const (
@@ -88,7 +90,7 @@ func (ps *playSession) interactView() (interactHero, []interactUnit) {
 			c.Talk = int16(f.CanInteract) // the built-in keeps the flag in the world state
 		}
 		if ut, ok := sc.utypes.ByCode(unitCode(sc, u)); ok &&
-			strings.Contains(strings.ToUpper(ut.Def.Raw["triggertype"]), "TRIGGER_INTERACT") {
+			ut.Def.TriggerMask&interactTalkMask != 0 {
 			c.TypeMask = interactTalkMask // 0x525080: TRIGGER_INTERACT sets +0x11C bit 0x200
 		}
 		c.Hostile = h.Nation != 0 && u.NationID != 0 && sc.Hostile(int(u.NationID), h.Nation) // 0x5094D0
@@ -132,8 +134,10 @@ func (ps *playSession) freePrisoner(h interactHero, cands []interactUnit) bool {
 
 // talk is 0x43BD40: event 0x200 (sub 1, radius 100) to the talk target; the
 // receiver accepts it with 0x505820 and the dispatcher 0x75D540 stores it in
-// the hero's +0x2E3, which get_interact_unit_recno reads. [H] the hero's
-// shown flag +0x2ED is not maintained by the port; it counts as set.
+// the hero's +0x2E3, which get_interact_unit_recno reads. The hero's shown
+// flag +0x2ED (set by 0x442820 show, cleared by 0x41FCC0 hide) is not
+// maintained by the port; the controlled hero is always shown, so it counts
+// as set.
 func (ps *playSession) talk(h interactHero, cands []interactUnit) bool {
 	t := talkTarget(h, cands)
 	if t <= 0 {
@@ -178,10 +182,15 @@ func bribeCost(level, tier, hp int, code string) int {
 // bribe is 0x43BE40 -> 0x4E8500: the target found ends the chain even when
 // the gold is short (one-time message). Paid: gold -= cost, the unit takes
 // the hero's nation (0x509250), its orders are cancelled, +0x2EB = 2, the
-// counters grow and the narrator line RTS_OTHER_NARRATOR_001 plays. [H] not
-// ported: the crew-slot release, the members' 0x42FCB0, the +0x2D7..+0x2DB
-// target clean-up and joining the hero's team; the actor is rebuilt (by the
-// next script pass) to pick up the nation.
+// counters grow and the narrator line RTS_OTHER_NARRATOR_001 plays. Before
+// the nation change (0x4E8500 l.67-126): the crew slot +0x384/+0x388 is
+// released, 0x42FCB0 runs on the unit (or, for a team leader, on each
+// member: they leave), the unit's targets +0x2D7/+0x2D9/+0x2DB are cleared
+// and so are the +0x2D7 / +0x2DB of the units that point at it; a unit of
+// ranking < 3 then joins the hero's team when it has room (0x448080 /
+// 0x438F80). [H] the cell-list walk is taken over every unit; the weapon
+// re-equip of the slot release is not modelled. The actor is rebuilt (by
+// the next script pass) to pick up the nation.
 func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 	t := hireTarget(h, cands)
 	if t <= 0 {
@@ -197,17 +206,19 @@ func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 	st := ps.stats()
 	ws := sc.State()
 	if ws.Gold < cost {
-		st.GoldMsg = true // [H] the attention message 0x4DD580 / 0x4AD710 is not shown
+		st.GoldMsg = true // 0x4E8500: one-time 0x4DD580(0,0) -> 0x4AD710 message (UI gap: not shown)
 		return true
 	}
 	if h.Nation == 0 || !sc.Hostile(int(u.NationID), h.Nation) {
 		return true
 	}
 	ws.Gold -= cost
+	ps.bribeDetach(t, u, h.Recno)
 	u.NationID = int16(h.Nation)
 	u.SyncToRaw()
 	putU16(u.Raw[:], unitOffBribeFlag, 2)
 	u.SyncFromRaw()
+	ps.bribeJoin(t, u, h.Recno)
 	if ps.cb.cancelOrders != nil {
 		ps.cb.cancelOrders(t)
 	}
@@ -216,6 +227,69 @@ func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 	ps.audioCode("RTS_OTHER_NARRATOR_001")
 	sc.changes[int32(t)] = true
 	return true
+}
+
+// bribeDetach is the clean-up of 0x4E8500 l.67-126 for the bribed unit t.
+func (ps *playSession) bribeDetach(t int, u *entities.Unit, hero int) {
+	sc := ps.mp.script
+	if rdI32(u.Raw[:], unitOffAttEngine) != 0 && ps.ai != nil {
+		ps.ai.ReleaseSlot(t)
+	}
+	if teamLeader(u) && u.Sub33 != nil {
+		for _, m := range teamList(u.Sub33[:]) {
+			if m != t {
+				gscript.JoinTeam(sc.unitsHost, m, 0) // 0x42FCB0 on each member
+			}
+		}
+	} else {
+		gscript.JoinTeam(sc.unitsHost, t, 0)
+	}
+	putU16(u.Raw[:], unitOffTarget, 0)
+	putU16(u.Raw[:], unitOffTarget+2, 0)
+	putU16(u.Raw[:], unitOffTarget+4, 0)
+	if ps.ai != nil {
+		if en := ps.ai.ents[t]; en != nil {
+			en.target, en.itemTarget, en.shot.unit = 0, 0, 0
+		}
+		for _, rec := range ps.cb.order {
+			if en := ps.ai.ents[rec]; en != nil && rec != t {
+				if en.target == t {
+					en.target = 0
+				}
+				if en.shot.unit == t {
+					en.shot.unit = 0
+				}
+			}
+		}
+	}
+	for i := sc.ents.Units.Slots(); i >= 1; i-- {
+		if o, ok := sc.ents.Units.Get(int32(i)); ok && i != t {
+			if rdI16(o.Raw[:], unitOffTarget) == t {
+				putU16(o.Raw[:], unitOffTarget, 0)
+			}
+			if rdI16(o.Raw[:], unitOffTarget+4) == t {
+				putU16(o.Raw[:], unitOffTarget+4, 0)
+			}
+		}
+	}
+}
+
+// bribeJoin is 0x4E8500 l.122-126, after the nation change: a unit of
+// ranking < 3 joins the hero's team when it has room (0x448080 / 0x438F80).
+func (ps *playSession) bribeJoin(t int, u *entities.Unit, hero int) {
+	sc := ps.mp.script
+	hr, ok := sc.ents.Units.Get(int32(hero))
+	if !ok || rdI32(u.Raw[:], entities.UnitOffTier) >= 3 || !teamLeader(hr) || hr.Sub33 == nil {
+		return
+	}
+	n := len(teamList(hr.Sub33[:]))
+	capacity := 0x14
+	if cu := ps.cb.get(hero); cu != nil {
+		capacity = ps.cb.troopCapacity(cu, n)
+	}
+	if n < capacity {
+		gscript.JoinTeam(sc.unitsHost, t, hero)
+	}
 }
 
 // interactItem is 0x43BC50: 0x4D6320(200) over the structures, then event

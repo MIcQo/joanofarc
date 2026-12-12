@@ -1,6 +1,7 @@
 package script
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
@@ -693,19 +694,38 @@ func TestM8bUnimplementedStubsKeepOriginalResultTypes(t *testing.T) {
 	}
 }
 
+// itemSearchHost records the 0x503680 arguments search_for_item passes.
+type itemSearchHost struct {
+	*m8bHost
+	args []any
+	ret  int
+}
+
+func (h *itemSearchHost) SearchItem(u int, filter string, r, flag int) int {
+	h.args = []any{u, filter, r, flag}
+	return h.ret
+}
+
+// search_for_item is 0x6519D0(unit, filter, range, flag) -> 0x503680: the
+// shipped call search_for_item(u, "EW", 6000, 0) reaches the host search with
+// those arguments; a host without the item search finds nothing.
 func TestM8bSearchForItemAndAnimSpecial(t *testing.T) {
 	h := newM8b()
 	u := h.unit("A", 1, 1)
-	i1, i2 := h.NewItem(4), h.NewItem(4)
-	unitRec2(h, TabItem, i1).sf32(iPos, 10)
-	unitRec2(h, TabItem, i2).sf32(iPos, 1)
-	vm := run(t, h, `INT near INT none INT a INT b`, `
-		near = FUNC("search_for_item", 1, 0, 0, 0)
+	vm := run(t, h, `INT none INT a INT b`, `
+		none = FUNC("search_for_item", 1, "EW", 6000, 0)
 		a = FUNC("change_animation_special", 1, "HAPPY") b = FUNC("change_animation_special", 9, "HAPPY")
 	`)
-	ints(t, vm, map[string]int{"near": i2, "a": 1, "b": 0})
+	ints(t, vm, map[string]int{"none": 0, "a": 1, "b": 0})
 	if unitRec(h, u).i16(uAnimSpec) != 2 {
 		t.Errorf("pose %d", unitRec(h, u).i16(uAnimSpec))
+	}
+	sh := &itemSearchHost{m8bHost: newM8b(), ret: 7}
+	sh.unit("A", 1, 1)
+	vm = run(t, sh, `INT got INT bad`, `got = FUNC("search_for_item", 1, "EW", 6000, 0) bad = FUNC("search_for_item", 9, "EW", 6000, 0)`)
+	ints(t, vm, map[string]int{"got": 7, "bad": 0})
+	if fmt.Sprint(sh.args) != "[1 EW 6000 0]" {
+		t.Errorf("search args %v", sh.args)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"joanofarc/internal/entities"
 	fscript "joanofarc/internal/format/script"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
@@ -176,8 +177,35 @@ func TestInteractPrisonerTalkBribeLive(t *testing.T) {
 	runLiveScript(t, sc, fmt.Sprintf(`{ FUNC("set_can_bribe_flag", %d, 1) }`, tgt))
 	cost := bribeCost(rdI16(u.Raw[:], unitOffLevelI16), rdI32(u.Raw[:], unitOffTierInt), int(u.HP), unitCode(sc, u))
 	sc.State().Gold = cost + 7
+	// 0x4E8500 l.107-120: its targets and the targets pointing at it clear.
+	putU16(u.Raw[:], unitOffTarget, uint16(ps.recno))
+	putU16(u.Raw[:], unitOffTarget+4, uint16(ps.recno))
+	var other int
+	for _, rec := range ps.cb.order {
+		if rec != tgt && int32(rec) != ps.recno {
+			other = rec
+			break
+		}
+	}
+	ou, _ := sc.ents.Units.Get(int32(other))
+	if ou != nil {
+		putU16(ou.Raw[:], unitOffTarget, uint16(tgt))
+		putU16(ou.Raw[:], unitOffTarget+4, uint16(tgt))
+	}
 	if !ps.interact() {
 		t.Fatal("bribe: no target")
+	}
+	if rdI16(u.Raw[:], unitOffTarget) != 0 || rdI16(u.Raw[:], unitOffTarget+4) != 0 {
+		t.Fatal("bribed unit kept its targets")
+	}
+	if ou != nil && (rdI16(ou.Raw[:], unitOffTarget) != 0 || rdI16(ou.Raw[:], unitOffTarget+4) != 0) {
+		t.Fatal("a unit still targets the bribed unit")
+	}
+	// Ranking < 3 joins the hero's team (0x438F80) when the hero leads one.
+	if hu, _ := sc.ents.Units.Get(ps.recno); rdI32(u.Raw[:], entities.UnitOffTier) < 3 && teamLeader(hu) && hu.Sub33 != nil {
+		if rdI16(u.Raw[:], entities.UnitOffLeader) != int(ps.recno) {
+			t.Fatalf("bribed unit not in the hero's team: leader %d", rdI16(u.Raw[:], entities.UnitOffLeader))
+		}
 	}
 	if u.NationID != hero || rdI16(u.Raw[:], unitOffBribeFlag) != 2 || sc.State().Gold != 7 || ps.stats().Bribed != 1 {
 		t.Fatalf("bribe: nation %d flag %d gold %d (cost %d)", u.NationID, rdI16(u.Raw[:], unitOffBribeFlag), sc.State().Gold, cost)

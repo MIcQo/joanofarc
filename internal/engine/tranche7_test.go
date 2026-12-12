@@ -36,11 +36,22 @@ func TestExplosiveReactionMountedFall(t *testing.T) {
 	if v.action != 0x4E {
 		t.Fatalf("action %#x want H_DROP", v.action)
 	}
+	// Another body overlaps: the angle flinch of 0x75D540 l.278-313. v faces
+	// -X (180); a source 1 unit ahead is at relative angle 0 -> 0x23, one
+	// behind -> 0x26 (BATTKED), and the victim turns to the source.
 	v.action = 0
-	a.act.pos = cb.pos(v) // another body overlaps: flinch instead
+	p := cb.pos(v)
+	a.act.pos = [3]float32{p[0] - 1, p[1], p[2]}
 	cb.explosiveReaction(v, cb.pos(a), 0)
 	if v.action != 0x23 {
-		t.Fatalf("blocked probe action %#x want flinch", v.action)
+		t.Fatalf("blocked probe, source ahead: action %#x want 0x23", v.action)
+	}
+	v.action = 0
+	v.act.heading = 180
+	a.act.pos = [3]float32{p[0] + 1, p[1], p[2]}
+	cb.explosiveReaction(v, cb.pos(a), 0)
+	if v.action != 0x26 || v.act.heading != 0 {
+		t.Fatalf("blocked probe, source behind: action %#x heading %v want 0x26 facing 0", v.action, v.act.heading)
 	}
 }
 

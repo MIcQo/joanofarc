@@ -53,6 +53,9 @@ type unitsHost struct {
 	// TaskSet runs after a task was stored (0x527FB0 tail: order queue
 	// dropped, task 15 forces a think); the AI runtime installs it.
 	TaskSet func(u, task int)
+	// ItemHook is the item search 0x503680 of search_for_item; the AI runtime
+	// installs it (nil finds nothing).
+	ItemHook func(u int, filter string, r, flag int) int
 
 	// main is the controlled hero as the play session selected it; the script's
 	// set_main_character (DAT_00A47C36, WorldState.Main[1]) takes precedence.
@@ -330,18 +333,30 @@ func (h *unitsHost) GiveTask(u, task int, p [5]int, team bool) {
 	}
 }
 
+// SearchItem is gscript.ItemSearcher: search_for_item's 0x503680.
+func (h *unitsHost) SearchItem(u int, filter string, r, flag int) int {
+	if h.ItemHook == nil {
+		return 0
+	}
+	return h.ItemHook(u, filter, r, flag)
+}
+
 // storeTask is 0x527FB0: the validator 0x527F10 accepts the task when the
 // unit has none, its current priority (signed byte +0x2A9) is lower, or its
 // current deadline (+0x2B6) passed; the order queue is then dropped (0x528300)
 // and the task stored: id +0x2A5, priority, p1..p3 +0x2AA..+0x2B2, deadline
-// +0x2B6. The +0x2E1 gate of 0x432B90 is not modelled [H]. TaskSet runs the
-// AI side (order cancel, task 15 forced think).
+// +0x2B6. 0x527F10 first refuses every task while the prisoner byte
+// +0x2E1 (0x432B90) is non-zero. TaskSet runs the AI side (order cancel,
+// task 15 forced think).
 func (h *unitsHost) storeTask(u, task, prio int, p [3]int, deadline int) bool {
 	up, ok := h.ents.Units.Get(int32(u))
 	if !ok {
 		return false
 	}
 	b := up.Raw[:]
+	if b[unitOffPrisoner] != 0 {
+		return false
+	}
 	if cur := rdI32(b, entities.UnitOffTask); cur != 0 {
 		dl := uint32(rdI32(b, unitOffTaskP4))
 		if !(int8(b[unitOffTaskPrio]) < int8(prio) || (dl != 0 && dl < uint32(h.Now))) {
@@ -432,6 +447,15 @@ func (h *unitsHost) Advance(dtMs int) {
 	h.WorldHost.Advance(dtMs)
 }
 
+// Place slot table (0x438420, 0x45E620, 0x4C2470, 0x4C24B0, 0x4C2540):
+// count +0xC2 (placeOffSlotCount), occupant of slot i (1-based) at +0x192 +
+// 4*i (placeOffSlots).
+const (
+	placeMaxSlots   = 13
+	placeOffSlotPos = 0xC6  // 12 bytes per slot, slot i at +0xC6 + 12*(i-1)
+	placeOffSlotDir = 0x162 // float radians, slot i at +0x15E + 4*i
+)
+
 func (h *unitsHost) seedPlaces(w *world.World) {
 	// Places: named boxes in world coordinates; the vertical extent is
 	// unbounded and the footprint is centre +- half Width/Length [H].
@@ -450,6 +474,20 @@ func (h *unitsHost) seedPlaces(w *world.World) {
 			box := [6]float32{cx - pd.Width/2, cy - pd.Length/2, -1e9, cx + pd.Width/2, cy + pd.Length/2, 1e9}
 			for i, f := range box {
 				putU32(p.Raw[:], 0x3A+4*i, f32bits(f))
+			}
+			// Parking slots (0x55A090 -> 0x438420, at most 13): count +0xC2,
+			// points +0xC6 + 12*i (x, y + the map origin), headings +0x162 +
+			// 4*i in radians (PARKING_DIR * 0.017453292).
+			for i, pk := range pd.Parkings {
+				if i >= placeMaxSlots {
+					break
+				}
+				off := placeOffSlotPos + 12*i
+				putU32(p.Raw[:], off, f32bits(st.Origin[0]+pk.Pos[0]))
+				putU32(p.Raw[:], off+4, f32bits(st.Origin[1]+pk.Pos[1]))
+				putU32(p.Raw[:], off+8, f32bits(pk.Pos[2]))
+				putU32(p.Raw[:], placeOffSlotDir+4*i, f32bits(float32(float64(pk.Dir)*0.017453292519943295)))
+				putU32(p.Raw[:], placeOffSlotCount, uint32(i+1))
 			}
 		}
 	}
@@ -693,11 +731,9 @@ func (h *unitsHost) UnitTypeInfo(id int) gscript.UnitTypeInfo {
 		}
 		info.Attach = append(info.Attach, ap)
 	}
-	// +0x11C hit-target mask: contents unresolved (i4 #2); every unit that is
-	// not a siege weapon or cart takes the bits the place search tests [H].
-	if c != 8 && c != 9 {
-		info.Flags = 0x2443
-	}
+	// +0x11C hit-target mask: the OR of the TriggerType tokens (0x525080
+	// l.219-250).
+	info.Flags = int(ut.Def.TriggerMask)
 	return info
 }
 
@@ -755,7 +791,7 @@ func (h *unitsHost) ItemTypeInfo(id int) gscript.ItemTypeInfo {
 		return gscript.ItemTypeInfo{}
 	}
 	d := h.items.Items[id-1]
-	return gscript.ItemTypeInfo{Class: itemClassID(d.ItemClass), Code: d.Code, MinLevel: d.MinLevel, MaxLevel: d.MaxLevel}
+	return gscript.ItemTypeInfo{Class: itemClassID(d.ItemClass), Code: d.Code, Name: strings.TrimSpace(d.Raw["name"]), MinLevel: d.MinLevel, MaxLevel: d.MaxLevel}
 }
 
 // itemClassID maps the item.res ItemClass to the type record's +0 class tag

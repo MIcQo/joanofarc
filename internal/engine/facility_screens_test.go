@@ -348,3 +348,39 @@ func TestBuySellLive(t *testing.T) {
 		t.Fatalf("sell: gold %d want %d bag %d", b.Gold, 100+want, len(b.Bag.Items()))
 	}
 }
+
+// 0x4343E0 l.148-149: both openers run; with the hero inside a recruit box
+// and a workshop box, the workshop request (second) is the one left, and a
+// recruit-only hit still opens.
+func TestFacilityOpenersBothRun(t *testing.T) {
+	_, ps := bootPlay(t, 7, true)
+	sc := ps.mp.script
+	ws := facilityByRec(t, ps, 196, facClassWorkshop)
+	var rc *liveFacility
+	for _, f := range sc.fac.list {
+		if f.Class == facClassRecruit {
+			rc = f
+			break
+		}
+	}
+	if ws.ws == nil || rc == nil {
+		t.Skip("no workshop and recruit facility")
+	}
+	ws.ws.FundMode = PayNormal
+	u, _ := sc.ents.Units.Get(ps.recno)
+	for _, f := range []*liveFacility{ws, rc} {
+		if p, ok := sc.ents.Places.Get(int32(f.Place)); ok {
+			wrI32(p.Raw[:], 0x26, int(u.NationID))
+		}
+	}
+	rc.Box = ws.Box
+	c := [3]float32{(ws.Box[0] + ws.Box[3]) / 2, (ws.Box[1] + ws.Box[4]) / 2, (ws.Box[2] + ws.Box[5]) / 2}
+	if !ps.facilityScreens(interactHero{Recno: int(ps.recno), Pos: c}) || sc.fac.open == nil || !sc.fac.open.Workshop {
+		t.Fatalf("both boxes: open %+v", sc.fac.open)
+	}
+	sc.fac.open = nil
+	ws.ws = nil // workshop opener finds nothing
+	if !ps.facilityScreens(interactHero{Recno: int(ps.recno), Pos: c}) || sc.fac.open == nil || sc.fac.open.Workshop {
+		t.Fatalf("recruit only: open %+v", sc.fac.open)
+	}
+}

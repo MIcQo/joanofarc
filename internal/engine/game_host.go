@@ -95,6 +95,9 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 		},
 	}
 	ps.cb.switchHero = func(*cunit) { ps.switchHero(0) } // 0x7C6240: the dead non-JOAN main character
+	if hud != nil {
+		ps.onMap = func(p [3]float32) bool { return hud.minimapWindow(ps, p) }
+	}
 }
 
 // switchHero is 0x432300(arg): every caller (the script built-in, the dead
@@ -108,7 +111,7 @@ func (ps *playSession) switchHero(arg int) int {
 	if sc == nil || ps.cb == nil {
 		return 0
 	}
-	target := ps.cb.switchTarget(arg, sc.SearchUnitByCode)
+	target := ps.cb.switchTarget(arg, sc.SearchUnitByCode, ps.onMap)
 	if target == 0 {
 		return 0
 	}

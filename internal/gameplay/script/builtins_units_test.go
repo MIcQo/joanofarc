@@ -762,3 +762,18 @@ func TestTeamLeaderByIDOrder(t *testing.T) {
 		t.Fatal("unknown team id")
 	}
 }
+
+// 0x65C770 l.25-33: the SMS 4 argument is the type's display name (+0x18),
+// not the script's item code.
+func TestGiveItemSMSUsesDisplayName(t *testing.T) {
+	m := newMem()
+	u := m.unit("U", 1, 1)
+	m.main = u
+	rec(m.recs[TabUnit][u-1]).s32(uEquip, 1)
+	m.iInfo[4] = ItemTypeInfo{Code: "key", Name: "Iron Key", MinLevel: 1, MaxLevel: 9}
+	run(t, m, "INT g", `g = FUNC("give_item_to_unit", "key", 2, 1, 1)`)
+	ws := m.World()
+	if len(ws.Notices) != 1 || ws.Notices[0].Row != 4 || ws.Notices[0].Arg != "Iron Key" {
+		t.Fatalf("notices %+v", ws.Notices)
+	}
+}

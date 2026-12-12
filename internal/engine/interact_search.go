@@ -61,8 +61,9 @@ func dist3(a, b [3]float32) float64 {
 // units, keep the nearest unit with d <= best (best starts at the integer
 // radius, so the radius is inclusive and a later equal distance replaces an
 // earlier one), pred true and the relative angle within [-90, 90]. Returns
-// the recno or 0. [H] cands is the hero's world-cell list (+0x339, next
-// +0x33D); callers without a cell grid pass the units in recno order.
+// the recno or 0. cands is the hero's world-cell list (0x46C1F0: +0x339,
+// next +0x33D, one cell); callers without a cell grid pass the units in
+// recno order [H: the cell order].
 func nearestInFront(h interactHero, cands []interactUnit, radius int, pred func(*interactUnit) bool) int {
 	best, found := float64(radius), 0
 	for i := range cands {

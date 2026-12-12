@@ -256,7 +256,34 @@ type UnitDef struct {
 	// repeated AttachPointX/Y/Z/Dir/Usage + AttachUnitWeapon groups; the
 	// original keeps them as the type record's +0x1AD arrays).
 	AttachPoints []UnitAttachPoint
-	Raw          map[string]string
+	// TriggerMask is the type record's +0x11C hit-target mask built from the
+	// TriggerType tokens (0x525080 l.219-250): ATTACK 1, ARROW_ATTACK 2,
+	// THROW 0x10, STONE_ATTACK 0x40, INTERACT 0x200, DOWN_ATTACK 0x400,
+	// EXPLOSIVE_ARROW_ATTACK 0x2000, EXPLOSIVE_KEG_ATTACK 0x4000, up to
+	// TRIGGER_END.
+	TriggerMask uint32
+	Raw         map[string]string
+}
+
+// unitTriggerBits are the TriggerType tokens 0x525080 compares (stricmp).
+var unitTriggerBits = map[string]uint32{
+	"TRIGGER_ATTACK": 1, "TRIGGER_DOWN_ATTACK": 0x400, "TRIGGER_ARROW_ATTACK": 2,
+	"TRIGGER_STONE_ATTACK": 0x40, "TRIGGER_EXPLOSIVE_ARROW_ATTACK": 0x2000,
+	"TRIGGER_EXPLOSIVE_KEG_ATTACK": 0x4000, "TRIGGER_THROW": 0x10, "TRIGGER_INTERACT": 0x200,
+}
+
+// ParseTriggerMask ORs the bits of the whitespace-separated TriggerType
+// tokens up to TRIGGER_END (0x525080); unknown tokens add nothing.
+func ParseTriggerMask(v string) uint32 {
+	var m uint32
+	for _, tok := range strings.Fields(v) {
+		tok = strings.ToUpper(tok)
+		if tok == "TRIGGER_END" {
+			break
+		}
+		m |= unitTriggerBits[tok]
+	}
+	return m
 }
 
 // UnitAttachPoint is one AttachPoint group of a unit definition.
@@ -326,6 +353,7 @@ func ParseUnits(b []byte) (*UnitCatalogue, error) {
 			ActionTable:     kvStr(doc, "Animation"),
 			Raw:             kvMap(doc),
 		}
+		def.TriggerMask = ParseTriggerMask(kvStr(doc, "TriggerType"))
 		for _, p := range doc.Pairs {
 			switch {
 			case strings.EqualFold(p.Key, "ModelName"):

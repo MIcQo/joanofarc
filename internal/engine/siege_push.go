@@ -217,7 +217,8 @@ func (rt *aiRuntime) SlotDist(u int) float32 {
 // DismissCrew is 0x657CC0(engine, slot) [C i34 1.4]: the slot's occupant
 // keeps its heading, loses its crew link (+0x384 = 0, +0x388 = 0, +0x380 =
 // -1) and stops; the engine's occupant and reservation are cleared. The
-// unit state +0x21D and the weapon re-equip (0x65B9B0) are not modelled [H].
+// unit state +0x21D (0x657CC0 writes it 0) and the weapon re-equip
+// (0x50A480, 0x65B9B0) are not modelled [H: no port reader of +0x21D].
 func (rt *aiRuntime) DismissCrew(w, slot int) {
 	d, ok := rt.engineDef(w)
 	if !ok || slot < 0 || slot >= len(d.AttachPoints) || rt.ps.mp.script == nil {

@@ -411,7 +411,9 @@ func (ps *playSession) placeAimCamera() {
 
 // bowIntent is the range-mode movement (0x430480 range branch): the strafe
 // table and the forward run go through the movement layer 0x5124B0 and do
-// not turn the hero; no mouse turn. K/J aim with the arrows and stand [H].
+// not turn the hero; no mouse turn. K aims with the arrows and stands
+// (0x4343E0 l.139/289: range mode skips the movement block, only 0x42A810
+// runs). [H] J (0x432D30) not read; taken as K.
 func (ps *playSession) bowIntent(in input.Intent) input.Intent {
 	if ps.scheme != input.SchemeFPS {
 		return input.Intent{MoveAngle: -1}
@@ -449,7 +451,7 @@ func (ps *playSession) bowCamera() {
 		return
 	}
 	// A heading change from outside the look (the wall-slide turn, which in
-	// the original turns the current camera too, 0x6A9570) moves the aim [H].
+	// the original turns the current camera too, 0x6A9570) moves the aim.
 	ps.bow.aimH = ps.heading
 	ps.placeAimCamera()
 }

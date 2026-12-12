@@ -281,6 +281,8 @@ func TestMoveOnTrackPingPong(t *testing.T) {
 	}
 }
 
+// 0x4BDF90 without a team object: the unit walks into the place and keeps
+// walking to random points of it until the deadline (no stop on arrival).
 func TestApproachPlaceWalksIntoBounds(t *testing.T) {
 	w := newT3(t)
 	ents := w.cb.ps.mp.ents
@@ -290,19 +292,71 @@ func TestApproachPlaceWalksIntoBounds(t *testing.T) {
 		wrF32(p.Raw[:], 0x3A+4*i, f)
 	}
 	w.cb.units[2].act.pos = [3]float32{0, 0, 0}
-	en := queueOrder(w, 2, ai.Order{ID: ai.OrderApproachPlace, Prio: 1, P: [4]int{int(pr), 0, 0, 0}, Deadline: 60000})
+	en := queueOrder(w, 2, ai.Order{ID: ai.OrderApproachPlace, Prio: 1, P: [4]int{int(pr), 0, 0, 0}, Deadline: 40000})
 	w.step(30000, 33)
-	if en.queue.Has(ai.OrderApproachPlace) {
-		t.Fatal("approach did not end")
+	if !en.queue.Has(ai.OrderApproachPlace) {
+		t.Fatal("approach ended inside the place without a team object")
 	}
 	if x := w.cb.units[2].act.pos[0]; x < 460 || x > 540 {
-		t.Fatalf("stopped at %v, outside the place", x)
+		t.Fatalf("at %v, outside the place", x)
 	}
-	// Invalid place ends at once; a unit already inside ends at once.
+	w.step(11000, 33)
+	if en.queue.Has(ai.OrderApproachPlace) {
+		t.Fatal("approach outlived its deadline")
+	}
+	// Invalid place ends at once.
 	queueOrder(w, 2, ai.Order{ID: ai.OrderApproachPlace, P: [4]int{77}, Deadline: 5000})
 	w.step(100, 33)
 	if en.queue.Has(ai.OrderApproachPlace) {
 		t.Fatal("invalid place kept the order")
+	}
+}
+
+// 0x4BDF90 with a team object inside the place: the unit takes the nearest
+// free slot (0x45E620; slot 1 is held by another unit), reserves it
+// (0x4C2540: occupant, unit +4 / +6), walks to it, stops within REACH_DT
+// and faces the slot heading. With every slot taken it stops at once.
+func TestApproachPlaceTakesSlot(t *testing.T) {
+	for _, dt := range []int{2, 33} {
+		w := newT3(t)
+		ents := w.cb.ps.mp.ents
+		pr := ents.Places.Add(entities.Place{})
+		p, _ := ents.Places.Get(pr)
+		for i, f := range [6]float32{0, -200, -1e9, 400, 200, 1e9} {
+			wrF32(p.Raw[:], 0x3A+4*i, f)
+		}
+		wrI32(p.Raw[:], placeOffSlotCount, 3)
+		for i, sp := range [][3]float32{{50, 0, 0}, {300, 100, 0}, {300, -150, 0}} {
+			for k := 0; k < 3; k++ {
+				wrF32(p.Raw[:], placeOffSlotPos+12*i+4*k, sp[k])
+			}
+			wrF32(p.Raw[:], placeOffSlotDir+4*i, float32(math.Pi/2))
+		}
+		wrI32(p.Raw[:], placeOffSlots+4*1, 99) // slot 1 taken
+		r, _ := ents.Units.Get(2)
+		r.Sub33 = new([0x58]byte)
+		w.cb.units[2].act.pos = [3]float32{100, 0, 0}
+		en := queueOrder(w, 2, ai.Order{ID: ai.OrderApproachPlace, Prio: 1, P: [4]int{int(pr), 0, 0, 0}, Deadline: 60000})
+		w.step(20000, dt)
+		if en.queue.Has(ai.OrderApproachPlace) {
+			t.Fatalf("dt %d: did not stop on the slot", dt)
+		}
+		if got := rdI32(p.Raw[:], placeOffSlots+4*2); got != 2 || rdI16(r.Raw[:], unitOffPlace) != int(pr) || rdI16(r.Raw[:], unitOffPlaceSlot) != 2 {
+			t.Fatalf("dt %d: slot 2 occupant %d, unit place %d slot %d", dt, got, rdI16(r.Raw[:], unitOffPlace), rdI16(r.Raw[:], unitOffPlaceSlot))
+		}
+		a := w.cb.units[2].act
+		if d := sqDist2(a.pos[0], a.pos[1], 300, 100); d > reachDT*reachDT || a.heading != 90 {
+			t.Fatalf("dt %d: at %v heading %v", dt, a.pos, a.heading)
+		}
+		// Every slot taken: stop at once.
+		wrI32(p.Raw[:], placeOffSlots+4*2, 98)
+		wrI32(p.Raw[:], placeOffSlots+4*3, 97)
+		a.pos = [3]float32{100, 0, 0}
+		queueOrder(w, 2, ai.Order{ID: ai.OrderApproachPlace, Prio: 1, P: [4]int{int(pr), 0, 0, 0}, Deadline: w.rt.clock + 60000})
+		w.step(100, dt)
+		if en.queue.Has(ai.OrderApproachPlace) || a.pos != [3]float32{100, 0, 0} {
+			t.Fatalf("dt %d: no free slot did not stop (at %v)", dt, a.pos)
+		}
 	}
 }
 

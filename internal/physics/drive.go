@@ -185,8 +185,8 @@ const (
 //     until a candidate is walkable or the angle passes pi/2; directions
 //     against the move (dot < 0) are skipped. The fan does not turn the unit.
 //
-// [H] The original scales a candidate shorter than one world unit
-// (eps 0.0216919746 m) by n = 2..99 in step 1 and by trunc(eps / max|v*dt|)
+// The original scales a candidate shorter than one world unit
+// (eps 0.0216919746 m) by n = 2..99 in step 1 (confirmed, l.273-279) and by trunc(eps / max|v*dt|)
 // in step 2; both make the slide depend on the frame time (and the fan's n is
 // 0 for a step of a unit or more, leaving the move to the integrator). The
 // port moves exactly one step (step 1: scaled by |c|) so that 2 ms and 33 ms

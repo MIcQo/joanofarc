@@ -255,12 +255,14 @@ func heroTypeIndex(code string) int {
 	return -1
 }
 
-// switchTarget resolves switch_controllable_unit(arg): 0 cycles to the next
-// hero type (wrapping, the current one last) whose unit exists and is eligible;
-// n > 0 picks the n-th type directly (one-based), refusing the current type and
-// the current unit. It returns the recno or 0. Eligibility: alive and not a
-// pending corpse; the on-map (0x717A90) and +0x2F/+0x114 gates are [H] satisfied.
-func (cb *combatSim) switchTarget(arg int, find func(typeCode string) int) int {
+// switchTarget resolves switch_controllable_unit(arg) (0x432300): 0 cycles to
+// the next hero type (wrapping, the current one last) whose unit exists and is
+// eligible; n > 0 picks the n-th type directly (one-based), refusing the
+// current type and the current unit. It returns the recno or 0. Both need the
+// unit alive, byte +0x2F == 0 and +0x114 != -1; the cycle also needs the
+// prisoner byte +0x2E1 == 0 (dis 0x43244B) and onMap(pos) (0x717A90, nil:
+// true) (0x432300 l.38-58, l.130-140).
+func (cb *combatSim) switchTarget(arg int, find func(typeCode string) int, onMap func(p [3]float32) bool) int {
 	cur := cb.units[cb.hero]
 	if cur == nil {
 		return 0
@@ -274,16 +276,28 @@ func (cb *combatSim) switchTarget(arg int, find func(typeCode string) int) int {
 		if rec == 0 || rec == cb.hero {
 			return 0
 		}
-		if u := cb.units[rec]; u != nil && !cb.alive(u) {
+		u := cb.units[rec]
+		if u != nil && !cb.alive(u) {
+			return 0
+		}
+		if r := cb.record(&cunit{rec: rec}); r != nil && (r.Raw[0x2F] != 0 || rdI32(r.Raw[:], unitOffNoDelete) == -1) {
 			return 0
 		}
 		return rec
 	}
 	if arg == 0 {
 		for i := (ci + 1) & 3; i != ci; i = (i + 1) & 3 {
-			if rec := ok(heroTypeCodes[i]); rec != 0 {
-				return rec
+			rec := ok(heroTypeCodes[i])
+			if rec == 0 {
+				continue
 			}
+			if r := cb.record(&cunit{rec: rec}); r != nil && r.Raw[unitOffPrisoner] != 0 {
+				continue
+			}
+			if u := cb.units[rec]; u != nil && onMap != nil && !onMap(cb.pos(u)) {
+				continue
+			}
+			return rec
 		}
 		return 0
 	}

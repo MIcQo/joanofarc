@@ -187,15 +187,26 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		}
 		return light || heavy
 	}
-	// Forward double tap: 0x430480 passes local_60 == 4 to 0x4367C0 only on
-	// the frame of the second forward press within 300 ms (ctl+0x82/+0x86
-	// and the key's press edge 0x4CB820(3, key)) [C]. [H] the port tracks the
-	// forward key alone (the original's +0x82 is the last of keys 4..7).
+	// Double tap (0x430480 l.93-125): first the tap test, ctl+0x82 != 0,
+	// clock - ctl+0x86 < 300 and the press edge of that key; only tap == 4
+	// (forward) reaches 0x4367C0. Then, on any frame with a keyboard event,
+	// ctl+0x82 = the first edge-pressed of keys 4..7 (forward, back, strafe
+	// left, strafe right) else 0, and ctl+0x86 = clock: any other key press
+	// between the two forward taps cancels the tap. [H] "a keyboard event"
+	// (DAT_00A51D5E) is any action pressed this frame; the dodge taps 5..7
+	// (tasks 0x15..0x17) are not ported.
 	tap := false
-	if f.IsPressed(input.ActMoveForward) {
-		if ps.fwdEdgeAt != 0 && cb.clock-ps.fwdEdgeAt < rushTapMs {
-			ps.rushUntil = cb.clock + rushTapMs
-			tap = true
+	if ps.tapKey != 0 && cb.clock-ps.fwdEdgeAt < rushTapMs && f.IsPressed(ps.tapKey) && ps.tapKey == input.ActMoveForward {
+		ps.rushUntil = cb.clock + rushTapMs
+		tap = true
+	}
+	if anyPressed(f) {
+		ps.tapKey = 0
+		for _, k := range [4]input.Action{input.ActMoveForward, input.ActMoveBack, input.ActStrafeLeft, input.ActStrafeRight} {
+			if f.IsPressed(k) {
+				ps.tapKey = k
+				break
+			}
 		}
 		ps.fwdEdgeAt = cb.clock
 	}
@@ -230,6 +241,16 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 	if tap && ps.cb.heroSwing() == nil {
 		if ps.heroRush(light) {
 			ps.rushUntil = 0
+			return true
+		}
+	}
+	return false
+}
+
+// anyPressed reports a frame with a key press (DAT_00A51D5E != 0 [H]).
+func anyPressed(f *input.Frame) bool {
+	for _, p := range f.Pressed {
+		if p {
 			return true
 		}
 	}

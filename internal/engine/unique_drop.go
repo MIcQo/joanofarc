@@ -1,9 +1,6 @@
 package engine
 
 import (
-	"encoding/binary"
-	"math"
-
 	gscript "joanofarc/internal/gameplay/script"
 )
 
@@ -14,11 +11,13 @@ var _ gscript.UniqueDropper = (*missionScript)(nil)
 
 // DropUnique is the death drop 0x50AFE0 the script delete runs for a unit
 // above level 3 (0x50B390, docs/ghidra/i41 G1): the unit's unique item
-// (+0x1C5, level +0x1C7) is created on the floor at the unit's position.
-// [H] the item level, nation, heading and the 0x52 pick-up record are not
-// written (no item level field in the port), the pick-up sphere is not built
-// and the "game type 2" skip is not modelled (the port has no game type 2).
-// The item gets a tail record so it counts as lying on the floor (+0xA2).
+// (+0x1C5, level +0x1C7) is created on the floor at the unit's position,
+// with the item nation +8 = the unit nation and the 0x52 pick-up record
+// (type, level +0x1C7, count type +0x2A) at +0xA2 (spawnFloorItem: the
+// tail record plus the port's floor table). [H] the heading (0x499FD0),
+// the building floor z (+0x218 + 0.1 when the body has a building) and the
+// +0x114 tail (0x42CF20) are not written; the "game type 2" skip is not
+// modelled (the port has no game type 2).
 func (m *missionScript) DropUnique(u int) {
 	up, ok := m.ents.Units.Get(int32(u))
 	if !ok {
@@ -39,16 +38,10 @@ func (m *missionScript) DropUnique(u int) {
 			return // [H] the original creates item 0; the port drops nothing
 		}
 	}
-	rec := m.NewItem(id)
-	it, ok := m.ents.Items.Get(int32(rec))
-	if !ok {
+	lvl = rdI16(up.Raw[:], unitOffTreasureV)
+	if m.spawnFloorItem(id, lvl, m.itemQuantity(id), [3]float32{up.X, up.Y, up.Z}, int(up.NationID), 0) == 0 {
 		return
 	}
-	for k, v := range [3]float32{up.X, up.Y, up.Z} {
-		binary.LittleEndian.PutUint32(it.Raw[uniqueDropPos+4*k:], math.Float32bits(v))
-	}
-	it.Tail = new(uint16)
-	it.SyncToRaw()
 	if m.fac == nil {
 		m.fac = &facilityRuntime{}
 	}
@@ -92,7 +85,8 @@ func (h *unitsHost) noteUnique(id int) {
 
 // rerollUnique is the 0x50AFE0 / 0x48BA70 check: a unique treasure already
 // handed out becomes a draw from unique_random_list. Without a draw stream
-// (DropRand nil) or without the list the treasure is kept [H]; an empty draw
+// (DropRand nil) or without the list the treasure is kept (unreachable with
+// shipped data: item/dropitem.res ships unique_random_list); an empty draw
 // yields id 0 and the old level (0x464030 writes only the id).
 func (h *unitsHost) rerollUnique(id, level int) (int, int) {
 	if !h.uniqueItem(id) || !h.uniqueHandedOut(id) || h.DropRand == nil {

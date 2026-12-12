@@ -19,8 +19,9 @@ type workshopType struct {
 	Type, Cost, BuildMs int
 	Count               int
 	// Built is the per-type built counter +0xDC (0x46A040 increments it on
-	// completion; the screen's slot total starts from it). [H] no decrement
-	// was found (a destroyed engine keeps its slot).
+	// completion; the screen's slot total starts from it). It is never
+	// decremented: 0x46A040 l.137 is the only writer (a destroyed engine
+	// keeps its slot).
 	Built int
 }
 

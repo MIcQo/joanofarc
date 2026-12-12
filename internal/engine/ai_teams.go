@@ -295,15 +295,26 @@ func sqDist2(ax, ay, bx, by float32) float32 {
 // updateFormation is 0x4FA0F0(this = leader object, recentre, mode 1): with
 // recentre == false it returns unless the leader moved LD_FM_DT (400^2) from
 // the stored anchor. It re-anchors on the leader and re-deals the grid slots
-// to the members (greedy matching per class bucket). Leaders on a place slot
-// (tasks 1/6) are not modelled: places have no slot data [H].
+// to the members (greedy matching per class bucket). A leader on a place
+// slot (0x4FA0F0 l.70-105: task 1 or 6 with the record's place +4 and slot
+// +6 set and +4 == the task p1) re-anchors only on recentre, on the slot
+// point (0x4C2470) and slot heading (0x4C24B0) instead of its own pose.
 func (rt *aiRuntime) updateFormation(l int, recentre bool) {
 	lr := rt.rec(l)
 	if lr == nil || lr.Sub33 == nil {
 		return
 	}
-	if id, _ := rt.taskOf(l); id == 12 { // RTS drives the anchor itself
+	id, tp := rt.taskOf(l)
+	if id == 12 { // RTS drives the anchor itself
 		return
+	}
+	onSlot := false
+	pl, ps := rdI16(lr.Raw[:], unitOffPlace), rdI16(lr.Raw[:], unitOffPlaceSlot)
+	if (id == 1 || id == 6) && pl != 0 && ps != 0 && pl == tp[0] {
+		if !recentre {
+			return
+		}
+		onSlot = true
 	}
 	sub := lr.Sub33[:]
 	n := int(int8(sub[teamOffCount]))
@@ -312,6 +323,10 @@ func (rt *aiRuntime) updateFormation(l int, recentre bool) {
 	}
 	lp := rt.worldPos(l)
 	h := rt.headingRad(l)
+	if onSlot {
+		lp = rt.placeSlotPos(pl, ps)
+		h = float64(rt.placeSlotHeading(pl, ps)) * math.Pi / 180
+	}
 	anchor := [2]float32{rdF32(sub, teamOffAnchor), rdF32(sub, teamOffAnchor+4)}
 	var delta [2]float32
 	switch {

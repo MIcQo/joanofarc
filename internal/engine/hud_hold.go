@@ -37,8 +37,8 @@ func holdCue(t []byte) {
 // the running order (+0x2A1: 0x4BB660 and the order object) and, with squad
 // set on a leader, repeat for every living member (without squad). Hidden
 // units (+0x2F == 1) are ignored; the controlled hero only toggles in RTS
-// mode (DAT_00A5B9F8 == 4). [H] the voice line of units of ranking >= 4
-// (0xA5CF98) is not played.
+// mode (DAT_00A5B9F8 == 4). The voice line 0x492C40(0x417D90()) of units
+// of ranking > 3 (0x5121C0 / 0x512240) is not played (port gap).
 func (ps *playSession) toggleHold(rec int, squad bool) bool {
 	sc := ps.mp.script
 	if sc == nil {

@@ -270,7 +270,8 @@ func (fx *particleFX) weatherSys(i int) *fxSystem {
 // the ripple), kind 2 snow (at the hero height). It returns whether kind 1
 // ran its body (the lightning roll is made in between by the caller via
 // roll). [H] the kind 4 shelter areas (0x60D5F0) are not modelled (never
-// sheltered) and the mount height (+0x218 of the ridden mount) is not added.
+// sheltered). The original puts the rain emitter at the ridden mount's
+// +0x218 + 250 while riding (confirmed; cosmetic, not added).
 func (ps *playSession) stepWeatherFX(kind int, on bool, dtMs int, roll func()) {
 	fx := ps.fx()
 	heroOK := !ps.heroDead() // 0x428B70(hero) == 0 and the hero actor

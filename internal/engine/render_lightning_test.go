@@ -73,3 +73,21 @@ func TestSceneRampFollowsConfig(t *testing.T) {
 		t.Fatalf("default ramp G(128) = %d", v)
 	}
 }
+
+// 0x4E5FC0 l.67-80: 0x68A170 steps with the real frame time DAT_00A500B6,
+// which is the game dt divided by the clock speed.
+func TestWeatherRealFrameTime(t *testing.T) {
+	var wo *worldObjects
+	if wo.realMs(33) != 33 {
+		t.Fatal("nil objects")
+	}
+	wo = &worldObjects{e: &Engine{Clock: &Clock{}}}
+	wo.e.SetSpeed(1)
+	if wo.realMs(33) != 33 {
+		t.Fatal("speed 1")
+	}
+	wo.e.SetSpeed(2)
+	if wo.realMs(34) != 17 {
+		t.Fatalf("speed 2: %d", wo.realMs(34))
+	}
+}

@@ -357,12 +357,25 @@ func (rt *aiRuntime) placeBox(id int) (lo, hi [3]float32, ok bool) {
 	return lo, hi, true
 }
 
-// approachPlace: p1 = place id. Already inside the bounds -> stop. Otherwise
-// walk to a random point of the bounds, re-rolled when a path ended without
-// arriving (the original rolls when no path is running). Slot reservation
-// (0x45E620) needs place slot data the port does not have, so every unit takes
-// the "no slot" branch [H]; the optional region p2 (table 0xA5D100) is
-// unresolved and ignored [H].
+// approachPlace is 0x4BDF90 (p1 = place id; the optional region p2, order
+// +0x26 through 0x41B3F0, is 0 in task 14 and every shipped give_order, so
+// the place branch always runs):
+//   - inside the place box (0x60D5F0) with a team object (+0x33, 0x44A660):
+//     take a slot (0x45E620: the unit's own, else the nearest free one by 3-D
+//     distance), reserve it (0x4C2540: occupant +0x192 + 4*i, unit +4 =
+//     place, +6 = slot; a newly taken slot re-deals the formation,
+//     0x4FA0F0(1, 1)) and walk to it; within REACH_DT planar (doubled for a
+//     mounted / class-8 / +0x22 > 1 unit) stop (0x43DA10) facing the slot
+//     heading (0x4C24B0). No free slot: stop;
+//   - inside without a team object: walk to the leader's slot point
+//     (0x448870) when the leader record holds a slot (+6) of this place
+//     (+4); otherwise a random point of the place, the order going on;
+//   - outside: a random point lo + rand(w), lo + rand(h) (x drawn first).
+//
+// A random point is re-rolled when no walk is running [H: the original runs
+// the branch every frame the unit is ready and lets 0x505DD0 keep the path];
+// the stop of the "no free slot" case ends the order without the move
+// 0x505DD0 the original still issues after it [H].
 func (rt *aiRuntime) approachPlace(en *aiEnt, o *ai.Order) {
 	lo, hi, ok := rt.placeBox(o.P[0])
 	if !ok || rt.inH(en) {
@@ -371,13 +384,44 @@ func (rt *aiRuntime) approachPlace(en *aiEnt, o *ai.Order) {
 	}
 	a := en.act
 	pos := rt.worldPos(en.rec)
-	if pos[0] >= lo[0] && pos[0] <= hi[0] && pos[1] >= lo[1] && pos[1] <= hi[1] && pos[2] >= lo[2] && pos[2] <= hi[2] {
-		rt.endOrder(en)
-		return
+	inside := pos[0] >= lo[0] && pos[0] <= hi[0] && pos[1] >= lo[1] && pos[1] <= hi[1] && pos[2] >= lo[2] && pos[2] <= hi[2]
+	r := rt.rec(en.rec)
+	team := r != nil && teamLeader(r)
+	var goal [3]float32
+	slot := 0
+	switch {
+	case inside && team:
+		if slot = rt.placeSlot(o.P[0], en.rec); slot == 0 {
+			rt.endOrder(en)
+			return
+		}
+		goal = rt.placeSlotPos(o.P[0], slot)
+		lim := float32(reachDT)
+		if rt.reachM(en.rec, en.class) || rt.bigUnit(en.rec) {
+			lim *= 2
+		}
+		if sqDist2(goal[0], goal[1], pos[0], pos[1]) <= lim*lim {
+			rt.endOrder(en)
+			a.heading = rt.placeSlotHeading(o.P[0], slot)
+			a.place()
+			return
+		}
+	case inside:
+		if l := rt.Leader(en.rec); l != 0 {
+			if lr := rt.rec(l); lr != nil && rdI16(lr.Raw[:], unitOffPlaceSlot) != 0 && rdI16(lr.Raw[:], unitOffPlace) == o.P[0] {
+				slot = rdI16(lr.Raw[:], unitOffPlaceSlot)
+				goal = rt.slotWorldPos(en.rec)
+			}
+		}
 	}
-	if !en.started || a.mover == nil {
+	if slot != 0 {
+		if !en.started || en.placeGoal != goal {
+			en.placeGoal, en.started, en.walking = goal, true, false
+		}
+	} else if !en.started || a.mover == nil {
 		w, h := int(hi[0]-lo[0]), int(hi[1]-lo[1])
-		gx, gy := lo[0]+float32(rt.Rand(max(w, 1))), lo[1]+float32(rt.Rand(max(h, 1)))
+		gx := lo[0] + float32(rt.Rand(max(w, 1)))
+		gy := lo[1] + float32(rt.Rand(max(h, 1)))
 		en.placeGoal = [3]float32{gx, gy, pos[2]}
 		en.started = true
 		en.walking = false
@@ -394,12 +438,89 @@ func (rt *aiRuntime) approachPlace(en *aiEnt, o *ai.Order) {
 	case d2 > 250000:
 		budget = 800
 	}
-	switch rt.walkTo(en, rt.local(en.placeGoal), rt.reach(en), budget) {
-	case walkArrived:
-		rt.endOrder(en)
-	case walkFailed:
+	reach := rt.reach(en)
+	if inside && team {
+		reach = min(reach, float32(reachDT)) // stop inside the slot radius above
+	}
+	if rt.walkTo(en, rt.local(en.placeGoal), reach, budget) == walkFailed {
 		rt.endOrder(en)
 	}
+	// An arrival does not end the order: the next run is inside the place
+	// (slot stop, or a new random point until the deadline).
+}
+
+// Unit record fields of a place slot (0x4C2540).
+const (
+	unitOffPlace     = 4 // i16 place recno
+	unitOffPlaceSlot = 6 // i16 slot (1-based)
+)
+
+// bigUnit is unit +0x22 > 1 (the doubled arrival radius of 0x4BDF90).
+func (rt *aiRuntime) bigUnit(u int) bool {
+	r := rt.rec(u)
+	return r != nil && rdI32(r.Raw[:], 0x22) > 1
+}
+
+// placeSlot is 0x45E620 then 0x4C2540: the slot u already holds in the
+// place, else the nearest free one (3-D length_sq from the slot point to the
+// unit, the first of equal ones), reserved for u; a newly taken slot
+// re-deals u's formation (0x4FA0F0(1, 1)). 0 when the place has no free slot.
+func (rt *aiRuntime) placeSlot(place, u int) int {
+	p, ok := rt.ps.mp.ents.Places.Get(int32(place))
+	if !ok {
+		return 0
+	}
+	b := p.Raw[:]
+	n := min(rdI32(b, placeOffSlotCount), placeMaxSlots)
+	pos := rt.worldPos(u)
+	best, bestD := 0, float32(0)
+	for i := 1; i <= n; i++ {
+		occ := rdI32(b, placeOffSlots+4*i)
+		if occ == u {
+			best = i
+			bestD = -1
+			break
+		}
+		if occ != 0 {
+			continue
+		}
+		d := searchD2(rt.placeSlotPos(place, i), pos)
+		if bestD == 0 || d < bestD {
+			best, bestD = i, d
+		}
+	}
+	if best == 0 {
+		return 0
+	}
+	fresh := rdI32(b, placeOffSlots+4*best) != u
+	wrI32(b, placeOffSlots+4*best, u)
+	if r := rt.rec(u); r != nil {
+		putU16(r.Raw[:], unitOffPlace, uint16(place))
+		putU16(r.Raw[:], unitOffPlaceSlot, uint16(best))
+	}
+	if fresh {
+		rt.updateFormation(u, true)
+	}
+	return best
+}
+
+// placeSlotPos is 0x4C2470: the world point of slot i (1-based).
+func (rt *aiRuntime) placeSlotPos(place, i int) [3]float32 {
+	p, ok := rt.ps.mp.ents.Places.Get(int32(place))
+	if !ok || i < 1 {
+		return [3]float32{}
+	}
+	off := placeOffSlotPos + 12*(i-1)
+	return [3]float32{rdF32(p.Raw[:], off), rdF32(p.Raw[:], off+4), rdF32(p.Raw[:], off+8)}
+}
+
+// placeSlotHeading is 0x4C24B0 in degrees (0x50ABD0(dir / pi * 180)).
+func (rt *aiRuntime) placeSlotHeading(place, i int) float32 {
+	p, ok := rt.ps.mp.ents.Places.Get(int32(place))
+	if !ok || i < 1 {
+		return 0
+	}
+	return float32(float64(rdF32(p.Raw[:], placeOffSlotDir+4*(i-1))) * 180 / math.Pi)
 }
 
 // ---- FOLLOW_FORMATION 15 (0x4BE770) ----------------------------------------------

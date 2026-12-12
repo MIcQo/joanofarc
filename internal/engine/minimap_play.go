@@ -250,7 +250,8 @@ func (ps *playSession) fogUnits(out []fogUnit, sc *missionScript, ox, oy float32
 }
 
 // goldMarkers are the items of type S7_GOLDBAR or named s7_goldbag (0x71ABA0).
-// [H] the item record's position is +0x56 (iPos of the script tables).
+// The item record's position is +0x56 (iPos of the script tables; 0x499930
+// copies +0x56/+0x5A/+0x5E and 0x503680 measures items from it).
 func (ps *playSession) goldMarkers(sc *missionScript, ox, oy float32) []ui.MinimapPoint {
 	var out []ui.MinimapPoint
 	for rec := 1; rec <= sc.Slots(gscript.TabItem); rec++ {
@@ -282,10 +283,25 @@ func cString(b []byte) string {
 	return string(b)
 }
 
+// fogHostile is 0x5094D0(hero, unit): nation 0 and dead units (other than
+// the main character) are not hostile; otherwise the nation relation.
+func (ps *playSession) fogHostile(rec int, nation int16) bool {
+	if nation == 0 || !ps.nationsHostile(nation, ps.heroNation()) {
+		return false
+	}
+	if ps.cb != nil && int32(rec) != ps.recno {
+		if cu := ps.cb.get(rec); cu != nil && !ps.cb.alive(cu) {
+			return false
+		}
+	}
+	return true
+}
+
 // rtsFogHidden is the per-unit model gate of 0x7190B0 on the live session.
-// [H] hostility is the nation relation (0x5094D0 is the unit-level test);
-// the two effect objects +0x32D / +0x331 are not hidden (no effect objects
-// per unit in the port).
+// Hostility is 0x5094D0: false for a dead unit (other than the main
+// character) and for nation 0, else the nation relation. [H] the two effect
+// objects +0x32D / +0x331 are not hidden (no effect objects per unit in the
+// port).
 func (ps *playSession) rtsFogHidden(rec int) bool {
 	if ps.rts == nil || !ps.rts.Active || ps.mm.fog == nil || int32(rec) == ps.recno {
 		return false
@@ -302,6 +318,6 @@ func (ps *playSession) rtsFogHidden(rec int) bool {
 	if ps.mp.stage != nil {
 		ox, oy = ps.mp.stage.Origin[0], ps.mp.stage.Origin[1]
 	}
-	hostile := ps.nationsHostile(u.NationID, ps.heroNation())
+	hostile := ps.fogHostile(rec, u.NationID)
 	return rtsModelHidden(ps.mm.fog, true, hostile, false, u.X-ox, u.Y-oy)
 }

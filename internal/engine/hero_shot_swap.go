@@ -34,10 +34,9 @@ import (
 // crossbow_arrow_loaded.smo). Bone tags are the fixed table 0x9F7488 (1
 // "bip01 head", 2 "bip01 R Hand", 3 "bip01 L Hand", 4 "bip01 Pelvis", ...)
 // matched to skeleton bones by name (0x5B9AF0 / 0x5BA160); tag 3 is the
-// left hand that holds the crossbow. [H] The port's AI SHOOT order plays
-// SHTOUT without SHTLOAD / SHTLOAD2 / SHTIDLE, so an AI arrow or bolt shows
-// from the SHTOUT start until its release (a crossbow bolt already on the
-// crossbow, as the original's state at SHTOUT).
+// left hand that holds the crossbow. The AI SHOOT order runs the whole
+// chain SHTLOAD -> SHTLOAD2 (crossbows) -> SHTIDLE -> SHTOUT (0x4BD090 and
+// 0x7C7AB0, ai_shoot.go).
 
 // crossbowBoneTag3 is entry 3 of the bone tag table 0x9F7488, the bone
 // 0x50A9E0(item, 1) attaches the loaded bolt to.

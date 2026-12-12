@@ -565,7 +565,7 @@ func (h *hudRuntime) buyState(sc *missionScript, ps *playSession) *ui.BuyState {
 // shopSkipsUnique is the stock filter of 0x4697C0 (shop_set_sell_item_list
 // 0x654E30) and of the hourly restock 0x4699F0: a list entry whose item type
 // is unique (+0x25B) and already handed out (0x472740, unique_drop.go) is not
-// stocked. [H] The original filters when the list is set and at each restock
+// stocked. The original (0x469710) filters when the list is set and at each restock
 // (every 3,600,000 ms of game time while the shop may regenerate) and keeps
 // the stock between visits; the port rebuilds the stock from the list each
 // time the buy screen opens, so it filters at every opening. Buying does not

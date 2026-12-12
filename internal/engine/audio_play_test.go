@@ -213,3 +213,56 @@ func TestHeroPlaceAudioUsesTerritories(t *testing.T) {
 	check(550, 550, false, true)
 	check(300, 300, false, false)
 }
+
+// 0x4E4BB0 l.14-35: recno counts down and every containing territory
+// overwrites unit+8, so the lowest containing recno wins; the circle test is
+// strict (d^2 < r^2).
+func TestHeroPlaceLowestRecnoStrictCircle(t *testing.T) {
+	w := &world.World{Territories: []resources.TerritoryDef{
+		{Name: "A", Scale: "paris", Areas: []resources.TerritoryArea{{Type: "circle", Center: [2]float32{100, 100}, Radius: 50}}},
+		{Name: "B", Scale: "castle", Areas: []resources.TerritoryArea{{Type: "rectangle", Points: [][2]float32{{0, 0}, {600, 600}}}}},
+	}}
+	ps := &playSession{mp: &missionPreview{world: w}}
+	ps.pos = [3]float32{110, 90, 0}
+	if c, _ := ps.heroPlaceAudio(); !c {
+		t.Fatal("lowest recno (A, church) must win over B")
+	}
+	ps.pos = [3]float32{150, 100, 0} // on A's rim: outside, B holds
+	if c, ct := ps.heroPlaceAudio(); c || !ct {
+		t.Fatalf("rim point: church=%v city=%v", c, ct)
+	}
+}
+
+// 0x5094D0 as the RTS fog gate reads it: nation 0 and dead units (other
+// than the main character) are not hostile.
+func TestFogHostileDeadAndNationZero(t *testing.T) {
+	_, ps := bootPlay(t, 2, false)
+	hero := ps.heroNation()
+	foe := int16(1)
+	if hero == 1 {
+		foe = 2
+	}
+	if !ps.nationsHostile(foe, hero) {
+		t.Skip("nations not hostile")
+	}
+	var cu *cunit
+	for _, rec := range ps.cb.order {
+		if u := ps.cb.units[rec]; u != nil && !u.hero && ps.cb.alive(u) {
+			cu = u
+			break
+		}
+	}
+	if cu == nil {
+		t.Skip("no unit")
+	}
+	if !ps.fogHostile(cu.rec, foe) {
+		t.Fatal("living foe not hostile")
+	}
+	if ps.fogHostile(cu.rec, 0) {
+		t.Fatal("nation 0 hostile")
+	}
+	cu.hp = 0
+	if ps.fogHostile(cu.rec, foe) {
+		t.Fatal("dead foe hostile")
+	}
+}

@@ -97,3 +97,34 @@ func TestGhostRiderDoesNotBlock(t *testing.T) {
 		t.Fatal("rider on the horse's spot kept the ghost on")
 	}
 }
+
+// 0x48B460 l.73-83 -> 0x482930(0): H_DROP clears the mount's rider link
+// +0x1E6 and sets its +0x102; the rider keeps +0x1E2. While ghosted
+// (collision kind 0) the horse does not block another rider's clearGround.
+func TestHDropUnhooksMount(t *testing.T) {
+	cb, v, horse := ghostRig(t, 80)
+	hrRaw := cb.record(horse).Raw[:]
+	putU16(hrRaw, unitOffRider, uint16(v.rec))
+	cb.hDrop(v)
+	if rdI16(hrRaw, unitOffRider) != 0 || rdI16(hrRaw, unitOffAIFlag) != 1 {
+		t.Fatalf("mount +0x1E6 %d +0x102 %d", rdI16(hrRaw, unitOffRider), rdI16(hrRaw, unitOffAIFlag))
+	}
+	if rdI16(cb.record(v).Raw[:], unitOffMount) != horse.rec {
+		t.Fatal("rider lost +0x1E2")
+	}
+	// Another unit standing on the ghosted horse: the horse does not block.
+	putU16(cb.record(v).Raw[:], unitOffMount, 0)
+	v.act.pos = horse.act.pos
+	for _, o := range cb.units {
+		if o != v && o != horse && o.act != nil {
+			o.act.pos[0] = 5000 + float32(o.rec)*100
+		}
+	}
+	if !cb.clearGround(v) {
+		t.Fatal("ghosted horse blocks clearGround")
+	}
+	horse.ghost = false
+	if cb.clearGround(v) {
+		t.Fatal("solid horse does not block")
+	}
+}

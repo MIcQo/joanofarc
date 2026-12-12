@@ -90,6 +90,7 @@ type combatSim struct {
 	Reaped       int
 
 	Hits, Blocks, Kills, Knockdowns, ArrowHits, Shots int
+	AreaHits                                          int // units hit by a ground-impact area event (shotAreaUnits)
 
 	// structs are the destructible structures (destructible.go, nil = none);
 	// StructHits counts damaging structure events, BoxDrops opened box
@@ -673,7 +674,8 @@ func (cb *combatSim) knockDown(v *cunit, from [3]float32, force float32) {
 // directly (0x501190(0x4E,0,1)) instead of the knock-down variants. The mount
 // link +0x1E2 is left alone, so the rider stays mounted: the stand-up (0x3C)
 // does not touch it either [C i23 section 5]. No variant roll and no attack
-// chance doubling (those belong to 0x509000) [H].
+// chance doubling (those belong to 0x509000; 0x501190 entering 0x4E sets
+// only the action, confirmed).
 func (cb *combatSim) hDrop(v *cunit) {
 	cb.Knockdowns++
 	v.sw = nil
@@ -689,12 +691,17 @@ func (cb *combatSim) hDrop(v *cunit) {
 }
 
 // clearGround is the probe 0x693170: a ground polygon under the model (the
-// port's actors always stand on ground [H]) and no other live model whose body
-// overlaps (2D cylinder test with the unit radii [H] for 0x6A31D0).
+// port's actors always stand on ground [H: the nav probe 0x6AAE70 is not
+// run]) and no other model whose body overlaps (0x6A31D0 by collision kind
+// +0xB8 against the object list 0xA570AA, with no alive filter). A model of
+// collision kind 0 never overlaps: a ghosted horse does not block. [H] The
+// overlap is the 2-D cylinder test with the unit radii for every other kind
+// (the sphere / box / cylinder shapes of 0x6A31D0 are not modelled); the
+// list's contents are not resolved, so the port tests the living units only.
 func (cb *combatSim) clearGround(v *cunit) bool {
 	p := cb.pos(v)
 	for _, o := range cb.units {
-		if o == v || !cb.alive(o) {
+		if o == v || o.ghost || !cb.alive(o) {
 			continue
 		}
 		q := cb.pos(o)
@@ -708,7 +715,9 @@ func (cb *combatSim) clearGround(v *cunit) bool {
 
 // explosiveReaction is the 0x2000 branch of 0x75D540 [C i24 s5]: a mounted
 // victim on clear ground falls (0x501190(0x4E,0,1) = H_DROP); a mounted victim
-// with the probe blocked flinches; an unmounted one takes the 0x509000 knock-down.
+// with the probe blocked takes the angle flinch (0x75D540 l.278-313: the
+// 0x509000 arm needs an unmounted victim); an unmounted one takes the
+// 0x509000 knock-down.
 func (cb *combatSim) explosiveReaction(v *cunit, from [3]float32, force float32) {
 	if cb.mounted(v) {
 		if cb.clearGround(v) {
@@ -716,12 +725,41 @@ func (cb *combatSim) explosiveReaction(v *cunit, from [3]float32, force float32)
 				cb.hDrop(v)
 			}
 		} else if !rules.InDownState(v.action) {
-			cb.react(v, 0x23) // [H] the original takes the shared flinch/0x509000 branch
+			cb.angleFlinch(v, from)
 		}
 		return
 	}
 	cb.knockDown(v, from, force)
 }
+
+// angleFlinch is the flinch arm of 0x75D540 (l.278-313 / l.407-440): the
+// reaction by the source's relative angle a = 0x505960 (|a| <= 45 0x23,
+// -135 <= a < -45 0x27, 45 < a < 135 0x28, else 0x26), then a victim that
+// is not the main character, not in 0x29 and whose type kind is not 12/13
+// turns to face the source (0x50ABD0(heading - a)).
+func (cb *combatSim) angleFlinch(v *cunit, from [3]float32) {
+	p := cb.pos(v)
+	rel := wrap180(cb.heading(v) - physics.HeadingTo(p, from))
+	cb.react(v, rules.HitReactionAction(rel))
+	if k := specialKind(v.special); v.hero || v.action == rules.ActionDownAttacked || k == 12 || k == 13 || v.act == nil {
+		return
+	}
+	v.act.heading = physics.HeadingTo(p, from)
+	v.act.place()
+}
+
+// hitRefused is the top gate of 0x75D540 (l.60-68): a victim whose prisoner
+// byte +0x2E1 (0x432B90) is set takes no hit event other than 0x200 unless
+// set_prisoner_can_be_attacked_flag set +0x358. The +0x1FD gate (ladder link,
+// 0x42D690) is not applied [H: only the hero climbs; the port keeps the
+// climb state outside the record].
+func (cb *combatSim) hitRefused(v *cunit) bool {
+	r := cb.record(v)
+	return r != nil && r.Raw[unitOffIdleMode] != 0 && r.Raw[unitOffPrisonAtk] == 0
+}
+
+// unitOffPrisonAtk is +0x358, set_prisoner_can_be_attacked_flag (0x65FD10).
+const unitOffPrisonAtk = 0x358
 
 // attackAction is 0x510F80: the actions that count as an attack in progress.
 func attackAction(a int) bool {
@@ -768,9 +806,9 @@ func (cb *combatSim) meleeKnockBack(a, v *cunit, f, vf float32, scale float32) {
 
 // sideKnock is the side-on branch condition of 0x75D540: the attacker is in
 // H_RUN (0x46), or it attacks (0x49) mounted with an event item
-// (event+0x10 != 0) while its horse runs (mount action 0x0B).
-// [H] the event item id is read as "the swing has an item hit script"
-// (sw.hit != nil), and the horse's action as the mount cunit's action (no
+// (event+0x10 != 0) while its horse runs (mount action 0x0B). Event +0x10
+// is the hit-script id, read as "the swing has an item hit script"
+// (sw.hit != nil). [H] the horse's action as the mount cunit's action (no
 // combat unit for the horse -> not running).
 func (cb *combatSim) sideKnock(a *cunit) bool {
 	if a.action == 0x46 {
@@ -842,6 +880,9 @@ func (cb *combatSim) stepHops(dt int) {
 // 0x509950 damage, 0x75D540 reaction).
 func (cb *combatSim) melee(a, v *cunit) {
 	sw := a.sw
+	if cb.hitRefused(v) {
+		return
+	}
 	if rules.UntouchableAction(v.action) {
 		return
 	}
@@ -882,10 +923,10 @@ func (cb *combatSim) melee(a, v *cunit) {
 	cb.noteHeroHit(a)
 	if down {
 		cb.applyDamage(v, dmg)
+		cb.retaliate(v, a, dmg, 10, false) // 0x75D540 l.511-540: before the death test
 		if cb.afterDamage(v, a) {
 			return
 		}
-		cb.retaliate(v, a, dmg, 10, false)
 		// A hit on a downed unit rewrites its action to DNATKED (0x29) via the
 		// 0x501190 filter (the lock is not reset; the DOWN attack zeroes it)
 		// and the launch is scaled x0.7 [C i1 section 1, i4 steps 5/8].
@@ -908,10 +949,8 @@ func (cb *combatSim) melee(a, v *cunit) {
 		return
 	}
 	cb.applyDamage(v, dmg)
+	cb.retaliate(v, a, dmg, 10, false) // 0x75D540 l.511-540: before the death test
 	died := cb.afterDamage(v, a)
-	if !died {
-		cb.retaliate(v, a, dmg, 10, false)
-	}
 	if died || dmg == 0 {
 		return // reactions need non-zero damage and a live victim
 	}
@@ -975,10 +1014,12 @@ func noRetargetAction(a int) bool {
 }
 
 // retaliate is 0x75D540 step 1 plus the attack-chance bump (aiRuntime.onHit:
-// target writes by hit kind, i44 W5-W9); ranged marks a projectile hit. Only
-// for a hit that did damage and left the victim alive.
+// target writes by hit kind, i44 W5-W9); ranged marks a projectile hit. It
+// runs for every hit that did damage, a killing blow included: the writes
+// follow 0x5048B0 / 0x5051E0 != 0 with no death test (0x75D540 l.369-395,
+// l.511-540), so callers run it before afterDamage.
 func (cb *combatSim) retaliate(v, a *cunit, dmg, bump int, ranged bool) {
-	if dmg == 0 || !cb.alive(v) || cb.onHit == nil {
+	if dmg == 0 || cb.onHit == nil {
 		return
 	}
 	cb.onHit(v, a, ranged, bump)
@@ -1150,10 +1191,13 @@ func (cb *combatSim) stepShots(dt int) {
 
 func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	a := cb.units[sh.shooter]
-	// 0x75D540: a victim with equipment deflects the arrow when
-	// rand(100) < q(ARROW_DEFLECT_OFF). Units without an equipment object
-	// (Go AI units) draw nothing [H].
-	if cb.equipment(v) != nil && int(cb.rng.Range(100)) < cb.guarded(v, rules.EnhArrowDeflect) {
+	if cb.hitRefused(v) {
+		return
+	}
+	// 0x75D540 l.225-229: every unit has an equipment object (0x4F8550
+	// always allocates +0x1C1), so every victim of event 2 draws rand(100)
+	// and deflects when it is < 0x497E10(10) (0 with no equipped items).
+	if int(cb.rng.Range(100)) < cb.guarded(v, rules.EnhArrowDeflect) {
 		return
 	}
 	// 0x5051E0 gates: 0x5094D0(victim, shooter) must hold (no friendly fire,
@@ -1173,10 +1217,10 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	dmg := cb.dc.RangedDamage(cb.fighter(a, 0), cb.fighter(v, 0), dist, rules.KindArrow, cb.diffD, rules.PierceFor(rel, 0, 0))
 	cb.ArrowHits++
 	cb.applyDamage(v, dmg)
+	cb.retaliate(v, a, dmg, 5, true) // 0x75D540 l.369-395: before the death test
 	if cb.afterDamage(v, a) {
 		return
 	}
-	cb.retaliate(v, a, dmg, 5, true)
 	if dmg == 0 {
 		return // like melee: stability, reactions and launch need damage
 	}

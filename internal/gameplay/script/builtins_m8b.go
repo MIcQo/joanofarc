@@ -627,28 +627,21 @@ func registerM8b(r Registry) {
 		m.ItemOwner[a.Int(0)] = a.Int(1)
 		return Int(1), nil
 	})
-	ru("search_for_item", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6519D0 (unit, x, y, z) -> 0x503680
-		// 0x503680 scans the item grid around the point for pickable items; the
-		// port has no item grid, so the nearest item record by 3-D distance
-		// within 0x503680's search is approximated by the first free-standing
-		// item (no floor object) closest to the point [H]. 0 when none.
-		ur := unitRec(h, a.Int(0))
-		if ur == nil {
+	ru("search_for_item", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6519D0 (unit, filter, range, flag) -> 0x503680
+		// 0x6519D0 checks the unit and calls 0x503680(this = unit, filter,
+		// range, flag): the item search over gates, walls and kegs by the
+		// filter letters (E/F + G/C/W/K/O), first in range then a nearer one
+		// on rand(100) < 51, and for 'E' the 51% write to the item target
+		// +0x2D9 (shipped: search_for_item(u, "EW", 6000, 0)). The search runs
+		// on the engine's structures through ItemSearcher; a host without one
+		// finds nothing.
+		if unitRec(h, a.Int(0)) == nil {
 			return Int(0), nil
 		}
-		x, y, z := float64(a.Int(1)), float64(a.Int(2)), float64(a.Int(3))
-		best, bd := 0, math.MaxFloat64
-		for n := h.Slots(TabItem); n >= 1; n-- {
-			it := tabRec(h, TabItem, n)
-			if it == nil || it.u32(0xA2) != 0 {
-				continue
-			}
-			dx, dy, dz := float64(it.f32(iPos))-x, float64(it.f32(iPos+4))-y, float64(it.f32(iPos+8))-z
-			if d := dx*dx + dy*dy + dz*dz; d <= bd {
-				best, bd = n, d
-			}
+		if s, ok := h.(ItemSearcher); ok {
+			return Int(s.SearchItem(a.Int(0), a.Str(1), a.Int(2), a.Int(3))), nil
 		}
-		return Int(best), nil
+		return Int(0), nil
 	})
 	ru("get_item_class_quantity_in_unit_inventory", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65CA40 (class name, unit)
 		// 0x49FAB0 finds the item type by name, 0x510120 counts it in the
@@ -1541,8 +1534,8 @@ func registerM8b(r Registry) {
 		// -1 invalid unit/engine or gender; 0 when the unit cannot take the
 		// post (action not in 0x508AB0's set), has no free slot of the gender
 		// within `distance` (x,y) whose facing is within 2 degrees of the
-		// unit's own heading (0x577770); 1 on success. Which of the two headings
-		// belongs to the unit and which to the engine is [H].
+		// unit's own heading (0x577770); 1 on success. dis 0x657860-0x6578A7:
+		// the first 0x4FF850 reads the unit's heading, the second the engine's.
 		u, e := a.Int(0), a.Int(1)
 		ur, er := unitRec(h, u), unitRec(h, e)
 		if ur == nil || er == nil {

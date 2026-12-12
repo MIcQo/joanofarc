@@ -171,3 +171,30 @@ func TestBlockHoldsWhileWindingUpThenHandsOffToAI(t *testing.T) {
 		t.Fatal("no immediate AI think after the block (hand-off)")
 	}
 }
+
+// 0x4BF240 -> 0x501190 -> 0x4FF9F0: BLOCK starts GUARD 0x2B without a loop;
+// the clip ends and the action holds (0x7C7AB0 l.277-279) until the order
+// ends.
+func TestBlockGuardClipPlaysOnce(t *testing.T) {
+	ps, _, _ := orderActor(t)
+	rt := ps.ai
+	var en *aiEnt
+	var g *animation.Action
+	for _, rec := range rt.cb.order { // recno order: deterministic pick
+		if e := rt.ents[rec]; e != nil && !e.dead && e.act != nil {
+			if g = clipFor(e.act, animation.ActionKey{Position: "STAND", Movement: "GUARD1"}); g != nil {
+				en = e
+				break
+			}
+		}
+	}
+	if en == nil {
+		t.Skip("no actor with a GUARD1 clip")
+	}
+	ai.Issue(rt, en.rec, ai.OrderBlock, 2, false, 0, 0, 0, 0, 60000)
+	drive(ps, 33, int(g.Clip.DurationMs())+200)
+	_, c, _ := en.act.anim.Clip()
+	if c.Name != g.Clip.Name || !en.act.anim.Finished() || rt.cb.actionOf(en.rec) != 0x2B {
+		t.Fatalf("clip %s finished %v action %#x", c.Name, en.act.anim.Finished(), rt.cb.actionOf(en.rec))
+	}
+}

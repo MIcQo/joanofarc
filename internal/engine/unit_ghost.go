@@ -29,9 +29,11 @@ import (
 // 0x5AE590(0) restores RS and pass key only: the soft alpha reference stays
 // on the actor's materials for the rest of its life, as here.
 //
-// [H] The port keeps the mount's rider link (+0x1E6) and its collision: the
-// port's mount code reads +0x1E6 to find a free horse and its rider still
-// holds +0x1E2 (hDrop), and unit bodies do not block each other in the port.
+// The mount's rider link +0x1E6 is cleared and +0x102 set (0x482930(0),
+// 0x48B460 l.73-83), so the ghosted horse is free for the mount search; the
+// rider keeps its +0x1E2 (hDrop). The ghosted horse does not block clearGround
+// (collision kind 0). [H] Unit bodies do not otherwise block each other in
+// the port.
 
 const (
 	ghostMs        = 3000 // 0x48B460: +0x1ED = clock + 3000
@@ -51,6 +53,10 @@ func (cb *combatSim) ghostMount(v *cunit) {
 	}
 	m.ghost, m.ghosted = true, true
 	m.ghostAt = cb.clock + ghostMs
+	if mr := cb.record(m); mr != nil && rdI16(mr.Raw[:], unitOffRider) != 0 { // 0x482930(0)
+		putU16(mr.Raw[:], unitOffRider, 0)
+		putU16(mr.Raw[:], unitOffAIFlag, 1)
+	}
 }
 
 // stepGhost is the 0x5174E0 check for u: the ghost of a body shape 2 unit
@@ -71,7 +77,7 @@ func (cb *combatSim) stepGhost(u *cunit) {
 func (cb *combatSim) ghostClear(u *cunit) bool {
 	p := cb.pos(u)
 	for _, o := range cb.units {
-		if o == u || !cb.alive(o) {
+		if o == u || o.ghost || !cb.alive(o) { // clearGround: kind-0 (ghosted) bodies never block; living only [H]
 			continue
 		}
 		if r := cb.record(o); r != nil && int(rdI16(r.Raw[:], unitOffMount)) == u.rec {

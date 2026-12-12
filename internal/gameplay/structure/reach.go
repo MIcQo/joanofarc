@@ -159,7 +159,7 @@ func CanOperate(s *Structure, u Operator) bool {
 		return false
 	}
 	dx, dy, dz := float64(u.Pos[0]-s.Pos[0]), float64(u.Pos[1]-s.Pos[1]), float64(u.Pos[2]-s.Pos[2])
-	return dx*dx+dy*dy+dz*dz <= InteractRangeSq // [H] 3D distance to the gate position (0x499930)
+	return dx*dx+dy*dy+dz*dz <= InteractRangeSq // 0x428600: 3-D length_sq to item +0x56 <= 40000 (inclusive)
 }
 
 // GateBearing is 0x41AF80: the bearing of p in the gate frame, degrees in

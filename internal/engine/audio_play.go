@@ -193,8 +193,9 @@ func (ps *playSession) battleNow(battleR int) bool {
 // nothing on top, so the line-of-sight test is the search's own (0x560D80
 // from the hero's eye, i48 7), run through the same searchLOS stand-in as
 // the AI search. While that stand-in has no obstacle quads (rt.los nil) every
-// ray is clear and the result is unchanged [H]. The type mask / 'F' operator
-// rules are not modelled [H]. Every selection mode of 0x54B480 returns non-zero once a
+// ray is clear and the result is unchanged [H]. The candidate filter is the
+// search's own searchEFilter (prisoner != 2, TRIGGER_ATTACK, 'F' operator,
+// 0x54B480 l.350-385). Every selection mode of 0x54B480 returns non-zero once a
 // candidate passes, so existence is the director's test.
 func (ps *playSession) enemyInBattleRange(hero *cunit, r int) bool {
 	cb := ps.cb
@@ -215,7 +216,7 @@ func (ps *playSession) enemyInBattleRange(hero *cunit, r int) bool {
 		if u.class == rules.ClassCitizen && r >= 400 {
 			rc = int(float64(r) / 1.2) // double 1.2 at 0x9D7568, __ftol
 		}
-		if searchD2(ctr, cb.pos(u)) <= float32(rc*rc) && ps.battleLOS(hero, u) {
+		if searchD2(ctr, cb.pos(u)) <= float32(rc*rc) && ps.battleLOS(hero, u) && ps.battleEFilter(u) {
 			return true
 		}
 	}
@@ -233,6 +234,19 @@ func (ps *playSession) battleLOS(hero, c *cunit) bool {
 		return true
 	}
 	return ps.ai.searchLOS(he, ce)
+}
+
+// battleEFilter applies the 'E' candidate filter (searchEFilter) to c;
+// without an AI runtime nothing is filtered.
+func (ps *playSession) battleEFilter(c *cunit) bool {
+	if ps.ai == nil {
+		return true
+	}
+	ce := ps.ai.ents[c.rec]
+	if ce == nil {
+		return true
+	}
+	return ps.ai.searchEFilter(ce, c.class)
 }
 
 // raining is 0x41BF10(1): the day cycle's current weather is rain.
@@ -317,9 +331,9 @@ func (ps *playSession) heroPlaceAudio() (church, city bool) {
 // The territory shapes are in the world frame (.ter coordinates, as the
 // intrusion ping tests unit +0xE), so the stage-local hero position is moved
 // by the stage origin [H: the earlier port tested the stage-local position].
-// [H] the last containing territory in recno order wins (the original loop
-// writes unit+8 for every territory that contains the hero); the 4000 ms
-// throttle of 0x4E4BB0 is not modelled.
+// 0x4E4BB0 l.14-35 counts recno down and writes unit+8 for every territory
+// that contains the hero, so the lowest containing recno wins. [H] the 4000
+// ms throttle of 0x4E4BB0 is not modelled.
 func (ps *playSession) heroPlace() (church, city, war bool) {
 	if ps.mp == nil || ps.mp.world == nil || len(ps.mp.world.Territories) == 0 {
 		return false, false, false
@@ -337,7 +351,7 @@ func (ps *playSession) heroPlace() (church, city, war bool) {
 	if ps.mp.stage != nil {
 		x, y = x+ps.mp.stage.Origin[0], y+ps.mp.stage.Origin[1]
 	}
-	for i := len(order) - 1; i >= 0; i-- {
+	for i := 0; i < len(order); i++ {
 		d := order[i]
 		if !territoryContains(d, x, y) {
 			continue
@@ -386,7 +400,7 @@ func territoryContains(d resources.TerritoryDef, x, y float32) bool {
 		switch a.Type {
 		case "circle":
 			dx, dy := x-a.Center[0], y-a.Center[1]
-			if dx*dx+dy*dy <= a.Radius*a.Radius {
+			if dx*dx+dy*dy < a.Radius*a.Radius { // 0x4E4BB0: strict
 				return true
 			}
 		case "rectangle":

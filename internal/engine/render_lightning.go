@@ -90,10 +90,10 @@ func lightningCamera(p rendering.Pose) rendering.LightningCamera {
 // the snow emitter. It runs once per world update (one rendered frame in
 // the original loop, one tick in the fixed mode) with that update's dtMs
 // [C 0x4E5FC0 at 0x4E624D / 0x4E6257]. Every random draw uses the gameplay
-// stream. [H] the frame time of 0x68A170 is the real dt (DAT_00A500B6); Go
-// passes the game dt (they differ only off speed 1). [H] the kind 4 shelter
+// stream. The frame time of 0x68A170 is the real dt realMs (DAT_00A500B6,
+// 0x4E5FC0 l.67-80); the bolt tick runs on the game clock. [H] the kind 4 shelter
 // area gate of 0x68A170 is not applied (no area kinds in the Go stage data).
-func (ps *playSession) stepLightning(dtMs int) {
+func (ps *playSession) stepLightning(realMs int) {
 	if ps.mp == nil || ps.pv == nil || ps.cb == nil || ps.cb.rng == nil {
 		return
 	}
@@ -101,7 +101,7 @@ func (ps *playSession) stepLightning(dtMs int) {
 	now := uint32(ps.mm.clock)
 	rain := ps.raining()
 	snow := ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Snow
-	ps.stepWeatherFX(1, rain, dtMs, func() {
+	ps.stepWeatherFX(1, rain, realMs, func() {
 		if lt != nil {
 			lt.l.Trigger(now, lightningCamera(ps.pv.pose), ps.cb.rng)
 		}
@@ -111,7 +111,7 @@ func (ps *playSession) stepLightning(dtMs int) {
 			ps.audio.playCode(rendering.ThunderSound(n)) // 0x492C40("Thunder<n>"): Thunder1..3 are SOUND codes
 		}
 	}
-	ps.stepWeatherFX(2, snow, dtMs, nil)
+	ps.stepWeatherFX(2, snow, realMs, nil)
 	if lt != nil {
 		// The scene pass 0x5EBAC0 draws afterwards. Visible points into the
 		// bolt slice and stays valid until the next step.

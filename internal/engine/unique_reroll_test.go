@@ -43,7 +43,7 @@ func TestUniqueRegistryAndReroll(t *testing.T) {
 	}
 
 	m := &missionScript{unitsHost: h}
-	rec := h.ents.Units.Add(entities.Unit{})
+	rec := h.ents.Units.Add(entities.Unit{NationID: 3})
 	up, _ := h.ents.Units.Get(rec)
 	putU16(up.Raw[:], unitOffTreasure, 2)
 	putU16(up.Raw[:], unitOffTreasureV, 7)
@@ -55,6 +55,11 @@ func TestUniqueRegistryAndReroll(t *testing.T) {
 	for n := 1; n <= h.ents.Items.Slots(); n++ {
 		if it, ok := h.ents.Items.Get(int32(n)); ok && rdI16(it.Raw[:], 0x0A) == 3 {
 			found = true
+			// 0x50AFE0: item nation +8 = unit nation, 0x52 record (level
+			// +0x1C7) at +0xA2.
+			if rdI16(it.Raw[:], itemOffNation) != 3 || it.Tail == nil || m.floor[int32(n)].level != 4 {
+				t.Fatalf("drop record: nation %d tail %v floor %+v", rdI16(it.Raw[:], itemOffNation), it.Tail != nil, m.floor[int32(n)])
+			}
 		}
 	}
 	if !found {

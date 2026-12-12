@@ -168,3 +168,41 @@ func TestSiegeCrewSlotsReserveOccupyRelease(t *testing.T) {
 	_ = ai.Slot{}
 	_ = entities.Unit{}
 }
+
+// 0x430480 l.93-125: ctl+0x82 is refreshed on every frame with a key press,
+// so another key pressed between the two forward taps cancels the tap, and
+// a forward press together with a strafe press still records forward.
+func TestRushTapCancelledByOtherKey(t *testing.T) {
+	run := func(mid input.Action, first ...input.Action) bool {
+		cb, _, _ := synthetic(t)
+		ps := cb.ps
+		ps.cb = cb
+		cb.clock = 1000
+		press := func(a ...input.Action) {
+			var f input.Frame
+			for _, k := range a {
+				f.Pressed[k] = true
+			}
+			ps.heroControls(&f, 33)
+			cb.clock += 66
+		}
+		press(first...)
+		if mid != 0 {
+			press(mid)
+		}
+		press(input.ActMoveForward)
+		return ps.rushUntil != 0
+	}
+	if !run(0, input.ActMoveForward) {
+		t.Fatal("plain double tap must arm")
+	}
+	if run(input.ActUseEPItem, input.ActMoveForward) {
+		t.Fatal("a key press between the taps must cancel")
+	}
+	if !run(0, input.ActMoveForward, input.ActStrafeRight) {
+		t.Fatal("forward with strafe on the first frame records forward (key 4 first)")
+	}
+	if run(0, input.ActMoveBack) {
+		t.Fatal("back then forward is no forward tap")
+	}
+}

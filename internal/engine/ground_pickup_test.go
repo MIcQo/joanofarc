@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"joanofarc/internal/entities"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/ui"
 )
@@ -117,5 +118,48 @@ func TestGroundPickupArmory(t *testing.T) {
 	}
 	if !sc.fac.armorySeen[id] {
 		t.Fatal("armory item not registered by ground pickup")
+	}
+}
+
+// 0x52C490 l.47-50 -> 0x49DA30 l.17-25: every unit with ranking +0x104 > 3
+// scans, not only the controlled hero. An AI unit raised to ranking 4 picks
+// up a gold item at its feet (the player's gold grows, no SMS); at ranking 3
+// it does not.
+func TestGroundPickupByAIGeneral(t *testing.T) {
+	_, ps := bootPlay(t, 1, false)
+	sc := ps.mp.script
+	gold := firstItem(sc, func(c, _ int, _ string) bool { return c == itemClassGold })
+	if gold == 0 {
+		t.Skip("no gold item")
+	}
+	var cu *cunit
+	for _, rec := range ps.cb.order {
+		if u := ps.cb.units[rec]; !u.hero && u.act != nil && ps.cb.alive(u) {
+			cu = u
+			break
+		}
+	}
+	if cu == nil {
+		t.Skip("no AI unit")
+	}
+	r := ps.cb.record(cu)
+	o := ps.mp.stage.Origin
+	p := ps.cb.pos(cu)
+	feet := [3]float32{o[0] + p[0], o[1] + p[1], p[2]}
+	ws := sc.State()
+	wrI32(r.Raw[:], entities.UnitOffTier, 3)
+	rec := sc.spawnFloorItem(gold, 1, 2, feet, 0, 0)
+	ps.pickupScan()
+	if _, ok := sc.ents.Items.Get(int32(rec)); !ok {
+		t.Fatal("a ranking-3 unit picked the item up")
+	}
+	g0, n0 := ws.Gold, len(ws.Notices)
+	wrI32(r.Raw[:], entities.UnitOffTier, 4)
+	ps.pickupScan()
+	if _, ok := sc.ents.Items.Get(int32(rec)); ok || ws.Gold != g0+2*atoi(sc.itemDef(gold).Raw["price"]) {
+		t.Fatalf("ranking-4 AI unit did not pick the gold up: gold %d -> %d", g0, ws.Gold)
+	}
+	if len(ws.Notices) != n0 {
+		t.Fatal("SMS posted for an AI picker")
 	}
 }

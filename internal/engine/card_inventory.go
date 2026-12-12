@@ -292,9 +292,7 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 	}
 	host := &cardHost{h: h, ps: ps, u: u, d: d}
 	c.inv.Frame(ui.InvInput{X: c.mx, Y: c.my, NowMs: now, LeftDown: down, LeftPress: press, LeftRelease: release,
-		// Gate: 0x432B90() is taken as 0 [H], +0x2F is read as a raw byte [H];
-		// the card unit is the hero, so 0x717A90 holds trivially.
-		RightPress: rpress, Gate: u.Raw[0x2F] == 0}, d, host)
+		RightPress: rpress, Gate: h.cardGate(ps, u)}, d, host)
 	if d.Dirty {
 		h.applyInventory(ps, u, d)
 	}
@@ -302,7 +300,8 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 
 // applyInventory writes the frame's changes back and refreshes the combat
 // mirror when a weapon slot changed. The weapon model re-attach of 0x50C4F0
-// (0x50A480) is reduced to refreshEquipment [H].
+// (0x50A480) is model attachment only (0x50C4F0, confirmed cosmetic) and is
+// reduced to refreshEquipment.
 func (h *hudRuntime) applyInventory(ps *playSession, u *entities.Unit, d *ui.InvData) {
 	if u.Equipment == nil {
 		u.Equipment = &entities.Equipment{}
@@ -361,7 +360,7 @@ func (c *cardHost) Drink(it ui.ItemInfo, ignoreFull bool) bool {
 
 // WearArmour is the class 0x10 right-click: a better Defense replaces the
 // worn armour value (+0x15D). The model variant (0x511060) and the armour id
-// +0x15F are not ported [H].
+// +0x15F are not ported (0x511060 swaps the actor model: cosmetic).
 func (c *cardHost) WearArmour(it ui.ItemInfo) {
 	if int(c.u.ArmorLevel) >= it.Def.Defense {
 		return
@@ -392,9 +391,9 @@ func (c *cardHost) Socketed(cross ui.ItemInfo) {
 }
 
 // GiveTo is the release over another unit: 0x6FFD90 picks the unit under the
-// cursor, which must have ranking +0x104 > 3, +0x2F == 0, lie inside the
-// zoom-0 minimap window around the hero (0x717A90) and accept the item
-// through 0x495F40.
+// cursor, which must have ranking +0x104 > 3, prisoner byte +0x2E1 == 0,
+// +0x2F == 0, lie inside the zoom-0 minimap window around the hero
+// (0x717A90) and accept the item through 0x495F40 (0x6D8AC0 l.871-879).
 func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 	ps := c.ps
 	if ps.pv == nil || ps.mp == nil {
@@ -408,7 +407,7 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 	if !ok {
 		return false, false
 	}
-	if int32(binary.LittleEndian.Uint32(t.Raw[entities.UnitOffTier:])) <= 3 || t.Raw[0x2F] != 0 ||
+	if int32(binary.LittleEndian.Uint32(t.Raw[entities.UnitOffTier:])) <= 3 || t.Raw[unitOffPrisoner] != 0 || t.Raw[0x2F] != 0 ||
 		!c.h.minimapWindow(ps, pick.Unit.Pos) {
 		return true, false
 	}
@@ -437,6 +436,25 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 
 // DropGround is 0x512830 (ground_drop.go): the item is spawned beside the hero.
 func (c *cardHost) DropGround(e ui.InvEntry) bool { return c.h.dropToGround(c.ps, e) }
+
+// cardGate is the inventory gate of 0x6D8AC0 l.141-144: the card unit's
+// prisoner byte +0x2E1 == 0 (0x432B90, dis 0x6D8BDF), its +0x2F byte == 0
+// and its position inside the minimap window (0x717A90).
+func (h *hudRuntime) cardGate(ps *playSession, u *entities.Unit) bool {
+	return u.Raw[unitOffPrisoner] == 0 && u.Raw[0x2F] == 0 && h.minimapWindow(ps, h.cardPos(ps))
+}
+
+// cardPos is the card unit's position (the hero's own while it shows the hero).
+func (h *hudRuntime) cardPos(ps *playSession) [3]float32 {
+	rec := h.cardRec(ps)
+	if rec == ps.recno || ps.cb == nil {
+		return ps.pos
+	}
+	if cu := ps.cb.get(int(rec)); cu != nil {
+		return ps.cb.pos(cu)
+	}
+	return ps.pos
+}
 
 // minimapWindow is 0x717A90: the point lies inside the zoom-0 minimap window
 // around the hero (|ftol(x - hx)| < ex/2 and |ftol(y - hy)| < ey/2); true

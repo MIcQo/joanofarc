@@ -104,15 +104,27 @@ func (m *missionScript) tick(dtMs int) error {
 		}
 	}
 	result := m.State().Result
-	m.State().UpdateEndConditions(m.Clock(), func(xp int) {
-		if hero := m.State().Main[1]; hero != 0 { // [H] the original pays the player's party (0x42FF90 list); the hero stands in
-			m.AddExperience(hero, xp)
-		}
-	})
+	m.State().UpdateEndConditions(m.Clock(), m.payObjectiveXP)
 	if r := m.State().Result; r != result && m.log != nil {
 		m.log.Info("mission result", "script", m.path, "result", r, "clock", m.Clock())
 	}
 	return nil
+}
+
+// payObjectiveXP is the XP leg of an objective payout (0x471620 l.50-72):
+// every unit record, counted down with no alive test, whose ranking +0x104
+// is above 3 and whose type is a party hero (0x42FF90) gets 0x5229A0(xp).
+// [H] The party table 0x9F861C is filled at run time; heroTypeCodes stands
+// in for it.
+func (m *missionScript) payObjectiveXP(xp int) {
+	units := m.ents.Units
+	for i := units.Slots(); i >= 1; i-- {
+		u, ok := units.Get(int32(i))
+		if !ok || rdI32(u.Raw[:], entities.UnitOffTier) <= 3 || heroTypeIndex(unitCode(m, u)) < 0 {
+			continue
+		}
+		m.AddExperience(i, xp)
+	}
 }
 
 func (m *missionScript) captionText() string {

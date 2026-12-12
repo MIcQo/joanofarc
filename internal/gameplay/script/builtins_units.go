@@ -65,8 +65,15 @@ type ItemTypeInfo struct {
 	Class    int    // +0: 1 gate .. 4 wall, 7 consumable, 10 box
 	Sub      int    // +2
 	Code     string // +0x10 name
+	Name     string // +0x18 display name (item.res Name [H])
 	MinLevel int    // +0x36
 	MaxLevel int    // +0x3A
+}
+
+// ItemSearcher is the optional host side of search_for_item: 0x503680
+// (unit, filter, range, flag) returning the item recno (0 none).
+type ItemSearcher interface {
+	SearchItem(u int, filter string, r, flag int) int
 }
 
 // UnitHost is the world the unit built-ins act on. The engine implements it
@@ -1806,10 +1813,16 @@ func itemDefs(ru regFn) {
 			if g, ok := h.(ItemGiver); ok && qty > 0 {
 				g.GiveItem(u, t, lv, qty, troop)
 			}
-			// SMS 4 "You have been given %1s!" (0x65C5F0/0x65C770); the item's
-			// display name is replaced by its code [H].
+			// SMS 4 "You have been given %1s!" (0x65C770 l.25-33): the
+			// argument is the type's display name (+0x18) through 0x5A6660
+			// with the quantity. [H] the quantity formatting of 0x5A6660 is
+			// not ported (the plain name is shown; the code when it has none).
 			if w := c.Host.World(); w != nil && qty > 0 && u == h.MainUnit() { // only the controlled hero (DAT_00A5B9E8) is told
-				w.Notices = append(w.Notices, SMSNotice{Row: 4, Arg: a.Str(0)})
+				name := info.Name
+				if name == "" {
+					name = a.Str(0)
+				}
+				w.Notices = append(w.Notices, SMSNotice{Row: 4, Arg: name})
 			}
 			return Int(1), nil
 		})

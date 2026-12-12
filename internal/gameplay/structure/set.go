@@ -621,7 +621,10 @@ func (st *Set) boxEvent(s *Structure, ev Event, r *Result) {
 	case EvMelee:
 		ok = !s.Proto.OpenWithInteract && ev.Sub == 1 && reach(a, s, 0) && a.Valid && hero
 	case EvInteract:
-		ok = s.Proto.OpenWithInteract && ev.Sub == 1 // [H] 0x48BA00 read as the OpenWithInteract path
+		// 0x48A1F0 l.210-218 -> 0x48BA00: type +0x25E (OpenWithInteract),
+		// level +0x52 >= 1 (tested below) and item byte +0xC8 == 0. [H] the
+		// +0xC8 byte (writer not traced) is not held by the port: taken as 0.
+		ok = s.Proto.OpenWithInteract && ev.Sub == 1
 	case EvArrow, EvFire:
 		ok = !s.Proto.OpenWithInteract && ev.Sub == 1 && hero
 	case EvSiege:
