@@ -138,6 +138,10 @@ type RTS struct {
 	// ActiveGroup is the recalled group (0 = free selection).
 	Groups      [MaxGroups + 1][]int32
 	ActiveGroup int
+	// LastHero is ctl+0x1237: the hero index (1..8) whose hotkey made the
+	// current selection (0x451530), 0 after any other selection change
+	// (0x451430). The RTS exit 0x4404C0 switches control to it.
+	LastHero int
 	// Lookup resolves a selected unit for formation moves; nil disables
 	// formations (every unit goes to the click point).
 	Lookup func(int32) (UnitInfo, bool)
@@ -243,6 +247,7 @@ func (r *RTS) add(u *ScreenUnit) {
 func (r *RTS) clear() {
 	r.Selected = map[int32]bool{}
 	r.ActiveGroup = 0
+	r.LastHero = 0
 }
 
 // Click selects on press (h4 sec 3.1): the friendly unit under the cursor
@@ -324,6 +329,7 @@ func (r *RTS) HeroHotkey(a Action) (int32, bool) {
 	if r.Active {
 		r.clear()
 		r.Selected[rec] = true
+		r.LastHero = int(a-ActHero1) + 1
 	}
 	return rec, true
 }

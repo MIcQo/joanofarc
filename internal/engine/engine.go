@@ -85,9 +85,10 @@ type Engine struct {
 	// It gates per-frame world/UI blocks only and does NOT stop the clocks
 	// (i5 Q5/D4); pausing is SetPaused (game-clock speed 0).
 	CloseConfirm bool
-	// OnCloseRequest, if set, handles a window close request (shows the quit
-	// confirm). If nil the engine quits immediately.
-	// TODO(ghidra g2 Q1.9): wire the quit-confirm popup once the UI exists.
+	// OnCloseRequest, if set, handles a window close request after
+	// CloseConfirm is raised (the front end then runs the quit to Windows
+	// fade from its per-frame gate, 0x4E5FC0; there is no confirm popup). If
+	// nil the engine quits immediately.
 	OnCloseRequest func()
 	// OnDeactivate / OnActivate run on WM_ACTIVATEAPP transitions (0x603EB0:
 	// mute music+sfx, pause voices, unacquire input; 0x603F20: restore

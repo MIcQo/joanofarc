@@ -42,6 +42,7 @@ type interactStats struct {
 	Freed, Bribed, BribeGold int
 	GoldMsg                  bool
 	Talks, Items             int
+	goldShort                bool // a refusal the HUD has not posted yet (hudRuntime.hireNotices)
 }
 
 // interact runs the INTERACT chain once; true when a target was found.
@@ -206,7 +207,8 @@ func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 	st := ps.stats()
 	ws := sc.State()
 	if ws.Gold < cost {
-		st.GoldMsg = true // 0x4E8500: one-time 0x4DD580(0,0) -> 0x4AD710 message (UI gap: not shown)
+		st.GoldMsg = true // 0x4E8500: one-time 0x4DD580(0,0) -> 0x4AD710 MESSAGE 2
+		st.goldShort = true
 		return true
 	}
 	if h.Nation == 0 || !sc.Hostile(int(u.NationID), h.Nation) {

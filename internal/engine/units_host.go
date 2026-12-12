@@ -52,6 +52,11 @@ type unitsHost struct {
 	TargetHook func(u, t int)
 	// UniqueGot is the unique item registry B+0x71C (list A, unique_drop.go).
 	UniqueGot []uint16
+	// Carry is the campaign profile (carry_over.go): load_unit and the
+	// create paths restore stored heroes from it; nil = a new game's.
+	Carry *carryOver
+	// deadHeroes are the ranking > 3 records copied at death (0x4CDA10).
+	deadHeroes []deadHero
 	// TaskSet runs after a task was stored (0x527FB0 tail: order queue
 	// dropped, task 15 forces a think); the AI runtime installs it.
 	TaskSet func(u, task int)
@@ -274,6 +279,7 @@ func (h *unitsHost) SeedMission(w *world.World) {
 		}
 		u.SyncToRaw()
 		h.initUnit(u, sp.Placement.UnitFile)
+		h.restoreOnCreate(u, sp.Placement.UnitFile) // 0x558A60 -> 0x51DFC0 (carry_over.go)
 		copyName(u.Raw[:], 0x3D, sp.Placement.Name)
 		h.initPlaced(u, sp.Placement)
 		u.SyncFromRaw()
@@ -614,9 +620,6 @@ func (h *unitsHost) SearchUnitByCode(code string) int {
 	return 0
 }
 
-// LoadUnit is the saved-game path (0x655200 without a save): nothing is stored.
-func (h *unitsHost) LoadUnit(code, nation string) int { return 0 }
-
 func (h *unitsHost) AddUnit(code, nation string) int {
 	if _, ok := h.utypes.ByCode(code); !ok {
 		return 0 // 0x5270B0 finds no type: add_unit makes no unit (i8)
@@ -628,6 +631,7 @@ func (h *unitsHost) AddUnit(code, nation string) int {
 	up.Recno = int16(rec)
 	up.SyncToRaw()
 	h.initUnit(up, code)
+	h.restoreOnCreate(up, code) // 0x51DFC0: a carried hero of this code (carry_over.go)
 	return int(rec)
 }
 
@@ -921,17 +925,31 @@ func (h *unitsHost) AddExperience(u, xp int) {
 	}
 }
 
-// SetLevel raises the level field (0x523190 reads the level table for XP).
+// SetLevel is 0x523190: a living unit below the level gains the XP that
+// reaches it (0x5229A0(rec(level-1).exp - XP, no propagation)), so the
+// level-up loop 0x522C40 runs with its point pools, refill and the skill
+// unlock 0x523240 of every old level [C: dq 0x523190]. 0x4A95A0 (the troop
+// re-equip) is not modelled. Without a level table the level field is
+// written directly.
 func (h *unitsHost) SetLevel(u, level int) bool {
 	up, ok := h.ents.Units.Get(int32(u))
-	if !ok {
+	if !ok || up.HP < 1 { // 0x42D0E0 on the record
 		return false
 	}
-	if int(int16(up.Raw[0x124])|int16(up.Raw[0x125])<<8) < level {
-		putU16(up.Raw[:], 0x124, uint16(level))
+	if entities.UnitLevel(up) >= level {
+		return false
+	}
+	if lt := h.levelTable(); lt != nil {
+		r, ok := lt.Rec(level - 1)
+		if !ok {
+			return false
+		}
+		h.AddExperience(u, r.Experience-int(up.XP))
 		return true
 	}
-	return false
+	putU16(up.Raw[:], entities.UnitOffLevel, uint16(level))
+	up.SyncFromRaw()
+	return true
 }
 
 func (h *unitsHost) MainUnit() int {

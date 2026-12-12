@@ -147,7 +147,7 @@ order: sky -> clouds -> opaque sectors (front-to-back) -> opaque actors -> shado
 | Planes with flag +0x100 | sky and cloud planes skip the lighting/fog fragments [H] |
 
 ## 7. Open / not resolved
-- Fog-colour formula per-term constants (scatter), height-fog (modes 4/8, unused with mode 2).
+- Fog-colour formula per-term constants (scatter), height-fog (modes 4/8, unused with mode 2). **Correction 2026-12-13 (i55 Q5):** height fog is dead (mode word 2 everywhere; the 0x616A90 parameters are only cached for the never selected mode 8). Nothing to port.
 - Exact RS argument of the many `0x633500` UI call sites (default RS 3 holds for the edge helpers; per-widget values need an extractor over the ~80 call sites; sampled: RS 3, ci 0, ai 0|2, fi 0).
 - Full-screen fade quad and tinted-damage overlays (UI screen) not located; probably `FUN_00632A70` with a solid texture.
 - Particle quad orientation (`FollowCamera` 0..3, `SelfRotation`) and the particle vertex layout in `FUN_0067FAF0` not decoded here.

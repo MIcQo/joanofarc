@@ -72,7 +72,7 @@ Line numbers are FACTS.md line numbers as printed by the selection awk.
 | 349 | citizen flee operand order | CONFIRMED (closed) | dis 0x54561A-0x545626 (`de f9`), see Refuted R3 | Go civil.go already matches; line 349 is stale. |
 | 350 | is_died / is_in_danger | CONFIRMED | 0x653C60 `+0x215 == 0x2A`; 0x652A40 -> `0x4FD980(0)`; 0xA3CD24 loaded from section "DANGER" key "INDANGER" (0x51C680:353-356), GAMEPLAY.RES `[INDANGER]0.2` | Runtime value 0.2. |
 | 351 | get_distance / get_rotation | CONFIRMED (code) | 0x65B800: invalid -> -1, else `__ftol(length(pos - (x,y,z)))` (3-D, truncation). 0x652EE0: both valid -> `__ftol(0x505960(target))` else 0 | Sign convention against Go axes is a Go-side check, not a binary question. |
-| 352 | scenario count timers | STILL OPEN | Absolute xrefs: writes only in setters (=0) and reset 0x65F6A0; reads in 0x704810 `(DAT_00A591CC - DAT_00A59171/1000)/60` and 0x6DF180, 0x734A30 | Incrementer is object-relative (not found by xref); needs a pointer-offset search or runtime watchpoint. |
+| 352 | scenario count timers | STILL OPEN | Absolute xrefs: writes only in setters (=0) and reset 0x65F6A0; reads in 0x704810 `(DAT_00A591CC - DAT_00A59171/1000)/60` and 0x6DF180, 0x734A30 | Incrementer is object-relative (not found by xref); needs a pointer-offset search or runtime watchpoint. **Correction 2026-12-13 (i55 Q6):** settled; the object-relative incrementer is 0x4CD5D0 (counters at 0xA58FA7 + 0x1CA/0x1CE/0x1D2). See [i55](i55-open-rules.md). |
 | 374 | sec18 residue | NOT ATTEMPTED | - | - |
 | 380 | CONFIG fields | NOT ATTEMPTED | - | - |
 | 381 | CONFIG +0x98.. | NOT ATTEMPTED | - | - |

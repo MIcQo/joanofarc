@@ -294,7 +294,7 @@ No function writes a material field of the indicator at any time, so the materia
 
 So `v_model = v_bone * K'_bone * K'_parent * ... * K'_root`, and the round trip `K' * M(parent)` returns the file's model-space key exactly at key times.
 
-**CONFIDENCE.** [C] for the maths and order (`dis 0x5B6CCC..0x5B6D0C`, DLL disassembly). [S] that `0x60C8B0` is a spherical interpolation (not opened). The i30c "runtime composition S" is now [C].
+**CONFIDENCE.** [C] for the maths and order (`dis 0x5B6CCC..0x5B6D0C`, DLL disassembly). [S] that `0x60C8B0` is a spherical interpolation (not opened). The i30c "runtime composition S" is now [C]. **Correction 2026-12-13 (i55 Q5):** 0x60C8B0 is now [C] (0x767EEB D3DXQuaternionSlerp).
 
 **Go spec.** `internal/animation` has no re-basing. For libraries with an `.AM3`: build 4 x 4 row-vector matrices from each key, convert child-first with the parent search above (same thresholds and cursor behaviour), keep keys as quat + translation in parent space, interpolate and cross-fade per bone in parent space, then compose `world = local * parentWorld` in bone index order with parents resolved first. Libraries without `.AM3` stay in model space.
 
@@ -467,7 +467,7 @@ Correct:
 - Throw-item `+0x24..+0x25`, `+0x56..+0x65` and news `+0x20..+0x2B`, `+0x40`: no writer in the creators; no sample record exists to compare (all three saves hold zero live records).
 - Aux CONFIG bytes without a direct reference: "dead" is [S] only; a pointer-relative read cannot be excluded from the xref table.
 - Gust direction: which of `0x7B24B4` / `0x7B2404` is sine (irrelevant statistically, the angle is uniform).
-- `0x60BF40` axis order for the grass tilt and `0x60C8B0` (quaternion interpolation type): not opened.
+- `0x60BF40` axis order for the grass tilt and `0x60C8B0` (quaternion interpolation type): not opened. **Correction 2026-12-13 (i55 Q5):** opened. The grass tilt is a rotation about the yawed local Y axis (use RotY, not RotX), gust is (cos, sin), and 0x60C8B0 is D3DXQuaternionSlerp.
 - Lightning position term `fwd * local_1c8` in `0x68BBB0`: the scalar is not visible in the decompile; the FACTS i30b position formula stays [S].
 - LG_* numeric values: `Resource\STD.SET` is not plain text and was not decoded here.
 - Whether a merged class 6 decoration also keeps a separate live item actor (saves hold live class 6 items).

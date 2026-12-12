@@ -367,3 +367,69 @@ func TestHostilityAndTier(t *testing.T) {
 		t.Fatal("ranking ids")
 	}
 }
+
+// The unit half of a keg blast runs 0x505650 on every unit in range: +10 to
+// the AI attack chance with no +0x102 gate, none for knock-down actions, a
+// running invincibility timer, out of range or a keg without damage.
+func TestKegBlastBumpsAttackChance(t *testing.T) {
+	cb, a, v := synthetic(t)
+	got := map[int]int{}
+	cb.onBlast = func(u *cunit) { got[u.rec] += 10 }
+	cb.kegUnitBlast([3]float32{60, 0, 0}, 200, 40)
+	if got[a.rec] != 10 || got[v.rec] != 10 || got[cb.hero] != 10 {
+		t.Fatalf("all three in range bump: %v", got)
+	}
+	got = map[int]int{}
+	a.action, v.invinc = 0x40, 500
+	cb.kegUnitBlast([3]float32{60, 0, 0}, 200, 40)
+	if got[a.rec] != 0 || got[v.rec] != 0 || got[cb.hero] != 10 {
+		t.Fatalf("gates: %v", got)
+	}
+	got = map[int]int{}
+	cb.kegUnitBlast([3]float32{1000, 0, 0}, 200, 40)
+	cb.kegUnitBlast([3]float32{60, 0, 0}, 200, 0)
+	if len(got) != 0 {
+		t.Fatalf("out of range / no damage: %v", got)
+	}
+}
+
+// 0x5133E0 aim for a unit target: z + height*0.8 for every family; PROJ /
+// EXPL beyond 300 add the shooter's noise (rand(ARR_ACCU), sign by rand(2))
+// and re-aim along the shooter's facing when the solved direction is more
+// than acos(0.9) off it; the hero and siege weapons draw no noise.
+func TestAimAtUnitNoiseRaiseAndFacing(t *testing.T) {
+	cb, a, v := synthetic(t)
+	cb.arrAccu = 50
+	v.act.pos = [3]float32{1050, 0, 0}
+	v.height = 100
+	a.act.heading = 0
+	// STC: raise only, no draw.
+	seed := *cb.rng
+	p := cb.aimAtUnit(a, v, physics.FamSTC)
+	if p != [3]float32{1050, 0, 80} || *cb.rng != seed {
+		t.Fatalf("STC aim %v (rng drawn: %v)", p, *cb.rng != seed)
+	}
+	// PROJ facing the target: noise within +-49 on x/y, z raised.
+	p = cb.aimAtUnit(a, v, physics.FamPROJ)
+	if p[2] != 80 || p[0] < 1001 || p[0] > 1099 || p[1] < -49 || p[1] > 49 || *cb.rng == seed {
+		t.Fatalf("PROJ aim %v", p)
+	}
+	// Facing away: re-aimed behind the shooter at the target distance.
+	a.act.heading = 180
+	p = cb.aimAtUnit(a, v, physics.FamPROJ)
+	if p[0] > -900 || p[2] != 80 {
+		t.Fatalf("re-aim along the facing: %v", p)
+	}
+	// Close shots and siege weapons: no noise.
+	a.act.heading = 0
+	v.act.pos = [3]float32{250, 0, 0}
+	seed = *cb.rng
+	if p := cb.aimAtUnit(a, v, physics.FamEXPL); p != [3]float32{250, 0, 80} || *cb.rng != seed {
+		t.Fatalf("close EXPL %v", p)
+	}
+	v.act.pos = [3]float32{1050, 0, 0}
+	a.class = unitClassSiege
+	if n := cb.aimNoise(a); n != 0 || *cb.rng != seed {
+		t.Fatal("siege weapons draw no noise")
+	}
+}

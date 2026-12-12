@@ -84,7 +84,7 @@ The other setter(12) call sites are 0x6F3C90, 0x6B7D50, 0x6539A0, 0x70A370, 0x72
 **CONFIDENCE:** confirmed-by-code.
 
 **Window procedure chain:** 0x4D7D60 -> 0x4D7EF0 -> 0x603E20 -> 0x5A1E20 (base class WndProc).
-- **0x4D7EF0:** `WM_CLOSE (0x10)` sets byte `0xA501D9` = **sys+0x151 = 1** and returns 0. This is the "paused" flag, not a destroy. The close button and Alt+F4 therefore do not close the window; they raise a quit-confirm state.
+- **0x4D7EF0:** `WM_CLOSE (0x10)` sets byte `0xA501D9` = **sys+0x151 = 1** and returns 0. This is the "paused" flag, not a destroy. The close button and Alt+F4 therefore do not close the window; they raise a quit-confirm state. **Correction 2026-12-13 (i55 Q4):** not a quit-confirm state; the close request starts the quit-to-Windows fade (0x6E4C00(1)). See [i55](i55-open-rules.md).
 - **0x603E20:**
   - `WM_SYSCOMMAND (0x112)` with wParam `0xF170` (`SC_MONITORPOWER`) calls `ShowWindow(hwnd, SW_MINIMIZE=6)`.
   - `WM_INPUTLANGCHANGEREQUEST (0x50)` returns 0.
@@ -132,7 +132,7 @@ The other setter(12) call sites are 0x6F3C90, 0x6B7D50, 0x6539A0, 0x70A370, 0x72
 - Replace `(e.Active && !e.Suspended) || e.ForceRenderOnce` with `e.Active && !e.Suspended`. `ForceRenderOnce` must not bypass inactive or suspended; it is consumed only inside that branch and is otherwise a no-op, because the frame-due condition is always true.
 - Set `Suspended = !Active` on `ActivateApp` transitions (mirror pair). On deactivate: mute music and sfx to 0, pause voices, release input. On activate: restore volumes and re-acquire input.
 - Clamp `dt` to 1000 ms. Do not accumulate sim ticks while inactive. The original clamps `dt` and `k <= 5` but still adds the clamped `dt` to the clocks even while inactive.
-- Window close request: set `paused` and show the quit confirm, not an immediate exit.
+- Window close request: set `paused` and show the quit confirm, not an immediate exit. **Correction 2026-12-13 (i55 Q4):** no confirm popup; the original runs the quit-to-Windows fade and exits.
 
 ---------------------------------------------------------------------------
 ## Q1.6 sys+0x18 writers and the 500 fps limiter
@@ -242,7 +242,7 @@ These values are then validated by `0x45B240` (below). Other defaults set in the
 
 1. **The original frame limiter is always the 500 fps one** (doc 01 section 6.1 says 30). `sys+0x18` is set to 1 in `0x603710`, so the 30 fps branch is dead. Frame skip and catch-up are also dead: `0x58AB10` zeroes the lag accumulator. The loop is variable-timestep at about 2 ms.
 2. `sys+0x18` = **D3DSWAPEFFECT_FLIP** selector (SwapEffect 2 vs DISCARD 1) with PresentationInterval IMMEDIATE in `0x5F6C00`.
-3. `sys+0x151` ("paused") is set by **WM_CLOSE** (`0x4D7EF0` writes `0xA501D9 = 1` and does not call `DefWindowProc`). While it is set, `0x4D48F0` renders nothing and `0x4E5FC0` runs only the quit-confirm popups (`0x6E4D30` / `0x6E4C00(1)`, `0x6BA890`, `0x430340`).
+3. `sys+0x151` ("paused") is set by **WM_CLOSE** (`0x4D7EF0` writes `0xA501D9 = 1` and does not call `DefWindowProc`). While it is set, `0x4D48F0` renders nothing and `0x4E5FC0` runs only the quit-confirm popups (`0x6E4D30` / `0x6E4C00(1)`, `0x6BA890`, `0x430340`). **Correction 2026-12-13 (i55 Q4):** there is no quit-confirm popup. With sys+0x151 set, 0x4E5FC0 stops the world, mission and UI blocks and runs only the quit fade (0x6E4C00(1) when 0x6E4D30 == 0, stepper 0x6E4A20).
 4. `+0x0D` is a pure mirror of `+0x0C` (both come from `WM_ACTIVATEAPP`); `+0x11` is set on `WM_PAINT` as well.
 5. Deactivation mutes music and sfx to 0, pauses voices, and unacquires input. Activation restores the volume from config bytes `0xA57FF2` / `0xA57FF4` and runs a D3D device `Reset` if `TestCooperativeLevel == D3DERR_DEVICENOTRESET`.
 6. Mode 13 is entered by an **immediate** `FUN_00499540(0xD)` from `0x720CA0` (in-game menu), not by the deferred setter. Modes 2 and 11 are never requested. Mode 1 is a one-frame hop to mode 3.

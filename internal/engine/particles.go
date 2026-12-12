@@ -41,6 +41,7 @@ type particleFX struct {
 	// it); hasView false: everything counts as in view.
 	view    rendering.Frustum
 	hasView bool
+	occ     rendering.Occluders // the stage anti-portals for that camera (0x615ED0)
 
 	// weather are the rain, ripple and snow objects of the weather object
 	// (0x68B380, 0x68B900, 0x68B600), stepped by the weather update, not by
@@ -212,18 +213,27 @@ func (fx *particleFX) tick(dtMs int) {
 // (0x43480000 = 200.0), centred on the emitter position.
 const emitterCullRadius = 200
 
-// inView is the frustum part of 0x5AB470 (0x6159F0: six planes) for the
-// emitter plane sphere. [H] the occluder test 0x615ED0 is not modelled.
+// inView is 0x5AB470 for the emitter plane sphere: inside the six-plane
+// frustum (0x6159F0) and not occluded by a stage anti-portal (0x615ED0)
+// [C: i52 1].
 func (fx *particleFX) inView(pos [3]float32) bool {
-	return !fx.hasView || fx.view.IntersectsSphere(pos, emitterCullRadius)
+	if !fx.hasView {
+		return true
+	}
+	return fx.view.IntersectsSphere(pos, emitterCullRadius) && !fx.occ.SphereOccluded(pos, emitterCullRadius)
 }
 
-// setView stores cam as the camera of the next update's visibility test.
+// setView stores cam as the camera of the next update's visibility test,
+// with the stage's anti-portal volumes for its eye.
 func (fx *particleFX) setView(cam rendering.Camera) {
 	if fx == nil {
 		return
 	}
 	fx.view, fx.hasView = rendering.ExtractFrustum(cam.ViewProj()), true
+	fx.occ = fx.occ[:0]
+	if fx.wo != nil && fx.wo.pv != nil && fx.wo.pv.stage != nil {
+		fx.occ = fx.wo.pv.stage.Scene.AppendOccluders(fx.occ, cam)
+	}
 }
 
 // texture resolves a particle texture once.

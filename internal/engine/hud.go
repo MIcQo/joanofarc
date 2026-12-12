@@ -319,6 +319,7 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.sms.Advance(int(realDtMs))
 	h.critFire(h.ps)
 	h.pickupNotices(h.ps) // food refusal MESSAGE 3 (ground_pickup.go)
+	h.hireNotices(h.ps)   // bribe gold refusal MESSAGE 2 (attention_hooks.go)
 	h.syncGivenItems()
 	gt := h.e.Clock.GameTimeMS
 	h.banner.Advance(max(0, gt-h.bannerPrev))

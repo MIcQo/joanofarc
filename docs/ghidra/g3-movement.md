@@ -108,6 +108,8 @@ The same logic, for polygons whose class is 1 and "wall" sides, is repeated in `
 
 **ANSWER:** confirmed-by-code. **S07 and the Go port (highest polygon id, nearest centroid) are wrong in detail.**
 
+> **Correction 2026-12-13 (i55 Q3):** the partition comparator uses the box built from the centroid min/max (not the node polygon box), so both sides are always non-empty and the "no guard" remark below is a case that cannot occur. The FindPolygon query box is q0 = (ftol(x-1), ftol(y-1), ftol(z-17)), q1 = (ftol(x+1), ftol(y+1), ftol(z+17)) with the radius used only by 0x6718C0. NearestPolygon has no state test: blocked polygons are candidates. See [i55](i55-open-rules.md).
+
 **Tree build** (`0x6745E0` → `0x6747A0(parent, 0, n)`): lazily on the first query.
 - Elements = polygons 1..n in id order (array index i−1). Node bbox = union of the element bboxes.
 - Centroid of a polygon = `((min+max)/2` per axis, C integer division`)`. Node centroid range `d` = (max − min) of the centroids per axis.

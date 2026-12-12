@@ -38,6 +38,10 @@ type heroJump struct {
 	forceMs  int     // ms of force left
 	fz       float32 // vertical launch force (engine force units)
 	airborne bool    // jumpPhase was set by this state
+	// steer is the air-steer handshake ctl+0xA6 of 0x4352F0: 1 while rising,
+	// 2 once descending (vz <= 0) with the hero able to act, 0 after the one
+	// eased turn (airSteer).
+	steer int
 }
 
 // active reports a launch in progress (the body must be stepped).
@@ -71,9 +75,11 @@ func (ps *playSession) heroJumpKey(f *input.Frame, dtMs int) bool {
 }
 
 // heroJumpStart is the launch of 0x437B60 (jumpNow): needs 0x500BA0 (can act),
-// not already airborne (+0x213 != 1) and no IDLEUP/IDLEDN action. The
-// horizontal part of the force (0x578 * g class) is the walk servo's: the Go
-// locomotion keeps its own air control [H].
+// not already airborne (+0x213 != 1) and no IDLEUP/IDLEDN action. In the air
+// the heading turns only through airSteer (0x4352F0, physics.AirSteer) and
+// mouse look is off (0x431790 gate); the horizontal travel follows the Drive
+// intent along that heading rather than a ballistic body velocity [H: the walk
+// servo's 0x578 * g force is not split out of the locomotion].
 func (ps *playSession) heroJumpStart(holdMs int) bool {
 	if !ps.heroCanAct() || ps.jumpPhase || ps.bow.phase != bowOff {
 		return false
@@ -124,10 +130,41 @@ func (ps *playSession) stepBody(gh float32, dtMs int) {
 		j.airborne, ps.jumpPhase = false, false // landed: +0x213 returns to 0
 	}
 	if ps.jumpPhase {
+		ps.airSteerPhase()
+	}
+	if ps.jumpPhase {
 		ps.airMs += dtMs
 	} else {
 		ps.airMs = 0
 	}
+}
+
+// airSteerPhase is the +0x213 == 1 block of 0x4352F0: rising sets ctl+0xA6 =
+// 1; descending (vz <= 0) from 1 with the hero able to act (0x500BA0) sets 2
+// [C: dq 0x4352F0]. The descent action 0x501190(6) and the key-flag reset
+// that go with it are not modelled [H].
+func (ps *playSession) airSteerPhase() {
+	j := &ps.jump
+	if ps.body.VZ > 0 {
+		j.steer = 1
+	} else if j.steer == 1 && ps.heroCanAct() {
+		j.steer = 2
+	}
+}
+
+// airSteer is the eased turn of 0x4352F0 in the air: with ctl+0xA6 == 2 and a
+// move direction, the heading moves toward the camera-relative target by at
+// most 30 deg (_DAT_009CFC04) once, the horizontal velocity is re-pointed
+// along it and ctl+0xA6 returns to 0. True when it turned.
+func (ps *playSession) airSteer(target float32) bool {
+	j := &ps.jump
+	if j.steer != 2 {
+		return false
+	}
+	steered := false
+	ps.heading = physics.AirSteer(ps.heading, target, min(ps.body.VZ, 0), &steered)
+	j.steer = 0
+	return true
 }
 
 // ---- down attack (defend key) ---------------------------------------------

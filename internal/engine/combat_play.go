@@ -56,17 +56,21 @@ type combatSim struct {
 	onHit func(victim, attacker *cunit, ranged bool, bump int)
 	// onKnockdown doubles the victim's AI attack chance (+0x2DF <<= 1).
 	onKnockdown func(victim *cunit)
-	clock       uint32
-	units       map[int]*cunit
-	order       []int
-	addUnit     func(int, *missionActor, resources.UnitDef, bool, int16)
-	hero        int
-	shots       []*shot
-	local       *world.World // stage-local physics world for knock-back
+	// onBlast is the +0x2DF += 10 of 0x505650 (keg blast, event 0x4000 from an
+	// item source; no +0x102 gate), installed by the AI runtime.
+	onBlast func(victim *cunit)
+	clock   uint32
+	units   map[int]*cunit
+	order   []int
+	addUnit func(int, *missionActor, resources.UnitDef, bool, int16)
+	hero    int
+	shots   []*shot
+	local   *world.World // stage-local physics world for knock-back
 
 	// T2 kill handler: constants, game type (DAT_00A58FA7, 2 = skip rule),
 	// the hero hit-combo counter (DAT_00A5BA62) and the hooks below.
 	kc         killConsts
+	arrAccu    int // ARR_ACCU: aim noise range (shot_aim.go)
 	gameType   int
 	hitCombo   int
 	hitComboAt uint32
@@ -239,6 +243,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	cb.items = items
 	cb.aim = rules.AimConsts{R: gp.AimR, MaxDist: gp.AimMxD, HalfAngle: gp.AimHA}
 	cb.kc = killConstsOf(gp)
+	cb.arrAccu = gp.ArrAccu
 	cb.inDanger = gp.InDanger
 	cb.diff, cb.blockPer = gp.Difficulty, gp.BlockPer
 	cb.recovHP, cb.recovT, cb.recovMP, cb.defHPR = gp.RecovHP, gp.RecovT, gp.RecovMP, gp.DefHPR
@@ -1094,11 +1099,11 @@ func (cb *combatSim) shoot(shooter, target int) bool {
 	if s == nil || t == nil || s.ranged == 0 {
 		return false
 	}
+	if fam := cb.shotFamily(s); fam != physics.FamARW {
+		return cb.launchShot(s, fam, cb.aimAtUnit(s, t, fam)) // siege and fire families (shot_hits.go, shot_aim.go)
+	}
 	to := cb.pos(t)
 	to[2] += 40
-	if fam := cb.shotFamily(s); fam != physics.FamARW {
-		return cb.launchShot(s, fam, to) // siege and fire families (shot_hits.go)
-	}
 	cb.launchArrow(s, to)
 	return true
 }

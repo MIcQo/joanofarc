@@ -103,11 +103,54 @@ func (cb *combatSim) attachStructures(vf *vfs.FS) {
 		}
 	}
 	set.Drop = func(*structure.Structure) { cb.BoxDrops++ }
-	set.UnitBlast = func([3]float32, float32, int) { cb.KegBlasts++ }
+	set.UnitBlast = func(pos [3]float32, r float32, src int) {
+		cb.KegBlasts++
+		dmg := 0
+		if k := set.Get(src); k != nil {
+			dmg = int(k.Proto.Damage)
+		}
+		cb.kegUnitBlast(cb.structLocal(pos), r, dmg)
+	}
 	cb.attachDrops() // treasure and box content to the floor (ground_pickup.go)
 	if sc != nil {
 		sc.unitsHost.structs = set
 	}
+}
+
+// kegUnitBlast is the unit half of a keg explosion: 0x4EEF00(0x4000, units,
+// source kind 2 = the keg item, radius 200) reaches 0x75D540, whose 0x4000
+// branch runs 0x505650(keg) on each unit [C: dq 0x48FA50, 0x75D540 l.201,
+// 0x505650]. 0x505650 returns 0 for a dead victim, actions 0x2A, 0x1E-0x21,
+// 0x53, 0x29, 0x40-0x42, 0x4E and a running invincibility timer; otherwise
+// a non-zero item damage 0x49D5F0 adds 10 to +0x2DF. Only that bump is
+// modelled: the HP loss of 0x49D5F0, the knock-down / 0x4E reaction and the
+// auto-heal that follow stay with the counted KegBlasts [H]; the area test is
+// a 3D distance <= radius [H] and the damage is non-zero when the keg's item
+// damage (+0x72) is [H: the 0x510F10 factor is taken as non-zero].
+func (cb *combatSim) kegUnitBlast(pos [3]float32, r float32, dmg int) {
+	if dmg <= 0 || cb.onBlast == nil {
+		return
+	}
+	for _, v := range cb.units {
+		if !cb.alive(v) || v.invinc > 0 || kegImmuneAction(v.action) {
+			continue
+		}
+		p := cb.pos(v)
+		dx, dy, dz := p[0]-pos[0], p[1]-pos[1], p[2]-pos[2]
+		if dx*dx+dy*dy+dz*dz > r*r {
+			continue
+		}
+		cb.onBlast(v)
+	}
+}
+
+// kegImmuneAction are the actions 0x505650 answers 0 for.
+func kegImmuneAction(a int) bool {
+	switch a {
+	case 0x2A, 0x1E, 0x1F, 0x20, 0x21, 0x53, 0x29, 0x40, 0x41, 0x42, 0x4E:
+		return true
+	}
+	return false
 }
 
 // structLocal converts a world position into the combat (stage-local) frame.

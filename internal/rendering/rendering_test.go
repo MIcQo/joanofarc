@@ -694,3 +694,25 @@ func TestAmbientLightsSum(t *testing.T) {
 		t.Fatalf("ambient %v ok %v, want [0.5 0.75 1]", st.AmbientColor, ok)
 	}
 }
+
+// 0x615ED0: a sphere is occluded when n.c + d >= r for every plane of a volume.
+func TestOccludersSphere(t *testing.T) {
+	ap := resources.AntiPortal{Corners: [4][3]float32{{100, -1000, -1000}, {100, 1000, -1000}, {100, 1000, 1000}, {100, -1000, 1000}}}
+	vol, ok := buildAntiPortalVolume(ap, mgl32.Vec3{0, 0, 0})
+	if !ok {
+		t.Fatal("volume")
+	}
+	occ := Occluders{vol}
+	if !occ.SphereOccluded([3]float32{400, 0, 0}, 200) {
+		t.Fatal("sphere well behind the quad must be occluded")
+	}
+	if occ.SphereOccluded([3]float32{250, 0, 0}, 200) {
+		t.Fatal("a sphere reaching the quad plane is not occluded")
+	}
+	if occ.SphereOccluded([3]float32{400, 3000, 0}, 200) {
+		t.Fatal("a sphere outside the side planes is not occluded")
+	}
+	if Occluders(nil).SphereOccluded([3]float32{400, 0, 0}, 200) {
+		t.Fatal("no volumes, no occlusion")
+	}
+}

@@ -160,6 +160,9 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					return err
 				}
 				host.Levels = e.LevelTable
+				if e.fe != nil {
+					host.Carry = e.fe.carry // the campaign profile (carry_over.go); nil outside the front end
+				}
 				// 0x590540 on the one global stream (0xA45FA8): the script's
 				// random_number and search_for_unit draw from the sim RNG (i21).
 				simRand := func(n int) int { return int(e.RNG.Sim.Intn(int32(n))) }
@@ -472,11 +475,18 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					pv.flow.update(dtMS)
 				}
 				if pv.play != nil {
+					if e.CloseConfirm {
+						return // sys+0x151: world, mission UI and music director stop (0x4E5FC0)
+					}
 					if pv.hud != nil {
 						pv.hud.update(dtMS, scenario) // UI stays alive while paused
 					}
 					if e.Paused() {
-						return // SetPaused: the world does not update
+						// SetPaused (speed 0): 0x4E5FC0 skips the world block, but
+						// the music director 0x4E6FE0 and the sound system still
+						// run on the real dt (i5 Q5/Q8).
+						pv.play.stepAudio(int(dtMS), false)
+						return
 					}
 					pv.mission.advanceUnits(int(dtMS))
 					pv.play.tick(int(dtMS))

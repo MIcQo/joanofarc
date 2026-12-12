@@ -457,6 +457,13 @@ func (ps *playSession) tick(dtMs int) {
 			ps.cam.SetMode(input.CameraRTS)
 		} else {
 			ps.cam.SetMode(input.CameraFollow)
+			// 0x4404C0: a hero picked by its hotkey (ctl+0x1237) takes the
+			// control (0x432300(idx)); 0x451430 then clears it. Indices 5-8
+			// have no port switch target [H].
+			if i := ps.rts.LastHero; i >= 1 && i <= 4 {
+				ps.switchHero(i)
+			}
+			ps.rts.LastHero = 0
 		}
 	}
 
@@ -691,14 +698,18 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	// direction first (integer degrees; the camera keeps its yaw, so the offset
 	// absorbs the change), then the mouse yaw turns hero and camera together
 	// (the offset is unchanged).
-	// TODO(ghidra h1 §2.3): hero+0x213==1 eases the heading by <=30 deg/call
-	// (physics.TurnHeroCamera) and mounted movement 0x43C5C0 is not ported.
+	// In a jump (hero+0x213 == 1) only the eased air steer turns the hero
+	// (hero_t5.go airSteer) and mouse look is gated off (0x431790).
 	if in.FaceCamera && ps.cam.Mode == input.CameraFollow {
 		camH := ps.cam.Pose.HDir
-		ps.heading = input.CamHeadingFor(camH, in.MoveAngle)
+		if target := input.CamHeadingFor(camH, in.MoveAngle); !ps.jumpPhase {
+			ps.heading = target
+		} else {
+			ps.airSteer(target)
+		}
 		ps.cam.YawOffset = wrap180(camH - ps.heading)
 	}
-	if in.TurnDeg != 0 {
+	if in.TurnDeg != 0 && !ps.jumpPhase {
 		ps.heading = input.MouseTurnHeading(ps.heading, in.TurnDeg)
 	}
 	ps.drift, ps.moveAngle = in.Drift, in.MoveAngle

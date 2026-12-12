@@ -112,8 +112,18 @@ func newSaveSession(m *missionScript, log *ui.MsgLog, cmd *rules.CommandPoints) 
 	if mission == 0 {
 		mission = m.world.Step.StepNo
 	}
-	return &saveSession{mission: mission, m: m, log: log, cmd: cmd, profile: savecompat.NewGameProfile("Player"),
+	prof := cloneProfile(m.Carry.profile()) // the campaign profile (carry_over.go)
+	return &saveSession{mission: mission, m: m, log: log, cmd: cmd, profile: prof,
+		listB:  append([]uint16(nil), prof.ListB...), // 0x472C40: P+0x30 -> B list B at mission start
 		shadow: saveShadow{Light: savecompat.LightView{Words: savecompat.DefaultLightWords}}}, nil
+}
+
+// heroesAvailable is B+5 (DAT_00A58F95): the campaign flag, else mission >= 2.
+func (s *saveSession) heroesAvailable() bool {
+	if c := s.m.Carry; c != nil {
+		return c.avail
+	}
+	return s.mission >= 2
 }
 
 // missingSaveState lists what a save written by this build does not carry from
@@ -124,7 +134,6 @@ func missingSaveState() []string {
 		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; whether a node unload deletes its triggers is open",
 		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [H], heap pointers are zero/constant; facilities = BARRACK (1) and SHOP (2) from the .pla, RECRUIT/WORKSHOP class ids are open and skipped, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
 		"B: bribed counters, profile list B changes (carried from the load only)",
-		"profile roster (surviving heroes with inventories) between missions",
 		"calendar day roll-over, section 2 speed (always 1.0)",
 		"recno-keyed script side state (WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags) has no section of its own in the original: it lives in the unit/item/facility records of sections 8-13 and is lost unless mirrored there",
 		"territory ownership is runtime state in the original; only script set_territory_nation overrides and loaded owners are kept",
@@ -199,7 +208,7 @@ func (s *saveSession) battleView() savecompat.BattleView {
 	}
 	b := savecompat.BattleView{
 		Mission: int32(s.mission), Stage: 1, TargetStage: target,
-		HeroesAvailable: s.mission >= 2,
+		HeroesAvailable: s.heroesAvailable(),
 		FlagBackup:      sc.FlagBackup,
 		Stages:          []savecompat.StageView{s.stageViewOf(s.m.world, sc, ws)},
 		StartClock:      uint32(ws.Misc.RealStart),
@@ -270,6 +279,9 @@ func (s *saveSession) applyBattle(b savecompat.BattleView) {
 	ws.Result, ws.Gold = int(b.Result), int(b.Gold)
 	ws.DelayBeforeWin, ws.WinSince = int(b.DelayBeforeWin), int64(b.WinSince)
 	s.m.UniqueGot, s.listB = append([]uint16(nil), b.ListA...), append([]uint16(nil), b.ListB...)
+	if c := s.m.Carry; c != nil {
+		c.avail = b.HeroesAvailable // B+5 is DAT_00A58F95 (0x41EA60)
+	}
 	s.stopUnits = b.StopUnits
 	// 0x41EA60: the mission real-time clock restarts at the load.
 	ws.Misc.RealStart = s.m.Clock()
@@ -769,6 +781,9 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	if pr := sf.Sections[13].Profiles; pr != nil {
 		if v, ok := savecompat.ViewFromProfile(pr); ok {
 			s.profile = v
+			if c := s.m.Carry; c != nil {
+				c.prof = cloneProfile(v) // the loaded profile is the campaign's from now on
+			}
 		}
 	}
 	if t := sf.Sections[17].Territory; t != nil {

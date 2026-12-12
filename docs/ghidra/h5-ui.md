@@ -51,7 +51,7 @@ Pause = `SetSpeed(0)` with the single saved slot `DAT_00A500D0/D2`, as in g8. Id
 | `0x6ED3E0` | **workshop** (`i_work.cpp`, `workshop_*_help.txt`) | class range 0x6E8F40..0x6EF3D0 |
 | `0x6BA4B0/0x6BA810` | **armory** (`armory_b/armory_f`) | range 0x6B9870..0x6BC530 |
 | `0x6C8D00` | **buy / shop** window (`i_buy.cpp`, drawn by `0x6C4070`) | range 0x6C2120..0x6CA090 |
-| `0x6E3890` | **quick_save / quit confirmation** (QSAVE; Yes/No via generic_popup `0x6D5120/0x6D5370`, resumes with the `DAT_00A500D2` pattern) | range 0x6E33E0..0x6E4650 |
+| `0x6E3890` | **quick_save / quit confirmation** (QSAVE; Yes/No via generic_popup `0x6D5120/0x6D5370`, resumes with the `DAT_00A500D2` pattern) | range 0x6E33E0..0x6E4650 **Correction 2026-12-13 (i55 Q4):** 0x6E3890 is the quick-LOAD confirmation only (QSAVE|1 popup); the in-game menu quit confirm is in 0x6F3C90 and WM_CLOSE has none. See [i55](i55-open-rules.md). |
 | `0x73DB40`, `0x73C9D0` | **options menu** (per-frame / open) | option_menu class |
 | `0x751750` | **save/load menu per-frame** (class `0x74CB10`; 10 slot widgets of 0x346 bytes, `+0x4B05` open flag, mode-9 `-0x30` shift) - not scenario end | decompile |
 | `0x45B8B0/0x45B930` | **command_prompt** (ctor `0x45B590`) | class |

@@ -2,10 +2,8 @@ package engine
 
 import "strings"
 
-// The three MESSAGE attention hooks of 0x4AD710 [C i24 s2]. The engine has no
-// recruit / ground-pickup / socket flows yet, so these are the callable
-// conditions for those flows (MESSAGE row 1, "bribe the enemy", is dead text
-// and is never posted).
+// The three MESSAGE attention hooks of 0x4AD710 [C i24 s2] (MESSAGE row 1,
+// "bribe the enemy", is dead text and is never posted).
 
 // hireGoldRefused is the gold gate of 0x4E8500: gold < price fails the hire
 // (returns true); the MESSAGE 2 text is posted only the first time
@@ -19,6 +17,16 @@ func (h *hudRuntime) hireGoldRefused(gold, price int) bool {
 		h.attentionMessage(2, "")
 	}
 	return true
+}
+
+// hireNotices posts the bribe's gold refusal (interact_play.go) through the
+// one-time MESSAGE 2 gate.
+func (h *hudRuntime) hireNotices(ps *playSession) {
+	if ps == nil || ps.mp == nil || ps.mp.script == nil || ps.mp.script.fac == nil || !ps.mp.script.fac.stats.goldShort {
+		return
+	}
+	ps.mp.script.fac.stats.goldShort = false
+	h.hireGoldRefused(0, 1)
 }
 
 // foodPickupRefused is the S7_food branch of 0x49DA30 (item class 0xF): with

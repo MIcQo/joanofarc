@@ -70,7 +70,9 @@ const (
 	AimNoiseDistance = 300
 	// AimHeightFactor raises the target z by unit height × 0.8.
 	AimHeightFactor = 0.8
-	// LeadDot: when dot(shot dir, target velocity dir) < 0.9 a lead step is added.
+	// LeadDot: when dot(solved horizontal shot dir, shooter facing) < 0.9 the
+	// shot is re-aimed along the facing (engine shot_aim.go; the vector is the
+	// shooter's own, not the target's velocity).
 	LeadDot = 0.9
 )
 
@@ -232,8 +234,9 @@ func SolveStraight(p resources.ProjectileParams, from, to [3]float32) Launch {
 }
 
 // Solve picks ArrowLaunch (family ARW), SolveLaunch or SolveStraight.
-// TODO(ghidra h2 Q2.21): aim noise, target z raise and the lead re-solve are
-// the caller's (constants above); dirVec normalisation (0x431480) is unread.
+// The aim noise, target z raise and the facing re-aim of 0x5133E0 are the
+// caller's (constants above; engine shot_aim.go); dirVec is unit length
+// (built by 0x50ACA0 / 0x42BA40, i34 3.2).
 func Solve(fam string, p resources.ProjectileParams, from, to [3]float32) Launch {
 	if fam == "ARW" {
 		return ArrowLaunch(p, from, to)

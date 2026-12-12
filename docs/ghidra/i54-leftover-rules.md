@@ -30,7 +30,9 @@ This report covers the items i50 to i53 settled but the Go did not yet apply. It
 - Env loop 0x4B3C70 (dis 0x4B3CCD-0x4B3D4C): rows are matched on TYPE only, not E_TYPE. When start < end the row matches start <= m < end. When end <= start it matches m < start || m >= end, which is true at every minute; there is no midnight wrap. The shipped order is MORNING, AFTERNOON, NIGHT (1400-360), then RAIN (0-0). NIGHT is reached only outside 360..1400 and RAIN is never reached, so the shipped result equals a wrap.
 - Enemy search alive tests (0x54B480): the keep pre-pass (l.135) uses bare 0x42D0E0 plus body +0x114 != -1. The scan (l.315) skips a unit when HP +0x135 < 1 and +0x120 == 0, or when +0x114 == -1. Both tests run before 0x5094D0, so the main-character exemption inside 0x5094D0 is never reached for a dead unit.
 - Mount search 0x44F0B0 has no alive gate. 0x43C7D0 checks only that the unit is valid and has no rider (+0x1E6). The first checks of 0x4FC220 (0x42A4D0 kind, 0x482930) do not test for a dead mount either; the deeper path was not traced.
+  - Correction 2026-12-13 (i55 Q2): the deeper path was traced. No function on the mount path tests the mount's HP (only the rider is tested), so a dead horse can be mounted. See [i55](i55-open-rules.md).
 - Same-building rule (0x54B480 l.318-340): +0x212 is the walk-mesh model of the body's polygon (0x6AAC10). +0x20E is the polygon (0x6B0450, 0x6A9570). The room is 0x637DA0(poly)+0x70. The port has no building or room model, so the rule stays [H].
+  - Correction 2026-12-13 (i55 Q1): this is settled. The room is a connected-component label of the walk mesh written by 0x675660; the rule is [C] and the port must add a room label to the nav mesh. See [i55](i55-open-rules.md).
 
 ## Not settled
 

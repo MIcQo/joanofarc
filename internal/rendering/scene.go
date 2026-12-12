@@ -1496,3 +1496,42 @@ func createFullscreenQuad(dev platform.RenderDevice) platform.MeshID {
 	}
 	return dev.CreateMesh(floatsToBytes(verts), layout, []uint32{0, 1, 2, 0, 2, 3}, false)
 }
+
+// Occluders are the stage anti-portal volumes for one eye: the data the
+// occluder test 0x615ED0 walks (stage +0x58 records, planes +0x38).
+type Occluders []antiPortalVolume
+
+// AppendOccluders appends the volumes of the scene's anti-portals for cam to
+// dst (pass dst[:0] to reuse its storage).
+func (s *Scene) AppendOccluders(dst Occluders, cam Camera) Occluders {
+	out := dst
+	if s == nil || len(s.AntiPortals) == 0 {
+		return out
+	}
+	eye := cam.EyePosition()
+	for _, ap := range s.AntiPortals {
+		if vol, ok := buildAntiPortalVolume(ap, eye); ok {
+			out = append(out, vol)
+		}
+	}
+	return out
+}
+
+// SphereOccluded is 0x615ED0: the sphere (c, r) is occluded by a volume when
+// n.c + d >= r for every one of its planes (all planes point into the shadow
+// volume) [C: i52 1].
+func (o Occluders) SphereOccluded(c [3]float32, r float32) bool {
+	for _, v := range o {
+		in := true
+		for _, p := range v.planes {
+			if p[0]*c[0]+p[1]*c[1]+p[2]*c[2]+p[3] < r {
+				in = false
+				break
+			}
+		}
+		if in {
+			return true
+		}
+	}
+	return false
+}

@@ -212,6 +212,9 @@ func (cb *combatSim) onDeath(v, k *cunit) {
 			cb.dropTreasure(v, id, rdI16(vr.Raw[:], unitOffTreasureV), cb.pos(v))
 		}
 	}
+	if vr != nil && cb.ps != nil && cb.ps.mp != nil && cb.ps.mp.script != nil {
+		cb.ps.mp.script.noteDeadHero(v.code, vr) // 0x4CDA10: ranking > 3 copied for NEXT MISSION
+	}
 	if vr != nil {
 		cb.deathSound(v, vr)
 	}

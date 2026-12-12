@@ -186,6 +186,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	rt.wireTracks()    // unit_tracks.go
 	if ps.cb != nil {
 		ps.cb.onHit, ps.cb.onKnockdown = rt.onHit, rt.onKnockdown
+		ps.cb.onBlast = func(v *cunit) { rt.bumpAtk(v, 10, false) } // 0x505650
 		ps.cb.heal = rt.autoHeal
 		ps.cb.cancelOrders = rt.cancelOrders
 	}
@@ -506,8 +507,8 @@ func (rt *aiRuntime) aiRun(rec int) bool {
 }
 
 // bumpAtk is the +0x2DF increment of 0x5048B0 / 0x5051E0 (gated on +0x102)
-// and of the event-0x4000 path 0x505650 (gate false: no +0x102 test; no Go
-// caller posts that event yet).
+// and of the event-0x4000 path 0x505650 (gate false: no +0x102 test; the keg
+// blast of destructible.go, combatSim.kegUnitBlast).
 func (rt *aiRuntime) bumpAtk(v *cunit, bump int, gate bool) {
 	ev := rt.ents[v.rec]
 	if ev == nil || (gate && !rt.aiRun(v.rec)) {

@@ -31,7 +31,10 @@ func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
 	if ps.cb != nil && ps.cb.cc.MaxCom > 0 {
 		maxCom = ps.cb.cc.MaxCom
 	}
-	ps.cmd = rules.CommandPoints{Cur: maxCom, Max: maxCom} // refilled at mission start (0x456960)
+	// 0x41C810 sets DAT_00A5B9F0 = P+0x40 after the first script pass (0 in a
+	// new game, carried after NEXT MISSION); 0x456960 (refill to MAX_COM) is
+	// only the debug console's add_command_point (0x454C80).
+	ps.cmd = rules.CommandPoints{Cur: int(sc.Carry.profile().CommandPoints), Max: maxCom}
 	if ps.cb != nil {
 		ps.cb.grantXP = sc.AddExperience // kill XP -> record XP, command points, level-up
 	}

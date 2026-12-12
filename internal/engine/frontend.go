@@ -56,10 +56,13 @@ type frontEnd struct {
 	ending *ui.EndingModel
 
 	cfg *savecompat.ConfigDat // CONFIG.DAT (+0x0A difficulty, options)
+
+	// carry is the campaign profile the missions share (carry_over.go).
+	carry *carryOver
 }
 
 func (e *Engine) registerFrontEnd() {
-	fe := &frontEnd{e: e, cv: &canvas{e: e}}
+	fe := &frontEnd{e: e, cv: &canvas{e: e}, carry: newCarryOver()}
 	e.fe = fe
 	fe.menu = &menuMode{fe: fe}
 	fe.loading = &loadingMode{fe: fe}
@@ -67,6 +70,13 @@ func (e *Engine) registerFrontEnd() {
 	e.Modes.Register(ModeMainMenu, fe.menu)
 	e.Modes.Register(ModeScenarioLoad, fe.loading)
 	e.Modes.Register(ModeCredits, fe.credits)
+	// WM_CLOSE (0x4D7EF0) only sets sys+0x151; 0x4E5FC0 then runs the quit to
+	// Windows fade (closeGate). No confirm popup exists.
+	e.OnCloseRequest = func() {
+		if m := e.Modes.Current(); m != ModeMainMenu && m != ModeMission {
+			e.QuitRequested = true // [H] modes without the fade (movies, loading, credits) quit at once
+		}
+	}
 	// Mode 13 has no render and no update: its input loads mission+1 and
 	// requests mode 12 (0x755D80); kind 2 has no writer, so it is a normal load [C: i37 sec 5].
 	e.Modes.Register(ModeNextMissionHop, ModeFuncs{
@@ -234,11 +244,14 @@ func (e *Engine) saveConfigDat() {
 
 // ---- mission start and teardown ----
 
-// resetCarryOver is 0x4C9F00 (clear the profile) / 0x4C9CD0(0) run by a new
-// campaign. TODO(carry-over): Go keeps no hero carry-over table yet (the load_unit
-// script verb always answers 0 = fresh, see units_host.go), so there is nothing
-// to clear; when the saves work adds the 0x4C91C0/0x4C96F0 table, clear it here.
-func (fe *frontEnd) resetCarryOver() {}
+// resetCarryOver is 0x4C9F00 (clear the profile) / 0x4C9CD0(0) and
+// DAT_00A58F95 = 0, run by a new campaign (carry_over.go).
+func (fe *frontEnd) resetCarryOver() {
+	if fe.carry == nil {
+		fe.carry = newCarryOver()
+	}
+	fe.carry.reset()
+}
 
 // newGame is the New Campaign choice: store the difficulty (DAT_00A57FC2 = CONFIG
 // +0x0A), clear the carry-over, load mission 1 through the loading screen.
@@ -362,9 +375,10 @@ func (fe *frontEnd) autoSave(mission int) *savecompat.SAVFile {
 // last mission the good ending.
 func (fe *frontEnd) nextMission() {
 	if fe.cur >= lastMission {
-		fe.startEnding(0)
+		fe.startEnding(0) // 0x720CA0: mission 8 goes to the ending, nothing is stored
 		return
 	}
+	fe.e.storeCarryOver() // 0x51FF00 / 0x4CDBC0 / profile fields, DAT_00A58F95 = 1
 	fe.loadMission = fe.cur + 1
 	fe.e.Modes.Request(ModeNextMissionHop)
 }
@@ -404,6 +418,22 @@ func (fe *frontEnd) startQuit(kind int) {
 	if fe.quit == nil {
 		fe.quit = ui.NewQuitFade(kind)
 	}
+}
+
+// closeGate is the sys+0x151 tail of 0x4E5FC0 after a window close: every
+// frame without a quit fade in progress (0x6E4D30) starts the quit to
+// Windows fade 0x6E4C00(1); the world, the mode UI blocks and the music
+// director stay stopped meanwhile (CloseConfirm) [C: dq 0x4E5FC0 l.101-135].
+// The armory / 0x6F7E90 interface closes of the same tail are not modelled
+// [H].
+func (fe *frontEnd) closeGate() bool {
+	if !fe.e.CloseConfirm {
+		return false
+	}
+	if fe.quit == nil {
+		fe.startQuit(ui.QuitToWindows)
+	}
+	return true
 }
 
 // tickQuit runs the fade (0x6E4A20): at its end mode 3 is requested or the
@@ -549,6 +579,10 @@ func (mm *menuMode) act(r ui.MainMenuResult) {
 
 func (mm *menuMode) Update(dtMS int64, _ platform.InputSnapshot) {
 	fe := mm.fe
+	if fe.closeGate() {
+		fe.tickQuit(dtMS) // 0x70ACB0 and 0x4E6FE0 are skipped while sys+0x151 is set
+		return
+	}
 	fe.e.Audio.menuTick(int(dtMS)) // menu track, ambience off, cue slots reaped
 	if fe.quit != nil {
 		fe.tickQuit(dtMS)
@@ -757,6 +791,7 @@ func (f *missionFlow) assets() ui.Assets {
 // animations on the real frame dt.
 func (f *missionFlow) update(dtMS int64) {
 	fe := f.e.fe
+	fe.closeGate()
 	fe.tickQuit(dtMS)
 	fe.tickEnding(dtMS)
 	if f.over != nil {

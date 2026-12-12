@@ -397,3 +397,29 @@ func TestCardSwitchPicksStripPortrait(t *testing.T) {
 		t.Fatal("a world point picked a unit")
 	}
 }
+
+// The air steer of 0x4352F0: no turn while rising, one eased turn of at most
+// 30 deg once descending, the same at 2 ms and 33 ms frames.
+func TestAirSteerOncePerJumpFrameLength(t *testing.T) {
+	run := func(dt int) (float32, bool) {
+		ps := jumpSession(t)
+		ps.heading = 0
+		if !ps.heroJumpStart(60) {
+			t.Fatal("jump refused")
+		}
+		turnedRising := false
+		for ms := 0; ms < 3000 && ps.jumpPhase; ms += dt {
+			ps.stepBody(0, dt)
+			rising := ps.body.VZ > 0
+			if ps.airSteer(90) && rising {
+				turnedRising = true
+			}
+		}
+		return ps.heading, turnedRising
+	}
+	a, ra := run(2)
+	b, rb := run(33)
+	if a != 30 || b != 30 || ra || rb {
+		t.Fatalf("heading 2ms %v 33ms %v (want 30, one capped turn after the apex); turned rising %v %v", a, b, ra, rb)
+	}
+}
