@@ -27,7 +27,18 @@ type OrderQueue struct {
 	Cur *Order
 }
 
-func (q *OrderQueue) Len() int        { return len(q.items) }
+func (q *OrderQueue) Len() int { return len(q.items) }
+
+// Pending is the count 0x417AD0 reads (queue +0x0C): the running order is
+// moved out of the pending list by 0x4BAF10, the port keeps it in items (i60).
+func (q *OrderQueue) Pending() int {
+	n := len(q.items)
+	if q.Cur != nil && q.Has(q.Cur.ID) {
+		n--
+	}
+	return n
+}
+
 func (q *OrderQueue) Clear()          { q.items = nil }
 func (q *OrderQueue) Orders() []Order { return append([]Order(nil), q.items...) }
 

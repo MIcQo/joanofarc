@@ -131,6 +131,7 @@ func TestPlayStruckIdleUnitWakes(t *testing.T) {
 		}
 	}
 	start := lead.pos
+	maxMoved := 0.0 // the leader thinks while an order runs (i60), so it may be back near its start at the end
 	for i := 0; i < 400; i++ {
 		in := keys()
 		if i < 40 {
@@ -142,6 +143,7 @@ func TestPlayStruckIdleUnitWakes(t *testing.T) {
 		dt := int(TickDeltaMS(uint64(ps.Ticks)))
 		ps.mp.advanceUnits(dt)
 		ps.tick(dt)
+		maxMoved = math.Max(maxMoved, math.Hypot(float64(lead.pos[0]-start[0]), float64(lead.pos[1]-start[1])))
 	}
 	woke := 0
 	for _, a := range g {
@@ -155,8 +157,8 @@ func TestPlayStruckIdleUnitWakes(t *testing.T) {
 	if ps.ai.RawTask(int(lead.recno)) == 7 {
 		t.Error("the leader kept its IDLE task after its team was struck")
 	}
-	if d := math.Hypot(float64(lead.pos[0]-start[0]), float64(lead.pos[1]-start[1])); d < 100 {
-		t.Errorf("woken leader moved only %.0f", d)
+	if maxMoved < 100 {
+		t.Errorf("woken leader moved only %.0f", maxMoved)
 	}
 }
 

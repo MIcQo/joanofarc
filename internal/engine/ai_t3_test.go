@@ -477,3 +477,17 @@ func TestQueueSetParam(t *testing.T) {
 		t.Fatalf("%+v", h)
 	}
 }
+
+// i60 Q2 2: a dead followed unit does not end the order; an attack action
+// waits with the order kept.
+func TestFollowUnitDeadTargetKeepsOrderAttackWaits(t *testing.T) {
+	w := newT3(t)
+	w.cb.units[2].act.pos = [3]float32{0, 0, 0}
+	w.cb.units[3].act.pos = [3]float32{600, 0, 0}
+	w.rt.ents[3].dead = true
+	queueOrder(w, 2, ai.Order{ID: ai.OrderFollowUnit, P: [4]int{3, 180, 100, 0}, Deadline: 20000})
+	w.step(100, 33)
+	if !w.rt.ents[2].queue.Has(ai.OrderFollowUnit) {
+		t.Fatal("dead followed unit ended the order")
+	}
+}

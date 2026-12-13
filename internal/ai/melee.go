@@ -25,9 +25,18 @@ func reseed(w World, u int) {
 	w.SetAtkSeed(u, rules.AttackReseed(w.Ranking(u), w.Class(u)))
 }
 
+// memberLeader is 0x6569F0(u) > 0: the leader of a unit that follows another
+// one. A self-led captain (0x4216D0 returns u) has none (i60 Q3).
+func memberLeader(w World, u int) int {
+	if l := w.Leader(u); l != u {
+		return l
+	}
+	return 0
+}
+
 func leaderPreamble(w World, u int) (done bool) {
-	l := w.Leader(u)
-	if l == 0 {
+	l := memberLeader(w, u)
+	if l <= 0 {
 		return false
 	}
 	if w.Search(u, FilterLeader, 1000) == 0 {
@@ -211,23 +220,23 @@ func idleSG(w World, u, t, task int) int {
 
 // sgFollow is FOLLOW_UNIT / DEFEND_UNIT 0x5392D0 of type 3 (tasks 10, 18):
 // the type-1 body 0x5377B0 without circling, with the special-general block
-// and attack. f = task_para(1), fd = task_para(2) (180 when 0); beyond
+// and attack. f = task_para(1), fa = task_para(2) = angle offset in degrees from the followed unit's heading (180 when 0; not a distance, that is p3 = r); beyond
 // FollowRadius(f) + 200 (planar) the unit queues FOLLOW_UNIT prio 0 team 1
-// (f, fd, r) 5000 ms and clears its target [C 0x5392D0].
+// (f, fa, r) 5000 ms and clears its target [C 0x5392D0].
 func sgFollow(w World, u int) int {
-	f, fd := w.TaskPara(u, 1), w.TaskPara(u, 2)
-	if fd == 0 {
-		fd = 180
+	f, fa := w.TaskPara(u, 1), w.TaskPara(u, 2)
+	if fa == 0 {
+		fa = 180
 	}
 	d := 0
-	if f != 0 && !w.Dead(f) {
+	if f != 0 { // no dead test (i60 Q2 3)
 		ux, uy, _ := w.Pos(u)
 		fx, fy, _ := w.Pos(f)
 		dx, dy := float64(ux-fx), float64(uy-fy)
 		d = int(math.Sqrt(dx*dx + dy*dy))
 	}
 	if r := w.FollowRadius(f); d > r+200 {
-		teamOrder(w, u, OrderFollowUnit, 0, f, fd, r, 0, 5000)
+		teamOrder(w, u, OrderFollowUnit, 0, f, fa, r, 0, 5000)
 		w.SetTarget(u, 0)
 		return 1
 	}
@@ -373,7 +382,7 @@ func attackHG(w World, u int) int {
 		default:
 			return 1
 		}
-		// TODO(ghidra h3 8.5): type 5 chain-step counter p3 not decoded; letters count assumed.
+		// p3 is the letter count (i60 4.2, 0x53F73E..0x53F7AF).
 		combo(w, u, s, 2, len(s), 1000)
 		if w.Rand(100) < 90 {
 			shift(w, u, 3, 1, 1000)
@@ -395,10 +404,12 @@ func attackSG(w World, u int) int {
 		order(w, u, OrderDownAttack, 2, 1500)
 		return 1
 	}
-	if r < 60 && w.ScenarioIndex() == 7 && strings.EqualFold(w.TypeName(u), "MARTINGOUGH") && w.CanRush(u) {
-		w.RefillEnergy(u) // 0x523700 -> set EP to max, then RUSH
-		order(w, u, OrderRushAttack, 2, 5000)
-		// TODO(ghidra h3 2.3): no explicit return in the report's pseudo-code; continues.
+	if r < 60 && w.ScenarioIndex() == 7 && strings.EqualFold(w.TypeName(u), "MARTINGOUGH") {
+		w.RefillEnergy(u) // 0x4FE5D0(0x523700): EP to max, whether or not a rush follows (i60 4.1)
+		if w.CanRush(u) {
+			order(w, u, OrderRushAttack, 2, 5000)
+			return 1
+		}
 	}
 	if r < w.AtkChance(u) {
 		hostile := w.HeroAlive(u) && w.HostileToHero(u) && (w.HeroGateRecno114(u) == 0 || w.HeroGateRecno114(u) == -2)

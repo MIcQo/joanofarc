@@ -77,7 +77,7 @@ func cannonRange(w World, u int) int {
 // order (no prio -2 order).
 func cannonEngage(w World, u int) int {
 	w.Search(u, FilterTarget, 0) // result unused [C]
-	if w.Leader(u) > 0 && w.Search(u, FilterLeader, 1000) == 0 {
+	if memberLeader(w, u) > 0 && w.Search(u, FilterLeader, 1000) == 0 {
 		teamOrder(w, u, OrderFollowFormation, 2, 0, 0, 0, 0, 10000)
 		w.SetTarget(u, 0)
 		return 1
@@ -246,7 +246,7 @@ func trebFire(w World, u, mode, target int) int {
 // without TURN or roll.
 func trebEngage(w World, u int) int {
 	w.Search(u, FilterTarget, 0) // result unused [C]
-	if w.Leader(u) > 0 {
+	if memberLeader(w, u) > 0 {
 		w.Search(u, FilterLeader, 1000) // result unused [C]
 	}
 	if w.HasSlot(u, FilterFire) == 0 {

@@ -187,8 +187,8 @@ type ThinkState struct {
 // is invoked when the dispatcher returned 0 (unit +0x299 object).
 func Update(w World, u int, st *ThinkState, hasRow bool, aiID, intervalMs int, scriptFallback func()) bool {
 	q := w.Queue(u)
-	if q.Len() != 0 {
-		return false // pending orders suppress AI
+	if q.Pending() != 0 {
+		return false // pending orders suppress AI; the running order does not (i60 Q2 1)
 	}
 	if !st.ForceThink {
 		if st.NextThink == 0 {

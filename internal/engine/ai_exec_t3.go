@@ -592,8 +592,14 @@ func (rt *aiRuntime) followFormation(en *aiEnt, o *ai.Order) {
 // heading: goal = target + p3 * (cos, sin)(heading + p2).
 func (rt *aiRuntime) followUnit(en *aiEnt, o *ai.Order) {
 	t := rt.ents[o.P[0]]
-	if rt.inH(en) || t == nil || t.dead || (rt.cb != nil && attackAction(rt.cb.actionOf(en.rec))) {
+	// i60 Q2 2 (0x4BED40): record gone ends it, a dead followed unit does not;
+	// an attack action waits with the order kept. [H] 0x508AB0()==0 wait not
+	// mapped (unknown predicate), not ported.
+	if rt.inH(en) || t == nil {
 		rt.endOrder(en)
+		return
+	}
+	if rt.cb != nil && attackAction(rt.cb.actionOf(en.rec)) {
 		return
 	}
 	a := en.act
@@ -627,9 +633,8 @@ func (rt *aiRuntime) followUnit(en *aiEnt, o *ai.Order) {
 	if dt >= 1500 {
 		budget = 1000
 	}
-	if rt.walkTo(en, goal, reach, budget) == walkFailed {
-		rt.endOrder(en)
-	}
+	// A failed move keeps the order (it ends at its 5000 ms deadline, i60 Q2 2).
+	rt.walkTo(en, goal, reach, budget)
 	en.started = true
 }
 

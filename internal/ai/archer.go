@@ -127,7 +127,7 @@ func archerHead(w World, aiID, u int, f string, p int, ss bool, sr int, captain 
 // archerEngage is 0x540070 (type 6, leader block) / 0x541600 (type 7, none).
 func archerEngage(w World, aiID, u int, leaderBlock bool) int {
 	t := w.Search(u, FilterTarget, 0)
-	if leaderBlock && w.Leader(u) > 0 {
+	if leaderBlock && memberLeader(w, u) > 0 {
 		if w.Search(u, FilterLeader, 1000) == 0 {
 			teamOrder(w, u, OrderFollowFormation, 2, 0, 0, 0, 0, 10000)
 			w.SetTarget(u, 0)
@@ -184,7 +184,7 @@ func archerAttackPlace7(w World, u int) int {
 func archerDefendPlace(w World, aiID, u int) int {
 	p := w.TaskPara(u, 1)
 	t := w.Search(u, FilterTarget, 0)
-	if aiID == AIArcher && w.Leader(u) > 0 {
+	if aiID == AIArcher && memberLeader(w, u) > 0 {
 		w.Search(u, FilterLeader, 1000) // result discarded [C]
 		if t == 0 {
 			teamOrder(w, u, OrderFollowFormation, -2, 0, 0, 0, 0, 10000)

@@ -2,13 +2,16 @@ package ai
 
 import "math"
 
-// pushOut moves v 'by' further from zero (positive +by, negative -by; zero is
-// treated as positive). TODO(ghidra h3): behaviour at exactly 0 unconfirmed.
+// pushOut moves v 'by' further from zero (positive +by, negative -by); zero
+// stays zero (i60 4.3, 0x4216D0 sibling check).
 func pushOut(v, by int) int {
-	if v < 0 {
+	switch {
+	case v < 0:
 		return v - by
+	case v > 0:
+		return v + by
 	}
-	return v + by
+	return 0
 }
 
 func wander(w World, u, push, timeout int) {
@@ -65,7 +68,7 @@ func citizenIdle(w World, u int) {
 	}
 }
 
-// followUnit is 0x545900 (citizen) / 0x545430 (cart, timeout 5000) [C i38
+// followUnit (p2 = angle offset in degrees from the followed unit's heading, p3 = 200 radius) is 0x545900 (citizen) / 0x545430 (cart, timeout 5000) [C i38
 // 2.4]: the "T" search runs in both cases; far from the followed unit
 // (d >= 401) the order is priority 5 and the target is cleared, near it the
 // order is priority -1 and only when there is no target.

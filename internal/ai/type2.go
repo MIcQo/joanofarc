@@ -194,19 +194,19 @@ func t2Finish(w World, u int, c t2Cfg) int {
 
 // t2Follow is FOLLOW_UNIT 0x5377B0 (tasks 10, 18).
 func t2Follow(w World, u int) int {
-	f, fd := w.TaskPara(u, 1), w.TaskPara(u, 2)
-	if fd == 0 {
-		fd = 180
+	f, fa := w.TaskPara(u, 1), w.TaskPara(u, 2)
+	if fa == 0 {
+		fa = 180
 	}
 	d := 0
-	if f != 0 && !w.Dead(f) {
+	if f != 0 { // no dead test (i60 Q2 3)
 		ux, uy, _ := w.Pos(u)
 		fx, fy, _ := w.Pos(f)
 		dx, dy := float64(ux-fx), float64(uy-fy)
 		d = int(math.Sqrt(dx*dx + dy*dy)) // planar
 	}
 	if r := w.FollowRadius(f); d > r+200 {
-		teamOrder(w, u, OrderFollowUnit, 0, f, fd, r, 0, 5000)
+		teamOrder(w, u, OrderFollowUnit, 0, f, fa, r, 0, 5000)
 		w.SetTarget(u, 0) // 0x6558D0(u, 0)
 		return 1
 	}

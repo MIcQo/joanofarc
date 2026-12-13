@@ -23,7 +23,7 @@ func rootMotionAction(id int) bool {
 // telescopes, so the lunge is the same at any frame length. The dodges are
 // not started pinned (the SHIFT executor moves the unit itself). Gates (i58
 // Q7): skipped while the AI unit is still turning (0x52C490, FACTS 156),
-// while seated in an engine (+0x1C2 >= 1), on action 0x2A or dead unless
+// while seated in an engine (+0x384 >= 1), on action 0x2A or dead unless
 // action 0x3B, and while the detour wait counts down (+0x3FA > +0x3F6 and the
 // countdown has not ended; the port's beforeStep owns that decrement).
 func (rt *aiRuntime) aiRootMotion(en *aiEnt) {
@@ -91,7 +91,7 @@ func (rt *aiRuntime) rootMotionGated(en *aiEnt) bool {
 		return true
 	}
 	if cu := rt.cb.get(en.rec); cu != nil {
-		// seated in an engine (+0x1C2 >= 1): the port's crew link is +0x384
+		// seated in an engine (+0x384 >= 1): the port's crew link is +0x384
 		// [PORT, combat_kill.go releaseCrewSlot].
 		if r := rt.cb.record(cu); r != nil && rdI32(r.Raw[:], unitOffAttEngine) != 0 {
 			return true

@@ -158,7 +158,7 @@ func (rt *aiRuntime) SetTaskPara(u, n, v int) {
 // < 10, < 17, < 26 when the team mode byte +0x37 is 1 (0 otherwise or for
 // larger teams).
 func (rt *aiRuntime) FollowRadius(f int) int {
-	if f == 0 || rt.get(f).dead {
+	if f == 0 || rt.ents[f] == nil { // record gone only, dead counts (i60 Q2 4)
 		return 0
 	}
 	r := rt.rec(f)
