@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"joanofarc/internal/input"
+	"joanofarc/internal/physics"
 )
 
 // TestWatchtowerRampsWalkable: Joan driven up the narrow (12-25 unit wide)
@@ -29,6 +30,21 @@ func TestWatchtowerRampsWalkable(t *testing.T) {
 		}
 		if d := ps.pos[2] - c.zTop; d < -0.5 || d > 0.5 {
 			t.Fatalf("ramp at %v: hero stopped at %v, want platform z %v", c.foot, ps.pos, c.zTop)
+		}
+		// And back down: the body falls behind the ramp surface, so the move
+		// must query at the ground height (navPos), else the hero freezes at
+		// the ramp head.
+		top, up := ps.pos, ps.heading
+		for _, dh := range []float32{180, 150} { // 210 runs into a platform corner at the second tower
+			ps.pos, ps.heading = top, up+dh
+			ps.body = physics.Body{Z: ps.pos[2] / physics.UnitsPerMetre, OnGround: true}
+			ps.placeHero()
+			for i := 0; i < 150; i++ {
+				ps.locomote(input.Intent{Forward: 1}, 33)
+			}
+			if ps.pos[2] > c.zTop-40 || !ps.body.OnGround {
+				t.Fatalf("ramp at %v, turn %v: hero stuck at %v (on ground %v), want off the tower", c.foot, dh, ps.pos, ps.body.OnGround)
+			}
 		}
 	}
 }

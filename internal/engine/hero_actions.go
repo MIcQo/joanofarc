@@ -301,10 +301,12 @@ func (ps *playSession) stepBodyAlone(dtMs int) {
 	if ps.body.OnGround && ps.body.VZ == 0 && !ps.jump.active() {
 		return
 	}
-	gh := ps.pos[2]
+	q := ps.navPos() // ground-referenced, see navPos
+	gh := q[2]
 	if st := ps.mp.stage; st != nil && st.Nav != nil {
-		gh = st.Nav.GroundHeight(ps.pos[0], ps.pos[1], ps.pos[2])
+		gh = st.Nav.GroundHeight(q[0], q[1], q[2])
 	}
+	ps.navZ = gh
 	ps.stepBody(gh/physics.UnitsPerMetre, dtMs)
 	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
 	ps.placeHero()

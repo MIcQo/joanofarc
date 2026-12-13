@@ -120,6 +120,7 @@ type playSession struct {
 	rebind         func(rec int)
 	onMap          func(p [3]float32) bool // 0x717A90 (hudRuntime.minimapWindow); nil: true
 	bodyStepped    bool                    // locomote stepped the vertical body this tick
+	navZ           float32                 // ground height under the hero for navmesh queries (navPos)
 	over           bool                    // game over interface shown (+0x9EC)
 	target         hudTarget               // HUD target panel state (hud_target.go)
 	mm             minimapState            // minimap zoom, fog and territory pings (minimap_play.go)
@@ -755,13 +756,14 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	}
 	others := ps.nearbyCylinders()
 	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
-	r := physics.DriveDT(w, ps.hero.unit, ps.pos, ps.heading,
+	r := physics.DriveDT(w, ps.hero.unit, ps.navPos(), ps.heading,
 		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, Walk: in.Walk, DexFactor: ps.heroDexFactor()},
 		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others, dtMs)
 	// Vertical: the hero rides the physics body (gravity + ground snap,
 	// 0x6A45A0); Drive's snapped height is the ground under the new xy.
 	r = ps.driveFixups(r) // blockers and the wall-slide turn (ride_play.go)
 	ps.pos, ps.heading = r.Pos, r.Heading
+	ps.navZ = r.Pos[2]
 	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, dtMs)
 	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
 	ps.bodyStepped = true
@@ -808,6 +810,21 @@ func (ps *playSession) heroDexFactor() float32 {
 		return 1
 	}
 	return physics.DexSpeedFactor(cu.dex, ps.cb.minDexS, ps.cb.maxDexS)
+}
+
+// navPos is the hero position the navmesh move queries with: x, y and the
+// ground height under the body, not the body height. The body falls under
+// gravity (stepBody), so going down a slope or in a jump it is above the
+// ground; a query at the body height misses the +-16 same-floor window of
+// FindPolygon once the gap passes 16 units, which blocked the move and then
+// held the body at that height for good (the Watchtower01 ramps of S1L1 could
+// be climbed but not left). [PORT] the original keeps the body's current
+// polygon instead of searching by height (0x6AE8E0 / 0x6ADFD0).
+func (ps *playSession) navPos() [3]float32 {
+	if ps.body.OnGround {
+		ps.navZ = ps.pos[2]
+	}
+	return [3]float32{ps.pos[0], ps.pos[1], ps.navZ}
 }
 
 // nearbyCylinders are the unit cylinders within reach of the hero.
@@ -857,8 +874,9 @@ func (ps *playSession) attackMotion(in input.Intent, prevMs, nowMs int) {
 	c, sn := float32(math.Cos(rad)), float32(math.Sin(rad))
 	step := [2]float32{dx*c - dy*sn, dx*sn + dy*c}
 	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
-	r := physics.Displace(w, ps.pos, step, world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, ps.nearbyCylinders())
+	r := physics.Displace(w, ps.navPos(), step, world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, ps.nearbyCylinders())
 	ps.pos = r.Pos
+	ps.navZ = r.Pos[2]
 	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, nowMs-prevMs)
 	ps.pos[2] = ps.body.Z * physics.UnitsPerMetre
 	ps.bodyStepped = true
