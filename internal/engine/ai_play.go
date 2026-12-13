@@ -211,7 +211,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	}
 	if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
 		sc.unitsHost.TaskSet = rt.onTaskSet
-		sc.unitsHost.Orders = orderHooks{Give: rt.scriptGiveOrder, StopAll: rt.stopAllOrder, Pending: rt.orderPending}
+		sc.unitsHost.Orders = orderHooks{Give: rt.scriptGiveOrder, StopAll: rt.stopAllOrder, Pending: rt.orderPending, Skip: rt.skipOrder}
 		sc.unitsHost.ItemHook = rt.SearchItemEx
 		sc.unitsHost.SearchHook = rt.scriptSearch
 		if ps.cb != nil {

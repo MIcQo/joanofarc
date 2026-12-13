@@ -130,6 +130,7 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 	} else if day, err := resources.LoadDay(fsys, prefix+".day"); err == nil {
 		scene.Lights.Schedule = day
 	}
+	scene.Lights.BlendWeather = true // 0x4C02B0 blend over 60 game minutes
 	if cl, err := resources.LoadLGT(fsys, "map/common.lgt"); err == nil {
 		scene.Lights.CommonLights = cl
 	}

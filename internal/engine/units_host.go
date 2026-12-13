@@ -447,6 +447,8 @@ type orderHooks struct {
 	StopAll func(u int)
 	// Pending reports the order running or queued on u (0x4BB8D0).
 	Pending func(u, id int) bool
+	// Skip is the cut-scene shortcut of 0x661CA0 (units_order_skip.go).
+	Skip func(u, id int) bool
 }
 
 // GiveOrder is the give_order verb: arguments after the order name are
