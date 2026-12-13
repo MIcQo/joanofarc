@@ -16,7 +16,6 @@ const UnitRecordSize = 0x432
 const (
 	UnitOffRecno      = 0x000 // i16
 	UnitOffNationID   = 0x002 // i16
-	UnitOffActionPtr  = 0x005 // u32 (stale ptr)
 	UnitOffPosX       = 0x00E // f32
 	UnitOffPosY       = 0x012 // f32
 	UnitOffPosZ       = 0x016 // f32
@@ -55,20 +54,14 @@ const (
 	UnitOffEquipmentPtr       = 0x1C1           // u32 (ptr-as-flag -> equipment)
 	UnitOffStability          = 0x1CB           // i16 knock-down stability meter 0..100 [C 0x4FEA80]
 	UnitOffTimestamp3         = 0x1CD           // u32 stability-regen stamp (1000 ms) [C 0x52C490]
-	UnitOffFellLock           = 0x1D1           // i32 knock-down lock [C 0x501190]
 	UnitOffInvincibilityTimer = 0x1DD           // i32
 	UnitOffClimbIdleTimestamp = 0x20F           // u32
-	UnitOffEnergyAtkLock      = 0x23F           // i32 energy-attack lockout [C 0x437910]
-	UnitOffForceThink         = 0x247           // i16 think-every-tick flag [C 0x49D810]
-	UnitOffScriptObj          = 0x299           // ptr fallback for non-native AI types
-	UnitOffNextThink          = 0x29D           // u32 next AI think stamp [C 0x49D810]
 	UnitOffActionID           = 0x215           // i16
 	UnitOffExtra2A1Ptr        = 0x2A1           // u32 (ptr-as-flag -> counted 0x21)
 	UnitOffTask               = 0x2A5           // i32 current task (0 = inherit leader's)
 	UnitOffTaskP1             = 0x2AA           // i32
 	UnitOffTaskP2             = 0x2AE           // i32
 	UnitOffTaskP3             = 0x2B2           // i32
-	UnitOffTarget             = 0x2D7           // i16 current target recno
 	UnitOffAIAttackChance     = 0x2DF           // i16
 	UnitOffTail335Ptr         = 0x335           // u32 (ptr-as-flag -> put_short)
 )

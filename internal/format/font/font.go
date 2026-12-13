@@ -81,9 +81,6 @@ func (f *Font) Glyph(c int) (Glyph, bool) {
 	return g, true
 }
 
-// SpaceAdvance is the width of a space (0x20): font +0x36 = m3.
-func (f *Font) SpaceAdvance() int { return f.M3 }
-
 // LineHeight is font +0x34 (= m1).
 func (f *Font) LineHeight() int { return f.M1 }
 

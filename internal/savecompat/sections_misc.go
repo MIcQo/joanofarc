@@ -30,9 +30,6 @@ const (
 	scenOffStageCnt  = 0xC   // S[+0xC] i32
 	scenOffUnitCnt   = 0x287 // S[+0x287] i16
 	battleOffObjCnt  = 0x309 // B[+0x309] i16
-	battleOffObjs    = 0x30B
-	battleOffListACt = 0x720
-	battleOffListBCt = 0x72C
 	stageOffStr1Ptr  = 0x19E
 	stageOffStr2Ptr  = 0x1A2
 	msgOffLen1       = 0x13

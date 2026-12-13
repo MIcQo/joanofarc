@@ -206,6 +206,7 @@ func Boot(opts BootOptions) (*Engine, error) {
 	eng.aiTracePath = opts.AITrace
 	eng.fe.setBase(opts) // missions started from the menu inherit these options
 	eng.fe.cur = opts.Mission
+	eng.applyMipFilter() // CONFIG +0x96, before any stage texture (render_config.go)
 
 	if opts.Stage != "" || opts.Mission > 0 {
 		if err := eng.attachStagePreview(opts); err != nil {

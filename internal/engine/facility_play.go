@@ -290,7 +290,7 @@ func (ps *playSession) tickFacilities(dtMs int) {
 				if rec := fr.spawn(f, typ, 1, 0); rec != 0 {
 					gscript.SetupGarrisonUnit(sc, rec, group, 0)
 				}
-			}, ps.audioCode)
+			}, ps.audioCode, ps.audioCodePlaying)
 		}
 	}
 }
@@ -299,6 +299,11 @@ func (ps *playSession) audioCode(code string) {
 	if ps.audio != nil {
 		ps.audio.playCode(code)
 	}
+}
+
+// audioCodePlaying is 0x473140(code): the SOUND_CODE is sounding in a slot.
+func (ps *playSession) audioCodePlaying(code string) bool {
+	return ps.audio.codePlaying(code)
 }
 
 // placeRecruit adapts a place record to the recruit tick host.

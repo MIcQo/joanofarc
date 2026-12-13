@@ -73,9 +73,6 @@ type ModelRec struct {
 	BBox     [6]float32 // minX, minY, minZ, maxX, maxY, maxZ
 }
 
-// ModelRecStride is the record size in the original.
-const ModelRecStride = 0x34
-
 // FindModel is 0x4A2B20: nil for id 0, else the first record whose id A or id B
 // matches.
 func FindModel(recs []ModelRec, id int32) *ModelRec {

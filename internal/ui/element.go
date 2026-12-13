@@ -4,7 +4,7 @@ package ui
 type Key int
 
 const (
-	KeyNone Key = iota
+	_ Key = iota // KeyNone
 	KeyEscape
 	KeyEnter
 	KeyTab

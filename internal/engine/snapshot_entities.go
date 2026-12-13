@@ -1,7 +1,11 @@
 package engine
 
 import (
+	"encoding/binary"
+	"math"
+
 	"joanofarc/internal/entities"
+	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/savecompat"
 )
 
@@ -427,4 +431,161 @@ func cloneByteMatrix(m [][][]byte) [][][]byte {
 		}
 	}
 	return out
+}
+
+// ---- section 10 structure tails (gate 0x481470, wall 0x481A70) ----
+
+// Item record (object +4) and class tail (object +0xC2) offsets of the live
+// structure state [C i31 1.6, i64 F1].
+const (
+	itemRecOffType  = 0x06 // u16 object type id
+	itemRecOffLevel = 0x4E // i32 level (object +0x52)
+	itemRecOffPosX  = 0x52 // f32 x y z (object +0x56)
+
+	gateTailHP       = 0x00 // +0xC2
+	gateTailMaxHP    = 0x04 // +0xC6
+	gateTailLocked   = 0x0C // +0xCE
+	gateTailInvuln   = 0x0D // +0xCF
+	gateTailAttacked = 0x0E // +0xD0
+	gateTailState    = 0x0F // +0xD1
+	gateTailFinal    = 0x10 // +0xD2
+	gateTailSize     = 0x19
+
+	wallTailHP     = 0x04 // +0xC6
+	wallTailMaxHP  = 0x08 // +0xCA
+	wallTailInvuln = 0x24 // +0xE6
+	wallTailSize   = 0x2D
+)
+
+// structureSlot finds the section 10 item of a gate or wall structure: the
+// same class, object type and world position. Item numbering differs
+// between the original build, the fresh save (which skips classes it has no
+// record for) and a loaded file, so the record itself is matched [PORT].
+func structureSlot(items *savecompat.ItemArraySnapshot, s *structure.Structure) *savecompat.ItemSnapshot {
+	for i := range items.Slots {
+		sl := &items.Slots[i]
+		it := &sl.Item
+		if !sl.Live || int(it.Class) != s.Proto.Class || int(binary.LittleEndian.Uint16(it.Raw[itemRecOffType:])) != s.Proto.TypeID {
+			continue
+		}
+		match := true
+		for k := 0; k < 3; k++ {
+			if math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[itemRecOffPosX+4*k:])) != s.Pos[k] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return it
+		}
+	}
+	return nil
+}
+
+// structureTailItem reports whether a structure has a modelled class tail
+// and returns its item record when the tail has the class size.
+func structureTailItem(items *savecompat.ItemArraySnapshot, s *structure.Structure) *savecompat.ItemSnapshot {
+	if s == nil || s.Proto == nil {
+		return nil
+	}
+	want := 0
+	switch s.Proto.Class {
+	case structure.ClassGate:
+		want = gateTailSize
+	case structure.ClassWall:
+		want = wallTailSize
+	default:
+		return nil
+	}
+	it := structureSlot(items, s)
+	if it == nil || !it.HasExtra || len(it.Extra) < want {
+		return nil
+	}
+	return it
+}
+
+func boolByte(b bool) byte {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// exportStructureTails returns a copy of items with the live gate and wall
+// state written into the base level and the class tails (gate 0x481470:
+// HP, max HP, locked, invulnerable, attacked, state, final state; wall
+// 0x481A70: HP, max HP, invulnerable). Tail bytes the port does not model
+// (gate +0xCA, the wall type +0x67 copy, model pointers and stages, the
+// blocker cache) keep their record values.
+func exportStructureTails(items *savecompat.ItemArraySnapshot, set *structure.Set) *savecompat.ItemArraySnapshot {
+	if items == nil || set == nil {
+		return items
+	}
+	out := &savecompat.ItemArraySnapshot{Slots: make([]savecompat.ItemSlotSnapshot, len(items.Slots))}
+	for i, sl := range items.Slots {
+		sl.Item.Extra = cloneBytes(sl.Item.Extra)
+		out.Slots[i] = sl
+	}
+	for _, s := range set.All() {
+		it := structureTailItem(out, s)
+		if it == nil {
+			continue
+		}
+		binary.LittleEndian.PutUint32(it.Raw[itemRecOffLevel:], uint32(int32(s.Level)))
+		e := it.Extra
+		switch s.Proto.Class {
+		case structure.ClassGate:
+			binary.LittleEndian.PutUint32(e[gateTailHP:], uint32(s.HP))
+			binary.LittleEndian.PutUint32(e[gateTailMaxHP:], uint32(s.MaxHP))
+			e[gateTailLocked] = byte(s.NeedKey)
+			e[gateTailInvuln] = boolByte(s.Invulnerable)
+			e[gateTailAttacked] = boolByte(s.Attacked)
+			e[gateTailState] = byte(s.State)
+			e[gateTailFinal] = byte(s.FinalState)
+		case structure.ClassWall:
+			binary.LittleEndian.PutUint32(e[wallTailHP:], uint32(s.HP))
+			binary.LittleEndian.PutUint32(e[wallTailMaxHP:], uint32(s.MaxHP))
+			e[wallTailInvuln] = boolByte(s.Invulnerable)
+		}
+	}
+	return out
+}
+
+// restoreStructureTails is the section 10 read of the gate and wall tails
+// (readers 0x4814D0 / 0x481AD0): the level, HP and flags are copied into the
+// live structures and each gets its class fix-up (0x481540 / 0x481B40,
+// structure.PostLoad) before the first tick. The records keep their bytes
+// (the stale pointer and cache bytes are don't-care on load) so a load and
+// re-save stays byte-exact.
+func restoreStructureTails(items *savecompat.ItemArraySnapshot, set *structure.Set) {
+	if items == nil || set == nil {
+		return
+	}
+	for _, s := range set.All() {
+		it := structureTailItem(items, s)
+		if it == nil {
+			continue
+		}
+		s.Removed = false // the record is live in the save
+		s.Level = int(it.DamageStage())
+		e := it.Extra
+		switch s.Proto.Class {
+		case structure.ClassGate:
+			hp, _ := it.GateHP()
+			maxHP, _ := it.GateMaxHP()
+			st, _ := it.GateState()
+			s.HP, s.MaxHP = hp, maxHP
+			s.NeedKey = int(e[gateTailLocked])
+			s.Invulnerable = e[gateTailInvuln] != 0
+			s.Attacked = e[gateTailAttacked] != 0
+			s.State = structure.GateState(st)
+			s.FinalState = structure.GateState(e[gateTailFinal])
+		case structure.ClassWall:
+			hp, _ := it.WallHP()
+			maxHP, _ := it.WallMaxHP()
+			s.HP, s.MaxHP = hp, maxHP
+			s.Invulnerable = e[wallTailInvuln] != 0
+		}
+		structure.PostLoad(s)
+	}
 }

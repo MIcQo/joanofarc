@@ -21,9 +21,6 @@ const (
 	// DefaultFOVDeg is the default vertical field of view in degrees:
 	// atan(pose[8] = 1.0) [C, ghidra h4 sec 1].
 	DefaultFOVDeg float32 = 45.0
-
-	// WorldUnitsPerMeter is the universal world scale (doc 06 §2a, S07 §4.1).
-	WorldUnitsPerMeter float32 = 46.1
 )
 
 // Pose describes a static or animated camera pose in Joan of Arc's Z-up world

@@ -12,7 +12,6 @@ import "image/color"
 
 const (
 	creditsSpeed   = 60.0 // px/s
-	creditsFadeMS  = 250  // 0x61F1B0(1|0, 4.0): alpha rate 4 per second
 	creditsStartMS = 250  // the scroll starts when the fade-in has finished [C i41 2.1]
 	creditsBGDelay = 13000
 	creditsBGFade  = 1000 / 0.331 // 0x3EA978D5 = 0.331 /s: 3021.15 ms; the next delay chains on it

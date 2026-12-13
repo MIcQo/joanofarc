@@ -20,7 +20,6 @@ const (
 	DialogTextX, DialogTextY  = 15, 30        // text origin inside the panel
 	dialogTextRight           = 29            // text width = panelW - 15 - 29 = 848
 	DialogLineGap             = 4             // LINEH spacing argument of the dialog
-	dialogEntryGap            = 4             // entries stack with 4 px gaps
 	dialogGrowStep            = 10            // widen / move up per grow-loop pass
 	dialogGrowMargin          = 0x20          // grow while text height > panelH - 0x20
 	dialogMinCanvasMargin     = 100           // widen only while panelW < W - 100

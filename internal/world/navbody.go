@@ -16,7 +16,6 @@ const (
 	globalAbovePrefer = 4.0
 	// GlobalAcceptZ is double 0x9DD790: 0x6AE8E0 accepts the global result
 	// directly when |h - z| <= 30.0 (corrects h2 Q2.22, which read it as 0).
-	GlobalAcceptZ = 30.0
 )
 
 // Relocate is 0x6AE8E0 for a body that was on polygon prev and is now at

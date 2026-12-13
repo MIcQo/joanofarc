@@ -41,7 +41,6 @@ const (
 	GrassMaxVerts    = 0xCCB                       // merge limits of 0x466560
 	GrassMaxIndices  = 0x3332
 	grassMinRadius   = 100
-	grassBoxHalfZ    = 5000 // 0x9CFC34: patch box z range around the camera
 	grassDegToRad    = 0.017453292519943295
 	grassDegToRadF32 = float32(0.017453292) // 0x9CF884
 )

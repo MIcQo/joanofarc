@@ -62,9 +62,9 @@ type PlayerStats struct {
 type HeroSlot struct {
 	Portrait   string // MAINGAME sprite, e.g. "JOANC1"
 	HP, MaxHP  int
-	Morale     int  // 0..100: floor(morale*6/100) pips
-	Squad      int  // follower count shown in the small box (0 hides it)
-	Controlled bool // the hero being played: no frame / base / morale (they are in the panel)
+	Morale     int  // squad mean morale 0x6FFB40 (hero + valid members): floor(morale*6/100) pips
+	Squad      int  // team member count byte (+0x33 -> +2): the small box and CMBASE / pips (0 hides them)
+	Controlled bool // the hero being played: no frame / hold button outside RTS mode
 	Active     bool // tint: unit +0x2F == 0 && prisoner +0x2E1 == 0 && view test 0x717A90, else 0x80FFFFFF (dead heroes are not in the list) [C i66]
 	// OnHold selects the HOLD sprite set over RESUME: the unit has no task and a
 	// saved task exists (unit+0x2A5 == 0 && +0x2AA != 0); the button itself is
@@ -390,7 +390,9 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 			out.SpriteTint(LayerHUD, TableMainGame, "HR_FRAME", x, H-0x5A, tint)
 			out.SpriteTint(LayerHUD, TableMainGame, holdSprite(s.OnHold, s.Button), x, H-90, tint)
 		}
-		if !s.Controlled {
+		// CMBASE and the squad morale pips: any slot whose team object has
+		// members (0x6F9B60, team +2 > 0), the controlled hero's too.
+		if s.Squad > 0 {
 			out.SpriteTint(LayerHUD, TableMainGame, "CMBASE", x-0x31E+800, H-0x19, tint)
 			for pip := 0; pip < s.Morale*6/100 && pip < len(tbl6CC); pip++ {
 				out.SpriteTint(LayerHUD, TableMainGame, "CMORAL", tbl6CC[pip]+x, H-0xD, tint)

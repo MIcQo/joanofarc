@@ -30,27 +30,6 @@ func (c *Cache) Put(key string, val any) {
 	c.mu.Unlock()
 }
 
-// GetOrLoad returns the cached entry for key, or invokes load and caches the
-// result if load succeeds.
-func (c *Cache) GetOrLoad(key string, load func() (any, error)) (any, error) {
-	if v, ok := c.Get(key); ok {
-		return v, nil
-	}
-	val, err := load()
-	if err != nil {
-		return nil, err
-	}
-	c.Put(key, val)
-	return val, nil
-}
-
-// Evict removes key from the cache.
-func (c *Cache) Evict(key string) {
-	c.mu.Lock()
-	delete(c.entries, key)
-	c.mu.Unlock()
-}
-
 // Clear empties the cache.
 func (c *Cache) Clear() {
 	c.mu.Lock()

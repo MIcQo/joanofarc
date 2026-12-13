@@ -63,8 +63,7 @@ const (
 
 // Action ids used by the AI rules.
 const (
-	ActionDie     = 0x2A
-	ActionDownAtk = 0x22
+	ActionDie = 0x2A
 )
 
 // Native AI handler ids (rules.AIIDByName).

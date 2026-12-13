@@ -46,9 +46,6 @@ func NextManualSaveName(base string, exists func(name string) bool) string {
 	return ManualSaveFileName(base, 9999)
 }
 
-// AutoRotationSlots is the size of the _AUTO%03d.SAV rotation.
-const AutoRotationSlots = 15
-
 // AutoRotationFileName is "_AUTO%03d.SAV", i in 0..14.
 // TODO(ghidra g6 Q3.8): the rotation writer 0x4779E0 has no callers (dead
 // code); the picker (first missing slot, else oldest FILETIME) is not implemented.

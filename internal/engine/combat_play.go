@@ -1337,6 +1337,15 @@ func (cb *combatSim) tick(dt int) {
 	cb.reapCorpses()
 }
 
+// clbIdleClear is 0x518B90, called by the per-unit update 0x52C490
+// (param_2 == 0): the ladder-detach stamp +0x20F is cleared once
+// stamp + CLB_IDLE < now [C g3 Q2.12].
+func (cb *combatSim) clbIdleClear(u *cunit) {
+	if u.clbStamp != 0 && physics.ClbIdleExpired(int(cb.clock), int(u.clbStamp), cb.clbIdle) {
+		u.clbStamp = 0
+	}
+}
+
 // regen is 0x52C490 phase 1: every RECOV_HP ms a living unit gains
 // max(1.0, defense*DEF_HP_R) HP (hp = __ftol(hp + gain), the sum truncated:
 // dis 0x52CEBB-0x52CF26, i50) and every
@@ -1375,6 +1384,7 @@ func (cb *combatSim) regen(u *cunit) {
 
 func (cb *combatSim) updateUnit(u *cunit, dt int) {
 	cb.regen(u)
+	cb.clbIdleClear(u)
 	cb.stepGhost(u) // 0x5174E0 (unit_ghost.go)
 	u.invinc = rules.TickInvincibility(u.invinc, int32(dt))
 	if rules.StabilityRegenDue(u.stability, u.stabStamp, cb.clock) {

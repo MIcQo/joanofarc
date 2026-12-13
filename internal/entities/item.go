@@ -14,19 +14,6 @@ const (
 	ItemSub40OffTail24 = 0x24 // u32 -> u16
 )
 
-// ItemClassExtraSize maps item class tags to the byte length of their derived
-// extra record in .SAV section 10 (S12 §3.5). -1 indicates base-only (no extra
-// record).
-var ItemClassExtraSize = map[uint16]int{
-	1:  0x19,
-	2:  0xC,
-	3:  0xC,
-	6:  -1,
-	10: 0xB,
-	17: -1,
-	20: -1,
-}
-
 // Item represents an entity in item_array (.SAV section 10, S06 §3.1, S12 §3.5).
 type Item struct {
 	Class        uint16

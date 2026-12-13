@@ -10,6 +10,7 @@ import (
 
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/input"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/savecompat"
@@ -112,6 +113,11 @@ func (h *hudRuntime) persistConfig() {
 	if h.sc.cfg != nil {
 		h.e.saveConfigDat()
 		h.e.applyAudioConfig()
+		if h.ps != nil {
+			// 0x73D830 -> 0x73CA80 (scheme) and 0x745B10 -> 0x432250 (sens)
+			// apply the input page live.
+			h.ps.applyInputOptions(h.sc.cfg)
+		}
 	}
 }
 
@@ -157,7 +163,7 @@ func (b *saveDirBackend) refresh() {
 		if err != nil {
 			continue
 		}
-		f, err := savecompat.ParseSAV(data, savecompat.ParseOptions{})
+		f, err := parseLoadableSAV(data) // 0x4770A0 drops a 0x477440 reject (0x477520)
 		if err != nil {
 			continue
 		}
@@ -336,6 +342,7 @@ func (b *saveDirBackend) write(name string, data []byte) error {
 	if err := os.Rename(tmp, filepath.Join(b.dir, name)); err != nil {
 		return err
 	}
+	b.writePreview(name)
 	b.refresh()
 	return nil
 }
@@ -353,7 +360,7 @@ func (b *saveDirBackend) Load(i int) error {
 	if err != nil {
 		return err
 	}
-	sf, err := savecompat.ParseSAV(data, savecompat.ParseOptions{})
+	sf, err := parseLoadableSAV(data)
 	if err != nil {
 		return err
 	}
@@ -673,14 +680,30 @@ func typedRune(in platform.InputSnapshot) (rune, bool) {
 	return 0, false
 }
 
-// pageKeys opens the hotkey pages not handled by the base wiring.
-func (h *hudRuntime) pageKeys(in platform.InputSnapshot) {
-	for _, k := range []struct {
-		p platform.Key
-		u ui.Key
-	}{{platform.KeyF7, ui.KeyF7}, {platform.KeyF8, ui.KeyF8}, {platform.KeyF9, ui.KeyF9}, {platform.KeyF12, ui.KeyF12}} {
-		if in.IsKeyPressed(k.p) {
-			h.pages.Press(ui.PageKey(k.u))
+// pageActions maps the DEFAULTK page actions to the pages of the mission
+// command handler 0x6F5A70: rows 0x23 (VIEW CHARACTER DETAILS, F1), 0x25..0x28
+// (SAVE / LOAD / OPTIONS MENU, MISSION BRIEF: F7, F8, F9, F12) and 0x29
+// (MESSAGE LOG, M). Row 0x22 (MAIN GAME MENU, Esc) opens the ingame menu only
+// with no page open (hudRuntime.input); row 0x24 (Combo Window) carries no
+// key in DEFAULTK and has no action.
+var pageActions = [...]struct {
+	a input.Action
+	p ui.Page
+}{
+	{input.ActCharacterDetails, ui.PageCard},
+	{input.ActSaveMenu, ui.PageSave},
+	{input.ActLoadMenu, ui.PageLoad},
+	{input.ActOptionsMenu, ui.PageOptions},
+	{input.ActMissionBrief, ui.PageBrief},
+	{input.ActMessageLog, ui.PageLog},
+}
+
+// pageKeys opens (or toggles, or switches to) the pages whose action was
+// pressed in this frame's poll f (EdgePoll over the session's bindings).
+func (h *hudRuntime) pageKeys(f *input.Frame) {
+	for _, pa := range pageActions {
+		if f.IsPressed(pa.a) {
+			h.pages.Press(pa.p)
 		}
 	}
 }

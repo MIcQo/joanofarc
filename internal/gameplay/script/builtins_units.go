@@ -233,7 +233,6 @@ const (
 	uInteractU  = 0x2E3 // i16
 	uInteractI  = 0x2E5 // i16
 	uBribe      = 0x2EB // i16 (2 = bribed)
-	uTrackObj   = 0x339 // u32
 	uRegion     = 0x335 // u32 (same value = same world region)
 	uPrisonAtk  = 0x358 // u8
 	uVision     = 0x3C1

@@ -44,6 +44,9 @@ type hudRuntime struct {
 	userPause bool // the pause key's toggle (SetPaused without a page)
 	held      bool // this runtime currently holds the engine pause
 	mouseDown bool // previous left-button state, for the press edge
+	// edges turns each frame's poll into the page hotkey actions 0x22..0x29
+	// of the play session's bindings and scheme (pageKeys).
+	edges input.EdgePoll
 
 	// msgLog is the persistent message log: only add_dialog lines and attention
 	// pop-ups, de-duplicated by (mission, text) [C i10 Q1a]. sms is the separate,
@@ -101,7 +104,10 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 		s.setMinute = func(m float32) { ps.pv.setDayMinute(sc.State(), m) } // daytime.go: snap the light stage
 		s.dropActors = ps.dropAllActors
 		s.afterLoad = ps.afterLoad
-		s.scheme = controlSchemeNumber(h.e.Config.Controls.Scheme)
+		if !h.e.Config.DevFlags.NoSavePreviewPict { // no_save_preview_pict.sys skips 0x4731E0
+			s.preview = savePreviewFor(h.e, ps.pv)
+		}
+		s.scheme = configSchemeNumber(ps.scheme) // the live scheme (DAT_00A5B9F8)
 		if ps.cam != nil {
 			s.camera = func() (input.Pose, bool) { return ps.cam.Pose, true }
 		}
@@ -398,6 +404,9 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 		if !h.seenAttn[a.ID] {
 			h.seenAttn[a.ID] = true
 			h.post(ui.LogAttention, "", a.Text)
+			if h.ps != nil {
+				h.ps.attn.push(int(h.e.Clock.GameTimeMS), a.ID) // the script's pop-up (0x4AD710)
+			}
 		}
 	}
 	// SMS ticker lines raised by built-ins (give_item_to_unit: SMS 4).
@@ -433,7 +442,7 @@ func (h *hudRuntime) attentionMessage(n int, arg string) {
 	}
 	h.post(ui.LogAttention, "", text)
 	if h.ps != nil {
-		h.ps.attn.push(int(h.e.Clock.GameTimeMS)) // nits.go
+		h.ps.attn.push(int(h.e.Clock.GameTimeMS), 0) // nits.go
 	}
 }
 
@@ -471,9 +480,15 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 	h.mouseDown = down
 	pressed := in.IsKeyPressed
 	h.ps = ps
+	var bind *input.Bindings
+	scheme := input.SchemeFPS
 	if ps != nil {
 		ps.uiTakenButtons, ps.uiTakenKeys = ps.uiTakenButtons[:0], ps.uiTakenKeys[:0]
+		bind, scheme = ps.bindings, ps.scheme
 	}
+	// The page hotkeys are DEFAULTK actions 0x22..0x29 of the active scheme,
+	// polled every frame (also while a page pauses the world).
+	act := h.edges.Poll(bind, scheme, in)
 	h.autoSave(sc, ps)
 
 	modal := h.modalInput(in, click, sc, ps) && h.modalOpen(sc)
@@ -492,20 +507,14 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 				ps.uiTakenKeys = append(ps.uiTakenKeys, platform.KeySpace, platform.KeyEnter)
 			}
 		}
-		if pressed(platform.KeyEscape) && h.pages.Current == ui.PageNone && !cutEsc {
+		if act.IsPressed(input.ActMainMenu) && h.pages.Current == ui.PageNone && !cutEsc {
 			h.pages.Press(ui.PageMenu)
 		}
 		// 0x6F7780: with an item on the cursor (0x6DE1D0) the card ignores
 		// Esc and every page key.
 		locked := h.cardLocked()
 		if !locked {
-			h.pageKeys(in)
-			if pressed(platform.KeyF1) {
-				h.pages.Press(ui.PageKey(ui.KeyF1))
-			}
-			if pressed(platform.KeyM) {
-				h.pages.Press(ui.PageKey(ui.KeyM))
-			}
+			h.pageKeys(&act)
 		}
 		switch h.pages.Current {
 		case ui.PageLog:

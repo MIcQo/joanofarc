@@ -9,8 +9,6 @@ const (
 	GroundEpsilon = 0.0015
 	// GravityAccel is the per-substep vertical acceleration base (0x9DD75C).
 	GravityAccel = -9.81
-	// GroundNormalZ is the forced terrain normal z.
-	GroundNormalZ = 1
 )
 
 // GroundSnap applies the vertical ground rule for a body at height z (m) with

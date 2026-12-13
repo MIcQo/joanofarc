@@ -235,6 +235,7 @@ func WorkshopHelpPopup(a Assets, text string) *Popup {
 }
 
 // SiegeUnits are the siege page rows (0x73A320): unit type and description file under DES\.
+// Not used yet: the siege page (not built) draws its rows from this table.
 var SiegeUnits = [6]struct{ Type, File string }{
 	{"BATTERRAM", "battering_ram.txt"}, {"CROSSBOW", "crossbow.txt"}, {"BOMBARD", "bombard.txt"},
 	{"CANNON", "cannon.txt"}, {"FAUCONNEAU", "fauconneau.txt"}, {"TREBUCHET", "trebuchet.txt"},

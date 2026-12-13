@@ -53,6 +53,8 @@ type AudioRuntime struct {
 
 	loader audio.TrackLoader
 	log    *slog.Logger
+	// tab is the SOUND table the system plays from (code -> row id).
+	tab audio.Table
 }
 
 // audioOptions are the CONFIG.DAT audio fields (+0x3A, +0x3C, +0x41, +0x43).
@@ -123,8 +125,19 @@ func (e *Engine) initAudioOn(std *resources.STDSet, bank *resources.SoundBank, d
 	a.Sys.SetOptions(opt.Music, opt.Env, opt.SFX)
 	a.Sys.SetSFXEnabled(!opt.SFXOff)
 	e.Audio = a
+	if e.Modes != nil {
+		e.syncAudioLoading(e.Modes.Current())
+	}
 	e.OnDeactivate = func() { a.Sys.SetFocus(false) }
 	e.OnActivate = func() { a.Sys.SetFocus(true) }
+}
+
+// syncAudioLoading sets the sound system's mode 12 gate from the game mode:
+// 0x4CF0F0 returns 0 while sys+0x3A == 12 (the loading screen).
+func (e *Engine) syncAudioLoading(mode Mode) {
+	if e.Audio != nil && e.Audio.Sys != nil {
+		e.Audio.Sys.SetLoading(mode == ModeScenarioLoad)
+	}
 }
 
 // musicCache decodes MUSIC rows from their ADR-002 .ogg conversion once and
@@ -199,7 +212,7 @@ func newAudioRuntime(mix *platform.Mixer, tab audio.Table, rows []resources.Musi
 		Sys:    audio.New(audio.Config{Mixer: mix, Table: tab, Bank: bank, Log: log}),
 		Music:  audio.NewDirector(mix, rows, load, rnd, log),
 		Env:    audio.NewEnvDirector(mix, rows, load, rnd, log),
-		loader: load, log: log,
+		loader: load, log: log, tab: tab,
 		Sound3D: true, // CONFIG.DAT default (+0x43 = 1)
 	}
 }
@@ -248,6 +261,25 @@ func (a *AudioRuntime) playCode(code string) {
 	if a != nil && a.Sys != nil {
 		a.Sys.PlayCode(code)
 	}
+}
+
+// codePlaying is 0x473140: the SOUND_CODE's sound id (0 = unknown) is held
+// by one of the 12 SFX slots that is not stopped [C i42 2]. PlayCode stores
+// the row id as the slot's sound id.
+func (a *AudioRuntime) codePlaying(code string) bool {
+	if a == nil || a.Sys == nil || a.tab == nil {
+		return false
+	}
+	row, ok := a.tab.SoundByCode(code)
+	if !ok || row.ID == 0 {
+		return false
+	}
+	for slot := 1; slot <= platform.SFXSlots; slot++ {
+		if a.Sys.VoicePlaying(audio.Voice{Slot: slot, ID: row.ID}) {
+			return true
+		}
+	}
+	return false
 }
 
 // Advance steps the sound system (event queue, slot reaping) by dtMs.

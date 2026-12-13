@@ -559,9 +559,15 @@ func (rt *aiRuntime) ItemHP(i int) int {
 	return 0
 }
 
-// ItemSize is short(item type +0x24), the item width [C i52 #5]. [PORT] the
-// item type +0x24 is not loaded yet: 0.
-func (rt *aiRuntime) ItemSize(i int) int { return 0 }
+// ItemSize is short(item type +0x24), the item width [C i52 #5]: the .pro
+// Width the footprint test 0x41C5E0 reads too (Proto.Width); 0 when the
+// item is not a live structure.
+func (rt *aiRuntime) ItemSize(i int) int {
+	if s := rt.structByID(i); s != nil && s.Proto != nil {
+		return int(int16(s.Proto.Width))
+	}
+	return 0
+}
 
 // RotationToItem is 0x653000: ftol(heading - 0x5059B0) (dis 0x653023-
 // 0x653041), the bearing to the item; the port's TURN takes the rotation

@@ -38,18 +38,17 @@ import (
 // 0x693170.
 
 const (
-	unitOffRider       = 0x1E6 // mount: rider recno
-	unitOffMountFlag   = 0x1EA // rider: mounted flag (0xFF on, 0 off)
-	unitOffHorseSet    = 0x173 // rider: horse animation set (gate kind 2)
-	unitOffElephSet    = 0x17B // rider: elephant animation set (gate kind 3)
-	mountReachHorse    = 70.0  // 0x44F0B0: local_c = 70.0 for kind 2
-	mountReachElephant = 150.0 // 0x44F0B0: 150.0 for kind 3 (no caller passes 3 for the hero's mount)
-	actHMntL           = 0x4F
-	actHMntR           = 0x50
-	actHDmntL          = 0x51
-	actHDmntR          = 0x52
-	dismountSide       = 30.0 // 0x41F00000
-	dismountSideWider  = 45.0 // 0x42340000 (LAHIRE, ALENCON)
+	unitOffRider      = 0x1E6 // mount: rider recno
+	unitOffMountFlag  = 0x1EA // rider: mounted flag (0xFF on, 0 off)
+	unitOffHorseSet   = 0x173 // rider: horse animation set (gate kind 2)
+	unitOffElephSet   = 0x17B // rider: elephant animation set (gate kind 3)
+	mountReachHorse   = 70.0  // 0x44F0B0: local_c = 70.0 for kind 2
+	actHMntL          = 0x4F
+	actHMntR          = 0x50
+	actHDmntL         = 0x51
+	actHDmntR         = 0x52
+	dismountSide      = 30.0 // 0x41F00000
+	dismountSideWider = 45.0 // 0x42340000 (LAHIRE, ALENCON)
 )
 
 // mountStats counts mount / dismount results (tests).

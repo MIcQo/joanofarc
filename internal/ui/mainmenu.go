@@ -58,17 +58,16 @@ const (
 
 // Geometry [C].
 const (
-	mmMainX, mmMainW, mmMainH      = 0, 512, 72
-	mmMainY0, mmMainPitch          = 224, 76
-	mmSubW, mmSubH                 = 512, 48
-	mmSubY0, mmSubPitch            = 224, 52
-	mmStripeX, mmStripeY           = 240, 744
-	mmFooterY1, mmFooterY2         = 743, 763 // [C 0x70A8B0] BOX (0, stripe.y2-8)-(0x400, stripe.y2+12), stripe.y2 = 751
-	FontMenuMain, FontMenuSub      = "Goudy_bold_24", "Goudy_bold_20"
-	fontMenuFooter                 = "Goudy12 Bold Black" // 0xA5D3C8 [C 0x70A8B0 ECX]
-	tblMenuBtn                     = "MENU_B"
-	tblMenu                        = "MENU1024"
-	menuHoverR, menuHoverG, menuHB = 255, 214, 96 // hover tint: none in the original [C: i28, i32]; no longer used by the game over buttons
+	mmMainW, mmMainH          = 512, 72
+	mmMainY0, mmMainPitch     = 224, 76
+	mmSubW, mmSubH            = 512, 48
+	mmSubY0, mmSubPitch       = 224, 52
+	mmStripeX, mmStripeY      = 240, 744
+	mmFooterY1, mmFooterY2    = 743, 763 // [C 0x70A8B0] BOX (0, stripe.y2-8)-(0x400, stripe.y2+12), stripe.y2 = 751
+	FontMenuMain, FontMenuSub = "Goudy_bold_24", "Goudy_bold_20"
+	fontMenuFooter            = "Goudy12 Bold Black" // 0xA5D3C8 [C 0x70A8B0 ECX]
+	tblMenuBtn                = "MENU_B"
+	tblMenu                   = "MENU1024"
 )
 
 // Fade-in rates in alpha per second [C 0x70ACB0 / 0x61F1B0 arguments].

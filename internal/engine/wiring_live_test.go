@@ -381,7 +381,7 @@ func TestWorkshopQueueFrameLength(t *testing.T) {
 		var got, out []int
 		next := 500
 		for ms := 0; ms <= 6100; ms += dt {
-			w.update(uint32(ms), func(typ, group int) { got = append(got, typ) }, nil)
+			w.update(uint32(ms), func(typ, group int) { got = append(got, typ) }, nil, nil)
 			if ms >= next { // the first frame at or past each 500 ms sample
 				out = append(out, len(got))
 				next += 500

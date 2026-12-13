@@ -29,13 +29,6 @@ const (
 	StrideShort = 162
 )
 
-// Marker types.
-const (
-	TypeFixed      = 0
-	TypeFollow     = 1
-	TypeFollowHero = 2
-)
-
 // Marker is one parsed record.
 type Marker struct {
 	Name, Icon, Label string

@@ -318,16 +318,6 @@ func (c *Container) EntryReader(name string) (*io.SectionReader, bool) {
 	return c.sectionReader(e), true
 }
 
-// EntryReaderFold returns a zero-copy io.SectionReader over the named entry's
-// payload using case-insensitive lookup.
-func (c *Container) EntryReaderFold(name string) (*io.SectionReader, bool) {
-	e, ok := c.LookupFold(name)
-	if !ok {
-		return nil, false
-	}
-	return c.sectionReader(e), true
-}
-
 func (c *Container) sectionReader(e Entry) *io.SectionReader {
 	if c.ra != nil {
 		return io.NewSectionReader(c.ra, int64(e.Start), int64(e.Size()))

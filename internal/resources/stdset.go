@@ -677,33 +677,6 @@ func asciiUpper(s string) string {
 	return string(b)
 }
 
-// MusicByCode looks up a MUSIC row by code (case-insensitive).
-func (s *STDSet) MusicByCode(code string) (MusicRow, bool) {
-	idx, ok := s.musicByCode[strings.ToUpper(code)]
-	if !ok {
-		return MusicRow{}, false
-	}
-	return s.Music[idx], true
-}
-
-// ModelByCode looks up a MODEL row by code (case-insensitive).
-func (s *STDSet) ModelByCode(code string) (ModelRow, bool) {
-	idx, ok := s.modelByCode[strings.ToUpper(code)]
-	if !ok {
-		return ModelRow{}, false
-	}
-	return s.Model[idx], true
-}
-
-// NationByCode looks up a NATION row by code (case-insensitive).
-func (s *STDSet) NationByCode(code string) (NationRow, bool) {
-	idx, ok := s.nationByCode[strings.ToUpper(code)]
-	if !ok {
-		return NationRow{}, false
-	}
-	return s.Nation[idx], true
-}
-
 // UpItemByCode looks up an UPITEM row by code (case-insensitive).
 func (s *STDSet) UpItemByCode(code string) (UpItemRow, bool) {
 	idx, ok := s.upItemByCode[strings.ToUpper(code)]

@@ -129,9 +129,6 @@ func (p *Player) Framerate() float64 { return p.dec.Framerate() }
 // Duration is the stream duration, 0 when unknown.
 func (p *Player) Duration() time.Duration { return p.dec.Duration() }
 
-// Elapsed is the total time fed to Update.
-func (p *Player) Elapsed() time.Duration { return p.elapsed }
-
 // Update advances playback by dtMS (game-clock milliseconds) and decodes the
 // video and audio due up to that time. It reports whether a new video frame
 // arrived. After Done is true further calls are no-ops.

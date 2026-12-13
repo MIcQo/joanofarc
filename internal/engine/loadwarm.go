@@ -152,7 +152,18 @@ func (e *Engine) warmGPU() error {
 		pv.hud.draw(pv.play, pv.mission.script, 0) // dt 0: queues the HUD batch only
 	}
 	cam := rendering.NewCamera(pv.pose, fbW, fbH)
-	return pv.stage.Scene.PrewarmFrame(cam, fbW, fbH, pv.renderMinute(), pv.weather, e.Rules)
+	if err := pv.stage.Scene.PrewarmFrame(cam, fbW, fbH, pv.renderMinute(), pv.weather, e.Rules); err != nil {
+		return err
+	}
+	// The 512x256 save preview target always exists in the original (doc 06
+	// render-to-texture); rendering it once here creates it before the
+	// mission-start auto-save writes its picture (save_preview.go).
+	if !e.Config.DevFlags.NoSavePreviewPict {
+		if _, err := savePreviewFor(e, pv)(); err != nil {
+			e.Logger.Debug("save preview target not created", "err", err)
+		}
+	}
+	return nil
 }
 
 // warmSaveData builds what the mission-start auto-save reads (object type

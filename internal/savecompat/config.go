@@ -63,10 +63,7 @@ func (c *ConfigDat) Height() int32            { return int32(c.u32(ConfigOffHeig
 func (c *ConfigDat) GrassEnabled() bool       { return c.Raw[ConfigOffGrassOn] != 0 }
 func (c *ConfigDat) GrassDrawDistance() int32 { return int32(c.u32(ConfigOffGrassDist)) }
 func (c *ConfigDat) GrassDensity() int32      { return int32(c.u32(ConfigOffGrassDensity)) }
-func (c *ConfigDat) ProfileIndex() uint16 {
-	return binary.LittleEndian.Uint16(c.Raw[ConfigOffProfileIdx:])
-}
-func (c *ConfigDat) BindingsStored() bool { return c.Raw[ConfigOffBindFlag] != 0 }
+func (c *ConfigDat) BindingsStored() bool     { return c.Raw[ConfigOffBindFlag] != 0 }
 func (c *ConfigDat) Gamma() (b, ct, g float32) {
 	f := func(o int) float32 { return math.Float32frombits(c.u32(o)) }
 	return f(0xA8), f(0xAC), f(0xB0)
@@ -226,7 +223,6 @@ func (c *ConfigDat) Marshal() []byte {
 const (
 	ConfigOffMusicVol    = 0x3A // u16 0..100, default 77
 	ConfigOffEnvVol      = 0x3C // u16 0..100, default 39
-	ConfigOffDeadVoice   = 0x3E // u16 default 100, no widget and no reader
 	ConfigOffSoundVol    = 0x41 // u16 0..100, default 100
 	ConfigOffSound3D     = 0x43 // u8 0/1, default 1
 	ConfigOffInputMethod = 0x6B // i32: 0 keyboard, 3 keyboard+mouse, 1 gamepad
@@ -244,9 +240,7 @@ const (
 
 // Input methods stored at +0x6B.
 const (
-	InputKeyboard      = 0
 	InputKeyboardMouse = 3
-	InputGamepad       = 1
 )
 
 // ConfigOptionKind is the storage type of an option.
@@ -360,14 +354,8 @@ func (c *ConfigDat) RidingCameraAngle() float32 {
 // TODO(ghidra h5 Q1.17): reader polarity unverified.
 func (c *ConfigDat) MeleeAutoTarget() bool { return c.Raw[ConfigOffMeleeAuto] == 0 }
 
-// Tooltip modes of +0x37 (readers 0x488C00, 0x489400).
-const (
-	TooltipOff    = 0 // no tooltips
-	TooltipLevel1 = 1 // level 1 after 200 ms hover
-	TooltipFull   = 2 // level 1 after 200 ms, level 2 after 800 ms
-)
-
-// TooltipMode is CONFIG +0x37 (0 off, 1 level 1, 2 levels 1 and 2).
+// TooltipMode is CONFIG +0x37 (readers 0x488C00, 0x489400): 0 off, 1 level 1
+// after 200 ms hover, 2 level 1 after 200 ms and level 2 after 800 ms.
 func (c *ConfigDat) TooltipMode() uint8 { return c.Raw[ConfigOffTooltip] }
 
 // TooltipLevelAt is the tooltip level shown after hoverMs of hovering under

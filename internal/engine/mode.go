@@ -45,14 +45,6 @@ const (
 	ModeCredits Mode = 15
 )
 
-// Deprecated aliases for the pre-reverse-engineering names.
-const (
-	ModeUnknown1    = ModeReturnToMenu
-	ModeInitLoading = ModeSampleScene
-	ModeUnknown11   = ModeSkipToMission
-	ModeUnknown13   = ModeNextMissionHop
-)
-
 // IsDead reports whether the original never enters m (modes 2 and 11 are never
 // requested; 4-8 and 10 are unused legacy table entries) [C g2 Q1.1].
 func (m Mode) IsDead() bool {
@@ -177,6 +169,10 @@ type ModeFSM struct {
 	pending    Mode
 	hasPending bool
 	handlers   map[Mode]ModeHandler
+	// OnSwitch, if set, runs on every switch after the current mode is
+	// updated and before the new handler's Enter (readers of the game mode
+	// byte sys+0x3A, e.g. the mode 12 sound gate of 0x4CF0F0).
+	OnSwitch func(old, next Mode)
 }
 
 // NewModeFSM constructs a ModeFSM starting in ModeNone.
@@ -252,6 +248,9 @@ func (f *ModeFSM) switchTo(next Mode) {
 	}
 	f.pending = next
 	f.hasPending = false
+	if f.OnSwitch != nil {
+		f.OnSwitch(old, next)
+	}
 	if h, ok := f.handlers[next]; ok && h != nil {
 		h.Enter(old)
 	}

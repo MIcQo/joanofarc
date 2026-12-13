@@ -43,7 +43,6 @@ const (
 	ItemClassCross    = 0x13
 
 	ItemTypeLeftHand  = 8
-	ItemTypeRightHand = 9
 	ItemTypeTwoHand   = 10
 	ItemTypeBow       = 0xB
 	ItemTypeCrossbow  = 0xC

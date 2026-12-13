@@ -54,7 +54,7 @@ const (
 	victBtnX, victBtnW, victBtnH = 300, 200, 24
 	victBtnRow                   = 520
 	victTextX1, victTextY1       = 60, 366 // result sentence wrap box (+60,+366)-(+740,+502)
-	victTextX2, victTextY2       = 740, 502
+	victTextX2                   = 740
 )
 
 // VictDebrief is the only button of the screen (VICT 1, shown from text

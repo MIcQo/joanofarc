@@ -444,10 +444,12 @@ func (w *WorldState) ClickDialog() (revealed bool) {
 }
 
 // DialogAdvancePending reports a click that will let the current dialog wait
-// complete (manager+1 latched).
+// complete (manager+1 latched). Not called yet: the choice-dialogue input path
+// would use it (shipped scripts do not use choice dialogs).
 func (w *WorldState) DialogAdvancePending() bool { return w.dialogAdvance }
 
-// ChooseDialog records the player's choice (1-based) of a choice dialog.
+// ChooseDialog records the player's choice (1-based) of a choice dialog. Not
+// called yet: pairs with DialogAdvancePending for the choice-dialogue path.
 func (w *WorldState) ChooseDialog(id, choice int) {
 	for i := range w.Dialogs {
 		if w.Dialogs[i].ID == id && choice >= 1 && choice <= len(w.Dialogs[i].Choices) {
@@ -507,9 +509,6 @@ func (w *WorldState) AdvanceTimers(dt int) {
 
 // DrainCamera returns and clears the camera command queue.
 func (w *WorldState) DrainCamera() []CameraCmd { c := w.Camera; w.Camera = nil; return c }
-
-// DrainEvents returns and clears the UI/sound request queue.
-func (w *WorldState) DrainEvents() []UIEvent { e := w.Events; w.Events = nil; return e }
 
 // SkipCutscene sets the skip flag; every cut-scene wait completes at once.
 func (w *WorldState) SkipCutscene(on bool) { w.Cut.Skip = on }

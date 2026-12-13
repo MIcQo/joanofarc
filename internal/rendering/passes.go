@@ -135,9 +135,6 @@ const (
 	// ShadowLightClearStencil is the stencil clear of the per-light shadow
 	// pass 0x5F0F80 (0x5F1637); the other shadow paths clear to 0.
 	ShadowLightClearStencil int32 = 1
-	// ShadowPolyOffset is glPolygonOffset(-1,-1) for ZBIAS 1 on shadow volumes.
-	ShadowPolyOffsetFactor float32 = -1
-	ShadowPolyOffsetUnits  float32 = -1
 )
 
 // PolygonOffsetForZBias maps a D3D8 ZBIAS (0..3) to GL (factor, units).

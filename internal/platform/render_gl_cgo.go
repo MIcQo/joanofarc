@@ -44,6 +44,20 @@ type glDevice struct {
 	clearSet     bool
 	clearDepth   float32
 	clearStencil int32
+
+	// mipPoint is SetMipFilter(false); mipTex lists the textures whose
+	// minification filter follows it (mipmapped, not Nearest).
+	mipPoint bool
+	mipTex   map[TextureID]struct{}
+}
+
+// glMinFilter is the minification filter of a mipmapped texture for the
+// D3D mip filter: point -> nearest level, linear -> blend of two levels.
+func glMinFilter(mipPoint bool) int32 {
+	if mipPoint {
+		return gl.LINEAR_MIPMAP_NEAREST
+	}
+	return gl.LINEAR_MIPMAP_LINEAR
 }
 
 func newGLDevice() *glDevice {
@@ -53,6 +67,7 @@ func newGLDevice() *glDevice {
 		uniforms: make(map[ProgramID]map[string]*glUniform),
 		blocks:   make(map[ProgramID]map[string]uint32),
 		uboSize:  make(map[UniformBufferID]int),
+		mipTex:   make(map[TextureID]struct{}),
 	}
 	var numExt int32
 	gl.GetIntegerv(gl.NUM_EXTENSIONS, &numExt)
@@ -415,8 +430,9 @@ func (d *glDevice) CreateTexture2D(up TextureUpload) TextureID {
 		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
 		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
 	} else if useMips {
-		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, glMinFilter(d.mipPoint))
 		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+		d.mipTex[TextureID(tex)] = struct{}{}
 	} else {
 		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
 		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
@@ -480,8 +496,26 @@ func (d *glDevice) DeleteTexture(id TextureID) {
 	if id == 0 {
 		return
 	}
+	delete(d.mipTex, id)
 	u := uint32(id)
 	gl.DeleteTextures(1, &u)
+}
+
+// SetMipFilter re-applies the minification filter to every mipmapped texture
+// (the original sets D3DTSS_MIPFILTER per stage at draw time, 0x5FEC90).
+func (d *glDevice) SetMipFilter(linear bool) {
+	if d.mipPoint == !linear {
+		return
+	}
+	d.mipPoint = !linear
+	var prev int32
+	gl.GetIntegerv(gl.TEXTURE_BINDING_2D, &prev)
+	defer gl.BindTexture(gl.TEXTURE_2D, uint32(prev))
+	f := glMinFilter(d.mipPoint)
+	for id := range d.mipTex {
+		gl.BindTexture(gl.TEXTURE_2D, uint32(id))
+		gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f)
+	}
 }
 
 func (d *glDevice) CreateRenderTarget(width, height int, withDepthStencil bool) (RenderTarget, error) {

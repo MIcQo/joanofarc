@@ -232,6 +232,9 @@ func New(opts Options) (*Engine, error) {
 		OpenMovieAudio: opts.OpenMovieAudio,
 	}
 
+	// 0x4CF0F0 refuses every 2-D sound while the game mode is 12 (loading).
+	e.Modes.OnSwitch = func(_, next Mode) { e.syncAudioLoading(next) }
+
 	// Mode 14 (logo and intro movies, ADR-002) and the mode 1 hop to mode 3.
 	e.registerMovieModes()
 	// Modes 3 (main menu), 12 (loading), 13 (next-mission hop) and 15 (credits).

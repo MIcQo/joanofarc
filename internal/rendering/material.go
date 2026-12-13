@@ -16,38 +16,19 @@ import (
 
 // D3D8 constants used by the tables (D3DRS/D3DTSS enum values).
 const (
-	D3DBlendZero         = 1
-	D3DBlendOne          = 2
-	D3DBlendSrcAlpha     = 5
-	D3DBlendDestAlpha    = 7
-	D3DBlendInvSrcAlpha  = 6
-	D3DCmpLess           = 2
-	D3DCmpLessEqual      = 4
-	D3DCmpGreater        = 5
-	D3DCmpGreaterEqual   = 7
-	D3DCmpAlways         = 8
-	D3DStencilKeep       = 1
-	D3DStencilReplace    = 3
-	D3DStencilIncrSat    = 4
-	D3DStencilDecrSat    = 5
-	D3DCullNone          = 1
-	D3DCullCW            = 2
-	D3DCullCCW           = 3
-	D3DTopDisable        = 1
-	D3DTopSelectArg1     = 2
-	D3DTopSelectArg2     = 3
-	D3DTopModulate       = 4
-	D3DTopModulate2X     = 5
-	D3DTopModulate4X     = 6
-	D3DTopAdd            = 7
-	D3DTopAddSigned      = 8
-	D3DTopAddSmooth      = 11
-	D3DTopBlendDiffAlpha = 12
-	D3DTopBlendTexAlpha  = 13
-	D3DTopBumpEnvMap     = 22
-	D3DTopBumpEnvMapLum  = 23
-	D3DTopDotProduct3    = 24
-	D3DTopLerp           = 26
+	D3DBlendZero        = 1
+	D3DBlendOne         = 2
+	D3DBlendSrcAlpha    = 5
+	D3DBlendDestAlpha   = 7
+	D3DBlendInvSrcAlpha = 6
+	D3DCullNone         = 1
+	D3DCullCW           = 2
+	D3DCullCCW          = 3
+	D3DTopSelectArg1    = 2
+	D3DTopSelectArg2    = 3
+	D3DTopModulate      = 4
+	D3DTopModulate2X    = 5
+	D3DTopModulate4X    = 6
 )
 
 // Original device defaults (0x5F8110).
@@ -67,35 +48,29 @@ const (
 
 // Render-state modes (material +0x38).
 const (
-	RSOpaqueLit     = 0
-	RSAlphaLit      = 1 // water, fading actors, alpha-texture objects
-	RSOverlay       = 2
-	RSUIBlend       = 3
-	RSAdditiveGlow  = 4
-	RSUnlitOpaque   = 5
-	RSUnlitAlpha    = 6
-	RSUnlitAdd      = 7
-	RSDot3Opaque    = 8
-	RSDot3Alpha     = 9
-	RSEMBMWater     = 10
-	RSAddNoZ        = 0xB
-	RSTransparent   = 0xC
-	RSShadowVolume  = 0xD
-	RSShadowQuad    = 0xE
-	RSAlphaNoZ      = 0x10
-	RSAddNoZ2       = 0x11
-	RSSpecularA     = 0x12
-	RSAlphaZNoWrite = 0x13
-	RSSpecular      = 0x14
-	RSCustomBlend   = 0x10000 // 0x1000N: N&0xF = src, (N>>4)&0xF = dst
+	RSOpaqueLit    = 0
+	RSAlphaLit     = 1 // water, fading actors, alpha-texture objects
+	RSOverlay      = 2
+	RSUIBlend      = 3
+	RSAdditiveGlow = 4
+	RSUnlitAlpha   = 6
+	RSUnlitAdd     = 7
+	RSDot3Opaque   = 8
+	RSDot3Alpha    = 9
+	RSEMBMWater    = 10
+	RSAddNoZ       = 0xB
+	RSShadowVolume = 0xD
+	RSShadowQuad   = 0xE
+	RSAlphaNoZ     = 0x10
+	RSAddNoZ2      = 0x11
+	RSSpecular     = 0x14
+	RSCustomBlend  = 0x10000 // 0x1000N: N&0xF = src, (N>>4)&0xF = dst
 )
 
 // Combine modes (material +0x34) that matter for the Go renderer.
 const (
-	CombineUntextured    = 0
 	CombineSingle        = 1
 	CombineDot3          = 9
-	CombineEMBM          = 10
 	CombineEnvBump       = 0xB
 	CombineSphereEnv     = 0xC // water level 1
 	CombineTerrain2      = 0x12

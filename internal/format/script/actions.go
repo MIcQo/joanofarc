@@ -8,8 +8,6 @@ import (
 // Built-in ids with parse-time name resolution (g1 Q4.4).
 const (
 	IDGiveOrder    = 0x143
-	IDStopAllOrder = 0x144
-	IDGetCurrOrder = 0x145
 	IDGiveTask     = 0x146
 	IDGiveTeamTask = 0x147
 )

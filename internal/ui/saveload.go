@@ -47,7 +47,7 @@ const (
 	saveInFrameX, saveInFrameY           = 228, 712 // description entry
 	saveInBgX, saveInBgY                 = 286, 722
 	saveDescX1, saveDescY1               = 612, 657 // description wrap box (612,657)-(912,713)
-	saveDescX2, saveDescY2               = 912, 713
+	saveDescX2                           = 912
 	// Button row: all 150x30 at y 712 [C: i32 sec 2; sets per i37 sec 9].
 	saveBtnW, saveBtnH = 150, 30
 	saveBackLoadX      = 437 // BACK on the load page

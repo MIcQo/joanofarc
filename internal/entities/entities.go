@@ -15,24 +15,16 @@ const (
 	ProjectileRecordSize = 0x6C
 )
 
-// NationListPtrCounts lists the (pointerOffset, i16CountOffset) pairs for the
-// three optional raw u16 lists inside Nation.Raw (S12 §3.5).
-var NationListPtrCounts = [3][2]int{
-	{0x1531, 0x152D},
-	{0x1539, 0x1535},
-	{0x1541, 0x153D},
-}
-
 // FacilityExtraKind identifies which derived writer extends a Facility record
 // in .SAV section 9 (S12 §3.5).
 type FacilityExtraKind int
 
 const (
-	FacilityExtraNone     FacilityExtraKind = iota // base writer 0x4800A0 only
-	FacilityExtraC7                                // + rec[0xC7] (0x480200)
-	FacilityExtra2E9B                              // + rec[0x2E9B] (0x4802F0)
-	FacilityExtra15ListE                           // + rec[0x15] + optional list of rec[0xE] (0x480410)
-	FacilityExtra20ListsA                          // + rec[0x20] + up to 3 lists of rec[0xA] (0x480690)
+	_               FacilityExtraKind = iota // kind 0: base writer 0x4800A0 only
+	FacilityExtraC7                          // + rec[0xC7] (0x480200)
+	_                                        // kind 2: + rec[0x2E9B] (0x4802F0)
+	_                                        // kind 3: + rec[0x15] + optional list of rec[0xE] (0x480410)
+	_                                        // kind 4: + rec[0x20] + up to 3 lists of rec[0xA] (0x480690)
 )
 
 // Facility represents a gate, wall, tower, or siege structure in facility_array
@@ -43,7 +35,7 @@ type Facility struct {
 	Tail      *uint16 // present when Raw[+0x69] != 0
 	ExtraKind FacilityExtraKind
 	Extra     []byte     // 0xC7, 0x2E9B, 0x15, or 0x20 bytes depending on ExtraKind
-	SubLists  [][][]byte // optional element lists for FacilityExtra15ListE (1) or FacilityExtra20ListsA (3)
+	SubLists  [][][]byte // optional element lists for the 0x15 writer (kind 3, one list) or the 0x20 writer (kind 4, three lists)
 }
 
 // SyncToRaw ensures pointer-as-flag fields stay consistent for new facilities.

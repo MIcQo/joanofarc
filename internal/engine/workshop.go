@@ -111,12 +111,13 @@ func (w *workshopQueue) cancel(typ int) bool {
 }
 
 // update is 0x46A040: idle -> start the row with the smallest stamp (ties:
-// the last index) and play RTS_SIEGE_008 [H: the "RTS_SIEGE_009 is playing"
-// test is not ported]; running -> at clock >= start + duration the unit is
+// the last index) and play RTS_SIEGE_008 unless RTS_SIEGE_009 is sounding
+// (0x473140 is an is-playing test, playing(code); 009 is never started here
+// [C i42 2.3]); running -> at clock >= start + duration the unit is
 // created (spawn(type, group)), the row removed and the counter decremented.
 // Clock-based, so the completion time differs between frame lengths by at
 // most one frame.
-func (w *workshopQueue) update(clock uint32, spawn func(typ, group int), voice func(string)) {
+func (w *workshopQueue) update(clock uint32, spawn func(typ, group int), voice func(string), playing func(string) bool) {
 	if len(w.Rows) == 0 {
 		return
 	}
@@ -134,7 +135,7 @@ func (w *workshopQueue) update(clock uint32, spawn func(typ, group int), voice f
 			}
 		}
 		w.Rows[run].Started, w.Rows[run].StartMs = true, clock
-		if voice != nil {
+		if voice != nil && (playing == nil || !playing("RTS_SIEGE_009")) {
 			voice("RTS_SIEGE_008")
 		}
 		return

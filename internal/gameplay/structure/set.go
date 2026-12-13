@@ -810,30 +810,34 @@ func (st *Set) gateTick(s *Structure) {
 // Order posts GATE_OPEN (event 0x20) to a gate.
 func (st *Set) Order(s *Structure) Result { return st.Post(s, Event{Kind: EvGateOrder}) }
 
-// PostLoad applies the save loader's gate fix-up (0x481540): closing loads
-// closed and opening loads open (state 4, close pending, is kept); the wall
-// ghost and add-model are dropped (0x481B40).
+// PostLoad applies the class fix-up the section 10 reader runs right after an
+// item's tail (vtbl+0x78). Gate 0x481540: closing loads closed and opening
+// loads open (state 4, close pending, is kept) and the blocker cache
+// (+0xD3 / +0xD7) is cleared. Wall 0x481B40: the ghost (+0xD2) and add-model
+// (+0xDA) pointers are dropped. Other classes have no state fix-up here.
 //
 // Call site [C i65 5]: the gate reader 0x4814D0 (vtable 0x9D388C +0x74) calls
-// the fix-up (+0x78) on the same object right after the 0x19-byte tail at
-// +0xC2, inside the save section 10 reader 0x4820D0, so per gate before
-// sections 11+ and the first tick. The port restores no section 10 structure
-// tail yet (engine/destructible.go), so nothing calls PostLoad; wire it with
-// that restore. 0x481540 itself only clears the blocker cache (+0xD3 / +0xD7)
-// and maps the state: the clip and blocker refresh here are the show / tick
-// path's work and the ghost reset is the wall fix-up 0x481B40's [H i65 5].
+// the fix-up on the same object right after the 0x19-byte tail at +0xC2,
+// inside the section 10 reader 0x4820D0, so per item before sections 11+
+// and the first tick; the port calls it from the section 10 restore
+// (engine/snapshot_entities.go). The gate clip and blocker refresh here are
+// the show / tick path's work [H i65 5].
 func PostLoad(s *Structure) {
-	switch s.State {
-	case GateClosing:
-		s.State = GateClosed
-	case GateOpening:
-		s.State = GateOpen
+	switch s.Proto.Class {
+	case ClassGate:
+		switch s.State {
+		case GateClosing:
+			s.State = GateClosed
+		case GateOpening:
+			s.State = GateOpen
+		}
+		switch s.State {
+		case GateOpen:
+			s.Clip, s.Blockers = "f_opened", false
+		case GateClosed:
+			s.Clip, s.Blockers = "f_closed", !s.Proto.NotBlock
+		}
+	case ClassWall:
+		s.Ghost, s.GhostLevel, s.AddLevel, s.AddFade = Fade{}, -1, -1, Fade{}
 	}
-	switch s.State {
-	case GateOpen:
-		s.Clip, s.Blockers = "f_opened", false
-	case GateClosed:
-		s.Clip, s.Blockers = "f_closed", !s.Proto.NotBlock
-	}
-	s.Ghost, s.GhostLevel, s.AddLevel, s.AddFade = Fade{}, -1, -1, Fade{}
 }

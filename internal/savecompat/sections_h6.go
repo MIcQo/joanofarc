@@ -205,7 +205,6 @@ type ThrowItem struct {
 	Raw [ThrowItemSize]byte
 }
 
-func (t *ThrowItem) Entity() int32   { return int32(binary.LittleEndian.Uint32(t.Raw[0x08:])) }
 func (t *ThrowItem) Kind() uint8     { return t.Raw[0x0C] }
 func (t *ThrowItem) Attacker() int32 { return int32(binary.LittleEndian.Uint32(t.Raw[0x2A:])) }
 
@@ -280,7 +279,6 @@ func MarshalThrowItemSection(s *ThrowItemArraySnapshot) ([]byte, error) {
 const (
 	ShapeRectangle = 0
 	ShapeCircle    = 1
-	ShapeQuad      = 2
 )
 
 // Territory is one section 18 record (0xE0, script CreateTerritory 0x4F9330).

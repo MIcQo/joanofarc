@@ -411,21 +411,21 @@ Reclassified rather than dropped:
 ## 6. Prioritized Execution Order
 
 Pure call-site hookups first. The code exists; only the wiring is missing.
-- [ ] Input options plumbing: copy CONFIG +0x6B / +0x6F / +0x73 / +0x74 / +0x76 into `Sampler.Sens` / `InvertPitch` and the scheme in `newPlay`. See 2.1 other: input, rows 1-2; this also fixes the bow look in `bow_aim.go:303-306`.
-- [ ] Set `Sampler.Scoped` and `Camera.Mounted` from the hero ride state each tick (2.1 other: input).
-- [ ] Apply CONFIG shadow / water levels to `Scene.Shadows.Level` / `Water.Level` in play (2.1 render, shadow-volume row, level half).
-- [ ] Wire `structure.PostLoad` after the section-10 restore (2.2 save). Write and restore the gate and wall tails at the same time.
-- [ ] Call `physics.ClbIdleExpired` from the unit tick (2.2 combat).
-- [ ] Fill `HeroSlot.Squad`, morale and class in `heroStrip` (2.1 ui).
-- [ ] Play the attention voice from `AttentionVoice` when a pop-up opens (2.1 script / audio).
-- [ ] Use `TooltipLevelAt` in the UI tooltips; use `D3DMipFilter` for the GL sampler (2.2 save).
-- [ ] Call `audio.System.SetLoading` on loading-screen enter / exit (2.2 audio).
-- [ ] Bind the existing slot helpers to `World.HasSlot` / `EngineItemClass`, and implement `ItemSize` from item type +0x24 (3.1 ai).
-- [ ] Add the RTS_SIEGE_009 `VoicePlaying` test in the workshop tick (3.1 ai).
-- [ ] Hook `RenderSavePreviewBMP` into `saveDirBackend` and honour `DevFlags.NoSavePreviewPict` (3.1 save).
-- [ ] Add the Flags & 0x80 reject to the runtime save-load paths (3.1 save).
-- [ ] Route page hotkeys through `input.Frame` actions 0x22..0x29 (3.1 ui).
-- [ ] Delete or document the dead Go-only constants and functions (2.1 other rows); remove the stale `EffectsForClip` TODOs (5.3).
+- [ ] Input options plumbing: copy CONFIG +0x6B / +0x6F / +0x73 / +0x74 / +0x76 into `Sampler.Sens` / `InvertPitch` and the scheme in `newPlay`. See 2.1 other: input, rows 1-2; this also fixes the bow look in `bow_aim.go:303-306`. **Unverified (partial, 2026-12-13):** +0x6B / +0x6F / +0x73 wired (`engine/play.go:203-220`, `engine/input_options.go`); +0x74 `RidingMode` and +0x76 `RidingCameraAngle` still have no reader (mounted lock 0x43F000 / 0x43DAB0 not ported). Two `[H:` markers remain at `engine/input_options.go:54,91` (joypad fallback, CLI / joa.toml override).
+- [ ] Set `Sampler.Scoped` and `Camera.Mounted` from the hero ride state each tick (2.1 other: input). **Unverified (2026-12-13):** wired (`engine/play.go:489,342,641`, `engine/ride_play.go:57`), but an `[H:` marker remains at `engine/ride_play.go:55`: mount link +0x1E2 stands in for ctl+0xC4.
+- [x] Apply CONFIG shadow / water levels to `Scene.Shadows.Level` / `Water.Level` in play (2.1 render, shadow-volume row, level half). Note: applied at stage load only, not on a mid-mission options change.
+- [x] Wire `structure.PostLoad` after the section-10 restore (2.2 save). Write and restore the gate and wall tails at the same time.
+- [x] Call `physics.ClbIdleExpired` from the unit tick (2.2 combat).
+- [ ] Fill `HeroSlot.Squad`, morale and class in `heroStrip` (2.1 ui). **Unverified (partial, 2026-12-13):** `Squad` and mean morale wired (`engine/hud_strip.go:58`); majority class 0x6FFC40 not ported. The new `s.Squad > 0` gate at `ui/hud.go:393` and the changed HUD goldens have no cited doc.
+- [x] Play the attention voice from `AttentionVoice` when a pop-up opens (2.1 script / audio).
+- [ ] Use `TooltipLevelAt` in the UI tooltips; use `D3DMipFilter` for the GL sampler (2.2 save). **Unverified (partial, 2026-12-13):** `D3DMipFilter` wired at boot (`engine/boot.go:209`), not re-applied on options change; `TooltipLevelAt` still has no caller (only +0x37 readers sit in dead 0x488F00, i65 §4; row 2.2 may be stale).
+- [x] Call `audio.System.SetLoading` on loading-screen enter / exit (2.2 audio).
+- [ ] Bind the existing slot helpers to `World.HasSlot` / `EngineItemClass`, and implement `ItemSize` from item type +0x24 (3.1 ai). **Unverified (partial, 2026-12-13):** `HasSlot` (`engine/siege_push.go:125`) and `ItemSize` (`engine/ai_search.go:565`, structures only, Width = +0x24 uncited) wired; `EngineItemClass` (`engine/ai_play.go:751`) still returns 0 because the docs conflict on +0x309.
+- [x] Add the RTS_SIEGE_009 `VoicePlaying` test in the workshop tick (3.1 ai).
+- [x] Hook `RenderSavePreviewBMP` into `saveDirBackend` and honour `DevFlags.NoSavePreviewPict` (3.1 save).
+- [x] Add the Flags & 0x80 reject to the runtime save-load paths (3.1 save).
+- [x] Route page hotkeys through `input.Frame` actions 0x22..0x29 (3.1 ui). Note: 0x24 (combo window) has no action or page; page-close Esc is still hard-coded.
+- [x] Delete or document the dead Go-only constants and functions (2.1 other rows); remove the stale `EffectsForClip` TODOs (5.3).
 
 Then partials to finish (the rule is in the docs):
 - [ ] AI world stubs: `TerrainBlocked` (0x5130A0 grid LOS), `NearestHostileProjectile` (0x467C30), `AimError` (0x652F80), `BigReach` / `HeroGateRecno114` (3.1 ai).

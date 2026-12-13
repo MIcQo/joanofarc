@@ -45,11 +45,6 @@ func (f PixelFormat) String() string {
 	}
 }
 
-// IsCompressed reports whether f is a GPU block-compressed S3TC format.
-func (f PixelFormat) IsCompressed() bool {
-	return f == FormatDXT1 || f == FormatDXT3 || f == FormatDXT5
-}
-
 // MipLevel holds one mipmap level of a texture or cube-map face.
 type MipLevel struct {
 	Width  int

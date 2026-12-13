@@ -27,11 +27,6 @@ func (g *LCG) Seed() uint32 {
 	return g.seed
 }
 
-// SetSeed overwrites the internal 32-bit state.
-func (g *LCG) SetSeed(seed uint32) {
-	g.seed = seed
-}
-
 // Step advances the generator by one step:
 //
 //	seed = uint32(seed * 0x15A4E35) + 1

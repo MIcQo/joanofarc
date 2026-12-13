@@ -6,7 +6,6 @@ import (
 
 const (
 	dialogueDocSection = "doc 04 §4.7"
-	txrDocSection      = "doc 04 §4.8"
 )
 
 // DialogueEntry is one record from a dialogue *EX.res text file (doc 04 §4.7):

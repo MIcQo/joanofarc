@@ -7,30 +7,29 @@ package rules
 
 // Enhancer type ids (0x4A45F0).
 const (
-	EnhMaxHP          = 1
-	EnhMaxEP          = 2
-	EnhStrength       = 3
-	EnhDexterity      = 4
-	EnhDefense        = 5
-	EnhLeadership     = 6
-	EnhWeaponDamage   = 7
-	EnhWeaponMult     = 8
-	EnhReduceMelee    = 9
-	EnhArrowDeflect   = 0xA
-	EnhAAttack        = 0xB
-	EnhBAttack        = 0xC
-	EnhJumpB          = 0xD
-	EnhRush           = 0xE
-	EnhDown           = 0xF
-	EnhRange          = 0x10
-	EnhRateOfFire     = 0x11
-	EnhMoraleBase     = 0x12
-	EnhMoraleDrop     = 0x13
-	EnhFatalKill      = 0x14
-	EnhEPConsume      = 0x15
-	EnhDamageSustain  = 0x16
-	EnhTroopSize      = 0x17
-	enhSlotKindCutoff = 2
+	EnhMaxHP         = 1
+	EnhMaxEP         = 2
+	EnhStrength      = 3
+	EnhDexterity     = 4
+	EnhDefense       = 5
+	EnhLeadership    = 6
+	EnhWeaponDamage  = 7
+	EnhWeaponMult    = 8
+	EnhReduceMelee   = 9
+	EnhArrowDeflect  = 0xA
+	EnhAAttack       = 0xB
+	EnhBAttack       = 0xC
+	EnhJumpB         = 0xD
+	EnhRush          = 0xE
+	EnhDown          = 0xF
+	EnhRange         = 0x10
+	EnhRateOfFire    = 0x11
+	EnhMoraleBase    = 0x12
+	EnhMoraleDrop    = 0x13
+	EnhFatalKill     = 0x14
+	EnhEPConsume     = 0x15
+	EnhDamageSustain = 0x16
+	EnhTroopSize     = 0x17
 )
 
 // EnhRing is one entry of the ring container: the item id and level (for the

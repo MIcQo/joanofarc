@@ -16,6 +16,7 @@ import (
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/savecompat"
 	"joanofarc/internal/world"
 )
 
@@ -34,6 +35,13 @@ type playSession struct {
 
 	bindings *input.Bindings
 	sampler  *input.Sampler
+	// inputCfg is the shared CONFIG.DAT options object the input options come
+	// from (input_options.go); schemeFromCfg is true when the scheme follows
+	// its +0x6B (no -scheme / joa.toml override), padCheck while the J
+	// scheme's no-joystick fallback waits for the first poll.
+	inputCfg      *savecompat.ConfigDat
+	schemeFromCfg bool
+	padCheck      bool
 	// uiTakenButtons and uiTakenKeys are this frame's presses the HUD took
 	// (hudRuntime.dialogInput); feed drops them from the play input.
 	uiTakenButtons []platform.MouseButton
@@ -184,26 +192,33 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	if err := bind.ApplyOverrides(e.Config.Controls.Bindings); err != nil {
 		return nil, err
 	}
+	// The scheme is CONFIG.DAT +0x6B (0x42DE70 -> 0x42E040, input_options.go);
+	// -scheme and joa.toml [controls] scheme are developer overrides, not in the original.
+	cfg := e.configDat()
 	schemeName := opts.Scheme
 	if schemeName == "" {
 		schemeName = e.Config.Controls.Scheme
 	}
-	if schemeName == "" {
-		// Unconfigured: keyboard + mouse (WASD, mouse look). The original's
-		// default scheme is stored in CONFIG.DAT (layout open, S03 §2).
-		schemeName = "FPS"
-	}
-	scheme, ok := input.SchemeByName(schemeName)
-	if !ok && schemeName != "" {
-		return nil, fmt.Errorf("engine: unknown control scheme %q (K, J or FPS)", schemeName)
+	scheme, fromCfg := input.SchemeFPS, schemeName == ""
+	if fromCfg {
+		// A value the options page never writes keeps keyboard + mouse, the
+		// options default 3.
+		scheme, _ = schemeFromConfig(cfg.InputMethod())
+	} else {
+		var ok bool
+		if scheme, ok = input.SchemeByName(schemeName); !ok {
+			return nil, fmt.Errorf("engine: unknown control scheme %q (K, J or FPS)", schemeName)
+		}
 	}
 	ps := &playSession{
 		pv: pv, mp: pv.mission, hero: pv.actor, scheme: scheme, bindings: bind,
 		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
 		anims: map[string]*animation.Action{}, Orders: map[int]int{}, rtsAllow: true,
-		mm: minimapState{zoom: 1}, // ctor 0x70E1D0 sets zoom 1
+		mm:       minimapState{zoom: 1}, // ctor 0x70E1D0 sets zoom 1
+		inputCfg: cfg, schemeFromCfg: fromCfg, padCheck: fromCfg && scheme == input.SchemeJ,
 	}
-	ps.rts.World = ps // the 0x44AC60 unit kinds (rts_world.go)
+	ps.applyLookOptions(cfg) // ctl+0xE1 (0x7435E0 at start-up) and the invert option
+	ps.rts.World = ps        // the 0x44AC60 unit kinds (rts_world.go)
 	ps.cutTpl = loadCutTemplate(e.FS)
 	if ps.mp != nil && ps.mp.world != nil && ps.mp.stage != nil { // stage .cm (0x4F2F80 -> 0x428E90)
 		ps.stageCam, _ = resources.LoadCM(e.FS, "map/"+ps.mp.world.MapDir+"/"+ps.mp.stage.Node.Name+".cm")
@@ -324,6 +339,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 			return nil, fmt.Errorf("engine: track %q not in %s.cm", opts.Track, ps.mp.stage.Node.Name)
 		}
 	}
+	ps.cam.Mounted = ps.heroMounted() // 0x563A20: 15 deg follow pitch on a mount
 	ps.cam.Update(&input.Frame{}, ps.pos, ps.heading, 0)
 	ps.syncPose()
 	e.Logger.Info("VS1 play session",
@@ -468,6 +484,9 @@ func controlsHelp(s input.Scheme) string {
 func (ps *playSession) feed(in platform.InputSnapshot) {
 	// A press the UI took this frame (a dialog line's click) is not also a
 	// play press: no attack or jump starts from it.
+	ps.joypadFallback(in, ps.inputCfg) // 0x42DE70: J without a joystick -> K
+	// ctl+0xC4 (mounted) doubles the look scale of this poll (0x431790).
+	ps.sampler.Scoped = ps.heroMounted()
 	ps.sampler.FeedTaken(in, ps.uiTakenButtons, ps.uiTakenKeys)
 	if in.IsKeyPressed(platform.KeyF11) {
 		ps.overhead.toggle() // 0x562F40: scan 0x57 -> 0x5700, before the cheat gate
@@ -523,6 +542,7 @@ func (ps *playSession) tick(dtMs int) {
 	if f.IsPressed(input.ActCloseMessage) {
 		ps.attn.dismiss() // 0x49AB70, action 0x2B (nits.go)
 	}
+	ps.attn.update(dtMs, ps.attentionVoice, ps.playAttentionVoice) // 0x46E8D0 -> 0x4ACE90
 	// 0x42E1A0 action 0x2E (IN GAME OBJECTIVE): the banner key, logged for the
 	// section 17 replay (ObjectiveList.Key) [C i63 Q3.4]. [H] of the usual
 	// hotkey gates only the cut-scene lock is applied.
@@ -618,6 +638,7 @@ func (ps *playSession) tick(dtMs int) {
 		ps.cam.YawOffset -= f.MouseDX * 0.25
 	}
 	ps.cam.StrafeDrift, ps.cam.MoveAngle = ps.drift, ps.moveAngle
+	ps.cam.Mounted = ps.heroMounted() // 0x563A20: hero +0x1E2 != 0 -> 15 deg pitch
 	ps.cam.Update(&f, ps.pos, ps.heading, dtMs)
 	ps.bowCamera() // range mode: first-person slot 1 (bow_aim.go)
 	ps.drift = false

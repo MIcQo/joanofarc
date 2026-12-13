@@ -201,9 +201,6 @@ func (m *Mixer) SetMuted(muted bool) {
 	m.pushStreams()
 }
 
-// Muted reports the focus mute.
-func (m *Mixer) Muted() bool { return m.muted }
-
 func clampVol(v int) int { return max(0, min(100, v)) }
 
 // vol is an option volume with the focus mute applied.

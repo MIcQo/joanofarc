@@ -36,10 +36,10 @@ func type2Task(w World, u, task int) int {
 type t2Tail int
 
 const (
-	t2TailNone  t2Tail = iota
-	t2TailPlace        // mode IDLE + APPROACH_PLACE(place or p1) prio 0 team 1
-	t2TailIdle         // mode IDLE
-	t2TailMove         // MOVE_TO_TARGET(p1,p2,p3) prio 0, end task inside 201
+	_           t2Tail = iota // t2TailNone
+	t2TailPlace               // mode IDLE + APPROACH_PLACE(place or p1) prio 0 team 1
+	t2TailIdle                // mode IDLE
+	t2TailMove                // MOVE_TO_TARGET(p1,p2,p3) prio 0, end task inside 201
 )
 
 // t2Cfg selects the differences between the type-2 bodies.

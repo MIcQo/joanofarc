@@ -155,14 +155,13 @@ type aiEnt struct {
 	teamInit bool
 
 	// Effects holds the AM2 effects scheduled by the last clip started
-	// (animation.EffectsForClip); no particle system renders them yet.
+	// (animation.EffectsForClip); clipEffects spawns their emitters.
 	Effects []animation.ScheduledEffect
 }
 
 const (
 	aiActionIdle   = 0
 	aiActionAttack = 8 // 0x510F80 attack-action set
-	aiActionDie    = 0x2A
 )
 
 func (e *Engine) loadAINames() []string {
@@ -749,8 +748,7 @@ func (rt *aiRuntime) CanProcessInCutScene(u int) bool {
 	r := rt.rec(u)
 	return r != nil && r.CanProcessInCutScene()
 }
-func (rt *aiRuntime) HasSlot(u int, kind string) int { return 0 }
-func (rt *aiRuntime) EngineItemClass(u int) int      { return 0 }
+func (rt *aiRuntime) EngineItemClass(u int) int { return 0 }
 
 func (rt *aiRuntime) HostileToHero(u int) bool { return rt.hostile(rt.get(u), rt.get(rt.hero)) }
 func (rt *aiRuntime) HeroAlive(u int) bool     { return u != rt.hero && !rt.get(rt.hero).dead }
@@ -991,8 +989,8 @@ func (rt *aiRuntime) playClipOpts(en *aiEnt, act *animation.Action, loop, pin bo
 }
 
 // effectsOf lists the AM2 effects a clip schedules when it starts
-// (animation.EffectsForClip, 0x5ABE30). They are only recorded: pscript
-// particle emitters are not rendered yet.
+// (animation.EffectsForClip, 0x5ABE30); clipEffects (particles.go) spawns
+// the emitters.
 func effectsOf(act *animation.Action) []animation.ScheduledEffect {
 	if act == nil || act.Library == nil || len(act.Library.Effects) == 0 {
 		return nil

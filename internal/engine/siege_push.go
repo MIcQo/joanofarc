@@ -112,6 +112,51 @@ func (rt *aiRuntime) EngineGone(w int) bool {
 	return r == nil || r.HP < 1
 }
 
+// unitOffAttCan is the engine's +0x38C crew-slot-present flag (i16).
+const unitOffAttCan = 0x38C
+
+// HasSlot is 0x656BB0 (is_all_attached) [C i8 4.1]: -1 when the engine
+// record is gone (existence only, 0x428B70); 0 when +0x38C is 0, the type has
+// no slots, or a slot of the kind (mask M 1 / F 2 against the slot's usage)
+// is empty; an occupant whose record is gone or that crews another engine
+// (+0x384) is cleared from the slot and the reservation, giving 0; 1 when
+// every slot of the kind is crewed. A kind that is neither M nor F matches no
+// slot and gives 1. Slots are visited from the last one down.
+func (rt *aiRuntime) HasSlot(u int, kind string) int {
+	r := rt.rec(u)
+	if r == nil {
+		return -1
+	}
+	mask := uint8(0)
+	if kind != "" {
+		switch kind[0] {
+		case 'M':
+			mask = 1
+		case 'F':
+			mask = 2
+		}
+	}
+	d, ok := rt.engineDef(u)
+	if rdI16(r.Raw[:], unitOffAttCan) == 0 || !ok || len(d.AttachPoints) < 1 {
+		return 0
+	}
+	arr := rt.attachArrays(u, len(d.AttachPoints))
+	for i := len(d.AttachPoints) - 1; i >= 0; i-- {
+		if slotKind(d.AttachPoints[i].Usage)&mask == 0 {
+			continue
+		}
+		o := arr.Occ[i]
+		if o < 1 {
+			return 0
+		}
+		if or := rt.rec(o); or == nil || rdI32(or.Raw[:], unitOffAttEngine) != u {
+			arr.Occ[i], arr.Res[i] = 0, 0
+			return 0
+		}
+	}
+	return 1
+}
+
 // EngineSlots lists the engine's slots with world positions and the
 // occupant / reservation state.
 func (rt *aiRuntime) EngineSlots(w int) []ai.Slot {

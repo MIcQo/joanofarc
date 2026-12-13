@@ -108,6 +108,15 @@ func (v *dialogVoice) start(d gscript.Dialog) audio.Voice {
 		v.log.Debug("dialog voice line not in voice bank", "dialog", d.ID, "arg", d.Voice)
 		return audio.Voice{}
 	}
+	return a.playVoiceRecord(id, v.log)
+}
+
+// playVoiceRecord plays voice-bank record id (0x4001+) 2D at the listener,
+// from the loading-screen cache when prewarmed, else decoded now.
+func (a *AudioRuntime) playVoiceRecord(id int, log *slog.Logger) audio.Voice {
+	if a == nil || a.Sys == nil || a.Voice == nil {
+		return audio.Voice{}
+	}
 	if a.Sys.VoiceCached(id) { // prewarmed on the loading screen
 		row, _ := a.Voice.Row(id)
 		voice, _ := a.Sys.PlayVoice(id, nil, row)
@@ -115,12 +124,31 @@ func (v *dialogVoice) start(d gscript.Dialog) audio.Voice {
 	}
 	pcm, err := a.Voice.Decode(id)
 	if err != nil {
-		v.log.Warn("dialog voice undecodable", "id", id, "err", err)
+		if log != nil {
+			log.Warn("voice record undecodable", "id", id, "err", err)
+		}
 		return audio.Voice{}
 	}
 	row, _ := a.Voice.Row(id)
 	voice, _ := a.Sys.PlayVoice(id, pcm, row)
 	return voice
+}
+
+// playSoundID is the one-shot player 0x4CF0F0 by sound id: ids up to 0x4000
+// (signed) are SOUND table rows (0x4D0820), larger ids voice-bank records
+// (0x4D0860), both looked up by the low 16 bits; 0 plays nothing.
+func (a *AudioRuntime) playSoundID(id int) {
+	switch {
+	case a == nil || a.Sys == nil || id == 0:
+	case int32(id) < 0x4001:
+		if a.tab != nil {
+			if row, ok := a.tab.SoundByID(id & 0xFFFF); ok {
+				a.Sys.PlayRow2D(row)
+			}
+		}
+	default:
+		a.playVoiceRecord(id&0xFFFF, a.log)
+	}
 }
 
 func (v *dialogVoice) close() {

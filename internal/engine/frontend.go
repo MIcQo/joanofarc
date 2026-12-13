@@ -364,6 +364,22 @@ func (fe *frontEnd) restart() {
 	fe.requestLoad(cur, kind, sf)
 }
 
+// errSaveRejected is a save whose header flags byte (slot+2) has bit 0x80.
+var errSaveRejected = errors.New("the save is marked as not loadable")
+
+// parseLoadableSAV parses a save for a runtime load and refuses one whose
+// header flags byte has bit 0x80 (0x477D80 returns 0 for it) [C g6 Q3.9].
+func parseLoadableSAV(data []byte) (*savecompat.SAVFile, error) {
+	sf, err := savecompat.ParseSAV(data, savecompat.ParseOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if sf.Header.Flags&0x80 != 0 {
+		return nil, errSaveRejected
+	}
+	return sf, nil
+}
+
 func (fe *frontEnd) autoSave(mission int) *savecompat.SAVFile {
 	dir := fe.e.Config.SaveDir
 	if dir == "" {
@@ -373,7 +389,7 @@ func (fe *frontEnd) autoSave(mission int) *savecompat.SAVFile {
 	if err != nil {
 		return nil
 	}
-	sf, err := savecompat.ParseSAV(b, savecompat.ParseOptions{})
+	sf, err := parseLoadableSAV(b)
 	if err != nil || int(sf.Header.MissionNumber) != mission {
 		return nil
 	}
@@ -650,7 +666,7 @@ func (b *menuSaves) Load(i int) error {
 	if err != nil {
 		return err
 	}
-	sf, err := savecompat.ParseSAV(data, savecompat.ParseOptions{})
+	sf, err := parseLoadableSAV(data)
 	if err != nil {
 		return err
 	}

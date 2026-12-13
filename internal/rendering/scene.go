@@ -57,7 +57,7 @@ const (
 	PlaneWall PlaneType = iota
 	PlaneRoad
 	PlaneWater
-	Plane2D
+	_ // Plane2D
 	PlaneActor
 	PlaneBillboard
 	PlaneParticles
@@ -347,11 +347,6 @@ func (s *Scene) TrackTexture(id platform.TextureID) {
 	if id != 0 {
 		s.ownedTextures = append(s.ownedTextures, id)
 	}
-}
-
-// WhiteTexture returns the Scene's built-in 1x1 white RGBA8 fallback texture.
-func (s *Scene) WhiteTexture() platform.TextureID {
-	return s.whiteTex
 }
 
 // AddOrdered queues a late transparent plane into the key-sorted RenderOrder

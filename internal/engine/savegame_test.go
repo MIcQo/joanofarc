@@ -265,7 +265,11 @@ func TestRetailLoadThenResave(t *testing.T) {
 				must = append(must, 10, 11)
 			}
 			for _, n := range must {
-				if !bytes.Equal(back.Sections[n-1].Raw, sf.Sections[n-1].Raw) {
+				want := sf.Sections[n-1].Raw
+				if n == 10 {
+					want = settledItemSection(t, sf.Sections[9].Items)
+				}
+				if !bytes.Equal(back.Sections[n-1].Raw, want) {
 					t.Errorf("section %d is not byte-exact after load+save", n)
 				}
 			}
@@ -681,4 +685,29 @@ func TestLightStageMatchesRetail(t *testing.T) {
 			}
 		}
 	}
+}
+
+// settledItemSection is the retail section 10 as the original re-saves it
+// after a load: the gate fix-up 0x481540 has turned a closing gate (state 2)
+// closed and an opening one (3) open [C i31 1.6]; every other byte is kept.
+func settledItemSection(t *testing.T, items *savecompat.ItemArraySnapshot) []byte {
+	t.Helper()
+	cp := &savecompat.ItemArraySnapshot{Slots: make([]savecompat.ItemSlotSnapshot, len(items.Slots))}
+	for i, sl := range items.Slots {
+		sl.Item.Extra = append([]byte(nil), sl.Item.Extra...)
+		if sl.Live && sl.Item.Class == savecompat.ItemClassGate && len(sl.Item.Extra) > gateTailState {
+			switch sl.Item.Extra[gateTailState] {
+			case 2:
+				sl.Item.Extra[gateTailState] = 0
+			case 3:
+				sl.Item.Extra[gateTailState] = 1
+			}
+		}
+		cp.Slots[i] = sl
+	}
+	raw, err := savecompat.MarshalItemSection(cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

@@ -25,3 +25,5 @@ tools/spikes/testdata-local/
 *.sav
 Player.dat
 CONFIG.DAT
+
+data/

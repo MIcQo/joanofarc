@@ -53,9 +53,6 @@ func (m *Affine) Mul(n *Affine) Affine {
 	return out
 }
 
-// Translation returns the translation column.
-func (m *Affine) Translation() [3]float32 { return [3]float32{m[0][3], m[1][3], m[2][3]} }
-
 // Mat4 returns m as a column-major 4×4 matrix (GL layout). Doc 06 §2a: the
 // original uploads its row-vector D3DMATRIX unchanged; read as a column-major
 // GL mat4 that is exactly this matrix, so the shader computes M·vec4(p, 1).

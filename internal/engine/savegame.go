@@ -94,6 +94,19 @@ type saveSession struct {
 	roll   *savecompat.WeatherRoll
 	// afterLoad refreshes the play session (hero recno, camera) after a load.
 	afterLoad func()
+	// preview renders the 512x256 24-bit save preview .BMP of the current
+	// view (0x4731E0); nil headless or with no_save_preview_pict.sys.
+	preview func() ([]byte, error)
+}
+
+// SavePreview renders the save preview picture; ok is false when the session
+// writes none.
+func (s *saveSession) SavePreview() (bmp []byte, ok bool, err error) {
+	if s.preview == nil {
+		return nil, false, nil
+	}
+	bmp, err = s.preview()
+	return bmp, err == nil, err
 }
 
 // newSaveSession binds the live mission. A nil log or command points are
@@ -127,7 +140,8 @@ func (s *saveSession) heroesAvailable() bool {
 }
 
 // missingSaveState lists what a save written by this build does not carry from
-// live state (shadowed from a loaded save when there was one).
+// live state (shadowed from a loaded save when there was one). Not called yet:
+// a save-completeness report (and the save writer's own gap list) would use it.
 func missingSaveState() []string {
 	return []string{
 		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4] and the banner key (action 0x2E, pin) follows 0x42E1A0)",
@@ -558,6 +572,8 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 			snaps.Facilities = f.facilities
 		}
 	}
+	// Section 10: the live gate and wall state goes into the class tails.
+	snaps.Items = exportStructureTails(snaps.Items, s.m.structs)
 	// i64 F5: the live RECRUIT state goes into section 9 on both the fresh and
 	// the loaded (exported) facility paths.
 	s.m.mirrorRecruitFacilities(snaps.Facilities)
@@ -704,17 +720,6 @@ func (s *saveSession) controllerView() savecompat.ControllerView {
 	return v
 }
 
-// controlSchemeNumber is the value 0x42E040 takes for a CONFIG scheme name.
-func controlSchemeNumber(name string) int32 {
-	switch strings.ToUpper(strings.TrimSpace(name)) {
-	case "K":
-		return 0
-	case "J":
-		return 1
-	}
-	return 3
-}
-
 // worldSource is the section 3 hook: the i12 recipe over the .wor and node
 // .stg files, unless a test installed its own.
 func (s *saveSession) worldSource() savecompat.WorldSource {
@@ -793,6 +798,8 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	if s.dropActors != nil {
 		s.dropActors()
 	}
+	// Section 10 reader 0x4820D0: gate and wall tails with their fix-ups.
+	restoreStructureTails(sf.Sections[9].Items, s.m.structs)
 	loaded := ImportEntitySnapshots(EntitySnapshots{Nations: sf.Sections[6].Nations, Facilities: sf.Sections[8].Facilities,
 		Items: sf.Sections[9].Items, Units: sf.Sections[12].Units})
 	if p := sf.Sections[7].Places; p != nil {

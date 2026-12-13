@@ -55,15 +55,41 @@ func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl 
 		}
 		u, _ := ents.Units.Get(recs[i])
 		cf := strings.TrimSpace(utype[i].Def.Raw["cfilename"])
+		squad, morale := stripSquad(ents, u)
 		out = append(out, ui.HeroSlot{
 			Portrait: ui.StripPortrait(cf, armour(recs[i], utype[i])),
-			HP:       int(u.HP), MaxHP: int(u.BaseMaxHP), Morale: int(u.Morale),
+			HP:       int(u.HP), MaxHP: int(u.BaseMaxHP), Morale: morale, Squad: squad,
 			Controlled: recs[i] == ctl,
 			Active:     u.Raw[0x2F] == 0 && u.Raw[unitOffPrisoner] == 0 && (onMap == nil || onMap(recs[i])),
 			OnHold:     unitOnHold(u.Raw[:]),
 		})
 	}
 	return out
+}
+
+// stripSquad is the squad part of a strip slot in 0x6F9B60: the count box
+// shows the raw member count byte of the team object (+0x33 -> +2, signed,
+// box drawn when non-zero, 0x58FCA0), and the CMBASE / CMORAL pips need a
+// team with count > 0 and use 0x6FFB40: the integer mean of morale +0x163
+// over the hero and every valid member record [C i36 3.7]. The majority class
+// 0x6FFC40 is computed there too, but its result is never drawn or stored,
+// so it has no port.
+func stripSquad(ents *entities.WorldEntities, u *entities.Unit) (count, morale int) {
+	if u.Sub33 == nil {
+		return 0, 0
+	}
+	count = int(int8(u.Sub33[teamOffCount]))
+	if count <= 0 {
+		return count, 0
+	}
+	sum, n := int(u.Morale), 1
+	for _, m := range teamList(u.Sub33[:]) {
+		if mr, ok := ents.Units.Get(int32(m)); ok && m != 0 {
+			sum += int(mr.Morale)
+			n++
+		}
+	}
+	return count, sum / n
 }
 
 // armourCode returns the strip's armour lookup: unit +0x15F is the armour item

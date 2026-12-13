@@ -21,25 +21,11 @@ type Scancode uint16
 
 // Scancodes used by the default bindings.
 const (
-	DIKEscape     Scancode = 0x01
-	DIK1          Scancode = 0x02
-	DIKTab        Scancode = 0x0F
-	DIKQ          Scancode = 0x10
-	DIKW          Scancode = 0x11
-	DIKE          Scancode = 0x12
-	DIKA          Scancode = 0x1E
-	DIKS          Scancode = 0x1F
-	DIKD          Scancode = 0x20
-	DIKLeftShift  Scancode = 0x2A
-	DIKSpace      Scancode = 0x39
-	DIKF2         Scancode = 0x3C
-	DIKNumMinus   Scancode = 0x4A
-	DIKNumPlus    Scancode = 0x4E
-	DIKUp         Scancode = 0xC8
-	DIKLeft       Scancode = 0xCB
-	DIKRight      Scancode = 0xCD
-	DIKDown       Scancode = 0xD0
-	DIKNotPresent Scancode = 0xFFFF
+	DIKQ       Scancode = 0x10
+	DIKA       Scancode = 0x1E
+	DIKF2      Scancode = 0x3C
+	DIKNumPlus Scancode = 0x4E
+	DIKLeft    Scancode = 0xCB
 )
 
 // keyScancodes maps platform keys to DirectInput scancodes (US layout).

@@ -37,11 +37,6 @@ func (b *LightningBolt) Size(texW, texH int) (w, h float32) {
 	return float32(texW) * b.S * 0.5, float32(texH) * b.S * 0.5
 }
 
-// TextureName is the bolt texture: "thunder" + two-digit number.
-func (b *LightningBolt) TextureName() string {
-	return "thunder0" + string(rune('0'+b.Tex))
-}
-
 // LightningCamera is the camera pose the bolt position is built from
 // (0x6140A0 pose copy): Focus is the look-at point, Fwd and Right the pose
 // axes (0x60C220 / 0x60C180), Dist the eye distance pose[7].

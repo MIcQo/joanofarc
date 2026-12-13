@@ -46,8 +46,8 @@ func TestLinkedMirror(t *testing.T) {
 // pop-ups move down 40 px once.
 func TestAttentionDismissReflow(t *testing.T) {
 	var s attentionStack
-	s.push(10)
-	s.push(20)
+	s.push(10, 0)
+	s.push(20, 0)
 	s.pops[1].State = attnHold
 	s.pops[1].Fixed = true
 	s.dismiss()
@@ -57,7 +57,7 @@ func TestAttentionDismissReflow(t *testing.T) {
 	if s.pops[0].Y != 40 || s.pops[1].Y != 0 {
 		t.Fatalf("reflow %d %d", s.pops[0].Y, s.pops[1].Y)
 	}
-	s.push(30)
+	s.push(30, 0)
 	if len(s.pops) != 1 {
 		t.Fatal("closed pop-ups are dropped")
 	}

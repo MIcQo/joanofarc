@@ -47,6 +47,8 @@ type NullRenderDevice struct {
 	// BlockBindings the buffer bound to each (program, block) pair.
 	UniformBuffers map[UniformBufferID][]byte
 	BlockBindings  map[NullBlockKey]UniformBufferID
+	// MipPoint records the last SetMipFilter(false) (zero value: linear).
+	MipPoint bool
 }
 
 // NullBlockKey identifies a program's uniform block in NullRenderDevice.
@@ -186,6 +188,9 @@ func (n *NullRenderDevice) BindTexture(unit int, id TextureID) {
 func (n *NullRenderDevice) DeleteTexture(id TextureID) {
 	delete(n.Textures, id)
 }
+
+// SetMipFilter records the mip filter (MipPoint = !linear).
+func (n *NullRenderDevice) SetMipFilter(linear bool) { n.MipPoint = !linear }
 
 func (n *NullRenderDevice) CreateRenderTarget(width, height int, _ bool) (RenderTarget, error) {
 	return RenderTarget{

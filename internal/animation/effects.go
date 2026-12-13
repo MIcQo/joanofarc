@@ -31,8 +31,7 @@ type ScheduledEffect struct {
 // with time > clipEnd; an effect fires iff clipStart <= time <= clipEnd.
 // clipStart/clipEnd are clip descriptor +0x38/+0x3C (ms-like units). Unknown
 // script names are skipped silently by the caller.
-// TODO(ghidra h6 Q3.19): wire into the animator/particle system once the
-// particle emitter scheduler exists.
+// The engine consumes the result in clipEffects (engine/particles.go).
 func EffectsForClip(fx []EffectDef, clipStart, clipEnd float32) []ScheduledEffect {
 	var out []ScheduledEffect
 	for _, e := range fx {

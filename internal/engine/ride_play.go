@@ -49,6 +49,13 @@ type rideState struct {
 	Stops int
 }
 
+// heroMounted is the controlled hero's mount link (+0x1E2 != 0). It stands for
+// both the controller's MOUNTED flag ctl+0xC4 (Sampler.Scoped, the doubled
+// mouse look of 0x431790) and the follow camera's 0x430190 test
+// (Camera.Mounted, 15 deg pitch in 0x563A20), as in auto_target.go [H: ctl+0xC4
+// and +0x1E2 differ only after H_DROP, which leaves the rider's +0x1E2 set].
+func (ps *playSession) heroMounted() bool { return ps.mountOf(int(ps.recno)) != 0 }
+
 // rideLocomote moves a mounted hero; false when the hero is on foot.
 func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 	horse := ps.mountOf(int(ps.recno))

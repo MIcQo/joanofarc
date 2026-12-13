@@ -28,7 +28,6 @@ const (
 	logoHoldMS       = 4001 // DAT_00A500B2 - +0xB < 0xFA1
 	logoRampMS       = 2000 // alpha = min(255, dt*255/2000)
 	logoX, logoY     = 0x100, 0x140
-	movieLayer       = 10 // 0x6332B0 layer; the 2D batch draws in queue order
 	movieNameLogo    = "TREVOR"
 )
 

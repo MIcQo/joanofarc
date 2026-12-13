@@ -16,10 +16,7 @@ const (
 	TableBuy      = "BUY"
 	TableLetter   = "LETTER"
 	TableCommon   = "COMMELE"
-	TableIGameMnu = "IGAMEMNU"
 	TableIngameB  = "INGAME_B"
-	TableOptMenu  = "OPTMENU"
-	TableOptMenuB = "OPTMENUB"
 	TableSaveMenu = "SAVEMENU"
 	TableGPopup   = "GPOPUP"
 	TableQuit     = "QUIT"
@@ -42,7 +39,6 @@ const (
 	FontScreenBoldBlack = "Goudy12 Bold Black" // debrief labels, brief objective rows, save info labels
 	FontScreenResult    = "Goudy18(27) white"  // game over / victory result sentence (0x6B7994, 0x6E7594)
 	FontScreenBold14    = "goudy_bold_14"      // credits heading, debrief OBJMENU 38
-	FontScreenNumber    = "18pt dark numbers"  // result numbers [H: i28 Q4 has no row]
 	// FontDebriefNumber is the debrief statistics page (0x72A620) value font: it has
 	// letters and ":" for TimeText and "(rewarded)" (i9 1.3, 0xA56E30).
 	FontDebriefNumber = "goudy_bold_italic_18"
@@ -52,9 +48,8 @@ const (
 	// i22 addenda B/C [C]: generic_message body (0x6D2330), generic_popup OK /
 	// Cancel labels (0x6D3940, white tint) and the goal-counter (kill) panel
 	// (0x6DF180, English install, white, box (500,y+4)-(592,y+28)).
-	FontGenericMessage = "Goudy12(18) yellow"
-	FontPopupButton    = "Goudy14(22) white"
-	FontKillCounter    = "Celtic 10pt English"
+	FontPopupButton = "Goudy14(22) white"
+	FontKillCounter = "Celtic 10pt English"
 )
 
 // Button is one clickable rectangle of a screen. Hit tests run against the
@@ -123,9 +118,3 @@ var (
 	selRow    = color.NRGBA{200, 170, 80, 70}
 	popupBack = color.NRGBA{20, 16, 10, 235}
 )
-
-// BoxTextLeft draws left-aligned text clipped to a w px wide box starting at
-// (x, y) [Go-only helper for list rows, i32].
-func (l *DrawList) BoxTextLeft(layer int, font, text string, x, y, w int) {
-	l.TextBoxEx(layer, font, text, x, y+3, w, AlignLeft, White, 0, 0)
-}

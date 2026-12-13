@@ -13,6 +13,11 @@ text L9 "60/120" font=verdana_12_regular_black_outline @0,723 box=243 align=2
 text L9 "50%" font=verdana_12_regular_black_outline @0,745 box=243 align=2
 text L9 "2" font=verdana_12_regular_black_outline @104,744 box=20 align=1 vbox=12
 text L9 "4" font=verdana_12_gold_black_outline @105,712 box=19 align=1 vbox=12
+sprite L9 MAINGAME/CMBASE @755,743
+sprite L9 MAINGAME/CMORAL @813,755
+sprite L9 MAINGAME/CMORAL @804,755
+sprite L9 MAINGAME/CMORAL @795,755
+sprite L9 MAINGAME/CMORAL @786,755
 sprite L9 MAINGAME/CPTOP @753,668
 sprite L9 MAINGAME/CHP @776,739 crop 36x0 from 9,0
 sprite L9 MAINGAME/JOANC1 @753,648
@@ -32,8 +37,6 @@ sprite L9 MAINGAME/alencoc1 @845,648
 text L9 "12" font=verdana_12_gold_black_outline @907,733 box=16 align=1
 sprite L9 MAINGAME/HR_FRAME @937,678 rgba=255,255,255,128
 sprite L9 MAINGAME/RESUMEOT @937,678 rgba=255,255,255,128
-sprite L9 MAINGAME/CMBASE @939,743 rgba=255,255,255,128
-sprite L9 MAINGAME/CMORAL @997,755 rgba=255,255,255,128
 sprite L9 MAINGAME/CPTOP @937,668 rgba=255,255,255,128
 sprite L9 MAINGAME/lahirec1 @937,648 rgba=255,255,255,128
 sprite L9 S1L1W/z0r01c01 @813,10 crop 200x161 from 0,39 clip 813,10 199x199

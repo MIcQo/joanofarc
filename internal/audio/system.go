@@ -191,9 +191,6 @@ func (s *System) Prewarm(rows []resources.SoundRow) {
 	}
 }
 
-// ClipCount is the number of cached clips (SFX rows and voices).
-func (s *System) ClipCount() int { return len(s.clips) }
-
 // VoiceCached reports whether voice id already has an uploaded clip.
 func (s *System) VoiceCached(id int) bool { _, ok := s.clips[voiceKey(id)]; return ok }
 

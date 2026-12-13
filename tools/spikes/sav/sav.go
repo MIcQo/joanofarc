@@ -26,11 +26,6 @@ var Marker = []byte{0x04, 0x00, 0xEE, 0xEB, 0xAC, 0x2F}
 // "RSav", game/file id, 2 FILETIMEs, 2 bytes, 2 u32s, 128-byte save name, u32, byte.
 var HeaderRecSizes = []int{4, 4, 8, 8, 1, 1, 4, 4, 128, 4, 1}
 
-// SectionWriters lists the writer function for each of the 20 body sections (doc S12 §3).
-var SectionWriters = [20]uint32{0x476890, 0x476C40, 0x4854C0, 0x484780, 0x483B10, 0x483130, 0x47FA50,
-	0x47FE80, 0x480C00, 0x481FB0, 0x482B50, 0x482EA0, 0x47D7A0, 0x4838E0, 0x4857C0, 0x485AB0,
-	0x4843D0, 0x485D30, 0x485E70, 0x486110}
-
 // FixedSections maps a 1-based section number to its exact sequence of framed
 // record sizes (sections that contain no raw puts and no variable parts).
 var FixedSections = map[int][]int{

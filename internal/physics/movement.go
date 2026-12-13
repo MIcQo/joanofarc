@@ -187,8 +187,6 @@ const (
 	PathSnapDeg       = 3.0
 	HeroCameraTurnDeg = 30.0
 	HeroTurnAngDeg    = 6.0
-	headingWrapHalf   = 180.0
-	headingFullCircle = 360.0
 )
 
 // SnapTurn is the path-following turn rule [C: 0x52DAA0]: with the plain

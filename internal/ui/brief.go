@@ -87,7 +87,6 @@ const (
 	briefTitleW     = 512
 	briefTitleH     = 48
 	briefDetailX    = 550 // detail text box (550,502)-(906,552)
-	briefDetailY    = 502
 	briefDetailW    = 356
 
 	// Body: text box (262,210)-(788,610) with a scroll bar [C: i30d G7, i32 sec 2];

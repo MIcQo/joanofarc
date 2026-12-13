@@ -49,8 +49,7 @@ var ElevationFloor = map[string]float32{
 // Launch force durations in milliseconds [C: 0x5133E0]: arrows are pushed for
 // 100 ms, every solver or fallback launch for 1 ms.
 const (
-	ArrowForceMs  = 100
-	SolverForceMs = 1
+	ArrowForceMs = 100
 )
 
 // Aiming rules [C: 0x5133E0, Ghidra h2 Q2.21].

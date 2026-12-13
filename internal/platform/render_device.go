@@ -158,6 +158,11 @@ type RenderDevice interface {
 	UpdateTexture2D(id TextureID, width, height int, rgba []byte)
 	BindTexture(unit int, id TextureID)
 	DeleteTexture(id TextureID)
+	// SetMipFilter is the D3DTSS_MIPFILTER of every mipmapped, non-Nearest
+	// texture (CONFIG +0x96 via 0x5FEC90): true = linear between levels
+	// (trilinear), false = point (nearest level). Magnification and
+	// minification stay linear. It applies to existing and later textures.
+	SetMipFilter(linear bool)
 
 	// Framebuffers and readback (water reflection, 512x256 save preview, captures)
 	CreateRenderTarget(width, height int, withDepthStencil bool) (RenderTarget, error)

@@ -8,11 +8,9 @@ import (
 	"time"
 )
 
-// MarkerValue is the 32-bit section separator written as a 4-byte framed record
-// (04 00 EE EB AC 2F) before each of the 20 body sections and once at EOF (S12 §3).
-const MarkerValue uint32 = 0x2FACEBEE
-
-// MarkerBytes is the exact 6-byte framed marker record on disk.
+// MarkerBytes is the exact 6-byte framed marker record on disk: the 32-bit
+// section separator 0x2FACEBEE as a 4-byte framed record, written before each
+// of the 20 body sections and once at EOF (S12 §3).
 var MarkerBytes = []byte{0x04, 0x00, 0xEE, 0xEB, 0xAC, 0x2F}
 
 // SAVSectionCount is the fixed number of body sections in every .SAV file.
