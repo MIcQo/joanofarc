@@ -24,7 +24,10 @@ type searchOpt struct {
 // than itself; the NEAREST metric stays on the unit, i44 Q5), the place
 // letter 'P' (only when the place exists) and the two angle limits. "T", "L" and "P" ignore the extra
 // arguments [H: the original applies the leader centre to "P" too].
-func (rt *aiRuntime) SearchEx(u int, filter string, r, fromLeader, place, ang1, ang2 int) int {
+func (rt *aiRuntime) SearchEx(u int, filter string, r, fromLeader, place, ang1, ang2 int) (res int) {
+	if rt.tr != nil {
+		defer func() { rt.traceSearch(u, filter, r, fromLeader, ang1, res) }()
+	}
 	if filter == "" {
 		return 0
 	}

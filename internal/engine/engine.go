@@ -46,12 +46,14 @@ type Options struct {
 
 // Engine owns the main loop, timing, mode FSM, RNG streams, and runtime flags.
 type Engine struct {
-	Config   Config
-	Rules    rules.Rules
-	DevFlags DevFlags
-	FS       *vfs.FS
-	Window   platform.Window
-	Logger   *slog.Logger
+	// aiTracePath is the -ai-trace output file (ai_trace.go); empty = off.
+	aiTracePath string
+	Config      Config
+	Rules       rules.Rules
+	DevFlags    DevFlags
+	FS          *vfs.FS
+	Window      platform.Window
+	Logger      *slog.Logger
 
 	// Audio is the M10 sound runtime; nil is silent (headless, no device).
 	Audio *AudioRuntime
@@ -243,6 +245,9 @@ func New(opts Options) (*Engine, error) {
 func (e *Engine) Close() {
 	if e == nil {
 		return
+	}
+	if e.preview != nil && e.preview.play != nil && e.preview.play.ai != nil {
+		e.preview.play.ai.tr.Close()
 	}
 	e.closePreview()
 	e.fe.close()

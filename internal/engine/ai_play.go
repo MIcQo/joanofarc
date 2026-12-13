@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"log/slog"
 	"math"
 	"slices"
 	"sort"
@@ -79,6 +80,8 @@ type aiRuntime struct {
 	items0, items1 []*structure.Structure
 	// order0 is the cached recno-sorted scan order of ents (searchOrder).
 	order0 []int
+	// tr is the -ai-trace tracer (ai_trace.go), nil when off.
+	tr *aiTracer
 }
 
 type aiEnt struct {
@@ -191,6 +194,13 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	if err == nil {
 		rt.idle2Ch, rt.idle3Ch = gp.Idle2Ch, gp.Idle3Ch
 	}
+	if e.aiTracePath != "" {
+		if tr, err := newAITracer(e.aiTracePath); err == nil {
+			rt.tr = tr
+		} else {
+			slog.Warn("ai-trace: cannot open file", "path", e.aiTracePath, "err", err)
+		}
+	}
 	rt.attachPaths(gp) // path_block.go
 	rt.wireTracks()    // unit_tracks.go
 	if ps.cb != nil {
@@ -209,7 +219,9 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		}
 		sc.unitsHost.TargetHook = func(u, t int) {
 			if en := rt.ents[u]; en != nil {
+				old := en.target
 				en.target = t
+				rt.traceTarget(u, old, t, "script set_target (builtin 0x6558D0)")
 			}
 		}
 	}
@@ -256,6 +268,7 @@ func (rt *aiRuntime) addActor(a *missionActor) {
 // postOrder is 0x4BAC60 on unit u: queued now when the unit's actor is
 // known, else when it joins (addActor).
 func (rt *aiRuntime) postOrder(u int, o ai.Order) {
+	rt.traceOrderPost(u, o)
 	if en, ok := rt.ents[u]; ok {
 		en.queue.Cur = en.cur
 		en.queue.Add(o)
@@ -389,7 +402,10 @@ func (rt *aiRuntime) nation(unit *aiEnt) int16 {
 // visits at most cap+1 accepted candidates (cap 2/5/10/20/100 by range) in
 // recno order as a stand-in for the grid order [H] (i57 r52), and a final 51% roll
 // writes the result (possibly 0) to the target. See searchEnemy.
-func (rt *aiRuntime) Search(u int, filter string, r int) int {
+func (rt *aiRuntime) Search(u int, filter string, r int) (res int) {
+	if rt.tr != nil && filter != "" && filter[0] != 'E' && filter[0] != 'S' {
+		defer func() { rt.traceSearch(u, filter, r, 0, 0, res) }()
+	}
 	me := rt.get(u)
 	if filter == "" {
 		return 0
@@ -485,6 +501,15 @@ func isArcherClass(c int) bool { return c == rules.ClassArcher || c == rules.Cla
 // l.369-395 / l.511-540: no death test before the writes).
 func (rt *aiRuntime) onHit(v, a *cunit, ranged bool, bump int) {
 	ev, ea := rt.ents[v.rec], rt.ents[a.rec]
+	if rt.tr != nil {
+		defer rt.traceRestore(rt.traceCtx(fmt.Sprintf("on-hit 0x75D540 victim=%d attacker=%d ranged=%v", v.rec, a.rec, ranged)))
+		for _, e := range []*aiEnt{ev, ea} {
+			if e != nil && e.rec == rt.hero {
+				old := e.target
+				defer func() { rt.traceTarget(rt.hero, old, e.target, "on-hit 0x75D540") }()
+			}
+		}
+	}
 	gone := func(t int) bool { return rt.ents[t] == nil }
 	goneOrDead := func(t int) bool { e := rt.ents[t]; return e == nil || e.dead }
 	if ev != nil {
@@ -787,10 +812,13 @@ func (rt *aiRuntime) tick(dtMs int) {
 			}
 			// The think cadence 0x49D810 still runs: the melee preamble's
 			// hit test (an IDLE task with p1 0 ends when hit) needs it [C].
-			if ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil) {
+			rt.traceThinkBegin(rec)
+			thought := ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil)
+			if thought {
 				rt.Thinks++
 				en.think.ForceThink = false
 			}
+			rt.traceThinkEnd(en, thought)
 			continue
 		}
 		if en.cur != nil && en.cur.ID == ai.OrderBlock {
@@ -804,12 +832,19 @@ func (rt *aiRuntime) tick(dtMs int) {
 			rt.playIdle(en) // a non-looping IDLE2/IDLE3 ended: pick the next idle
 		}
 		rt.aiRootMotion(en)
+		if rt.tr != nil {
+			rt.tr.ctx = "exec"
+		}
 		rt.execute(en)
-		if ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil) {
+		rt.traceThinkBegin(rec)
+		thought := ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil)
+		if thought {
 			rt.Thinks++
 			en.think.ForceThink = false
 		}
+		rt.traceThinkEnd(en, thought)
 	}
+	rt.traceTick()
 }
 
 func (rt *aiRuntime) pop(en *aiEnt) {
@@ -1484,6 +1519,7 @@ func (rt *aiRuntime) cancelOrders(rec int) {
 // (priority, team flag, p1..p4, timeout ms). A unit whose actor is not known
 // yet keeps the order until it joins (postOrder; no team propagation).
 func (rt *aiRuntime) scriptGiveOrder(u, id int, p [7]int) {
+	defer rt.traceRestore(rt.traceCtx("script give_order"))
 	if _, ok := rt.ents[u]; !ok {
 		rt.postOrder(u, ai.Order{ID: id, Prio: p[0], P: [4]int{p[2], p[3], p[4], p[5]}, Deadline: rt.clock + uint32(p[6])})
 		return

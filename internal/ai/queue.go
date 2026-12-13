@@ -148,7 +148,15 @@ func (q *OrderQueue) ExpireKeep(now uint32, keep int) {
 // [C i38 2.3].
 func Issue(w World, u, id, prio int, team bool, p1, p2, p3, p4, timeoutMs int) {
 	o := Order{ID: id, Prio: prio, P: [4]int{p1, p2, p3, p4}, Deadline: w.Clock() + uint32(timeoutMs)}
-	w.Queue(u).Add(o)
+	tr := tracerOf(w)
+	add := func(m int, o Order, kind string) {
+		q := w.Queue(m)
+		if tr != nil {
+			tr.TraceOrder(m, o, kind, u, q.Has(o.ID) || (q.Cur != nil && q.Cur.ID == o.ID))
+		}
+		q.Add(o)
+	}
+	add(u, o, "own")
 	if !team && id != OrderApproachEnemy {
 		return
 	}
@@ -190,7 +198,7 @@ func Issue(w World, u, id, prio int, team bool, p1, p2, p3, p4, timeoutMs int) {
 		if id == OrderFollowFormation && w.Class(m) == 8 {
 			continue
 		}
-		w.Queue(m).Add(mo)
+		add(m, mo, "member")
 	}
 	// Leader block after the member loop.
 	if leader == u || id == OrderFollowFormation || w.Dead(leader) {
@@ -199,7 +207,7 @@ func Issue(w World, u, id, prio int, team bool, p1, p2, p3, p4, timeoutMs int) {
 	if ti := w.RawTask(u); !(tl == 0 || ti == 0 || tl == ti) || approachBusy(leader) {
 		return
 	}
-	w.Queue(leader).Add(mo)
+	add(leader, mo, "leader")
 }
 
 // order is shorthand for a non-team order with up to 4 params.
@@ -213,4 +221,19 @@ func issueN(w World, u, id, prio int, team bool, p []int) {
 	n := len(p) - 1
 	copy(a[:], p[:n])
 	Issue(w, u, id, prio, team, a[0], a[1], a[2], a[3], p[n])
+}
+
+// OrderTracer is the optional -ai-trace hook of a World: Issue reports every
+// order insert (kind own, member or leader; dup when the queue already holds
+// or runs that id). TraceOn false (or no implementation) costs nothing.
+type OrderTracer interface {
+	TraceOn() bool
+	TraceOrder(u int, o Order, kind string, issuer int, dup bool)
+}
+
+func tracerOf(w World) OrderTracer {
+	if t, ok := w.(OrderTracer); ok && t.TraceOn() {
+		return t
+	}
+	return nil
 }

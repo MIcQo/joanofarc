@@ -80,9 +80,11 @@ type BootOptions struct {
 	// HUD draws the original in-mission HUD (M11) over -play.
 	HUD bool
 	// NoAI disables the native unit AI in -play (default: on).
-	NoAI   bool
-	Scheme string
-	Track  string
+	NoAI bool
+	// AITrace is the file the -ai-trace diagnostic writes (empty = off).
+	AITrace string
+	Scheme  string
+	Track   string
 }
 
 // Boot loads configuration, resolves optional VFS/overlays, opens the platform
@@ -201,6 +203,7 @@ func Boot(opts BootOptions) (*Engine, error) {
 		return nil, err
 	}
 	eng.MaxTicks = opts.MaxTicks
+	eng.aiTracePath = opts.AITrace
 	eng.fe.setBase(opts) // missions started from the menu inherit these options
 	eng.fe.cur = opts.Mission
 
