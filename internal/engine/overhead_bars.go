@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 
+	"joanofarc/internal/physics"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 )
@@ -25,9 +26,10 @@ import (
 // (hostile to the hero) or bar_french, coloured by hostility and rank with
 // alpha 0x80 and drawn twice like the original's two fill quads.
 //
-// Not ported: the name label (0x520E80 / 0x5215F0, a text billboard: the port
-// has no world-space text pass) [H]; the LOD gate unit+0x22 < 3 (the port has
-// no actor LOD) [H]; the class-0 label+0x52 hide [H].
+// The LOD gate unit+0x22 < 3 is overheadLOD. Not ported: the name label
+// (0x520E80 / 0x5215F0, a text billboard: font, colours and size are not in
+// the specs, and the port has no world-space text pass) [H]; the class-0
+// label+0x52 hide [H].
 
 // overheadFlags are +0x23 / +0x27 (bars) / +0x2B (names) of 0xA48CC0.
 type overheadFlags struct {
@@ -79,6 +81,14 @@ const (
 	overheadFillStep = 64 // [PORT] fill width quantised to 1/64 (cached meshes)
 	overheadFillU    = 0.78125
 )
+
+// overheadLOD is the driver gate unit+0x22 < 3 of 0x43B890: the distance class
+// of 0x508880 (d^2 <= 4e6 class 1, <= 1.6e7 class 2, else 3 or 4), measured in
+// the ground plane like the AI's distClass [C i58 Q3, FACTS i36].
+func overheadLOD(ref, p [3]float32, heroPresent bool) bool {
+	dx, dy := p[0]-ref[0], p[1]-ref[1]
+	return physics.DistanceClass(dx*dx+dy*dy, false, heroPresent) < 3
+}
 
 // overheadBodyZ is the anchor height by BodyShape (specialKind index).
 func overheadBodyZ(shape int) float32 {
@@ -176,6 +186,12 @@ func (wo *worldObjects) overheadBarPlanes(out []rendering.RenderPlane) []renderi
 	eye := cam.EyePosition()
 	fwd := mgl32.Vec3(cam.Forward())
 	heroU := ps.cb.get(ps.cb.hero)
+	// Reference of the distance class 0x508880: the hero, in RTS the camera
+	// (0x6140A0) [C FACTS i36; H: the camera eye stands for 0x6140A0].
+	refPos := [3]float32(eye)
+	if heroU != nil && !rts {
+		refPos = ps.cb.pos(heroU)
+	}
 	var art *overheadArt
 	for _, rec := range ps.cb.order {
 		cu := ps.cb.units[rec]
@@ -196,6 +212,9 @@ func (wo *worldObjects) overheadBarPlanes(out []rendering.RenderPlane) []renderi
 		z := overheadBodyZ(specialKind(cu.special))
 		if ps.cb.mounted(cu) {
 			z += overheadMountZ
+		}
+		if !main && !overheadLOD(refPos, p, heroU != nil) {
+			continue // unit+0x22 >= 3: farther than 4000 units from the reference
 		}
 		anchor := [3]float32{p[0], p[1], p[2] + z}
 		if !rts && mgl32.Vec3(anchor).Sub(eye).Len() > overheadMaxDist {
