@@ -39,6 +39,56 @@ type Frame struct {
 	// cursor is free).
 	MouseDX, MouseDY float32
 	RightDown        bool
+	// Pad is the joystick at the end of the tick (J scheme only; PadOn false
+	// otherwise or without a device): raw stick axes in PadStickAxis units and
+	// the POV hat (hundredths of a degree, -1 centred).
+	PadOn      bool
+	PadX, PadY int
+	PadHat     int
+}
+
+// PadStickAxis is the calibrated range of stick axes 0/1 (0x597E00). The
+// DirectInput range acquisition was not traced; 0..65535 is the DirectInput
+// default [H]. Angle and class only depend on the offset relative to the range.
+var PadStickAxis = PadAxis{0, 65535}
+
+// PadRaw converts a -1..1 platform axis to the raw PadStickAxis value; 0 maps
+// exactly to the integer centre, so a resting stick has no direction.
+func PadRaw(v float32) int {
+	a := PadStickAxis
+	half := (a.Max - a.Min) / 2
+	r := a.centre() + int(math.Round(float64(v)*float64(half)))
+	return min(max(r, a.Min), a.Max)
+}
+
+// PadAngle is the stick angle of 0x433AF0 for the tick (-1 none).
+func (f *Frame) PadAngle() float32 {
+	if !f.PadOn {
+		return -1
+	}
+	return StickAngle(f.PadX, f.PadY, PadStickAxis, PadStickAxis)
+}
+
+// PadClass is the stick magnitude class of 0x433930 (0 without a pad).
+func (f *Frame) PadClass() int {
+	if !f.PadOn {
+		return 0
+	}
+	return StickClass(f.PadX, f.PadY, PadStickAxis, PadStickAxis)
+}
+
+// PadDigital is the 8-way digital direction of 0x598040 (stick, else hat):
+// dx -1 left / +1 right, dy -1 forward / +1 back.
+func (f *Frame) PadDigital() (dx, dy int) {
+	if !f.PadOn {
+		return 0, 0
+	}
+	dx, dy = DigitalAxis(f.PadX, PadStickAxis), DigitalAxis(f.PadY, PadStickAxis)
+	if dx == 0 && dy == 0 {
+		hx, hy := HatAsStick(f.PadHat)
+		dx, dy = DigitalAxis(hx, PadHatAxis), DigitalAxis(hy, PadHatAxis)
+	}
+	return dx, dy
 }
 
 // IsDown reports whether a is held.
@@ -78,6 +128,7 @@ type Sampler struct {
 	keys              map[platform.Key]bool
 	lookAcc, pitchAcc float64
 	buttons           map[platform.MouseButton]bool
+	pad               platform.PadState // last joystick poll (J scheme)
 }
 
 // MaxLookYawDeg is the per-frame yaw clamp in action states 0x1c/0x1d.
@@ -164,6 +215,27 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 	sp.cur.MouseDY += float32(in.MouseDY)
 	sp.cur.CursorX, sp.cur.CursorY = in.MouseX, in.MouseY
 	sp.cur.Zoom += in.ScrollY
+	sp.feedPad(in.Pad)
+}
+
+// feedPad takes the joystick of one poll (device 1 of the J scheme, read
+// through 0x4CB820/0x4CB6D0): a button's down edge presses the action bound
+// to "pad:<n>" (n = button index + 1, JOYPAD1..), held buttons are held
+// actions at Tick, and the stick and hat of the last poll are the tick's.
+func (sp *Sampler) feedPad(p platform.PadState) {
+	if sp.Scheme != SchemeJ || !p.Present {
+		sp.pad = platform.PadState{Hat: -1}
+		return
+	}
+	for i, down := range p.Buttons {
+		was := i < len(sp.pad.Buttons) && sp.pad.Buttons[i]
+		if down && !was {
+			if a, ok := sp.Bindings.ActionFor(sp.Scheme, Binding{DeviceJoypad, i + 1}); ok {
+				sp.cur.Pressed[a] = true
+			}
+		}
+	}
+	sp.pad = platform.PadState{Present: true, X: p.X, Y: p.Y, Hat: p.Hat, Buttons: append([]bool(nil), p.Buttons...)}
 }
 
 // FeedTaken is Feed for a poll whose presses of the given mouse buttons and
@@ -227,6 +299,10 @@ func (sp *Sampler) Tick() Frame {
 						f.Down[a] = true
 					}
 				}
+			case DeviceJoypad:
+				if i := b.Code - 1; i >= 0 && i < len(sp.pad.Buttons) && sp.pad.Buttons[i] {
+					f.Down[a] = true
+				}
 			}
 		}
 		if f.Pressed[a] {
@@ -248,6 +324,10 @@ func (sp *Sampler) Tick() Frame {
 		sp.pitchAcc -= pitch
 	}
 	f.LookDeg, f.LookPitchDeg = float32(look), float32(pitch)
+	f.PadOn, f.PadHat = sp.pad.Present, -1
+	if f.PadOn {
+		f.PadX, f.PadY, f.PadHat = PadRaw(sp.pad.X), PadRaw(sp.pad.Y), sp.pad.Hat
+	}
 	sp.cur = Frame{CursorX: f.CursorX, CursorY: f.CursorY}
 	return f
 }
@@ -356,10 +436,29 @@ func strafeTask(in *Intent, fwd, back, left, right bool) {
 //
 // K/J (FUN_004343E0): the arrows are camera-relative runs (heading from the
 // camera, camera drifts for left/right); Shift+arrows are strafe tasks.
-// TODO(ghidra h1 §2.4): the J stick (angle/magnitude classes) is not ported;
-// J uses the K logic with the keyboard column.
+// J (0x432D30, i1 §5): a joystick stick outside its dead zone gives the
+// angle of 0x433AF0 as the key angle of the K chain (camera-relative heading
+// and drift); class 3 runs, classes 1/2 walk. With the centre button held the
+// strafe table runs on the stick's 8-way digital direction [H: the strafe
+// table reads keys in the original; the digital code 0x598040 stands in for
+// them]. Without a pad (or with the stick centred) the J keyboard column uses
+// the K logic.
 func MoveIntent(f *Frame, s Scheme) Intent {
 	in := Intent{MoveAngle: -1}
+	if s == SchemeJ {
+		if c := f.PadClass(); c > 0 {
+			if f.IsDown(ActCenterCamera) {
+				dx, dy := f.PadDigital()
+				strafeTask(&in, dy < 0, dy > 0, dx < 0, dx > 0)
+				return in
+			}
+			in.MoveAngle = f.PadAngle()
+			in.FaceCamera = in.MoveAngle >= 0
+			in.Drift = in.MoveAngle >= 0
+			in.Forward, in.Walk = 1, c < 3
+			return in
+		}
+	}
 	fwd, back := f.IsDown(ActMoveForward), f.IsDown(ActMoveBack)
 	if s == SchemeFPS {
 		left, right := f.IsDown(ActStrafeLeft), f.IsDown(ActStrafeRight)

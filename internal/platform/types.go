@@ -173,6 +173,53 @@ type InputSnapshot struct {
 	ScrollY        float64
 	Focused        bool
 	CloseRequested bool
+	// Pad is the first joystick (the J scheme's device 1); zero when absent.
+	Pad PadState
+}
+
+// PadState is one poll of the first joystick, in the DirectInput model the
+// original reads (0x597C80): stick X/Y, the POV hat and buttons JOYPAD1..n.
+type PadState struct {
+	Present bool
+	// X, Y are the stick axes in -1..1, Y positive towards the player (down),
+	// as DirectInput and GLFW both report it.
+	X, Y float32
+	// Hat is the POV direction in hundredths of a degree clockwise from up
+	// (0, 4500 .. 31500), -1 when centred.
+	Hat int
+	// Buttons are held states; index 0 is JOYPAD1 (DEFAULTK J_JOYPAD code 1).
+	Buttons []bool
+}
+
+// HatPOV converts hat direction bits to the DirectInput POV value
+// (hundredths of a degree clockwise from up, -1 centred). Opposite bits
+// cancel.
+func HatPOV(up, right, down, left bool) int {
+	if up && down {
+		up, down = false, false
+	}
+	if left && right {
+		left, right = false, false
+	}
+	switch {
+	case up && right:
+		return 4500
+	case right && down:
+		return 13500
+	case down && left:
+		return 22500
+	case left && up:
+		return 31500
+	case up:
+		return 0
+	case right:
+		return 9000
+	case down:
+		return 18000
+	case left:
+		return 27000
+	}
+	return -1
 }
 
 // framebufferCursor converts absolute window coordinates to framebuffer pixels.

@@ -201,10 +201,35 @@ func (g *glfwWindow) PollEvents() InputSnapshot {
 		ScrollY:        g.scrollY,
 		Focused:        g.focused,
 		CloseRequested: g.win.ShouldClose(),
+		Pad:            pollPad(glfw.Joystick1),
 	}
 	g.mouseDX, g.mouseDY = 0, 0
 	g.scrollX, g.scrollY = 0, 0
 	return snap
+}
+
+// pollPad reads the raw joystick (not the GLFW gamepad mapping): axes 0/1 are
+// the stick, the first hat is the POV, buttons keep the device order
+// (JOYPAD1 = button 0) [H: DirectInput and GLFW enumerate HID buttons in the
+// same order].
+func pollPad(joy glfw.Joystick) PadState {
+	if !joy.Present() {
+		return PadState{Hat: -1}
+	}
+	p := PadState{Present: true, Hat: -1}
+	if ax := joy.GetAxes(); len(ax) >= 2 {
+		p.X, p.Y = ax[0], ax[1]
+	}
+	if hats := joy.GetHats(); len(hats) > 0 {
+		h := hats[0]
+		p.Hat = HatPOV(h&glfw.HatUp != 0, h&glfw.HatRight != 0, h&glfw.HatDown != 0, h&glfw.HatLeft != 0)
+	}
+	bs := joy.GetButtons()
+	p.Buttons = make([]bool, len(bs))
+	for i, b := range bs {
+		p.Buttons[i] = b == glfw.Press
+	}
+	return p
 }
 
 // SetCursorCaptured hides and locks the cursor for mouse look (GLFW

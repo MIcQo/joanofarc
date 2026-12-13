@@ -105,8 +105,9 @@ type playSession struct {
 	// Hero action state (hero_actions.go): the bow range mode, the forward
 	// double-tap clock that arms the rush chord, and the airborne time.
 	bow       heroBow
-	fwdEdgeAt uint32       // ctl+0x86: clock of the last keyboard-event frame
-	tapKey    input.Action // ctl+0x82: first edge-pressed of keys 4..7 on that frame (0 none)
+	fwdEdgeAt uint32              // ctl+0x86: clock of the last keyboard-event frame
+	tapKey    input.Action        // ctl+0x82: first edge-pressed of keys 4..7 on that frame (0 none)
+	flick     input.FlickDetector // J stick double flick (0x432D30): ctl+0x82/+0x86/+0x8A for the pad
 	rushUntil uint32
 	airMs     int
 	// jumpPhase is U+0x213 == 1: only a hero jump sets it, and the port has no

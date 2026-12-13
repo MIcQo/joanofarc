@@ -210,6 +210,15 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		}
 		ps.fwdEdgeAt = cb.clock
 	}
+	// J pad (0x432D30): a double flick of the stick up at full tilt is tap 4
+	// (the rush); the button-A dodge flicks 5..7 are not ported, as for the
+	// keys [C i1 §5].
+	if ps.scheme == input.SchemeJ && f.PadOn {
+		if code, dbl := ps.flick.Update(int(cb.clock), f.PadAngle(), f.PadClass(), f.IsDown(input.ActCenterCamera)); dbl && code == input.FlickFwd {
+			ps.rushUntil = cb.clock + rushTapMs
+			tap = true
+		}
+	}
 	if ps.heroBow(f, light) {
 		return true
 	}

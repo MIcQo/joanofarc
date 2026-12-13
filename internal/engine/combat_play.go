@@ -590,6 +590,13 @@ func (cb *combatSim) heroSwing() *swing {
 
 // ---- hits -------------------------------------------------------------------
 
+// fighter builds the damage inputs of unit cu. Combo is the controller's combo
+// level (ctl+0x9D, 0x509D40). Only the Chain key (controller key 21, 0x438820)
+// raises it, and that key can never be pressed in the shipped game: the
+// DEFAULTK "Chain" row has no key in any column, so the loader 0x4CAE70 stores
+// 0xFFFF / 0xFF ("Not Available"), and the remap page 0x7478A0 skips the
+// "Not Available" rows. 0x501190 resets it to 1 on every other main-character
+// action, so the level is always 1 [C].
 func (cb *combatSim) fighter(cu *cunit, actionDmg int) rules.Fighter {
 	f := rules.Fighter{
 		Strength: cb.effStr(cu), Dexterity: cb.effDex(cu), Defense: cb.effDef(cu), Morale: cu.morale, Armour: cu.armour,

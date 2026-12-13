@@ -180,7 +180,10 @@ func (e *Engine) loadAINames() []string {
 // newAIRuntime binds the AI to the play session's population.
 func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	rt := &aiRuntime{
-		ps: ps, cb: ps.cb, rng: rng.New(e.RNG.Sim.Seed() ^ 0xA1A1A1A1), ents: map[int]*aiEnt{}, hero: int(ps.recno),
+		// The AI draws from the one gameplay stream 0xA45FA8 (0x590540), the
+		// same generator as combat, the script VM and the drops [C i21 Q4.19],
+		// not a private stream.
+		ps: ps, cb: ps.cb, rng: e.RNG.Sim, ents: map[int]*aiEnt{}, hero: int(ps.recno),
 		Executed: map[int]int{},
 		names:    e.loadAINames(),
 	}
