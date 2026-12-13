@@ -276,6 +276,21 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 			}
 		}
 	}
+	if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
+		// set_idle 0x657610 -> 0x508B90(0, 1): only the action changes, tasks
+		// and orders stay (i58 Q6). The controlled hero drops to IDLE; an AI
+		// unit idles and its mover stops [PORT: the port's mover is not
+		// driven by the action, so an idle unit would slide on].
+		sc.unitsHost.IdleHook = func(u int) {
+			if u == int(ps.recno) {
+				ps.heroSetIdle()
+				return
+			}
+			if ps.ai != nil {
+				ps.ai.StopUnit(u)
+			}
+		}
+	}
 
 	if opts.Track != "" {
 		tracks, err := resources.LoadCM(e.FS, "map/"+ps.mp.world.MapDir+"/"+ps.mp.stage.Node.Name+".cm")
@@ -514,6 +529,12 @@ func (ps *playSession) tick(dtMs int) {
 		} else {
 			ps.queued, ps.combo = 0, "" // hit, down or dead: the chain ends
 		}
+	} else if !ps.rts.Active {
+		// Cut scene: no input reaches the hero, but its unit tick goes on, so
+		// the clip advances (an IDLE from set_idle blends in) and a hero left
+		// running stops as with no movement keys (0x437ED0 g == 0 stops a
+		// moving hero) [H: whether the controller step runs during ctl+0x744].
+		ps.locomote(input.Intent{}, dtMs)
 	}
 	ps.autoTarget() // melee auto-target 0x434270 (auto_target.go)
 	// With a free cursor, right-drag orbits the follow camera.

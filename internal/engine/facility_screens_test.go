@@ -140,10 +140,14 @@ func TestBarrackScreenLive(t *testing.T) {
 	sc.fac.open = &facilityOpen{Barrack: f.Recno}
 	h.input(keys(), sc, ps)
 	m = h.sc.econ.bk
+	// S5L1's set_unit_ranking(hero, "GENERAL") gives the hero its team
+	// (0x5089E0, i58 Q8), whose members fill the capacity: leave room for
+	// one recruit.
+	m.TeamMax = m.Total + 1
 	econSettle(h, ps)
 	facClick(t, eng, h, ps, 575, 128) // row 0 hovered: the add arrow sits at (568,124)
 	if m.Count != 1 {
-		t.Fatalf("add arrow: count %d (hover row %d)", m.Count, m.HoverRow)
+		t.Fatalf("add arrow: count %d (hover row %d) leader %v max %d total %d cap %d gold %d", m.Count, m.HoverRow, m.Leader, m.TeamMax, m.Total, m.Cap, m.Gold)
 	}
 	cost := m.Pending
 	pool := 0

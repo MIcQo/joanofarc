@@ -482,6 +482,15 @@ func joinTeam(h UnitHost, u int, r rec, leader int) {
 	}
 }
 
+// MakeTeam is 0x447600 on u: the unit gets (or keeps) its team object.
+// load_unit's 0x4C91C0 runs it on every restored hero, whatever its ranking.
+func MakeTeam(h UnitHost, u int) {
+	if r := unitRec(h, u); r != nil {
+		makeLeader(h, u, r)
+		h.Touch(TabUnit, u)
+	}
+}
+
 // JoinTeam is 0x438F80 for an explicit leader: u leaves any team of its own,
 // joins leader's (when it has room and the nations agree) and is raised to the
 // leader's level. Recruiting uses it so a new soldier joins the recruiting

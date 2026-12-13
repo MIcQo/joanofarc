@@ -1,0 +1,79 @@
+package engine
+
+import (
+	"math"
+
+	"joanofarc/internal/physics"
+	"joanofarc/internal/world"
+)
+
+// rootMotionAction is the action set of the first branch of the unit tick
+// 0x52DAA0 whose clip root travel becomes body motion: 0x1B-0x25 (attacks,
+// energy, down attack), 0x3A-0x3C, RUSH 0x53 and the dodges 0x15-0x17 [C: i25
+// section 2; i58 Q7: the branch has no +0x102 test, AI units get it too].
+func rootMotionAction(id int) bool {
+	return (id >= 0x1B && id <= 0x25) || (id >= 0x3A && id <= 0x3C) || id == 0x53 || (id >= 0x15 && id <= 0x17)
+}
+
+// aiRootMotion is that branch for an AI unit: while an attack clip started
+// pinned (playRootClip) plays in a root-motion action, the root travel since
+// the last application (en.rootMs), rotated by the heading, moves the unit
+// through the wall / slide / push-out rules of walking (physics.Displace with
+// the unit cylinder), as playSession.attackMotion does for the hero. The sum
+// telescopes, so the lunge is the same at any frame length. The dodges are
+// not started pinned (the SHIFT executor moves the unit itself). [H] the
+// 0x52C490 gate that skips the branch while an AI unit is still turning and
+// the seated / detour-wait gates (i58 Q7) are not modelled.
+func (rt *aiRuntime) aiRootMotion(en *aiEnt) {
+	a := en.act
+	if a == nil || a.anim == nil || !a.anim.Pinned() || rt.cb == nil || !rootMotionAction(rt.cb.actionOf(en.rec)) {
+		return
+	}
+	now := a.anim.ElapsedMs()
+	dx, dy := a.anim.RootDelta(en.rootMs, now)
+	en.rootMs = now
+	if dx == 0 && dy == 0 {
+		return
+	}
+	rad := float64(a.heading) * math.Pi / 180
+	c, s := float32(math.Cos(rad)), float32(math.Sin(rad))
+	step := [2]float32{dx*c - dy*s, dx*s + dy*c}
+	hop := float32(0)
+	if cu := rt.cb.get(en.rec); cu != nil {
+		hop = cu.hopZ
+	}
+	g := a.pos
+	g[2] -= hop
+	var w *world.World
+	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
+		w = &world.World{Stages: []*world.Stage{localStage(rt.ps.mp.stage)}}
+	}
+	r := physics.Displace(w, g, step, world.Cylinder{Radius: radiusOf(a.unit), Height: 78}, rt.cylindersNear(en))
+	r.Pos[2] += hop
+	a.pos = r.Pos
+	a.place()
+}
+
+// cylindersNear are the unit cylinders within reach of en's actor: the other
+// actors and the controlled hero.
+func (rt *aiRuntime) cylindersNear(en *aiEnt) []world.Cylinder {
+	if rt.ps == nil || rt.ps.mp == nil {
+		return nil
+	}
+	p := en.act.pos
+	var out []world.Cylinder
+	near := func(q [3]float32) bool {
+		dx, dy := q[0]-p[0], q[1]-p[1]
+		return dx*dx+dy*dy < 200*200
+	}
+	for _, o := range rt.ps.mp.actors {
+		if o == en.act || !near(o.pos) {
+			continue
+		}
+		out = append(out, world.Cylinder{X: o.pos[0], Y: o.pos[1], Z: o.pos[2], Radius: radiusOf(o.unit), Height: 78})
+	}
+	if rt.ps.hero != nil && near(rt.ps.pos) {
+		out = append(out, world.Cylinder{X: rt.ps.pos[0], Y: rt.ps.pos[1], Z: rt.ps.pos[2], Radius: radiusOf(rt.ps.hero.unit), Height: 78})
+	}
+	return out
+}

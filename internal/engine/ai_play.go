@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -11,7 +12,6 @@ import (
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/format/res"
 	"joanofarc/internal/gameplay/structure"
-	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
@@ -108,6 +108,9 @@ type aiEnt struct {
 	stoneTrig bool
 	// itemTarget is the item target +0x2D9 (0x503680 writes it).
 	itemTarget int
+	// rootMs is the clip time up to which the pinned attack clip's root
+	// travel has been applied to the unit (aiRootMotion).
+	rootMs int
 
 	behaviour, state string
 
@@ -198,6 +201,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 	}
 	if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
 		sc.unitsHost.TaskSet = rt.onTaskSet
+		sc.unitsHost.Orders = orderHooks{Give: rt.scriptGiveOrder, StopAll: rt.stopAllOrder, Pending: rt.orderPending}
 		sc.unitsHost.ItemHook = rt.SearchItemEx
 		sc.unitsHost.SearchHook = rt.scriptSearch
 		sc.unitsHost.TargetHook = func(u, t int) {
@@ -674,10 +678,25 @@ func (rt *aiRuntime) NearestHostileProjectile(u, r int) int { return 0 }
 func (rt *aiRuntime) AimError(u, e int) float32             { return 0 }
 func (rt *aiRuntime) PlaceReached(place, u int) bool        { return false }
 func (rt *aiRuntime) BigReach(u int) bool                   { return false }
-func (rt *aiRuntime) CutSceneActive() bool                  { return rt.ps.cam.Mode == input.CameraTrack }
-func (rt *aiRuntime) CanProcessInCutScene(u int) bool       { return false }
-func (rt *aiRuntime) HasSlot(u int, kind string) int        { return 0 }
-func (rt *aiRuntime) EngineItemClass(u int) int             { return 0 }
+
+// CutSceneActive is 0x4301C0: the cut-scene control byte ctl+0x744
+// (WorldState.Cut.Active, set_cut_scene_flag / start_cut_scene) [C: h3 Type
+// 12, FACTS i8].
+func (rt *aiRuntime) CutSceneActive() bool {
+	if rt.ps == nil || rt.ps.mp == nil || rt.ps.mp.script == nil {
+		return false
+	}
+	return rt.ps.mp.script.State().Cut.Active
+}
+
+// CanProcessInCutScene is the unit's +0x2E byte (set_unit_can_process_in_cut_scene
+// 0x653640) [C: h3 +0x02E].
+func (rt *aiRuntime) CanProcessInCutScene(u int) bool {
+	r := rt.rec(u)
+	return r != nil && r.CanProcessInCutScene()
+}
+func (rt *aiRuntime) HasSlot(u int, kind string) int { return 0 }
+func (rt *aiRuntime) EngineItemClass(u int) int      { return 0 }
 
 func (rt *aiRuntime) HostileToHero(u int) bool { return rt.hostile(rt.get(u), rt.get(rt.hero)) }
 func (rt *aiRuntime) HeroAlive(u int) bool     { return u != rt.hero && !rt.get(rt.hero).dead }
@@ -763,6 +782,7 @@ func (rt *aiRuntime) tick(dtMs int) {
 		if a := en.act; a != nil && en.cur == nil && a.mover == nil && a.idle != nil && a.anim.Finished() && rt.idlePlaying(a) {
 			rt.playIdle(en) // a non-looping IDLE2/IDLE3 ended: pick the next idle
 		}
+		rt.aiRootMotion(en)
 		rt.execute(en)
 		if ai.Update(rt, rec, &en.think, en.hasRow, en.aiID, en.interval, nil) {
 			rt.Thinks++
@@ -884,12 +904,23 @@ func clipFor(a *missionActor, k animation.ActionKey) *animation.Action {
 // without it (0x4BF240 -> 0x501190 -> 0x4FF9F0: no loop; 0x7C7AB0 l.277-279
 // holds the finished clip).
 func (rt *aiRuntime) playClip(en *aiEnt, act *animation.Action, loop bool) {
+	rt.playClipOpts(en, act, loop, false)
+}
+
+// playRootClip starts an attack clip whose root travel moves the unit
+// (0x417F20 pins the clip, 0x52DAA0 applies the travel; aiRootMotion).
+func (rt *aiRuntime) playRootClip(en *aiEnt, act *animation.Action) {
+	rt.playClipOpts(en, act, false, true)
+	en.rootMs = 0
+}
+
+func (rt *aiRuntime) playClipOpts(en *aiEnt, act *animation.Action, loop, pin bool) {
 	id, _ := animation.ActionID(act.Row.Movement)
 	loop = loop || animation.LoopForAction(id)
 	// 0x501190 begins with 0x459970: the new action id is mirrored onto the
 	// linked unit (mirrorAction).
 	rt.ps.mirrorAction(en.rec, act)
-	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, BlendMs: act.BlendMs()})
+	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, PinRoot: pin, BlendMs: act.BlendMs()})
 	en.Effects = effectsOf(act)
 	rt.ps.fx().clipEffects(en.act, en.Effects, loop) // 0x5ABE30 effect list (particles.go)
 	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)
@@ -1002,7 +1033,7 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 				}
 			}
 			a.mover = nil
-			rt.playClip(en, act, false)
+			rt.playRootClip(en, act)
 			rt.cb.beginSwing(en.rec, action, act)
 			en.attacking, en.action = true, aiActionAttack
 			return
@@ -1159,7 +1190,7 @@ func (rt *aiRuntime) comboChain(en *aiEnt, o *ai.Order) {
 			return false
 		}
 		a.mover = nil
-		rt.playClip(en, act, false)
+		rt.playRootClip(en, act)
 		rt.cb.beginSwing(en.rec, 0x1C, act)
 		en.comboStep, en.comboStart = n, rt.clock
 		en.attacking, en.action = true, aiActionAttack
@@ -1426,4 +1457,53 @@ func (rt *aiRuntime) cancelOrders(rec int) {
 		en.queue.Clear()
 		en.cur, en.started = nil, false
 	}
+}
+
+// scriptGiveOrder is give_order 0x661340 from a mission script: p is
+// (priority, team flag, p1..p4, timeout ms). A unit whose actor is not known
+// yet keeps the order until it joins (postOrder; no team propagation).
+func (rt *aiRuntime) scriptGiveOrder(u, id int, p [7]int) {
+	if _, ok := rt.ents[u]; !ok {
+		rt.postOrder(u, ai.Order{ID: id, Prio: p[0], P: [4]int{p[2], p[3], p[4], p[5]}, Deadline: rt.clock + uint32(p[6])})
+		return
+	}
+	ai.Issue(rt, u, id, p[0], p[1] != 0, p[2], p[3], p[4], p[5], p[6])
+}
+
+// stopAllOrder is stop_all_order 0x6618F0: a running order is cancelled
+// (0x4BB660: attack and guard end, cancel body), the queue freed and the unit
+// stopped (0x422F10, no idle request) [C: dq 0x6618F0].
+func (rt *aiRuntime) stopAllOrder(u int) {
+	en, ok := rt.ents[u]
+	if !ok {
+		delete(rt.pendingOrders, u)
+		return
+	}
+	if en.cur != nil && rt.cb != nil {
+		rt.cb.endAttack(en.rec)
+		rt.cb.setGuard(en.rec, false)
+	}
+	rt.cancelOrders(u)
+	en.attacking, en.action, en.walking = false, aiActionIdle, false
+	rt.stopWalk(en)
+}
+
+// orderPending is 0x4BB8D0: the order runs or is queued on u. [PORT] Units
+// the tick does not execute (the controlled hero, units without an AI row)
+// never run their orders; their queue expires here at the deadline so a
+// WAIT on give_order ends.
+func (rt *aiRuntime) orderPending(u, id int) bool {
+	en, ok := rt.ents[u]
+	if !ok {
+		for _, o := range rt.pendingOrders[u] {
+			if o.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	if en.act == nil || !slices.Contains(rt.order, u) {
+		en.queue.Expire(rt.clock)
+	}
+	return (en.cur != nil && en.cur.ID == id) || en.queue.Has(id)
 }

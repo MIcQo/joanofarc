@@ -177,7 +177,11 @@ func TestPlayCompanionFollowsHero(t *testing.T) {
 		}
 	}
 	stepPlay(ps, 150, false)
-	if d := heroDist(ps, jean); worst > 700 || d > 450 {
+	// [H] 500 (was 450): set_unit_ranking(jean, "GENERAL") now gives Jean a
+	// team object (0x5089E0, i58 Q8), and a leader's FOLLOW_UNIT runs the
+	// engage template 0x534090 instead of 0x5377B0 (FACTS 296), which keeps
+	// him a little farther after the stop (460 measured).
+	if d := heroDist(ps, jean); worst > 700 || d > 500 {
 		t.Errorf("Jean de Metz fell behind: max %.0f while walking, %.0f after the stop", worst, d)
 	}
 }
