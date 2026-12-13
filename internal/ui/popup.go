@@ -141,13 +141,16 @@ func PopupButtons(a Assets, l Layout, p *Popup) []Button {
 	return bs
 }
 
-// popupFrame draws the nine-patch frame at r with 48 px corners (edges and centre stretched: the source is cropped to the span, then stretched, 0x6D3CB0 [S i55]).
+// popupFrame draws the nine-patch frame at r with 48 px corners. Edges and
+// centre are cropped to the span (the crop is clamped to the sprite, so a span
+// longer than the sprite stretches it), 0x6D3CB0 [C i32 1.2 clip, S i55 stretch].
+// FRAME_L / FRAME_R are stored sideways (ROTATION 1, 48 x 272).
 func popupFrame(out *DrawList, layer int, r Rect) {
 	c := popupCorner
 	midW, midH := max(0, r.W-2*c), max(0, r.H-2*c)
 	patch := func(name string, x, y, w, h int) {
 		if w > 0 && h > 0 {
-			out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: TableGPopup, Sprite: name, X: x, Y: y, DstW: w, DstH: h, Color: White})
+			out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: TableGPopup, Sprite: name, X: x, Y: y, CropW: w, CropH: h, DstW: w, DstH: h, Color: White})
 		}
 	}
 	patch("frame_tl", r.X, r.Y, c, c)
@@ -159,6 +162,14 @@ func popupFrame(out *DrawList, layer int, r Rect) {
 	patch("frame_bl", r.X, r.Y+r.H-c, c, c)
 	patch("frame_b", r.X+c, r.Y+r.H-c, midW, c)
 	patch("frame_br", r.X+r.W-c, r.Y+r.H-c, c, c)
+}
+
+// popupGoldbar draws GOLDBAR (540 px) clipped to the inner width [C: i41, the
+// strategic popup clips it to its right edge].
+func popupGoldbar(out *DrawList, layer int, r Rect, y int) {
+	if w := r.W - 2*popupCorner; w > 0 {
+		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: layer, Table: TableGPopup, Sprite: "goldbar", X: r.X + popupCorner, Y: y, CropW: w, Color: White})
+	}
 }
 
 // BuildPopup draws the popup (0x6D3CB0): frame, title, GOLDBAR, body, second GOLDBAR and buttons.
@@ -178,7 +189,7 @@ func BuildPopup(a Assets, l Layout, p *Popup) *DrawList {
 		out.BoxText(layer, tf, p.Title, r.X+48, r.Y+24, r.X+r.W-48, r.Y+24+titleH, White)
 		top = r.Y + 24 + titleH
 		if flags {
-			out.Sprite(layer, TableGPopup, "goldbar", r.X+48, top+8) // [S] condition
+			popupGoldbar(out, layer, r, top+8) // [S] condition
 		}
 		top += 20
 	}
@@ -186,7 +197,7 @@ func BuildPopup(a Assets, l Layout, p *Popup) *DrawList {
 		out.TextBoxEx(layer, bf, p.Body, r.X+48, top, r.W-96, AlignLeft, White, 2, 0)
 	}
 	if flags {
-		out.Sprite(layer, TableGPopup, "goldbar", r.X+48, r.Y+r.H-72)
+		popupGoldbar(out, layer, r, r.Y+r.H-72)
 	}
 	for _, b := range PopupButtons(a, l, p) {
 		spr := "b" + stateOf(b.ID, p.Hover, p.Pressed).suffix()

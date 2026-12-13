@@ -89,18 +89,18 @@ sprite L3 MESSAGE/icon_1 @815,408
 sprite L3 MESSAGE/icon_2 @815,408
 sprite L3 MESSAGE/icon_1 @890,408
 sprite L3 MESSAGE/icon_2 @890,408
-sprite L3 GPOPUP/frame_tl @207,231 dst 48x48
-sprite L3 GPOPUP/frame_t @255,231 dst 514x48
-sprite L3 GPOPUP/frame_tr @769,231 dst 48x48
-sprite L3 GPOPUP/frame_l @207,279 dst 48x210
-sprite L3 GPOPUP/frame_c @255,279 dst 514x210
-sprite L3 GPOPUP/frame_r @769,279 dst 48x210
-sprite L3 GPOPUP/frame_bl @207,489 dst 48x48
-sprite L3 GPOPUP/frame_b @255,489 dst 514x48
-sprite L3 GPOPUP/frame_br @769,489 dst 48x48
+sprite L3 GPOPUP/frame_tl @207,231 crop 48x48 dst 48x48
+sprite L3 GPOPUP/frame_t @255,231 crop 514x48 dst 514x48
+sprite L3 GPOPUP/frame_tr @769,231 crop 48x48 dst 48x48
+sprite L3 GPOPUP/frame_l @207,279 crop 48x210 dst 48x210
+sprite L3 GPOPUP/frame_c @255,279 crop 514x210 dst 514x210
+sprite L3 GPOPUP/frame_r @769,279 crop 48x210 dst 48x210
+sprite L3 GPOPUP/frame_bl @207,489 crop 48x48 dst 48x48
+sprite L3 GPOPUP/frame_b @255,489 crop 514x48 dst 514x48
+sprite L3 GPOPUP/frame_br @769,489 crop 48x48 dst 48x48
 text L3 "SIEGE PRODUCTION HELP" font=goudy_bold_14 @255,255 box=515 align=1 vbox=20
-sprite L3 GPOPUP/goldbar @255,282
+sprite L3 GPOPUP/goldbar @255,282 crop 514x0
 text L3 "To build siege weapons, highlight the bar of the siege weapon you are interested in building, then left-click on the right arrow to commission the construction of the siege weapon. You can build a maximum of 12 siege weapons, or as much as the current location's resources allow.\r\n \r\nHighlight a siege weapon and left-click on the left arrow to cancel the construction of that siege weapon type. Left-click on the Confirm button to commence construction, or left-click on Cancel to return to your mission.\r\n\r\nOnly general Alencon can build siege weapons using the country's natural resources." font=Goudy12 Bold Black @255,294 box=514 align=0 gap=2
-sprite L3 GPOPUP/goldbar @255,465
+sprite L3 GPOPUP/goldbar @255,465 crop 514x0
 sprite L3 GPOPUP/b_ot @426,477
 text L3 "CLOSE" font=Goudy14(22) white @426,477 box=172 align=1 vbox=36

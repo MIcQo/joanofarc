@@ -15,15 +15,15 @@ text L2 "Manning and operating siege weapons" font=Goudy12 Bold Black @23,532 bo
 sprite L2 COMMELE2/aw_d_ot @169,572
 sprite L2 COMMELE/mbut_ot @462,616
 text L2 "BACK" font=Goudy12(18) black @462,616 box=100 align=1 vbox=30
-sprite L3 GPOPUP/frame_tl @388,184 dst 48x48
-sprite L3 GPOPUP/frame_t @436,184 dst 515x48
-sprite L3 GPOPUP/frame_tr @951,184 dst 48x48
-sprite L3 GPOPUP/frame_l @388,232 dst 48x372
-sprite L3 GPOPUP/frame_c @436,232 dst 515x372
-sprite L3 GPOPUP/frame_r @951,232 dst 48x372
-sprite L3 GPOPUP/frame_bl @388,604 dst 48x48
-sprite L3 GPOPUP/frame_b @436,604 dst 515x48
-sprite L3 GPOPUP/frame_br @951,604 dst 48x48
+sprite L3 GPOPUP/frame_tl @388,184 crop 48x48 dst 48x48
+sprite L3 GPOPUP/frame_t @436,184 crop 515x48 dst 515x48
+sprite L3 GPOPUP/frame_tr @951,184 crop 48x48 dst 48x48
+sprite L3 GPOPUP/frame_l @388,232 crop 48x372 dst 48x372
+sprite L3 GPOPUP/frame_c @436,232 crop 515x372 dst 515x372
+sprite L3 GPOPUP/frame_r @951,232 crop 48x372 dst 48x372
+sprite L3 GPOPUP/frame_bl @388,604 crop 48x48 dst 48x48
+sprite L3 GPOPUP/frame_b @436,604 crop 515x48 dst 515x48
+sprite L3 GPOPUP/frame_br @951,604 crop 48x48 dst 48x48
 text L3 "Controlling the camera" font=Goudy_bold_20 @432,196 box=523 align=1 vbox=77
 sprite L3 GPOPUP/goldbar @432,272 crop 523x0
 text L2 "Zooming the camera in or out" font=goudy_bold_14 @564,284 box=390 align=0 gap=2 hl

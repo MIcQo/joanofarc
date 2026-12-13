@@ -304,8 +304,8 @@ func spriteQuad(a Assets, c Cmd) (Quad, bool) {
 		}
 	}
 	q.SX2, q.SY2, q.W, q.H = sx2, sy2, dw, dh
-	if c.DstW > 0 && c.DstH > 0 && q.Rot == 0 {
-		q.W, q.H = c.DstW, c.DstH // stretched: the source rectangle is unchanged
+	if c.DstW > 0 && c.DstH > 0 && (q.Rot == 0 || row.Rotation%4 != 0) {
+		q.W, q.H = c.DstW, c.DstH // stretched: the source rectangle is unchanged (sideways-stored sprites too: GPOPUP FRAME_L / FRAME_R)
 	}
 	if c.Clip.W > 0 && q.Rot == 0 {
 		q = clipQuad(q, c.Clip)

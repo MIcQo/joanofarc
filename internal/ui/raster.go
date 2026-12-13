@@ -49,18 +49,25 @@ func blit(dst, src *image.NRGBA, q Quad) {
 				continue
 			}
 			var sx, sy int
+			// u, v: position in the upright (logical) source, stretched to the
+			// destination when the sizes differ.
+			lw, lh := sw, sh
+			if q.Rot%2 == 1 {
+				lw, lh = sh, sw
+			}
+			u, v := dx, dy
+			if q.W != lw || q.H != lh {
+				u, v = dx*lw/q.W, dy*lh/q.H
+			}
 			switch q.Rot % 4 {
 			case 1:
-				sx, sy = dy, sh-1-dx
+				sx, sy = v, sh-1-u
 			case 2:
-				sx, sy = sw-1-dx, sh-1-dy
+				sx, sy = sw-1-u, sh-1-v
 			case 3:
-				sx, sy = sw-1-dy, dx
+				sx, sy = sw-1-v, u
 			default:
-				sx, sy = dx, dy
-				if q.W != sw || q.H != sh { // stretched quad (wipe texture)
-					sx, sy = dx*sw/q.W, dy*sh/q.H
-				}
+				sx, sy = u, v
 			}
 			if q.FlipX {
 				sx = sw - 1 - sx
