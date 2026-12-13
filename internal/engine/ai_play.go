@@ -42,6 +42,9 @@ type aiRuntime struct {
 	hero          int
 	names         []string
 	dt            int // ms of the tick being run
+	// ShiftSteps counts the position steps of SHIFT and the slide executors,
+	// which are not mesh-checked (diagnostics for the on-mesh regression test).
+	ShiftSteps int
 
 	idle2Ch, idle3Ch float32 // GAMEPLAY IDLE2_CH / IDLE3_CH
 
@@ -1221,11 +1224,12 @@ func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 	np := a.pos
 	np[0] += float32(math.Cos(rad)) * spd
 	np[1] += float32(math.Sin(rad)) * spd
+	// An AI body on foot (type 1) is not mesh-checked while it moves: the
+	// physics step 0x6A45A0 skips the substep check 0x6AE610 unless the body
+	// is knocked back, and the executor 0x4BF780 has no mesh test [C i69 Q1];
+	// its polygon is re-derived at frame end (relocateBody).
+	rt.ShiftSteps++
 	if nav := rt.ps.mp.stage.Nav; nav != nil {
-		if nav.FindPolygon(np[0], np[1], np[2], 0) == nil && nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0) != nil {
-			rt.pop(en) // blocked by the mesh edge
-			return
-		}
 		np[2] = nav.GroundHeight(np[0], np[1], np[2])
 	}
 	a.pos = np

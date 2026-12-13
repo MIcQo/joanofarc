@@ -317,6 +317,11 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 					cu.maxH = int(u.BaseMaxHP)
 				}
 				cu.ep, cu.maxE = int(u.Energy), int(u.MaxEnergy)
+				// The damage formula 0x509E90 reads the unit's armour level
+				// +0x15D at hit time (l.36, l.70), so the record (spawn seed,
+				// equip upgrade, carry-over) wins over the type's EArmorId,
+				// which stays the fallback without a record [C i69 Q8].
+				cu.armour = int(u.ArmorLevel)
 			}
 		}
 		// tier (+0x104) = type Ranking (KING 5, GENERAL 4, CAPTAIN 3, CAVALRY 2,
@@ -403,13 +408,16 @@ func (cb *combatSim) refreshStats(cu *cunit) {
 	if u.MaxEnergy > 0 {
 		cu.maxE = int(u.MaxEnergy)
 	}
+	cu.armour = int(u.ArmorLevel) // +0x15D, read at hit time by 0x509E90 [C i69 Q8]
 }
 
 // syncRecord mirrors the stats into the entity record.
 func (cb *combatSim) syncRecord(cu *cunit) {
 	if u, ok := cb.ps.mp.ents.Units.Get(int32(cu.rec)); ok {
 		u.HP, u.BaseMaxHP, u.Energy, u.MaxEnergy = int32(cu.hp), int32(cu.maxH), int32(cu.ep), int32(cu.maxE)
-		u.Defense, u.Morale, u.Leadership, u.ArmorLevel = int16(cu.def), int16(cu.morale), int16(cu.lead), int16(cu.armour)
+		// ArmorLevel (+0x15D) is not written back: the sim never changes it,
+		// the record is its source [C i69 Q8].
+		u.Defense, u.Morale, u.Leadership = int16(cu.def), int16(cu.morale), int16(cu.lead)
 		u.ActionID, u.InvincibilityTimer = int16(cu.action), cu.invinc
 	}
 }

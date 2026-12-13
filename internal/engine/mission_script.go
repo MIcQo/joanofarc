@@ -43,6 +43,9 @@ type missionScript struct {
 	// (weather_sched.go).
 	wx     *weatherSched
 	wxRoll *savecompat.WeatherRoll
+	// posGate is the body side of a position set (missionPreview.setPosGate);
+	// false refuses it. nil accepts every set.
+	posGate func(recno int32, x, y, z float32) bool
 }
 
 // newMissionScript loads the script at path over the host. cfgs adjust the VM
@@ -190,7 +193,13 @@ func (m *missionScript) DeleteUnit(recno int) {
 	m.changes[int32(recno)] = true
 }
 
+// SetUnitPos is set_unit_pos 0x6554F0 -> 0x4FEDF0 -> 0x6AEE40: on an awake
+// body the position is stored only when the body relocates (posGate); a
+// refused set leaves the unit where it was [C i69 Q1].
 func (m *missionScript) SetUnitPos(recno int, x, y, z float64) {
+	if m.posGate != nil && !m.posGate(int32(recno), float32(x), float32(y), float32(z)) {
+		return
+	}
 	m.unitsHost.SetUnitPos(recno, x, y, z)
 	m.markMoved(int32(recno))
 }

@@ -182,7 +182,12 @@ func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	}
 	last := rest[len(rest)-1]
 	to := physics.SecondLeg(rt.Rand, last, st.travel)
+	// 0x4F7BF0 passes start polygon 0, so 0x66CB40 looks it up with 0x66C020
+	// (FindPolygon) and falls back to 0x66C710 (NearestPolygon) [C i69 Q2].
 	start := nav.FindPolygon(last[0], last[1], last[2], 0)
+	if start == nil {
+		start = nav.NearestPolygon(last[0], last[1])
+	}
 	if start == nil {
 		return
 	}

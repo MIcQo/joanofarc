@@ -158,9 +158,11 @@ func (rt *aiRuntime) walkToOrder(en *aiEnt, o *ai.Order, goal [3]float32, reach 
 	return walkMoving, st
 }
 
-// slide moves the actor along heading deg by spd units, staying on the
-// navigation mesh; false when the mesh edge blocks the step.
-func (rt *aiRuntime) slide(en *aiEnt, deg, spd float32) bool {
+// slide moves the actor along heading deg by spd units. The step is not
+// mesh-checked: an AI body on foot (type 1) skips the substep check 0x6AE610
+// of 0x6A45A0 unless knocked back, and its polygon is re-derived at frame end
+// (relocateBody) [C i69 Q1].
+func (rt *aiRuntime) slide(en *aiEnt, deg, spd float32) {
 	a := en.act
 	rad := float64(deg) * math.Pi / 180
 	np := a.pos
@@ -168,15 +170,12 @@ func (rt *aiRuntime) slide(en *aiEnt, deg, spd float32) bool {
 	np[1] += float32(math.Sin(rad)) * spd
 	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
 		if nav := rt.ps.mp.stage.Nav; nav != nil {
-			if nav.FindPolygon(np[0], np[1], np[2], 0) == nil && nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0) != nil {
-				return false
-			}
+			rt.ShiftSteps++
 			np[2] = nav.GroundHeight(np[0], np[1], np[2])
 		}
 	}
 	a.pos = np
 	a.place()
-	return true
 }
 
 // endOrder is the "stop" of 0x4C1480 / 0x4C14E0 / 0x43DA10: the walk stops,
@@ -296,9 +295,7 @@ func (rt *aiRuntime) moveForward(en *aiEnt, o *ai.Order) {
 		}
 		en.action = want
 	}
-	if !rt.slide(en, a.heading, rt.speed(en, gait)*rt.step()) {
-		rt.endOrder(en)
-	}
+	rt.slide(en, a.heading, rt.speed(en, gait)*rt.step())
 }
 
 // ---- MOVE_ON_TRACK 9 (0x4BFD70) -----------------------------------------------------

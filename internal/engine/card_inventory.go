@@ -482,12 +482,18 @@ func (h *hudRuntime) cardPos(ps *playSession) [3]float32 {
 
 // minimapWindow is 0x717A90: the point lies inside the zoom-0 minimap window
 // around the hero (|ftol(x - hx)| < ex/2 and |ftol(y - hy)| < ey/2); true
-// when the minimap has no tiles (minimap off).
+// when the minimap has no tiles (minimap off). 0x717A90 returns 1 when
+// minimap +0xE == 0 (no stage map, the "extents missing" case) or the stage
+// index is invalid, and 0 when the bound unit (the controlled hero, +0x13)
+// is not a valid record (0x428B70), before the window test [C i69 Q8].
 func (h *hudRuntime) minimapWindow(ps *playSession, p [3]float32) bool {
 	wx, wy := h.worldW, h.worldH
 	ex, ey, ok := ui.MinimapZoom0Extents(h.assets, h.stage, wx, wy)
 	if !ok {
 		return true
+	}
+	if !ps.heroRecordValid() {
+		return false
 	}
 	dx, dy := int32(p[0]-ps.pos[0]), int32(p[1]-ps.pos[1])
 	abs := func(v int32) int32 {
@@ -497,6 +503,17 @@ func (h *hudRuntime) minimapWindow(ps *playSession, p [3]float32) bool {
 		return v
 	}
 	return abs(dx) < int32(ex)>>1 && abs(dy) < int32(ey)>>1
+}
+
+// heroRecordValid is 0x428B70 == 0 for the controlled unit: its record slot
+// is valid (not a death test) [C i69 Q8]. Without a population (test rigs)
+// it counts as valid.
+func (ps *playSession) heroRecordValid() bool {
+	if ps.mp == nil || ps.mp.ents == nil {
+		return true
+	}
+	_, ok := ps.mp.ents.Units.Get(ps.recno)
+	return ok
 }
 
 // gameplay is the GAMEPLAY.INI config (STR_HP / DEF_HP and the *_PER steps).

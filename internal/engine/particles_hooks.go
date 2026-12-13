@@ -413,6 +413,10 @@ func (wo *worldObjects) stageFX() {
 }
 
 // terrainBodySkips is the body test of 0x41B640 l.94-109 for a unit at pos.
+// The original reads the stored body polygon +0x20E and floor +0x218 [C i69
+// Q2]. [PORT] Only the played hero reaches this test (terrainScript), and the
+// port keeps no stored polygon for the hero (physics/drive.go looks it up per
+// step and is out of this change's scope), so it looks the polygon up here.
 func terrainBodySkips(nav *world.NavMesh, pos [3]float32) bool {
 	p := nav.FindPolygon(pos[0], pos[1], pos[2], 0)
 	floor := nav.GridHeight(pos[0], pos[1])

@@ -7,6 +7,7 @@ import (
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/world"
 )
 
 // searchOpt carries the extra arguments of 0x6517C0 -> 0x54B480 used by the
@@ -646,9 +647,11 @@ func (rt *aiRuntime) searchRoomExempt(me *aiEnt) bool {
 // scan l.318-340) [C i55 Q1]: an AI searcher (+0x102 != 0: not the directly
 // played hero) that is not exempt rejects a candidate whose walk-mesh
 // polygon lies in another connected component (+0x70, NavMesh Room) of the
-// same mesh. Off-mesh bodies (polygon 0) skip the rule. [PORT] the body
-// polygon +0x20E is FindPolygon at the unit's position (the port keeps no
-// per-body polygon); one stage mesh is loaded, so +0x212 always matches.
+// same mesh. Off-mesh bodies (polygon 0) skip the rule. The polygons are the
+// stored body polygons +0x20E (missionPreview.bodyPolygon) [C i69 Q2]; one
+// stage mesh is loaded, so +0x212 always matches. [PORT] The played hero
+// keeps no stored polygon in the port (physics/drive.go looks it up per
+// step), so a hero candidate falls back to FindPolygon at its position.
 func (rt *aiRuntime) searchRoomSplit(me, c *aiEnt) bool {
 	if me == nil || c == nil || rt.ps == nil || me.rec == int(rt.ps.recno) || rt.ps.mp == nil || rt.ps.mp.stage == nil {
 		return false // the directly controlled unit has +0x102 == 0
@@ -657,11 +660,20 @@ func (rt *aiRuntime) searchRoomSplit(me, c *aiEnt) bool {
 	if nav == nil || rt.searchRoomExempt(me) {
 		return false
 	}
-	a, b := rt.stagePos(me), rt.stagePos(c)
-	pa := nav.FindPolygon(a[0], a[1], a[2], 0)
+	pa := rt.bodyPoly(me)
 	if pa == nil {
 		return false
 	}
-	pb := nav.FindPolygon(b[0], b[1], b[2], 0)
+	pb := rt.bodyPoly(c)
 	return pb != nil && pa.Room != pb.Room
+}
+
+// bodyPoly is the body polygon +0x20E of en: the stored one of a mission
+// actor, else (the played hero) FindPolygon at its position [PORT].
+func (rt *aiRuntime) bodyPoly(en *aiEnt) *world.NavPoly {
+	if en.act != nil {
+		return rt.ps.mp.bodyPolygon(en.act)
+	}
+	p := rt.stagePos(en)
+	return rt.ps.mp.stage.Nav.FindPolygon(p[0], p[1], p[2], 0)
 }

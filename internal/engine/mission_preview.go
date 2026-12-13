@@ -53,8 +53,9 @@ type missionActor struct {
 
 	// Body polygon of the physics body: +0x20E (bodyPoly, nil = off-mesh),
 	// the mesh it belongs to (+0x212, bodyNav) and the floor +0x218
-	// (bodyFloor) [C i68 Q3]; bodyAt is the position it was derived for.
-	// missionPreview.bodyPolygon keeps it current.
+	// (bodyFloor) [C i68 Q3]; bodyAt is the position of the last frame-end
+	// relocation. missionPreview.bodyPolygon reads it, relocateBody keeps it
+	// current.
 	bodyPoly   *world.NavPoly
 	bodyNav    *world.NavMesh
 	bodyFloor  float32
@@ -62,35 +63,85 @@ type missionActor struct {
 	bodySeeded bool
 }
 
-// bodyPolygon returns the body polygon of a (+0x20E, nil = off-mesh) after
-// bringing it up to date: the first call seeds it with FindPolygon(pos, 0)
-// (placement 0x6B0450 uses the global lookup 0x6AAE70 [S stand-in]); a moved
-// body is relocated from its previous polygon (0x6AE8E0, NavMesh.Relocate).
-// The original re-derives it on every position set (0x4FEDF0 -> 0x6AEE40 ->
-// 0x6AE610 -> 0x6AE8E0) and physics step (0x6A45A0 -> 0x6ADFD0); the port
-// relocates once per frame in stepOrders and on demand when the position
-// changed since [S: the cadence of the three 0x6ADFD0 calls is not read].
-// A body whose mesh is no longer the stage's (a stage switch) lost its
-// polygon with the unload clear 0x6AD450 and is looked up afresh, which is
-// what the next relocation from polygon 0 does [C i68 Q2; PORT: the port
-// keeps one stage, so the cleared state is never observed between frames].
+// bodyPolygon returns the stored body polygon of a (+0x20E, nil = off-mesh).
+// An unseeded body (or one whose mesh is no longer the stage's: a stage
+// switch, the unload clear 0x6AD450) is placed first like 0x6B0450: the
+// global search 0x6AAE70 (NavMesh.GlobalPolygon) with r = 0, no same-record
+// drop and no 30.0 test [C i69 Q1]. Otherwise the polygon is the one of the
+// last frame-end relocation: an AI body on foot (type 1) is not relocated
+// while it moves, only by 0x6ADFD0 at the end of the physics frame [C i69
+// Q1], so mid-frame readers see the stored polygon like the original's
+// readers of +0x20E.
 func (mp *missionPreview) bodyPolygon(a *missionActor) *world.NavPoly {
 	if mp == nil || mp.stage == nil || mp.stage.Nav == nil {
 		return nil
 	}
 	nav := mp.stage.Nav
-	switch {
-	case !a.bodySeeded || a.bodyNav != nav:
-		a.bodyPoly = nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
-		a.bodyFloor = 0
-		if a.bodyPoly != nil {
-			a.bodyFloor = nav.PolyHeight(a.bodyPoly, a.pos[0], a.pos[1])
+	if !a.bodySeeded || a.bodyNav != nav {
+		a.bodyPoly, a.bodyFloor = nil, 0
+		if p := nav.GlobalPolygon(a.pos[0], a.pos[1], a.pos[2]); p != nil {
+			a.bodyPoly, a.bodyFloor = p, nav.PolyHeight(p, a.pos[0], a.pos[1])
 		}
-	case a.pos != a.bodyAt:
-		a.bodyPoly, a.bodyFloor = nav.Relocate(a.bodyPoly, a.bodyFloor, a.pos[0], a.pos[1], a.pos[2])
+		a.bodySeeded, a.bodyNav, a.bodyAt = true, nav, a.pos
 	}
-	a.bodySeeded, a.bodyNav, a.bodyAt = true, nav, a.pos
 	return a.bodyPoly
+}
+
+// setPosGate is the body side of a position set 0x4FEDF0 -> 0x6AEE40 at the
+// world point (x, y, z) for the mission actor recno [C i69 Q1]:
+//   - a sleeping body (+0x2AE == 0) takes the position and keeps its polygon;
+//   - an awake body relocates from its stored polygon (rings 0..3, the
+//     same-record global result dropped, so with one mesh a set more than
+//     three rings away fails) and then runs the collision test 0x68DE40; the
+//     position is stored only when both pass, else the polygon is cleared and
+//     the unit stays where it was.
+//
+// [H] Awake is taken as "walking an RTS route" (a.mover != nil): 0x52C490
+// (l.305-350) wakes the body in its state 1 and puts it to sleep in states
+// 2..4 unless the action is a move / fight action, and the state field
+// (+0x22) is not identified. [PORT] 0x68DE40 (building collision) is not
+// ported and passes. Units without an actor (not on the stage) and the
+// played hero (no stored polygon, physics/drive.go) are not gated.
+func (mp *missionPreview) setPosGate(recno int32, x, y, z float32) bool {
+	if mp.stage == nil || mp.stage.Nav == nil {
+		return true
+	}
+	a := mp.actorByRecno(recno)
+	if a == nil || a.mover == nil {
+		return true
+	}
+	mp.bodyPolygon(a) // seed
+	lx, ly := mp.stage.ToLocal(x, y)
+	p, floor := mp.stage.Nav.Relocate(a.bodyPoly, lx, ly, z)
+	if p == nil {
+		a.bodyPoly = nil // the floor is left unchanged
+		return false
+	}
+	a.bodyPoly, a.bodyFloor, a.bodyAt = p, floor, [3]float32{lx, ly, z}
+	return true
+}
+
+// relocateBody is the end-of-frame body update of 0x6A45A0 (l.569-580) for an
+// AI body on foot: when the truncated int position changed since the last
+// relocation (+0x2AC, set per substep l.1147-1152) or the polygon is nil,
+// 0x6ADFD0 relocates from the stored polygon at the final position (rings
+// 0..3, else off-mesh; from nil the global search) and stores polygon and
+// floor [C i69 Q1]. [S] The port compares against the position of the last
+// frame-end call instead of per substep; the two differ only for a body that
+// leaves and re-enters its int cell within one frame. [PORT] Mounted and
+// vehicle bodies (types 6/7, 9-0x11, 0x13), which the original checks every
+// substep, take the same frame-end cadence here.
+func (mp *missionPreview) relocateBody(a *missionActor) {
+	if mp == nil || mp.stage == nil || mp.stage.Nav == nil {
+		return
+	}
+	mp.bodyPolygon(a) // seed
+	nav := mp.stage.Nav
+	moved := int32(a.pos[0]) != int32(a.bodyAt[0]) || int32(a.pos[1]) != int32(a.bodyAt[1]) || int32(a.pos[2]) != int32(a.bodyAt[2])
+	if moved || a.bodyPoly == nil {
+		a.bodyPoly, a.bodyFloor = nav.Relocate(a.bodyPoly, a.pos[0], a.pos[1], a.pos[2])
+	}
+	a.bodyAt = a.pos
 }
 
 // applyMaterialColours writes the evaluated material colours onto the body
@@ -286,6 +337,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 	mp := &missionPreview{world: w, stage: st, script: scenario, music: std.Music}
 	if scenario != nil {
 		mp.ents = scenario.ents
+		scenario.posGate = mp.setPosGate
 	} else {
 		mp.ents = entities.NewWorldEntities()
 	}
@@ -577,8 +629,8 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		}
 		a.place()
 	}
-	for _, a := range mp.actors { // the body polygon follows every moved body (0x6ADFD0)
-		mp.bodyPolygon(a)
+	for _, a := range mp.actors { // end of the physics frame: 0x6ADFD0 for moved bodies
+		mp.relocateBody(a)
 	}
 }
 
@@ -595,7 +647,13 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 	}
 	if pts == nil {
 		nav := mp.stage.Nav
-		start := nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
+		// 0x505DD0 l.302-312 passes the stored body polygon +0x20E (the body's
+		// mesh is the node mesh: one stage); 0x66CB40 falls back to 0x66C020
+		// (FindPolygon) and then 0x66C710 (NearestPolygon) [C i69 Q2].
+		start := mp.bodyPolygon(a)
+		if start == nil {
+			start = nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
+		}
 		if start == nil {
 			start = nav.NearestPolygon(a.pos[0], a.pos[1])
 		}

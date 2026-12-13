@@ -24,16 +24,21 @@ import (
 // the body polygon per actor (missionPreview.bodyPolygon, 0x6AE8E0) [C i68
 // Q3]. Unloading a node clears the polygons of its bodies (0x42AC40 ->
 // 0x449780 -> 0x6AD450), so a unit of an unloaded node makes a normal
-// request, not a share one [C i68 Q2]. There is no self test: a unit guided
-// by itself runs share mode with offset 0 [C i68 Q1].
+// request, not a share one [C i68 Q2]. There is no self test, but a unit
+// guided by itself never occurs: share-flagged orders come only from ORDER
+// 0x661340, which queues the unit's own flag-0 copy first, so 0x4BAC60's
+// same-kind dedupe drops the self-copy [C i69 Q3]. The path is kept as the
+// faithful fallback (share mode with offset 0).
 //
 // The guide-route copy of 0x6AC050 (copyGuidePath) runs when the goal is
 // inside the box of the unit's world node, that node is loaded (node byte
 // +0x43 = stream state, 0 unloaded / 1 loaded) and no track route runs
 // (unit +0x3C9 == 0); status is then `list non-empty ? 1 : 3` [C i67 Q1].
 // The gate is aiRuntime.shareOwnMesh. The port loads only mp.stage, so
-// "loaded" is stage == mp.stage [S i67 Q1; H divergence for multi-node worlds
-// whose neighbour nodes the original streams in within 8000 of the camera].
+// "loaded" is stage == mp.stage [S i67 Q1]. [C divergence, i69 Q7] Scenarios
+// 2-7 have 2 to 10 nodes, and the original loads and simulates every
+// neighbour node within 8000 of the camera pivot (kept within 16000); the
+// port simulates mp.stage only ([PORT] until neighbour stages are streamed).
 
 // shareGoal is the share branch of 0x505DD0 for en guided by guide. ok is
 // false when share mode does not apply (normal request). Otherwise st is
@@ -121,13 +126,16 @@ func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan
 			en.shareGoal = sg
 			// Step 5: 0x422F10 clears the unit's path (+0x432, +0x473) before
 			// the copy or the plan, unless a track route runs [C i68 Q4]. An
-			// empty copy then leaves the unit standing with status 3; a
-			// guide == unit has its own list (src) emptied here [C i68 Q1].
+			// empty copy then leaves the unit standing with status 3 (a
+			// guide == unit, which never occurs [C i69 Q3], would have its
+			// own list emptied here). 0x422F10 zeroes the walker node index
+			// +0x3E6, +0x3EA and the detour-active flag +0x3F2, not the
+			// detour phase +0x3EE or waitInit +0x3FA [C i69 Q6].
 			dropped := false
 			if !rt.trackRouteRuns(en) {
 				dropped = en.act.mover != nil
 				rt.stopWalk(en)
-				rt.moveRequested(en.act, true) // 0x422F10 also resets the detour flag
+				rt.moveRequested(en.act, true) // the +0x3F2 detour flag reset; wait +0x3F6 = +0x3FA (l.453)
 			}
 			var st ai.PathStatus
 			if rt.shareOwnMesh(en, sg) && !rt.onTrack(en) {
@@ -207,8 +215,16 @@ func (rt *aiRuntime) onMesh(en *aiEnt) bool {
 
 // standAfterClear returns a unit whose walk the step-5 clear dropped, and
 // that got no new path, to its idle clip, as the arrival branch of stepOrders
-// does [H i68 Q4: the original's action change after an empty copy is not
-// traced; the clip pick draws from the AI stream].
+// does; the clip pick draws from the AI stream. [H i69 Q6] Neither 0x422F10,
+// the share branch nor the executors' status-3 handling sets an action, and
+// the walker's end-of-path idle (0x52DAA0 l.479-491) does not run on an
+// emptied list, so the original seems to leave the walk action [S]; the
+// visible result is open. [PORT] idle avoids "walking in place" with no
+// mover. Watchpoint that settles it: break at 0x4BEBE9 (return of the 0x505DD0
+// call in 0x4BE770) with AL == 3 for a walking follower whose guide has a
+// non-empty list, then watch for 60 frames unit +0x215 (action), the +0x432
+// count, body (+0x2F5 -> +0x5C -> 0x6AF310) +0x22C / +0x260 (walk slot speed)
+// and unit +0xE / +0x12 (position).
 func (rt *aiRuntime) standAfterClear(en *aiEnt, dropped bool) {
 	a := en.act
 	if !dropped || a == nil || a.mover != nil || a.idle == nil || a.anim == nil || rt.ps == nil || rt.idlePlaying(a) {
@@ -219,13 +235,27 @@ func (rt *aiRuntime) standAfterClear(en *aiEnt, dropped bool) {
 
 // trackRouteRuns is the exception of the step-5 clear: a running track route
 // (+0x3C9 != 0, task 14, list non-empty, node +0x5C != 0) keeps its path [C
-// i68 Q4]. [H] node +0x5C is not modelled in the port and is not tested.
+// i68 Q4]. Node +0x5C is the node's track-set object, allocated on every node
+// load (0x4F2F80, with or without a .trk) and freed and zeroed on unload
+// (0x449780), so non-zero means "node loaded" [C i69 Q4]; the port's one
+// stage is always loaded, so the term is always true here.
 func (rt *aiRuntime) trackRouteRuns(en *aiEnt) bool {
 	return rt.onTrack(en) && rt.RawTask(en.rec) == 14 && en.act != nil && en.act.mover != nil && !en.act.mover.Arrived()
 }
 
+// leggedPlanStart is src[0] of a legged plan (normal branch of 0x505DD0 when
+// the goal is outside the node box or the node is unloaded): the coarse plan
+// 0x66CB40 runs on (x/32, y/32, 0), its header is the truncated start, and
+// 0x66FAA0(32, 1) / 0x66FA00(16, 16, 0) scale and shift it, so the list
+// start is (32*trunc(x/32)+16, 32*trunc(y/32)+16, 0) in world coordinates
+// for the unit position at plan time [C i69 Q4]. Not wired: the port has no
+// coarse (/32 grid) planner yet; convert to stage-local when one exists.
+func leggedPlanStart(wx, wy float32) [3]float32 {
+	return [3]float32{float32(32*int32(wx/32) + 16), float32(32*int32(wy/32) + 16), 0}
+}
+
 // onTrack is the +0x3C9 test of step 6: exactly unit +0x3C9 != 0 (track id),
-// no task or +0x5C test [C i67 Q3b]. The port writes it from the script
+// no task or node +0x5C test [C i67 Q3b]. The port writes it from the script
 // built-ins and MOVE_ON_TRACK only; the order 7/8 4th parameter store, the
 // clear at order end / interrupt and the clear on hit / knock / die actions are
 // not ported yet [C gaps, i67], so it is true only for assigned tracks.
@@ -328,11 +358,12 @@ segments:
 			continue
 		}
 		lastX, lastY := ax, ay
-		// [PORT] The original's loop has no counter (0x6AC050 l.117-184,
-		// 0x6736E0); it terminates on convex polygons [S i68 Q5]. The guard is
-		// unreachable for convex PFD polygons; on hitting it the copy stops
-		// and keeps the appended nodes.
-		for pass := 0; pass < len(nav.Polys)+2; pass++ {
+		// The original's loop has no counter (0x6AC050 l.117-184, 0x6736E0);
+		// it is bounded by the polygon count: the exit t is an exact i32
+		// ratio, identical on the shared side and strictly increasing, so no
+		// polygon repeats [C i69 Q5]. The cap is exact; on hitting it
+		// (unreachable) the copy stops and keeps the appended nodes.
+		for pass := 0; pass < len(nav.Polys); pass++ {
 			r, next, cx, cy := nav.Walk(poly, ax, ay, bx, by)
 			switch r {
 			case world.WalkInside:
