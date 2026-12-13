@@ -112,3 +112,20 @@ func TestWeatherSchedFrameLength(t *testing.T) {
 		t.Fatalf("stop minute %v (2 ms) vs %v (33 ms)", a, b)
 	}
 }
+
+// i63 Q2.4: the stop edge turns the rain flag off on the same tick, so the
+// ambience situation (0x41BF10(1) -> channel 0 RAIN row) drops the rain at
+// once; the weather object's +4 loop handle is never set in the original, so
+// there is no separate rain loop to stop.
+func TestRainStopDropsRainFlagSameTick(t *testing.T) {
+	sc := &missionScript{wx: rainSched(600)}
+	ps := &playSession{mp: &missionPreview{script: sc}}
+	g := rng.New(4)
+	if st, _ := sc.wx.step(600, 0, false, g); !st[0] || !ps.raining() {
+		t.Fatal("rain starts")
+	}
+	sc.wx.k[0].remain = 0.5
+	if _, sp := sc.wx.step(601, 0, false, g); !sp[0] || ps.raining() {
+		t.Fatal("the stop tick must clear the rain flag")
+	}
+}

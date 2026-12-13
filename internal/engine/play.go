@@ -128,6 +128,10 @@ type playSession struct {
 	alert          hudAlert                // hero-strip hit alert (hud_alert.go)
 	mm             minimapState            // minimap zoom, fog and territory pings (minimap_play.go)
 
+	// switchRTS: the switch runs inside the RTS exit 0x4404C0, where ctl[4]
+	// is still 4, so 0x432300 takes its RTS branch (rebindState).
+	switchRTS bool
+
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
 	drift     bool
 	moveAngle float32
@@ -548,7 +552,9 @@ func (ps *playSession) tick(dtMs int) {
 			// static party table 0x9F861C, so 0x42FF90 refuses them and no
 			// switch runs [C i56 row 3].
 			if i := ps.rts.LastHero; i >= 1 && i <= 4 {
+				ps.switchRTS = true
 				ps.switchHero(i)
+				ps.switchRTS = false
 			}
 			ps.rts.LastHero = 0
 			ps.rtsExitReset()

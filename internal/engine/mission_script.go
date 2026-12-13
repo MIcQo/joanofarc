@@ -299,7 +299,7 @@ func (ps *playSession) afterLoad() {
 	// 0x41EA60 -> 0x4A5970 -> 0x689D00(0): every weather emitter stops.
 	ps.weatherFXEdge(0, false)
 	ps.weatherFXEdge(1, false)
-	ps.recno = sc.playHero
+	ps.adoptLoadedHero(sc.playHero)
 	ps.rts.Heroes[input.ActHero1] = ps.recno
 	if ps.audio != nil && ps.audio.Sys != nil {
 		ps.audio.Sys.SetMainChar(int(ps.recno)) // footsteps and MAIN_CHAR rows follow the loaded hero
