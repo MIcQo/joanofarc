@@ -261,8 +261,12 @@ func Format(tmpl string, args ...any) string {
 		case 's':
 			fmt.Fprint(&b, arg)
 		case 'j':
+			// Out of range prints the LAST alternative [C: i64 D1,
+			// corrects i30c/i35 "nothing"].
 			if v := toInt(arg); v >= 1 && v <= len(alts) {
 				b.WriteString(alts[v-1])
+			} else if len(alts) > 0 {
+				b.WriteString(alts[len(alts)-1])
 			}
 		case 'p':
 			if v := toInt(arg); v == 0 || v == 1 {

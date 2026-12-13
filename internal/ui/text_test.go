@@ -34,8 +34,8 @@ func TestFormatGrammar(t *testing.T) {
 		{"%1,4f", []any{12345.0}, "12,345"},
 		{"%1s's Inventory", []any{"Joan"}, "Joan's Inventory"},
 		{months + " %1d, %3,4d", []any{8, 5, 1429}, "May 8, 1429"},
-		{"[%1j{a|b}]", []any{3}, "[]"},
-		{"[%1j{a|b}]", []any{0}, "[]"},
+		{"[%1j{a|b}]", []any{3}, "[b]"}, // i64 D1: last alternative
+		{"[%1j{a|b}]", []any{0}, "[b]"},
 		{"%1p{one|many}", []any{0}, "one"},
 		{"%1p{one|many}", []any{1}, "one"},
 		{"%1p{one|many}", []any{2}, "many"},

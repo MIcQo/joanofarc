@@ -55,18 +55,33 @@ type ObjectItemSpec struct {
 	Treasure  int  // container content: item.res row (0 = none)
 	Level     int  // treasure level
 	HP        int32
+	// Wall (class 4) only [C i64 F1]: ItemTypeIdx is the STD.SET ITEMTYPE
+	// index (type +0x02, record +0x4C), ModelLevel the starting level
+	// (type +0x62 -> base +0x52, record +0x4E) and Margin0 the type +0x67
+	// copy written at tail +0x0C.
+	ItemTypeIdx uint16
+	ModelLevel  int
+	Margin0     int32
 }
 
 // ObjectItemClassKnown reports the classes the section 10 reader knows.
 func ObjectItemClassKnown(class uint16) bool {
 	_, ok := DefaultItemExtraSizes[class]
 	_, tpl := itemTemplates[class] // a class the reader knows still needs a fresh-save template
+	tpl = tpl || class == ItemClassWall
 	return ok && tpl
 }
 
 // NewObjectItem builds the section 10 snapshot of a CreateObject item.
 func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 	h, ok := itemTemplates[s.Class]
+	if s.Class == ItemClassWall {
+		// No retail wall record was captured: the base is the class 3
+		// template with category, ITEMTYPE index and level replaced [H: the
+		// remaining base bytes equal the class 3 ones; i64 F1 fixes only the
+		// tail].
+		h, ok = itemTemplates[3], true
+	}
 	if !ok {
 		return ItemSnapshot{}, fmt.Errorf("savecompat: no item template for class %d", s.Class)
 	}
@@ -98,6 +113,11 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 	if s.Open || (s.Class == 1 && s.Nation == 0) || s.Class == 11 {
 		b[itemRecOffOpen] = 2
 	}
+	if s.Class == ItemClassWall {
+		put16(b, itemRecOffCat, ItemClassWall)
+		put16(b, itemRecOffCat+2, s.ItemTypeIdx)
+		put16(b, itemRecOffCat+4, uint16(s.ModelLevel))
+	}
 	if s.Class == 10 {
 		put32(b, itemRecOffDamage, uint32(s.Damage))
 		put32(b, itemRecOffDef, uint32(s.Defense))
@@ -112,6 +132,16 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 		put16(it.Extra, 0, uint16(s.Treasure))
 		put16(it.Extra, 2, uint16(s.Level))
 		it.Extra[7] = 1
+	case ItemClassWall:
+		// WALL tail 0x2D (writer 0x481A70) [C i64 F1]: +0x00 unused, +0x04
+		// HP, +0x08 max HP (both type +0x5E), +0x0C type +0x67 copy; the
+		// ghost / add-model pointers and stages, the fade and nav-box flags,
+		// the invulnerable byte and the i_wall.cpp buffer start 0 (+0xE4
+		// becomes 1 on the first tick; either value loads the same way).
+		it.HasExtra, it.Extra = true, make([]byte, 0x2D)
+		put32(it.Extra, 4, uint32(s.HP))
+		put32(it.Extra, 8, uint32(s.HP))
+		put32(it.Extra, 0xC, uint32(s.Margin0))
 	case 2, 3: // hit points, max hit points
 		it.HasExtra, it.Extra = true, make([]byte, 0xC)
 		put32(it.Extra, 0, uint32(s.HP))

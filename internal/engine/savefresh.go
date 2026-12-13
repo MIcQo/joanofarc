@@ -151,6 +151,18 @@ func stageObjectItems(vf *vfs.FS, w *world.World) (out []stageObjectItem, skippe
 				Damage: int32(ty.Damage), Defense: int32(ty.Defense), Duration: int32(ty.Duration), Open: ty.OpenWithInteract,
 				HP: objectHP(class, ty),
 			}
+			if class == savecompat.ItemClassWall {
+				spec.ModelLevel = len(ty.Proto.Levels)
+				if len(ty.Proto.Levels) > 0 {
+					spec.Margin0 = int32(ty.Proto.Levels[0].Margin)
+				}
+				for i, r := range std.ItemType {
+					if strings.EqualFold(r.Type, ty.Proto.ItemType) || strings.EqualFold(r.Type, ty.ItemType) {
+						spec.ItemTypeIdx = uint16(i + 1)
+						break
+					}
+				}
+			}
 			if class == 10 && o.Treasure != "" && !strings.EqualFold(o.Treasure, "none") && cat != nil {
 				if id := cat.IDByCode(o.Treasure); id > 0 {
 					spec.Treasure = id
@@ -194,7 +206,7 @@ func modelPath(ty resources.ObjectType, o resources.StageObject) string {
 // types' keys.
 func objectHP(class int, ty resources.ObjectType) int32 {
 	switch class {
-	case 1, 2, 3:
+	case 1, 2, 3, 4:
 		return int32(ty.Proto.HP)
 	}
 	return 0
