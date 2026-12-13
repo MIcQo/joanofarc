@@ -458,7 +458,7 @@ func (fx *particleFX) modelParticles(out []rendering.RenderPlane, ps *rendering.
 		if !d.IsSmo || q.Live() == 0 || d.Model == "" {
 			continue
 		}
-		m := fx.wo.model(d.Model+".SMO", "model")
+		m := fx.wo.modelTex(d.Model+".SMO", "model", "texture/particle") // the particle textures live in texture\\particle
 		if m == nil {
 			continue
 		}

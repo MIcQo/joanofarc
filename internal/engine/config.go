@@ -38,10 +38,24 @@ type Config struct {
 	// skip_movies, -skip-movies); off by default, set by tests.
 	SkipMovies bool
 
+	// Video holds the Go-side video switches.
+	Video VideoConfig
+
 	DevFlags DevFlags
 	Rules    rules.Rules
 
 	Controls ControlsConfig
+}
+
+// VideoConfig is the [video] section.
+type VideoConfig struct {
+	// LightningFlashGamma swaps the screen gamma ramp to LG_G (2.0) during a
+	// lightning flash, as the original's SetGammaRamp does in exclusive full
+	// screen (0x68C440). Off by default [PORT]: a full-frame gamma swap is a
+	// harsh flash on a windowed desktop; the CONFIG brightness / contrast /
+	// gamma ramp is applied either way. The flash still marks the bolt as
+	// flashing (the thunder timing and the Lightning light stage need it).
+	LightningFlashGamma bool
 }
 
 // ControlsConfig selects the DEFAULTK control scheme and stores remapped
@@ -118,6 +132,9 @@ func MarshalTOML(cfg Config) []byte {
 	fmt.Fprintf(&buf, "log_level = %s\n", strconv.Quote(cfg.LogLevel))
 	fmt.Fprintf(&buf, "fixed_tick = %t\n", cfg.FixedTick)
 	fmt.Fprintf(&buf, "skip_movies = %t\n\n", cfg.SkipMovies)
+
+	fmt.Fprintf(&buf, "[video]\n")
+	fmt.Fprintf(&buf, "lightning_flash_gamma = %t\n\n", cfg.Video.LightningFlashGamma)
 
 	fmt.Fprintf(&buf, "[devflags]\n")
 	fmt.Fprintf(&buf, "mixed_vp = %t\n", cfg.DevFlags.MixedVP)
@@ -294,6 +311,12 @@ func applyTOMLField(cfg *Config, section, key, val string) error {
 		v, err := parseBool()
 		if err == nil {
 			cfg.FixedTick = v
+		}
+		return err
+	case "video.lightning_flash_gamma":
+		v, err := parseBool()
+		if err == nil {
+			cfg.Video.LightningFlashGamma = v
 		}
 		return err
 	case "engine.skip_movies":

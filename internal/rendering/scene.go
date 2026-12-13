@@ -396,7 +396,7 @@ func (s *Scene) renderToTarget(
 	light := s.resolveActiveLight(minute, weather, r)
 	stats.ActiveLightStage = light.StageName
 	if s.Fog != nil {
-		s.Fog.Update(light.FogEnd, minute, weather == WeatherRain || weather == WeatherSnow, dt*1000)
+		s.Fog.Update(light.FogEnd, minute, weather == WeatherRain || weather == WeatherSnow || weather == WeatherLightning, dt*1000)
 		light.FogStart, light.FogEnd = s.Fog.Start, s.Fog.End
 		cam.Near, cam.Far = MissionNearPlane, s.Fog.Far
 	}

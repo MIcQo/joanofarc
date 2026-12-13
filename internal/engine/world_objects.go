@@ -163,6 +163,7 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	out = wo.groundItemPlanes(out)
 	out = wo.fx.planes(out, wo.pv.cull.camera(wo.pv), &wo.pv.cull)
 	out = wo.selectionPlanes(out) // render_select.go
+	out = wo.shotPlanes(out)      // arrows and siege shots in flight (shot_draw.go)
 	out = wo.lightningPlanes(out) // thunder bolts and flash (render_lightning.go)
 	out = wo.glowPlanes(out)      // object glows (glow_play.go)
 	out = wo.grassPlanes(out)
@@ -221,11 +222,20 @@ func (wo *worldObjects) close() {
 
 // model loads (once) a .SMO or .AM1 model by name, searching dir first.
 func (wo *worldObjects) model(name, dir string) *weaponModel {
+	return wo.modelTex(name, dir)
+}
+
+// modelTex is model with extra texture directories searched first for a
+// rigid model's textures (the cache is keyed by them too).
+func (wo *worldObjects) modelTex(name, dir string, texDirs ...string) *weaponModel {
 	name = strings.TrimSpace(name)
 	if name == "" || strings.EqualFold(name, "none") {
 		return nil
 	}
 	key := strings.ToLower(dir + "|" + name)
+	if len(texDirs) > 0 {
+		key += "|" + strings.ToLower(strings.Join(texDirs, ","))
+	}
 	if m, ok := wo.models[key]; ok {
 		return m
 	}
@@ -261,7 +271,14 @@ func (wo *worldObjects) model(name, dir string) *weaponModel {
 		}
 	default:
 		if smo, _, err := resources.LoadSMO(wo.e.FS, name, dir); err == nil {
-			m = &weaponModel{rigid: rendering.UploadRigidModel(dev, ss.Scene, smo, ss.ResolveTexture)}
+			res := ss.ResolveTexture
+			if len(texDirs) > 0 && res != nil {
+				base := ss.ResolveTexture
+				res = func(n string, extra ...string) platform.TextureID {
+					return base(n, append(append([]string(nil), texDirs...), extra...)...)
+				}
+			}
+			m = &weaponModel{rigid: rendering.UploadRigidModel(dev, ss.Scene, smo, res)}
 		}
 	}
 	wo.models[key] = m

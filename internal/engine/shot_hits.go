@@ -142,7 +142,8 @@ func (cb *combatSim) launchShot(s *cunit, fam int, to [3]float32) bool {
 	}
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.Solve(name, prm, from, to)
-	cb.shots = append(cb.shots, &shot{pr: physics.NewProjectile(name, prm, from, l), shooter: s.rec, origin: cb.pos(s), fam: fam})
+	pr := physics.NewProjectile(name, prm, from, l)
+	cb.shots = append(cb.shots, &shot{pr: pr, shooter: s.rec, origin: cb.pos(s), fam: fam, model: cb.shotModelName(s), dir: pr.Velocity})
 	cb.Shots++
 	return true
 }

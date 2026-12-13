@@ -126,6 +126,11 @@ func DefaultLightState() ActiveLightState {
 // behaviour, not an enhancement).
 func (lc *LightController) Evaluate(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
 	_ = r
+	if weather == WeatherLightning {
+		// i58 Q9: the Lightning stage swaps only the scatter record (fog /
+		// clear colour 0x614760, sky 0x5EBAC0); sun and ambient stay.
+		return lc.withLightningScatter(lc.Evaluate(minute, WeatherNone, r))
+	}
 	if weather != WeatherNone {
 		if st, ok := lc.resolveStage(weather.StageName(), true); ok {
 			return st
@@ -155,9 +160,24 @@ func (lc *LightController) Evaluate(minute float32, weather WeatherOverride, r r
 	return lerpLightState(prev, cur, t)
 }
 
+// withLightningScatter replaces the fog colour and scatter constants of st
+// by those of the special.lgt "Lightning" stage (unchanged when absent).
+func (lc *LightController) withLightningScatter(st ActiveLightState) ActiveLightState {
+	if lc == nil {
+		return st
+	}
+	if ls, ok := lc.resolveStage(WeatherLightning.StageName(), true); ok {
+		st.FogColor, st.Scatter = ls.FogColor, ls.Scatter
+	}
+	return st
+}
+
 // EvaluateSnap is the 0x4A5630 path (mission load / time jump): the stage of
 // the last schedule entry whose start time <= minute, no interpolation.
 func (lc *LightController) EvaluateSnap(minute float32, weather WeatherOverride) ActiveLightState {
+	if weather == WeatherLightning {
+		return lc.withLightningScatter(lc.EvaluateSnap(minute, WeatherNone))
+	}
 	if weather != WeatherNone {
 		if st, ok := lc.resolveStage(weather.StageName(), true); ok {
 			return st

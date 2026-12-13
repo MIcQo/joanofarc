@@ -30,6 +30,9 @@ type lightningRT struct {
 	// CONFIG gamma seen.
 	cfg      func() (bright, contrast, gamma float32)
 	cfgGamma float32
+	// flashGamma lets the flash gamma LG_G reach the scene ramp (config
+	// video.lightning_flash_gamma, off by default [PORT]).
+	flashGamma bool
 }
 
 // newLightningRT seeds the screen ramp with the CONFIG video values
@@ -61,8 +64,47 @@ func (lt *lightningRT) sceneRamp() *rendering.GammaRamp {
 			lt.cfgGamma, lt.l.Gamma = g, g
 		}
 	}
-	lt.ramp.Gamma = rendering.ClampGamma(lt.l.Gamma)
+	g := lt.l.Gamma
+	if !lt.flashGamma {
+		g = lt.cfgGamma // [PORT] the flash gamma swap is off: only the CONFIG gamma applies
+	}
+	lt.ramp.Gamma = rendering.ClampGamma(g)
 	return &lt.ramp
+}
+
+// worldFrozen reports that the world tick is not running (pause speed 0, the
+// close confirmation, a paused script driver, a stopped script).
+func (ps *playSession) worldFrozen(e *Engine) bool {
+	if e != nil && (e.Paused() || e.CloseConfirm) {
+		return true
+	}
+	if ps.mp == nil {
+		return false
+	}
+	if sc := ps.mp.script; sc != nil {
+		if sc.failure != nil || (sc.driver.Paused != nil && sc.driver.Paused()) {
+			return true
+		}
+	}
+	return false
+}
+
+// shutdownLightning is 0x68C6C0: the gamma of every flashing bolt is restored
+// and those bolts are deleted; the others stay (and stay drawn).
+func (ps *playSession) shutdownLightning() {
+	lt := ps.lightning
+	if lt == nil {
+		return
+	}
+	lt.l.Shutdown()
+	vis := lt.Visible[:0]
+	now := uint32(ps.mm.clock)
+	for i := range lt.l.Bolts {
+		if lt.l.Bolts[i].Start <= now {
+			vis = append(vis, &lt.l.Bolts[i])
+		}
+	}
+	lt.Visible = vis
 }
 
 // lightningCamera converts the session camera pose to the bolt placement
@@ -166,6 +208,13 @@ func (wo *worldObjects) lightningPlanes(out []rendering.RenderPlane) []rendering
 		return out
 	}
 	lt := ps.lightning
+	if ps.worldFrozen(wo.e) {
+		// 0x4D48F0 calls 0x68C6C0 while the world is not running (DAT_00A500D2
+		// == 0): the flash gamma is restored and the flashing bolts deleted.
+		// [PORT] the same for the movie / quit-confirm / failed-script freezes
+		// of the world tick.
+		ps.shutdownLightning()
+	}
 	sc.Ramp = lt.sceneRamp()
 	if len(lt.Visible) == 0 {
 		return out
