@@ -292,7 +292,7 @@ func (ps *playSession) mountLinked(a, b int) bool {
 // mountedBlockSkid is the mounted branch of the 0x52DAA0 block event: a
 // blocked unit that rides (0x430190) runs the stop skid 0x4533E0 instead of
 // the idle reset; STOP_CC (DAT_00A3CCE4) picks the gallop skid variant.
-// [H] AI movers carry no horse velocity: the walk branch's velocity clear
+// [H] (i57 r40) AI movers carry no horse velocity: the walk branch's velocity clear
 // is counted only; the mount action is taken as walk (0x0A: the mover has
 // no gait); the roll uses the AI stream.
 func (rt *aiRuntime) mountedBlockSkid(a *missionActor) {

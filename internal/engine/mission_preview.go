@@ -51,11 +51,14 @@ type missionActor struct {
 type unitWeapon struct {
 	mesh *weaponModel
 	bone string
+	// slotB: the item sits in hand slot B (+0x1BF: shield or bow), else in
+	// slot A (+0x1BD: the primary weapon) [C i43].
+	slotB bool
 }
 
 // loadUnitWeapons uploads the default equipment of def: primary weapon and
 // secondary (shield). Skinned .AM1 items (bows, swords) are drawn in the rest
-// pose at the attach bone [H].
+// pose at the attach bone [H] (i57 r33).
 func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.ItemCatalogue, def resources.UnitDef) []unitWeapon {
 	if items == nil {
 		return nil
@@ -72,7 +75,7 @@ func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.Item
 			continue
 		}
 		if wm := cache.load(name); wm != nil {
-			out = append(out, unitWeapon{mesh: wm, bone: bone})
+			out = append(out, unitWeapon{mesh: wm, bone: bone, slotB: key != "pweaponid"})
 		}
 	}
 	return out

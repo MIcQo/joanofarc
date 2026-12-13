@@ -440,10 +440,31 @@ func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missio
 				m.Slide.Close()
 			}
 		}
-		return true // [H] the armory, drawn on top, takes the input alone while open
+		return true // 0x6BB420 returns 1 while the armory is open: the chain stops [C i57 row 39]
 	}
-	// The barrack and the workshop poll their own widgets each frame, so one
-	// key reaches both when both are open [S].
+	// Input chain 0x52F930 mode 9: the armory 0x6BB420, ..., the barrack
+	// 0x6BF630, then the workshop 0x6EC480. A handler returns 1 while its
+	// screen is open and the chain stops, so with both open the barrack takes
+	// the input alone that frame [C i57 row 39].
+	if m := e.bk; m != nil {
+		m.HoverRow, m.Hover, m.Pressed = -1, "", pressed
+		if m.Slide.Interactive() {
+			m.HoverRow = hoverRow(len(m.Rows))
+			id := hit(ui.BarrackButtons(h.assets, m))
+			m.Hover = id
+			switch {
+			case esc || (click && id == ui.FacCancel):
+				m.Slide.Close()
+			case enter || (click && id == ui.FacOK):
+				h.barrackConfirmModel(sc, ps, e.bkFac, m)
+				m.Slide.Close()
+			case click:
+				facArrowClick(id, m.Add, m.Remove)
+			}
+		}
+		m.Slide.SetHover(m.HoverRow)
+		return true // 0x6BF630 returns 1 while the barrack is open: no workshop input
+	}
 	if m := e.ws; m != nil {
 		m.HoverRow, m.Hover, m.Pressed = -1, "", pressed
 		switch {
@@ -466,24 +487,6 @@ func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missio
 				m.Slide.Close()
 			case click && id == ui.FacHelp:
 				m.Help = ui.WorkshopHelpPopup(h.assets, h.desFile(ui.WorkshopHelpFile(m.Mode)))
-			case click:
-				facArrowClick(id, m.Add, m.Remove)
-			}
-		}
-		m.Slide.SetHover(m.HoverRow)
-	}
-	if m := e.bk; m != nil {
-		m.HoverRow, m.Hover, m.Pressed = -1, "", pressed
-		if m.Slide.Interactive() {
-			m.HoverRow = hoverRow(len(m.Rows))
-			id := hit(ui.BarrackButtons(h.assets, m))
-			m.Hover = id
-			switch {
-			case esc || (click && id == ui.FacCancel):
-				m.Slide.Close()
-			case enter || (click && id == ui.FacOK):
-				h.barrackConfirmModel(sc, ps, e.bkFac, m)
-				m.Slide.Close()
 			case click:
 				facArrowClick(id, m.Add, m.Remove)
 			}

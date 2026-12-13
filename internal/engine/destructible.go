@@ -267,7 +267,14 @@ func (cb *combatSim) meleeStructures(a *cunit, hs *animation.HitScript) {
 	}
 }
 
-// arrowZBand is the height above a structure in which an arrow hits it [H].
+// arrowZBand is the height above a structure in which an arrow hits it [H]
+// (i57 r21: WRONG, not ported). The original 0x68DE40 has no band: items
+// with an actor, class not 8..12, 0x4A4050(type) or NeedCollision, within a
+// planar 1000, go through the shape test 0x6A1BB0 by model +0xB8 kind x
+// model +0x28 scale. The kind is the .pro CollisionType (32 shipped .pro,
+// all Box3d) over the default sphere 0x41E850 sets (model header centre
+// +0x34 and radius +0x40); which structure models get that default is not
+// read, so a .pro-only shape would drop arrow hits on every wall.
 const arrowZBand = 300
 
 // arrowStructure tests an arrow step against the structures that react to

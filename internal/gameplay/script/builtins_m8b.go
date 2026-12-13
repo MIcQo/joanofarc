@@ -479,7 +479,8 @@ func registerM8b(r Registry) {
 		// The cycling over the four hero types (JOAN_OF_ARC ...) and the
 		// camera/HUD hand-over belong to the controller, which the script host
 		// does not own: the request is recorded and the original's result (1)
-		// returned. [H] for the target selection.
+		// returned. The target selection is the engine's switchTarget
+		// (hero_t5.go), the 0x432300 gates of i53 r54 [C i57 row 15].
 		m := misc(c)
 		m.SwitchRequests = append(m.SwitchRequests, a.Int(0))
 		if g, ok := c.Host.(GameHost); ok {

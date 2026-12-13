@@ -14,7 +14,7 @@ import (
 // lights draws nothing. The value is the linear attenuation ATT1 (light
 // +0x4C) of every light of the group.
 //
-// [H] Not visible yet: the port does not draw the stage point lights, so
+// [H] (i57 r57) Not visible yet: the port does not draw the stage point lights, so
 // the values feed nothing but the shared random stream.
 
 // lightGroup is one group record and its light count.

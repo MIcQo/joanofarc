@@ -138,6 +138,8 @@ Family index -> prefix:
 Record field (`0x498E90`) <- tag: `+0x32` <- TL (lifetime, ms), `+0x36` <- DL (planar travel-distance limit, not a delay; i33 section 1), `+0x3A` <- M (mass), `+0x3E` <- MXD (max distance), `+0x42` <- MND (min distance), `+0x46` <- TR, `+0x4A` <- FC (force constant), `+0x4E` <- AV (average velocity), `+0x52` <- GL (gravity level). ZE is stored separately (`DAT_00A39D8C` etc.) and is only used in the loader's derived values (`d48 = sqrt(2*GL*9.81*ZE/46.1)`, `d30 = ftol(...)`, with `GL == 0 -> d48 = 0, d30 = TL`). Those derived values were not traced further.
 
 **Launch (live code is `0x5133E0`; `0x4945C0` is a stale duplicate that has no code callers, only a call from the CRT-adjacent region `0x7C7AB0`, and its family cases do not match `0x498E90`. Do not use its floors.)**
+
+> Correction 2026-12-13 (i57 Q3b, [C]): `0x4945C0` is not dead: the non-hero shooter aim in `0x7C7AB0` case 0x32 (family 0) and case 0x30 (family 1) calls it, and it switches on the family and calls `0x496D40` with that family's GAMEPLAY.RES globals (family 0: ARW_M, ARW_MXD, ARW_MND, ARW_AV, ARW_GL, floor 0). "Stale duplicate" holds only for the projectile launch path (`0x5133E0` is the live one there).
 `0x5133E0(proj, targetHandle, dirVec(param_3), yaw(param_4), pitch(param_5), ox, oy, oz)`:
 1. Spawn point = the unit's weapon socket (`0x5AC7E0`/`0x60EF80` model matrix) + (ox, oy, oz) (+ extra for hero types 4/5).
 2. Per family:

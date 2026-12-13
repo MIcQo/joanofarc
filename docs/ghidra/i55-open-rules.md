@@ -49,6 +49,8 @@ Read-only study of joan.exe (text dump `~/ghidra-dump/joan`, `dq.py`, `dis.sh`).
 `q0 = (ftol(x - 1.0), ftol(y - 1.0), ftol(z - 16.0 - 1.0))`, `q1 = (ftol(x + 1.0), ftol(y + 1.0), ftol(z + 16.0 + 1.0))`.
 The radius is not used for the box. It goes only to the per-polygon test 0x6718C0.
 
+> Correction 2026-12-13 (i57 Q3c, [C]): z is boxed (0x6752C0 tests all three axes), but shipped terrain (flag 0) polygons have every point at z = 0 in 23,918 of 24,849 cases (the PFD loader 0x670980 rebuilds the box from the points via 0x663CB0), so a 1:1 FindPolygon finds terrain only when the query z is within 17 of 0; its only caller 0x66CB40 falls back to NearestPolygon 0x66C710 (no box). The z box in the Go spec below must not be added to the terrain query: the `nav.go:429` [PORT] (z not boxed) is a justified deviation, and the ±17 box stays only in a 1:1 port that keeps the fallback.
+
 **EVIDENCE.** dis 0x66C0FA..0x66C1B2: `flds 0x10(%ebp); fsubs 0x9DBE90 (16.0); fsubs 0x9CF784 (1.0); call __ftol` (z min), `flds 0xC; fsubs 1.0; ftol` (y), `flds 0x8; fsubs 1.0; ftol` (x). Pushed z, y, x, then `0x4EEB80(x, y)` + `0x66A4B0(x, y, z)` build q0 at -0x20. The same with `fadds` builds q1 at -0x2C. Then `0x6752C0(q0, q1, list)` on root `0x637DA0(tree, 1)`. __ftol truncates toward zero. x87 extended precision, then truncated.
 0x6752C0 tests all three axes: `(nmin <= q0 <= nmax) || (q0 <= nmin <= q1)` per axis.
 

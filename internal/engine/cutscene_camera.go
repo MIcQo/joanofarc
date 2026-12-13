@@ -157,8 +157,9 @@ func buildCutTrack(tpl *resources.CameraTrack, cur, to input.Pose) resources.Cam
 // when a pause interface finishes opening: an active cut scene ends at once
 // (state 0, not busy, ctl+0x744 cleared, no wipe or bars). The scenario brief
 // opened right after end_cut_scene_2 + WAIT{black_screen} therefore appears on
-// the scene, not under the state-7 black quad [C i26]. [H] applied when the
-// brief opens (the original waits for the open transition to finish); other
+// the scene, not under the state-7 black quad [C i26]. [PORT] applied when
+// the brief opens; the original runs 0x6CDFA0 when the page manager 0x6F2340
+// sees the open transition finish (i52 r26, i57 row 30); other
 // modal interfaces (buy, letter) are not decoded.
 func abortCutScene(ws *gscript.WorldState) {
 	c := &ws.Cut

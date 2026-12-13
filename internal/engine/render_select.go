@@ -13,7 +13,7 @@ import (
 // scene. The model keeps the SMO loader's default material.
 
 // selectionPlanes appends the indicator of every selected unit drawn this
-// frame. [H] the indicator is drawn with the actor's root matrix (position,
+// frame. [H] (i57 r50) the indicator is drawn with the actor's root matrix (position,
 // heading and unit scale); the node's own transform is the identity.
 func (wo *worldObjects) selectionPlanes(out []rendering.RenderPlane) []rendering.RenderPlane {
 	pv := wo.pv

@@ -191,17 +191,6 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 		}
 	}
 	border := fmt.Sprintf("z%db", m.Zoom)
-	if hr == 0 {
-		// 0x71B520 returns the border record z<n>b when no tile holds the hero, and
-		// that one tile replaces the hero tile [C: i37 sec 11.3]. [H] the border has
-		// no world extent, so it is blitted whole at the panel origin.
-		if bw, bh, ok := sizeOf(a, table, border); ok {
-			rot := ((m.Rotation % 4) + 4) % 4
-			out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD, Table: table, Sprite: border, X: panel.X, Y: panel.Y,
-				SrcX: 0, SrcY: 0, CropW: min(bw, panel.W), CropH: min(bh, panel.H), Turn: minimap.TurnCW(rot), Clip: panel, Color: White})
-		}
-		return out
-	}
 	left := l.W - int(minimap.PanelRightIn)
 	rot := ((m.Rotation % 4) + 4) % 4
 	turn := minimap.TurnCW(rot)
@@ -219,11 +208,24 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 			SrcX: sx0, SrcY: sy0, CropW: sx1 - sx0 + 1, CropH: sy1 - sy0 + 1, Turn: turn, Clip: panel, Color: White})
 	}
 	name := tileName(m.Zoom, hr, hc)
+	if hr == 0 {
+		// 0x71B520 returns the border record z<n>b when no tile holds the hero,
+		// and that record replaces the hero tile [C: i37 sec 11.3]. Its world
+		// rect is zero (0x71B6A0 memsets the records and fills the rect only
+		// for tiles), so the transform divides by integer 0 and __ftol gives
+		// 0x80000000, low 16 bits 0: cx = cy = 0 and the window is
+		// (-100, -100, 99, 99). The border's top-left 100x100 block lands at
+		// the panel centre, and the neighbours follow the tile path [C i57 D6].
+		name = border
+	}
 	tw, th, ok := size(name)
 	if !ok {
 		return out
 	}
-	win := minimap.TileWindow(hx, hy, x0, x1, yTop, yBot, tw, th)
+	win := minimap.Window{U4: -100, U5: -100, U6: 99, U7: 99}
+	if hr != 0 {
+		win = minimap.TileWindow(hx, hy, x0, x1, yTop, yBot, tw, th)
+	}
 	blit(name, win, win, tw, th)
 	// lw, lh: the sprite last looked up; 0x7141A0 keeps it in one local that
 	// every found neighbour overwrites, and the right/down gates read it.
@@ -252,11 +254,6 @@ func mapTiles(a Assets, l Layout, m *MinimapModel, table string, rows, cols, ex,
 			SrcX: sx0, SrcY: sy0, CropW: sx1 - sx0 + 1, CropH: sy1 - sy0 + 1, Turn: turn, Clip: panel, Color: White})
 	}
 	return out
-}
-
-func sizeOf(a Assets, table, name string) (int, int, bool) {
-	row, ok := a.Sprite(table, name)
-	return row.Width, row.Height, ok
 }
 
 func markers(a Assets, l Layout, m *MinimapModel, view minimap.View) *DrawList {

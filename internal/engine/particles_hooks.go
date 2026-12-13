@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"math"
 	"strings"
 
 	"joanofarc/internal/animation"
@@ -100,23 +101,42 @@ func (cb *combatSim) actionStartFX(cu *cunit, act *animation.Action) {
 	cb.spawnSlot(&act.Hit.AnimScript, fxSlotStart, cu, false)
 	cb.spawnSlot(&act.Hit.AnimScript, fxSlotAttached, cu, true)
 	// 0x501190 then the weapon slots 2 and 3 (0x4991E0, yaw 0 pushed at
-	// 0x502314), only when the hand item exists and has an actor (+0x86)
-	// [H: taken as the unit showing a weapon model; attached to the unit,
-	// not the weapon node].
-	if cb.hasWeaponModel(cu) {
-		cb.spawnSlot(&act.Hit.AnimScript, fxSlotWeapon0, cu, true)
-		cb.spawnSlot(&act.Hit.AnimScript, fxSlotWeapon1, cu, true)
+	// 0x502314), each gated on its own: the slot's emitter name is not
+	// "none" (spawnSlot) and its hand selector (EmitterWeaponType, record
+	// +0x1D5+k [S: the parser field mapping]) picks a hand item that exists
+	// and has an actor (+0x86) [C i52 r33, i57 row 37]. [PORT] attached to the unit, not the weapon
+	// node.
+	sc := &act.Hit.AnimScript
+	for k, slot := range [2]int{fxSlotWeapon0, fxSlotWeapon1} {
+		if slot < len(sc.Emitters) && cb.handItemShown(cu, sc.Emitters[slot].WeaponType) {
+			cb.spawnSlot(sc, fxSlotWeapon0+k, cu, true)
+		}
 	}
 }
 
-// hasWeaponModel reports whether unit cu shows a weapon model (the hand
-// item with an actor, 0x501190 gate local_48 / +0x86) [H].
-func (cb *combatSim) hasWeaponModel(cu *cunit) bool {
-	if cu.act != nil {
-		return len(cu.act.weapons) > 0
+// handItemShown is the hand selector of 0x501190 (l.538-600): 0 = the item
+// in slot A (+0x1BD), 1 = slot B (+0x1BF), any other value none; the item
+// must have an actor (+0x86), here a loaded model. The shot arrow taken into
+// the hand sits in slot A. Every shipped weapon-slot emitter has selector 0.
+// [PORT] the hero's slot B model is not drawn by the port and counts as
+// absent.
+func (cb *combatSim) handItemShown(cu *cunit, sel int) bool {
+	if sel != 0 && sel != 1 {
+		return false
+	}
+	if a := cu.act; a != nil {
+		if sel == 0 && a.hand != nil {
+			return true
+		}
+		for _, w := range a.weapons {
+			if w.slotB == (sel == 1) {
+				return true
+			}
+		}
+		return false
 	}
 	ps := cb.ps
-	return ps.pv != nil && ps.hero != nil && ps.hero.weapon != nil
+	return sel == 0 && ps.pv != nil && ps.hero != nil && (ps.hero.weapon != nil || ps.hero.hand != nil)
 }
 
 // terrainScript is the terrain gate and name of 0x41B640 for slot of a
@@ -279,9 +299,11 @@ func (fx *particleFX) weatherSys(i int) *fxSystem {
 // (rain emitter 250 above the hero, then roll() - the lightning roll - then
 // the ripple), kind 2 snow (at the hero height). It returns whether kind 1
 // ran its body (the lightning roll is made in between by the caller via
-// roll). [PORT] rule known (i47 9.2), not ported: the kind 4 shelter areas (0x60D5F0) are not modelled (never
-// sheltered). The original puts the rain emitter at the ridden mount's
-// +0x218 + 250 while riding (confirmed; cosmetic, not added).
+// roll). A hero inside an UMBRELLA place box (heroSheltered) skips the
+// whole body (rain, lightning roll, ripple; snow) and hides the rain / snow
+// emitter (0x42CF20(0)) [C i57 D48]. The original puts the rain emitter at
+// the ridden mount's +0x218 + 250 while riding (confirmed; cosmetic, not
+// added).
 func (ps *playSession) stepWeatherFX(kind int, on bool, dtMs int, roll func()) {
 	fx := ps.fx()
 	heroOK := !ps.heroDead() // 0x428B70(hero) == 0 and the hero actor
@@ -296,6 +318,12 @@ func (ps *playSession) stepWeatherFX(kind int, on bool, dtMs int, roll func()) {
 		}
 		if kind == 1 && fx != nil && fx.weather[fxRipple] != nil {
 			fx.weather[fxRipple].sys.Hidden = true
+		}
+		return
+	}
+	if heroOK && ps.heroSheltered() {
+		if fx != nil && fx.weather[idx] != nil {
+			fx.weather[idx].sys.Hidden = true // 0x42CF20(0)
 		}
 		return
 	}
@@ -329,6 +357,46 @@ func (ps *playSession) stepWeatherFX(kind int, on bool, dtMs int, roll func()) {
 			s.sys.StepDirect(dtMs, fx.nowMs, g)
 		}
 	}
+}
+
+// heroSheltered is the shelter test of 0x68A170 (l.63-82): outside RTS mode
+// (DAT_00A5B9F8 != 4), the places from the highest recno down whose kind
+// byte +4 is 4 (UMBRELLA); the hero's world position is moved into place
+// space by inverse(Rz(+0x36) * T(+0x2A)) when +0x36 != 0, then tested
+// against the +0x3A box (0x60D5F0, bounds inclusive) [C i57 D48].
+func (ps *playSession) heroSheltered() bool {
+	if ps.rts != nil && ps.rts.Active || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil {
+		return false
+	}
+	places := ps.mp.ents.Places
+	w := [3]float32{ps.pos[0] + ps.mp.stage.Origin[0], ps.pos[1] + ps.mp.stage.Origin[1], ps.pos[2]}
+	for rec := places.Slots(); rec >= 1; rec-- {
+		p, ok := places.Get(int32(rec))
+		if !ok || p.Raw[placeOffKind] != placeUmbrella {
+			continue
+		}
+		if placeContains(p.Raw[:], w) {
+			return true
+		}
+	}
+	return false
+}
+
+// placeContains is the 0x68A170 point test of one place record.
+func placeContains(raw []byte, w [3]float32) bool {
+	f := func(off int) float32 { return rdF32(raw, off) }
+	q := w
+	if hd := f(placeOffHD); hd != 0 {
+		dx, dy, dz := float64(w[0]-f(placeOffPos)), float64(w[1]-f(placeOffPos+4)), w[2]-f(placeOffPos+8)
+		s, c := math.Sincos(float64(hd))
+		q = [3]float32{float32(c*dx + s*dy), float32(-s*dx + c*dy), dz}
+	}
+	for i := range 3 {
+		if q[i] < f(placeOffBox+4*i) || q[i] > f(placeOffBox+12+4*i) {
+			return false
+		}
+	}
+	return true
 }
 
 // stageFX starts the CreateParticle emitters of the shown stage (0x551930

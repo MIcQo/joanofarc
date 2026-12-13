@@ -294,7 +294,7 @@ func (p aiSearchPop) Friend(a, b int) bool {
 func (p aiSearchPop) Main(u int) bool           { return u == p.rt.hero }
 func (p aiSearchPop) IsObject(u int) bool       { return false }
 func (p aiSearchPop) InPlace(place, u int) bool { return p.rt.PlaceReached(place, u) }
-func (p aiSearchPop) LineOfSight(a, b int) bool { return true }
+func (p aiSearchPop) LineOfSight(a, b int) bool { return p.rt.scriptLOS(a, b) }
 func (p aiSearchPop) Angle1(u, c int) float64   { return 0 }
 func (p aiSearchPop) Angle2(u, c int) float64   { return 0 }
 func (p aiSearchPop) Rand(n int) int            { return p.rt.Rand(n) }

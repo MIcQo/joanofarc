@@ -21,10 +21,12 @@ import (
 // rider +0x1E2 = mount, mount +0x1E6 = rider, rider +0x1EA = 0xFF, and the
 // side clip H_MNT_R (0x50) when the rider stands on the mount's right
 // (0x505960 >= 0), else H_MNT_L (0x4F).
-// Dismount: mounted hero idle on a standing horse; 0x4FC220(0) puts the rider
-// 30 units (45 for LAHIRE and ALENCON) to the mount's side, the other side
-// when that spot is blocked (refused when both are), clip H_DMNT_L (0x51) /
-// H_DMNT_R (0x52), and clears the links.
+// Dismount: mounted hero idle on a standing horse; 0x4FC220(0) probes the
+// spot 30 units (45 for LAHIRE and ALENCON) along the heading's left axis
+// (row 1 of Rz(heading): (-sin, cos)), then the opposite side when that spot
+// is blocked (refused when both are), leaves the rider on the horse's spot,
+// starts clip H_DMNT_L (0x51, left free) / H_DMNT_R (0x52) and clears the
+// links. The clip end moves the rider aside (dismountEnd) [C i57 D32].
 //
 // The gate's rider fields +0x173 / +0x17B are copied at unit creation from the
 // type's +0x185 / +0x189 (0x4F8550 l.234/236), which are the unit.res columns
@@ -170,25 +172,9 @@ func (ps *playSession) dismount() bool {
 	if c := ps.heroCode(); c == "LAHIRE" || c == "ALENCON" {
 		w = dismountSideWider
 	}
-	r := float64(ps.heading) * math.Pi / 180
-	side := [2]float32{float32(-math.Sin(r)), float32(math.Cos(r))} // the mount's left
-	try := func(sgn float32) ([3]float32, bool) {
-		p := [3]float32{ps.pos[0] + sgn*side[0]*w, ps.pos[1] + sgn*side[1]*w, ps.pos[2]}
-		if ps.mp.stage != nil && ps.mp.stage.Nav != nil {
-			if ps.mp.stage.Nav.FindPolygon(p[0], p[1], p[2], 0) == nil {
-				return p, false
-			}
-			p[2] = ps.mp.stage.Nav.GroundHeight(p[0], p[1], p[2])
-		}
-		if ps.structBlocks(p, ps.heroRadius()) {
-			return p, false
-		}
-		return p, true
-	}
 	act := actHDmntL
-	p, ok := try(-1) // right side first [H: the sign of the model axis]
-	if !ok {
-		if p, ok = try(1); !ok {
+	if !ps.dismountSpotFree(1, w) { // 0x60CC20 add first: the left side, 0x51
+		if !ps.dismountSpotFree(-1, w) { // then 0x60CC90 sub: 0x52
 			ps.mstats.Refused++
 			return false
 		}
@@ -198,16 +184,72 @@ func (ps *playSession) dismount() bool {
 		putU16(mu.Raw[:], unitOffRider, 0)
 	}
 	ps.linkMount(int(ps.recno), 0)
-	ps.pos = p
-	ps.ride = rideState{}
+	ps.ride = rideState{} // the rider stays on the horse's spot (0x4FC220 l.171)
 	if !ps.mountClip(act) {
+		ps.dismountEnd(act) // no H_DMNT clip: the clip end comes at once [PORT]
 		if cu := ps.cb.get(int(ps.recno)); cu != nil {
-			cu.action = 0 // no H_DMNT clip: nothing holds the action
+			cu.action = 0
 		}
 	}
 	ps.mstats.Dismounts++
 	ps.placeHeroSafe()
 	return true
+}
+
+// dismountAxis is row 1 of Rz(heading) (0x60BC50 -> 0x767085): the heading's
+// left vector (-sin, cos).
+func dismountAxis(headingDeg float32) [2]float32 {
+	r := float64(headingDeg) * math.Pi / 180
+	return [2]float32{float32(-math.Sin(r)), float32(math.Cos(r))}
+}
+
+// dismountSpotFree is one side probe of 0x4FC220(0): the spot sgn*w along
+// the left axis has a nav polygon and no structure blocker.
+func (ps *playSession) dismountSpotFree(sgn, w float32) bool {
+	return ps.dismountSpotAt(ps.pos, ps.heading, sgn, w, ps.heroRadius())
+}
+
+// dismountSpotAt is the side probe for a body at pos with heading (degrees)
+// and radius r.
+func (ps *playSession) dismountSpotAt(pos [3]float32, heading, sgn, w, r float32) bool {
+	ax := dismountAxis(heading)
+	p := [3]float32{pos[0] + sgn*ax[0]*w, pos[1] + sgn*ax[1]*w, pos[2]}
+	if ps.mp == nil {
+		return true
+	}
+	if ps.mp.stage != nil && ps.mp.stage.Nav != nil {
+		if ps.mp.stage.Nav.FindPolygon(p[0], p[1], p[2], 0) == nil {
+			return false
+		}
+		p[2] = ps.mp.stage.Nav.GroundHeight(p[0], p[1], p[2])
+	}
+	return !ps.structBlocks(p, r)
+}
+
+// dismountEnd is the clip-end step of 0x7C7AB0 case 0x51 / 0x52: the rider
+// moves 30 units (never 45) along the body's row-1 axis (+ for 0x51 by
+// 0x60CDC0, - for 0x52 by 0x60CE20) and the heading drops by pi/2 (0x51) or
+// 3pi/2 (0x52) [C i57 D32]. The ground height under the new spot is the
+// port's placement [PORT].
+func (ps *playSession) dismountEnd(act int) {
+	ps.pos, ps.heading = dismountShift(act, ps.pos, ps.heading)
+	if ps.mp != nil && ps.mp.stage != nil && ps.mp.stage.Nav != nil {
+		if ps.mp.stage.Nav.FindPolygon(ps.pos[0], ps.pos[1], ps.pos[2], 0) != nil {
+			ps.pos[2] = ps.mp.stage.Nav.GroundHeight(ps.pos[0], ps.pos[1], ps.pos[2])
+		}
+	}
+	ps.placeHeroSafe()
+}
+
+// dismountShift is the clip-end position and heading of dismountEnd for a
+// body at pos with heading (degrees).
+func dismountShift(act int, pos [3]float32, heading float32) ([3]float32, float32) {
+	ax := dismountAxis(heading)
+	sgn, turn := float32(1), float32(90)
+	if act == actHDmntR {
+		sgn, turn = -1, 270
+	}
+	return [3]float32{pos[0] + sgn*ax[0]*dismountSide, pos[1] + sgn*ax[1]*dismountSide, pos[2]}, wrap180(heading - turn)
 }
 
 // heroRadius is the hero's cylinder radius (15 without a hero preview).
@@ -240,10 +282,9 @@ func (ps *playSession) mountClip(act int) bool {
 
 // dismountHold is the foot side of the dismount action 0x51 / 0x52: while
 // its clip runs the hero takes no movement; at the clip end 0x7C7AB0 idles
-// the unit (0x508B90(0,1)) [C: dq 0x7C7AB0 case 0x51/0x52]. True while the
-// clip holds. [H] the clip-end step of the same cases (the 30-unit shift
-// along the body's side axis and the heading fix-up) is not modelled: the
-// port places the hero beside the horse when the dismount starts.
+// the unit (0x508B90(0,1)) after the 30-unit side shift and the heading
+// change of dismountEnd [C: dq 0x7C7AB0 case 0x51/0x52, i57 D32]. True while
+// the clip holds.
 func (ps *playSession) dismountHold() bool {
 	cu := ps.cb.get(int(ps.recno))
 	if cu == nil || cu.action != actHDmntL && cu.action != actHDmntR || ps.mountOf(int(ps.recno)) != 0 {
@@ -254,6 +295,7 @@ func (ps *playSession) dismountHold() bool {
 			return true
 		}
 	}
+	ps.dismountEnd(cu.action)
 	cu.action = 0
 	ps.current = nil
 	return false
@@ -277,6 +319,13 @@ func (ps *playSession) oneShotMount() bool {
 		return true
 	}
 	if cu := ps.cb.get(int(ps.recno)); cu != nil {
+		if cu.action == actHMntL || cu.action == actHMntR {
+			// 0x7C7AB0 case 0x4F / 0x50: the rider takes the mount's heading
+			// (0x4FF850 of +0xF1 -> 0x4FF870 / 0x50ABD0) [C i57 PORT r17].
+			if m := ps.cb.get(ps.mountOf(int(ps.recno))); m != nil && (m.hero || m.act != nil) {
+				ps.heading = ps.cb.heading(m)
+			}
+		}
 		cu.action = 0
 	}
 	return false

@@ -704,7 +704,10 @@ func (cb *combatSim) hDrop(v *cunit) {
 // port's actors always stand on ground [H: the nav probe 0x6AAE70 is not
 // run]) and no other model whose body overlaps (0x6A31D0 by collision kind
 // +0xB8 against the object list 0xA570AA, with no alive filter). A model of
-// collision kind 0 never overlaps: a ghosted horse does not block. [H] The
+// collision kind 0 never overlaps: a ghosted horse does not block. [H] (i57
+// r42: the overlap half is WRONG, not ported: 0x6A31D0 dispatches on both
+// kinds to nine pair tests 0x69D540 / 0x69D5D0 / 0x69D210 / 0x69E4E0 ...;
+// the ground half is undecidable) The
 // overlap is the 2-D cylinder test with the unit radii for every other kind
 // (the sphere / box / cylinder shapes of 0x6A31D0 are not modelled); the
 // list's contents are not resolved, so the port tests the living units only.
@@ -818,7 +821,7 @@ func (cb *combatSim) meleeKnockBack(a, v *cunit, f, vf float32, scale float32) {
 // H_RUN (0x46), or it attacks (0x49) mounted with an event item
 // (event+0x10 != 0) while its horse runs (mount action 0x0B). Event +0x10
 // is the hit-script id, read as "the swing has an item hit script"
-// (sw.hit != nil). [H] the horse's action as the mount cunit's action (no
+// (sw.hit != nil). [H] (i57 r43) the horse's action as the mount cunit's action (no
 // combat unit for the horse -> not running).
 func (cb *combatSim) sideKnock(a *cunit) bool {
 	if a.action == 0x46 {
@@ -1345,6 +1348,8 @@ func (cb *combatSim) updateUnit(u *cunit, dt int) {
 		cb.die(u) // e.g. the directly controlled hero
 	case isReaction(u.action) && cb.clipDone(u):
 		cb.toIdle(u)
+	case !u.hero && u.act != nil && (u.action == actHDmntL || u.action == actHDmntR) && cb.clipDone(u):
+		cb.aiDismountEnd(u) // 0x7C7AB0 case 0x51 / 0x52 (combat_kill.go)
 	case u.sw != nil && u.hero && (cb.clipDone(u) || !cb.heroClipBusy()):
 		// The hero's locomotion replaces a finished attack clip with IDLE/RUN
 		// in the same tick (play.go locomote), before this runs; testing the

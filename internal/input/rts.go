@@ -499,7 +499,9 @@ func (r *RTS) unitKind(t *ScreenUnit, sel []int32) (OrderRequest, bool) {
 		if found {
 			var f []int32
 			for _, s := range units {
-				if s.u.Alive && s.u.Level > 2 && s.id != t.Recno { // [H] the target does not follow itself
+				// No != target test: a selected target above level 2 gets task
+				// 10 too (0x44F750 l.340-372) [C i57 row 10].
+				if s.u.Alive && s.u.Level > 2 {
 					f = append(f, s.id)
 				}
 			}

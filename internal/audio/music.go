@@ -297,7 +297,7 @@ func (d *Director) Update(dtMs int, sit Situation) {
 
 func (d *Director) beginFade(next TrackType, row int, ok bool) {
 	d.state, d.remaining, d.calmCarry = musicFading, MusicFadeMs, 0
-	// [H] The original starts the row drawn on the update the fade ends; the
+	// [H] (i57 r14) The original starts the row drawn on the update the fade ends; the
 	// port keeps the row drawn when the fade begins (the draw count per update
 	// is the original's) so it can be decoded during the 8000 ms fade.
 	d.nextOK = false

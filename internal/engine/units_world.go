@@ -83,8 +83,10 @@ func (h *unitsHost) SearchForUnit(u int, filter string, rng int) int {
 }
 
 // unitsSearchPop adapts the unit records to searchPop. The target is the
-// record's +0x2D7 (the field set_unit_target_unit_recno writes); line of
-// sight is not modelled here [PORT]: every candidate is visible.
+// record's +0x2D7 (the field set_unit_target_unit_recno writes). In play the
+// AI runtime answers the search with the 0x560D80 sight test (scriptLOS,
+// i57 PORT r22); this headless adapter has no stage quads, so every
+// candidate is visible [PORT].
 type unitsSearchPop struct{ h *unitsHost }
 
 func (p unitsSearchPop) unit(u int) *entities.Unit {

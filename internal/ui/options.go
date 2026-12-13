@@ -256,9 +256,9 @@ func OptionClick(a Assets, m *OptionsModel, id string, x float32) (closed bool) 
 			cur := r.Selection(m.Store.Get(r.Key))
 			rel := int(x) - optCtlX
 			switch {
-			case rel < optDragX0-5: // left arrow [H]: one step
+			case rel < optDragX0-5: // left arrow: one step, clamped [C i57 row 2: 0x760DF0]
 				cur--
-			case rel > optDragX1+5: // right arrow [H]
+			case rel > optDragX1+5: // right arrow: one step, clamped [C i57 row 3]
 				cur++
 			default:
 				cur = int(math.Round(float64(rel-optDragX0) / float64(optDragX1-optDragX0) * float64(r.Steps)))
@@ -271,17 +271,30 @@ func OptionClick(a Assets, m *OptionsModel, id string, x float32) (closed bool) 
 			i, _ := strconv.Atoi(parts[0])
 			if rows := OptionRows(m.Page); i < len(rows) {
 				r := rows[i]
-				d := 1
-				if parts[1] == "l" {
-					d = -1
-				}
-				// [H] the spinner clamps at its ends.
-				sel := max(1, min(len(r.Choices), r.Selection(m.Store.Get(r.Key))+d))
-				m.Store.Set(r.Key, r.Value(sel))
+				// The type-2 spinner 0x6B4280 wraps at both ends, 1-based
+				// [C i57 row 4]: left at 1 goes to the count, right at the
+				// count goes to 1.
+				m.Store.Set(r.Key, r.Value(spinStep(r.Selection(m.Store.Get(r.Key)), len(r.Choices), parts[1] == "l")))
 			}
 		}
 	}
 	return false
+}
+
+// spinStep is one arrow click on the type-2 spinner 0x6B4280 (1-based
+// index sel of n entries): left below 2 wraps to n, right at n or more wraps
+// to 1 [C i57 row 4].
+func spinStep(sel, n int, left bool) int {
+	if left {
+		if sel < 2 {
+			return n
+		}
+		return sel - 1
+	}
+	if sel >= n {
+		return 1
+	}
+	return sel + 1
 }
 
 // OptionEsc is the Esc rule: a sub page returns to the main page, the main

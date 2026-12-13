@@ -12,7 +12,7 @@ type Lightning struct {
 	// Bolts are the live bolts in creation order.
 	Bolts []LightningBolt
 	// lastTex is obj+0x1C: the previous texture number (1..4), never repeated.
-	// [H] its constructor value is taken as 0 (any first texture allowed).
+	// [H] (i57 r17) its constructor value is taken as 0 (any first texture allowed).
 	lastTex int32
 	// Gamma is the screen gamma the flash overrides (DAT_00A52717). The engine
 	// seeds it with the options gamma; GammaChanged reports writes.
@@ -55,7 +55,7 @@ type LightningCamera struct {
 // the weather object enabled, a hero body present and the hero outside every
 // kind 4 area; the caller applies that gate. Returns the bolt count started.
 // The roll is per call, not per second ([C]); Go calls it once per sim tick,
-// so the strike rate per second is tied to the 30 Hz tick. [H] call rate.
+// so the strike rate per second is tied to the 30 Hz tick. [H] call rate (i57 r18).
 func (l *Lightning) Trigger(now uint32, cam LightningCamera, g Rand15) int {
 	if !(rand01(g) > float64(float32(0.999))) {
 		return 0

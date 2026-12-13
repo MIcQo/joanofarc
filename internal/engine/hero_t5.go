@@ -278,7 +278,7 @@ func (ps *playSession) heroMountedAttack(heavy bool) bool {
 // ---- character switch (0x432300) --------------------------------------------
 
 // heroTypeCodes are the four controllable hero types in the switch order
-// (s_JOAN_OF_ARC table at 0x9F8B10, stride 0x104) [H: order of the names].
+// (s_JOAN_OF_ARC table at 0x9F8B10, stride 0x104; static, i56 r3) [C].
 var heroTypeCodes = [4]string{"JOAN_OF_ARC", "JEAN_DE_METZ", "LAHIRE", "ALENCON"}
 
 // heroTypeIndex is the index of a unit type code in heroTypeCodes, -1 if it is

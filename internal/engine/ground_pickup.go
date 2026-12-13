@@ -46,8 +46,10 @@ import (
 // scale key), the .stg CreateObject Scale for stage items (0x4F3DF0
 // l.264-268) and 1 for items spawned at run time [C i53, i55 Q8]. The unit
 // radius and height (+0xF0 / +0xF4) are the unit.res CylinderRadius / Height
-// (80 when missing). [PORT] the nation record test (0x41B3F0()+2) is taken
-// as passed; the pickers run in recno
+// (80 when missing). Only pickers of the controlled hero's nation scan:
+// 0x41B3F0 on the unit array 0xA47C08 with DAT_00A5B9E8 (the controlled
+// hero) must exist and its +2 equal the picker's +2 (dis 0x49DA91-0x49DAC0)
+// [C i57 PORT r13]. [PORT] the pickers run in recno
 // order and dead units do not scan; the class
 // 0xF barrel-of-gold quest branch (hidden condition) is not modelled and such
 // items go to the inventory; the item level of a floor item the port did not
@@ -185,13 +187,18 @@ func (ps *playSession) pickupScan() {
 	}
 	sc := ps.mp.script
 	o := ps.mp.stage.Origin
+	hero, ok := ps.mp.ents.Units.Get(ps.recno)
+	if !ok {
+		return // 0x41B3F0(controlled hero) == 0: nobody scans
+	}
+	nation := rdI16(hero.Raw[:], entities.UnitOffNationID)
 	for _, rec := range ps.cb.order {
 		cu := ps.cb.units[rec]
 		if cu == nil || !ps.cb.alive(cu) {
 			continue
 		}
 		r := ps.cb.record(cu)
-		if r == nil || rdI32(r.Raw[:], entities.UnitOffTier) <= 3 || rdI32(r.Raw[:], 0x22) >= 4 {
+		if r == nil || rdI32(r.Raw[:], entities.UnitOffTier) <= 3 || rdI32(r.Raw[:], 0x22) >= 4 || rdI16(r.Raw[:], entities.UnitOffNationID) != nation {
 			continue
 		}
 		p := ps.cb.pos(cu)
@@ -236,7 +243,7 @@ func (ps *playSession) pickupFor(sc *missionScript, cu *cunit, at [3]float32) {
 // itemPickRadius is the collision sphere radius of item type id's world model
 // (model +0xC8 as 0x41E850 sets it): 10 for the ammunition types 0xD..0x12,
 // else the model file's bounding sphere radius (the .SMO / .AM1 header
-// sphere; [H] that model +0xC8 is this header field), unscaled: the caller
+// sphere; [H] (i57 r27) that model +0xC8 is this header field), unscaled: the caller
 // multiplies by itemModelScale. No
 // item.res row carries a CollisionType override (+0x1E9). Missing models give
 // 0. Cached per type.

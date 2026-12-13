@@ -475,7 +475,7 @@ func (e *EndingModel) finGood() {
 
 // finBad is bad-ending state 15: Fin fades in, at 4000 ms it fades out and the
 // teardown follows when C is 0 again (0x6D0CC0). The cFaded gate keeps a 0 ms
-// first frame from ending the show at once [H].
+// first frame from ending the show at once [H] (i57 r5).
 func (e *EndingModel) finBad() {
 	if !e.cFaded && e.TimeMS >= endingFinHold {
 		e.cFaded = true

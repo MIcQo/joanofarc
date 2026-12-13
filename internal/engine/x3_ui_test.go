@@ -70,8 +70,10 @@ func TestQuitTailClosesArmoryAndCard(t *testing.T) {
 	}
 }
 
-// A request for both facilities opens both screens; each slides in, takes
-// its own Esc and closes [S: i56 row 15].
+// A request for both facilities opens both screens and both slide in; while
+// the barrack is open it takes the input alone (0x6BF630 returns 1 before
+// the workshop 0x6EC480 in the chain 0x52F930, i57 row 39), so the first Esc
+// closes the barrack and the next one the workshop.
 func TestFacilityBothScreensOpen(t *testing.T) {
 	_, ps, h := bootHUD(t, 7)
 	sc := ps.mp.script
@@ -98,9 +100,14 @@ func TestFacilityBothScreensOpen(t *testing.T) {
 	}
 	econSettle(h, ps)
 	facKey(h, ps, platform.KeyEscape)
-	if e.bk.Slide.State != ui.FacClosing || e.ws.Slide.State != ui.FacClosing || !h.modalOpen(sc) {
-		t.Fatal("Esc reaches both screens and they stay modal while sliding out")
+	if e.bk.Slide.State != ui.FacClosing || e.ws.Slide.State == ui.FacClosing || !h.modalOpen(sc) {
+		t.Fatal("Esc reaches the barrack only, which stays modal while sliding out")
 	}
+	econSettle(h, ps)
+	if e.bk != nil || e.ws == nil {
+		t.Fatal("the barrack closed, the workshop stays")
+	}
+	facKey(h, ps, platform.KeyEscape)
 	econSettle(h, ps)
 	if e.isOpen() {
 		t.Fatal("both closed")

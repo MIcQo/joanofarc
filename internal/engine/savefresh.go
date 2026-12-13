@@ -147,7 +147,7 @@ func stageObjectItems(vf *vfs.FS, w *world.World) (out []stageObjectItem, skippe
 				X:         o.X + float32(int32(st.Origin[0])), Y: o.Y + float32(int32(st.Origin[1])), Z: o.Z, HD: o.HD,
 				Nation: uint16(world.NationForKingdom(o.Kingdom)),
 				Damage: int32(ty.Damage), Defense: int32(ty.Defense), Duration: int32(ty.Duration), Open: ty.OpenWithInteract,
-				HP: objectHP(class, o.ObjectFile),
+				HP: objectHP(class, ty),
 			}
 			if class == 10 && o.Treasure != "" && !strings.EqualFold(o.Treasure, "none") && cat != nil {
 				if id := cat.IDByCode(o.Treasure); id > 0 {
@@ -186,17 +186,14 @@ func modelPath(ty resources.ObjectType, o resources.StageObject) string {
 }
 
 // objectHP is the hit point value of the extra record of walls, houses and
-// gates [H]: Mission2-AutoSave has 10 for classes 2 and 3, 300 for the bridges
-// and 1500 for the castle door; other gates take 300.
-func objectHP(class int, file string) int32 {
+// gates: the type's .pro HP key (T+0x5E). Gate / obstacle / house copy it to
+// +0xC2 = +0xC6, a wall to +0xC6 = +0xCA (0x48C360, 0x43D730, 0x48EB80,
+// 0x449A30) [C i53 r45, i57 row 35]; the Mission2-AutoSave values are those
+// types' keys.
+func objectHP(class int, ty resources.ObjectType) int32 {
 	switch class {
-	case 2, 3:
-		return 10
-	case 1:
-		if strings.EqualFold(file, "Door") {
-			return 1500
-		}
-		return 300
+	case 1, 2, 3:
+		return int32(ty.Proto.HP)
 	}
 	return 0
 }
@@ -284,7 +281,7 @@ func (s *saveSession) weatherParams() (savecompat.WeatherParams, bool) {
 // freshLight fills the eight dwords and the two weather records of a save that
 // did not come from a load. The roll uses the engine's gameplay LCG seeded with
 // the mission seed once per session: the original's process-wide RNG state at a
-// mission start is not saved anywhere, so the start minute is a [H] value
+// mission start is not saved anywhere, so the start minute is a [H] (i57 r36) value
 // (distribution [C]); the same session therefore saves the same weather.
 func (s *saveSession) freshLight(v savecompat.LightView, playMs int64) savecompat.LightView {
 	p, ok := s.weatherParams()

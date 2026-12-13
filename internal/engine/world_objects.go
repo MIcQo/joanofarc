@@ -414,7 +414,7 @@ func (wo *worldObjects) tickFires(ps *playSession, dtMs int) {
 			}
 			l := cb.structLocal(s.Pos)
 			for _, n := range [...]string{structure.FireEmitter, structure.SmokeEmitter} {
-				// [H] the script offsets are not rotated by the item yaw.
+				// [H] (i57 r26) the script offsets are not rotated by the item yaw.
 				if f := wo.fx.spawn(n, l, [3]float32{}, 0, 0, 0, 0); f != nil {
 					f.tag = tag
 				}

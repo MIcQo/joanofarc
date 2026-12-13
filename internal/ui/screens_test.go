@@ -528,7 +528,12 @@ func TestOptionsInteraction(t *testing.T) {
 	if store["MusicVolume"] != 50 {
 		t.Fatalf("slider click: %v", store["MusicVolume"])
 	}
-	// Spinner: 3D Sound choices [Off(2), On(1)]; the left arrow steps to Off = 0.
+	// Spinner: 3D Sound choices [Off(2), On(1)]; the type-2 spinner wraps
+	// (0x6B4280, i57 row 4): left at Off (index 1) goes to On, left again to Off.
+	OptionClick(a, m, optChoice+"3_l", 0)
+	if v, ok := store["Sound3D"]; !ok || v != 1 {
+		t.Fatalf("radio wrap to On: %v", v)
+	}
 	OptionClick(a, m, optChoice+"3_l", 0)
 	if v, ok := store["Sound3D"]; !ok || v != 0 {
 		t.Fatalf("radio Off: %v", v)
@@ -648,7 +653,8 @@ func TestSaveLoadFlow(t *testing.T) {
 	if m.Desc != "" {
 		t.Fatal("typing needs sub-state 2")
 	}
-	if SaveClick(m, SaveNew); !m.Naming || len(SaveButtons(a, m)) != 0 {
+	// While naming only CONFIRM (262) and CANCEL (612) show (i57 row 7).
+	if SaveClick(m, SaveNew); !m.Naming || len(SaveButtons(a, m)) != 2 || SaveButtons(a, m)[0].ID != SaveConfirm || SaveButtons(a, m)[1].ID != SaveCancel {
 		t.Fatal("SAVE NEW opens the entry")
 	}
 	for _, r := range "Camp" {

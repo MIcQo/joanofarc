@@ -37,7 +37,7 @@ import (
 // original the queue may drop the SHOOT order by its deadline while the
 // actions go on. The port keeps the order queued while the chain runs (it
 // is not expired) so the think does not start another order over the clips
-// [H]. A missing clip in the chain is skipped to the next step [H]; a unit
+// [H] (i57 r38). A missing clip in the chain is skipped to the next step [H] (i57 r38); a unit
 // without a SHTLOAD clip plays SHTOUT directly (the port's old path). The aim
 // test is shotHigh (the hand bone origin and the 0x4945C0 launch solve).
 

@@ -67,7 +67,7 @@ func (lt *lightningRT) sceneRamp() *rendering.GammaRamp {
 
 // lightningCamera converts the session camera pose to the bolt placement
 // input: Focus = pivot, Fwd = the view direction, Right = fwd x up on the
-// ground plane, Dist = pose distance. [H] the sign of the original right
+// ground plane, Dist = pose distance. [H] (i57 r47) the sign of the original right
 // vector (0x60C180) is taken as the viewer's right.
 func lightningCamera(p rendering.Pose) rendering.LightningCamera {
 	cam := rendering.Camera{Pose: p}
@@ -91,8 +91,9 @@ func lightningCamera(p rendering.Pose) rendering.LightningCamera {
 // the original loop, one tick in the fixed mode) with that update's dtMs
 // [C 0x4E5FC0 at 0x4E624D / 0x4E6257]. Every random draw uses the gameplay
 // stream. The frame time of 0x68A170 is the real dt realMs (DAT_00A500B6,
-// 0x4E5FC0 l.67-80); the bolt tick runs on the game clock. [H] the kind 4 shelter
-// area gate of 0x68A170 is not applied (no area kinds in the Go stage data).
+// 0x4E5FC0 l.67-80); the bolt tick runs on the game clock. A hero inside an
+// UMBRELLA place (kind 4, 167 in the shipped .pla files) makes no strike
+// roll, as the rain step is skipped (stepWeatherFX) [C i57 D48].
 func (ps *playSession) stepLightning(realMs int) {
 	if ps.mp == nil || ps.pv == nil || ps.cb == nil || ps.cb.rng == nil {
 		return

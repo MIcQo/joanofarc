@@ -101,9 +101,11 @@ func (ps *playSession) RTSAction(o input.OrderRequest) bool {
 	return false
 }
 
-// rtsTalk is kind 0xB, 0x452720: event 0x4EEF00(0x200, radius 100) at the
-// leader. [H] the port gives the event the effect of the INTERACT talk
-// (interact_play.go talk): the hero's +0x2E3 takes the target.
+// rtsTalk is kind 0xB, 0x452720: event 0x4EEF00(0x200, sub 1, radius 100)
+// from the leader, the same call as the INTERACT talk 0x43BD40 [C i57 row
+// 20]. The receiver's acceptor 0x505820 still applies (acceptTalk: source
+// shown, source the controlled hero, distance^2 <= 10000, relative angle in
+// [-90, 90]); only then does the source's +0x2E3 take the target.
 func (ps *playSession) rtsTalk(o input.OrderRequest) bool {
 	sc := ps.mp.script
 	if sc == nil || len(o.Units) == 0 {
@@ -114,9 +116,37 @@ func (ps *playSession) rtsTalk(o input.OrderRequest) bool {
 		return false
 	}
 	ps.stats().Talks++
+	src := interactHero{Recno: int(o.Units[0]), Controlled: int(ps.recno)}
+	if o.Units[0] == ps.recno {
+		org := ps.mp.stage.Origin
+		src.Pos, src.HeadingDeg = [3]float32{org[0] + ps.pos[0], org[1] + ps.pos[1], ps.pos[2]}, ps.heading
+	}
+	dst, ok := ps.unitWorldPos(int(o.Target))
+	if !ok || !acceptTalk(src, true, dst) {
+		return true // the event is posted; the receiver refuses it
+	}
 	putU16(u.Raw[:], unitOffInteractU, uint16(o.Target))
 	u.SyncFromRaw()
 	return true
+}
+
+// unitWorldPos is the world position of unit record rec: its combat body
+// when drawn, else the record position.
+func (ps *playSession) unitWorldPos(rec int) ([3]float32, bool) {
+	if ps.mp == nil || ps.mp.stage == nil {
+		return [3]float32{}, false
+	}
+	org := ps.mp.stage.Origin
+	if ps.cb != nil {
+		if cu := ps.cb.get(rec); cu != nil {
+			p := ps.cb.pos(cu)
+			return [3]float32{org[0] + p[0], org[1] + p[1], p[2]}, true
+		}
+	}
+	if u, ok := ps.mp.ents.Units.Get(int32(rec)); ok {
+		return [3]float32{u.X, u.Y, u.Z}, true
+	}
+	return [3]float32{}, false
 }
 
 // rtsJoin is kind 7, the squad branch of 0x44F750: the candidates join the

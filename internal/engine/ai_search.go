@@ -100,9 +100,24 @@ func (rt *aiRuntime) searchInPlace(place int, c *aiEnt) bool {
 }
 
 // searchLOS is 0x560D80 behind the +0x339 test (searchRay, search_los.go).
-// +0x339 is taken as always set [H]; rt.los == nil (tests) is a clear ray.
+// +0x339 is the searcher's sector / cell list owner, set by the position
+// update 0x437770 and cleared only by the hide 0x47E300 (no actor) and
+// 0x43EB10: a searcher with it 0 drops its target and accepts no candidate
+// [C i57 row 22]. Every searcher of the port carries an actor inside the
+// stage, so it is set. rt.los == nil (tests) is a clear ray.
 func (rt *aiRuntime) searchLOS(me, c *aiEnt) bool {
 	return rt.los == nil || rt.los(me, c)
+}
+
+// scriptLOS is the 0x560D80 test of the script search 0x54B480 between
+// records a and b (units_world.go / search_unit.go). A record without an AI
+// entity (the controlled hero) keeps a clear ray [PORT].
+func (rt *aiRuntime) scriptLOS(a, b int) bool {
+	ea, eb := rt.ents[a], rt.ents[b]
+	if ea == nil || eb == nil {
+		return true
+	}
+	return rt.searchLOS(ea, eb)
 }
 
 // searchAng1 / searchAng2 are the |trunc(0x505960)| > ang1 and
@@ -187,7 +202,8 @@ func (rt *aiRuntime) searchKeep(me *aiEnt, ctr [3]float32, r int, o searchOpt) b
 }
 
 // searchOrder lists every record the scan visits in a fixed order: recno
-// ascending stands in for the grid cell / body list order of 0x5EF610 [H].
+// ascending stands in for the grid cell / body list order of 0x5EF610 [H]
+// (i57 r23).
 //
 // The sorted list is cached and rebuilt only when the set of records
 // changed (same count and every cached record still present means the same

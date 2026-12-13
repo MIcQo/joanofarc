@@ -33,7 +33,9 @@ import (
 // 0x48B460 l.73-83), so the ghosted horse is free for the mount search; the
 // rider keeps its +0x1E2 (hDrop). The ghosted horse does not block clearGround
 // (collision kind 0). [PORT] Unit bodies do not otherwise block each other
-// in the port.
+// in the port; the original overlaps them by collision kind (0x6A31D0: 1
+// sphere, 2 box, 3 cylinder, i51 r42) at the 0x693170 probes, the pair tests
+// of which are not read (i57 PORT r20).
 
 const (
 	ghostMs        = 3000 // 0x48B460: +0x1ED = clock + 3000

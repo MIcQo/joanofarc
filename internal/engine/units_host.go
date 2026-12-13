@@ -109,7 +109,8 @@ type unitsHost struct {
 // troops too (i46 3: the M1 autosave holds troop lists). nil without data or
 // when the name resolves to no list [H: 0x531DF0 returns 0 and 0x531E70 then
 // reads the record before the table; the port gives such a type no list].
-// A type without the key uses its own code [H].
+// A type without the key uses its own code [PORT]: unreachable, every shipped
+// unit.res type carries UpgradeList (i50 r135, i57 row 51).
 func (h *unitsHost) upRows(code string) []entities.UpRow {
 	list := code
 	if ut, ok := h.utypes.ByCode(code); ok && ut.Def.Raw["upgradelist"] != "" {
@@ -484,6 +485,13 @@ func (h *unitsHost) seedPlaces(w *world.World) {
 			putU32(p.Raw[:], 0x26, uint32(world.NationForKingdom(pd.Kingdom)))
 			putU32(p.Raw[:], 0x1DE, 1)
 			cx, cy := st.Origin[0]+pd.X, st.Origin[1]+pd.Y
+			// Byte +4 is the PLACE_SCALE kind, +0x2A the position, +0x36 the
+			// HD in radians (0x55A090) [C i57 D48; FACTS i40].
+			p.Raw[placeOffKind] = byte(placeScaleKind(pd.Scale))
+			for i, f := range [3]float32{cx, cy, pd.Z} {
+				putU32(p.Raw[:], placeOffPos+4*i, f32bits(f))
+			}
+			putU32(p.Raw[:], placeOffHD, f32bits(float32(float64(pd.HD)*0.017453292519943295)))
 			box := placeBox(cx, cy, pd)
 			for i, f := range box {
 				putU32(p.Raw[:], 0x3A+4*i, f32bits(f))
@@ -504,6 +512,31 @@ func (h *unitsHost) seedPlaces(w *world.World) {
 			}
 		}
 	}
+}
+
+// Place record fields of 0x55A090 read by the shelter test 0x68A170.
+const (
+	placeOffKind  = 0x04 // byte: PLACE_SCALE kind
+	placeOffPos   = 0x2A // 3 floats: world position (X, Y + the map origin, Z)
+	placeOffHD    = 0x36 // float: HD in radians
+	placeUmbrella = 4
+)
+
+// placeScaleKind is the PLACE_SCALE string of 0x55A090 (case-insensitive):
+// VILLAGE 1, TOWN 2, CASTLE 3, UMBRELLA 4 (strings 0x9D8460 / 58 / 50 / 44)
+// [C]; anything else 0 [S].
+func placeScaleKind(s string) int {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "VILLAGE":
+		return 1
+	case "TOWN":
+		return 2
+	case "CASTLE":
+		return 3
+	case "UMBRELLA":
+		return placeUmbrella
+	}
+	return 0
 }
 
 // placeBox is the 0x55A090 place box for a place centred at world (cx, cy)

@@ -155,6 +155,16 @@ func TestGroundPickupByAIGeneral(t *testing.T) {
 	}
 	g0, n0 := ws.Gold, len(ws.Notices)
 	wrI32(r.Raw[:], entities.UnitOffTier, 4)
+	// Only pickers of the controlled hero's nation scan (0x49DA30: hero +2 ==
+	// picker +2, i57 PORT r13).
+	hu, _ := sc.ents.Units.Get(ps.recno)
+	heroNation := rdI16(hu.Raw[:], entities.UnitOffNationID)
+	putU16(r.Raw[:], entities.UnitOffNationID, uint16(heroNation+1))
+	ps.pickupScan()
+	if _, ok := sc.ents.Items.Get(int32(rec)); !ok {
+		t.Fatal("a picker of another nation picked the item up")
+	}
+	putU16(r.Raw[:], entities.UnitOffNationID, uint16(heroNation))
 	ps.pickupScan()
 	if _, ok := sc.ents.Items.Get(int32(rec)); ok || ws.Gold != g0+2*atoi(sc.itemDef(gold).Raw["price"]) {
 		t.Fatalf("ranking-4 AI unit did not pick the gold up: gold %d -> %d", g0, ws.Gold)

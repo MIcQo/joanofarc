@@ -14,7 +14,7 @@ import (
 
 // unitWeaponKeys are the unit.res equipment ids drawn on the body: melee
 // weapon and shield, then the ranged weapon (the bow of archers; the arrow in
-// SRangeWeaponId is not drawn [H]: the original shows it only while shooting,
+// SRangeWeaponId is not drawn [H] (i57 r41): the original shows it only while shooting,
 // not derived).
 var unitWeaponKeys = []string{"pweaponid", "sweaponid", "prangeweaponid"}
 

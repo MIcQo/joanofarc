@@ -81,7 +81,9 @@ type SaveLoadModel struct {
 	// Naming is sub-state 2 of the handler 0x74F230: the description entry is
 	// lifted and takes keys. NewSlot tells SAVE NEW (a new file) from SAVE on a
 	// selected row (overwrite) [C: i37 sec 9].
-	Naming  bool // [H] the entry is drawn only here and no buttons show; the spec only gives the 52 px lift
+	// While naming, SAVE NEW and the 437 button hide and CONFIRM (+0x3C12,
+	// 262,712; Enter) and CANCEL (+0x3F58, 612,712; Esc) show [C i57 row 7].
+	Naming  bool
 	NewSlot bool
 	lastRow string // double click tracking
 	lastMs  int64
@@ -138,10 +140,9 @@ func SaveButtons(a Assets, m *SaveLoadModel) []Button {
 	btn := func(id string, x, str int) Button {
 		return Button{ID: id, Rect: Rect{x, y, saveBtnW, saveBtnH}, Label: a.String("SAVEMENU", str)}
 	}
-	if m.Naming {
-		return nil // sub-state 2: only Enter / Esc
-	}
-	if m.Confirm {
+	if m.Naming || m.Confirm {
+		// Sub-state 2 (naming) and the delete confirmation both show CONFIRM
+		// and CANCEL at 262 / 612 [C i57 row 7: 0x74F230]; text ids 4 / 5 [S].
 		return []Button{btn(SaveConfirm, saveConfirmOKX, 4), btn(SaveCancel, saveConfirmCancelX, 5)}
 	}
 	var bs []Button
@@ -188,15 +189,21 @@ func SaveClick(m *SaveLoadModel, id string) (closed bool) {
 	case id == SaveBack:
 		return true
 	case id == SavePrev:
-		m.Page = max(0, m.Page-1) // [H] the spinner clamps; the wrap rule was not read
+		// The page spinner is the type-2 widget 0x6B4280: it wraps at both
+		// ends [C i57 row 8].
+		m.Page = spinStep(m.Page+1, m.Pages(), true) - 1
 		m.Selected = -1
 	case id == SaveNext:
-		m.Page = min(m.Pages()-1, m.Page+1)
+		m.Page = spinStep(m.Page+1, m.Pages(), false) - 1
 		m.Selected = -1
 	case id == SaveDelete:
 		if m.Selected >= 0 {
 			m.Confirm = true
 		}
+	case id == SaveConfirm && m.Naming:
+		return SaveEnter(m)
+	case id == SaveCancel && m.Naming:
+		m.Naming = false
 	case id == SaveCancel:
 		if m.Confirm {
 			m.Confirm = false

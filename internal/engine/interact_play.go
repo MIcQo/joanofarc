@@ -318,7 +318,7 @@ func (ps *playSession) interactItem(h interactHero) bool {
 			}
 		case structure.ClassBox:
 			if s.Proto.OpenWithInteract {
-				it.Kind7E = 0x200 // [H] an OpenWithInteract box is interactable
+				it.Kind7E = 0x200 // an OpenWithInteract box is interactable (0x489FB0) [C i53 r41, i57 row 28]
 			}
 		}
 		items = append(items, it)

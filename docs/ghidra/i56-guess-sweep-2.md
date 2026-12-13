@@ -31,7 +31,7 @@ CONFIDENCE: high for the C rows, medium for the S rows.
 | 1 | engine/frontend.go:428 | the quit tail also closes the armory and the 0x6F7E90 screen | CONFIRMED [C] | 0x4E5FC0 `+0x151` tail: 0x6BA890 -> 0x6BA810 (armory close), 0x430340 -> 0x6F7E90. Not yet ported. |
 | 2 | engine/frontend.go:77 | modes without the fade (movies, loading, credits) quit at once | **WRONG** (credits [C]; movies/loading [S]) | The fade start 0x6E4C00(1) in the 0x4E5FC0 `+0x151` tail has no mode test, and 0x6E4A20 (fade tick) runs in every mode. The fade runs states 0..5 (0x61F1B0, 1000 ms fade out), then sets DAT_A50098 = 1 and calls 0x70D670. Credits (mode 0xF, 0x6B5900) run inside 0x4E5FC0, so they fade. Movies and loading fade only if their loops pump 0x4E5FC0, which was not checked. Go: credits fade before quitting; keep movies/loading as they are until their WM_CLOSE path is read. |
 | 3 | engine/play.go:462 | the party hero slots 5..8 have no port switch target | CONFIRMED [C] | 0x4404C0 maps idx 5..8 to ORLEAN / charlie7 / arthur_de_richemont / FLAVY. The switch 0x432300 runs only if 0x42FF90(unit) finds the type in the static party table 0x9F861C, which holds JOAN_OF_ARC, JEAN_DE_METZ, LAHIRE and ALENCON (stride 0x104, read-only data with no writer). |
-| 4 | animation/rebase.go:141 | matrix inverse behaviour | UNDECIDABLE | `matrix_inverse` lives in v3d_87.dll (shipped, not in the dump). Settle by disassembling its export from the install copy. |
+| 4 | animation/rebase.go:141 | matrix inverse behaviour | UNDECIDABLE | `matrix_inverse` lives in v3d_87.dll (shipped, not in the dump). Settle by disassembling its export from the install copy. **Correction 2026-12-13 (i57 D12, [C]):** settled WRONG, not undecidable: a singular matrix (or any det whose float reciprocal overflows) returns all 16 elements 0xCCCCCCCC (-107374176.0f), not identity; the DLL export was disassembled from the install copy. |
 | 5 | animation/rebase.go:251 | out-of-range read | PORT | The original reads past the array, which is undefined; the Go guard has no equivalent. |
 | 6 | engine/ai_shoot.go:41 | the aim test uses the direction from the unit position, not the hand point | **WRONG** [S] | See detail D6 below. |
 | 7 | engine/audio_play.go:335 | heroPlace needs no throttle | CONFIRMED [C] | The 4000 ms throttle (stamp +0x21, l.95) gates only the enter/leave messages 0x4DD720.. ; unit+8 is written every tick. |
@@ -83,6 +83,8 @@ CONFIDENCE: high for the C rows, medium for the S rows.
 ### Row details
 
 **D6 (`engine/ai_shoot.go:41`).**
+
+> Correction 2026-12-13 (i57 Q3b, [C]): "dir = target - origin (0x4945C0)" is WRONG. 0x4945C0(out, from, to, family) switches on the family and calls the ballistic solver 0x496D40 with that family's GAMEPLAY.RES globals (case 0x32 passes family 0). With the shipped values ([ARW_MXD]0, [ARW_AV]0, [ARW_GL]0, [ARW_M]1.0) the result is zero or NaN, so dir.z < 0.1 holds and the outcome is always SHTIDLE 0x36 for every non-hero shooter, never SHTIDLEH 0x39.
 In 0x7C7AB0 case 0x32 (l.451-472) the aim direction is computed only when all of these hold:
 - the unit is not the hero;
 - the target unit +0x2DB is valid (0x428B70 == 0);
@@ -140,6 +142,8 @@ Free (0x663850 -> 0x5858C0) pushes the id on that stack and zeroes the slot.
 Go: reuse slots LIFO (last freed first); append a new slot when none is free. The draw loop still stops at the first empty slot (i52).
 
 **D37 (`savecompat/fresh_entities.go:90`).**
+
+> Correction 2026-12-13 (i57 Q3a, [C]): "category 0xB" is item class LADDER (STD.SET ITEMCLASS 11), not the gate category. Gates get 0x200 unconditionally from the gate class init 0x48C360. Rule for save record +0x7B at creation: 2 for every GATE (class 1), every LADDER (class 11) and every box whose type has OpenWithInteract, otherwise 0. "Whether category 0xB is the gate category was not proven" below is now settled: it is not.
 Record +0x7B is object +0x7F, the second byte of dword +0x7E, which is written as 0x200. The writers are:
 - 0x489FB0: when type +0x25E (OpenWithInteract) != 0;
 - 0x48C360: class init, unconditional;
@@ -168,6 +172,8 @@ Go: `Show2DHelp` = the fifth title tab (page 5), with BACK at 537 and 2D VIEW at
 The existing `HelpOnly` comment ("HELP moved to 387 replaces BACK") is also contradicted [S]. It is not a marker row; the y argument is 0x298 = 664.
 
 **D39 (`ui/charcard.go:129`).**
+
+> Correction 2026-12-13 (i57 Q1 row 1, [C]): +0x370 is SET. It is byte +8 of the toggle widget at card +0x368, written by the widget builder 0x6211D0 (+8 = param_13) with 1 for every CB_/WP_ build. The "no writer found by pattern search" below was a miss; no watchpoint is needed.
 0x6F7780 l.76-78 blinks CB_OTG/CB_OT every 500 ms only if all of these hold:
 - +0x21 != 0;
 - +0x370 != 0;

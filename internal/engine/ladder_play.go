@@ -29,7 +29,7 @@ import (
 // top (0x4FAB10 mode 1) moves the hero forward by the exit distance and up by
 // the exit height; leaving at the bottom (mode 0) puts the feet on the base z.
 //
-// [H] The clip root motion is not read: each A/B step moves the hero by one
+// [H] (i57 r24) The clip root motion is not read: each A/B step moves the hero by one
 // rung (22 units, the rung pitch of the 0x518890 test and the 0x4AC910 odd
 // offset), the C transitions keep z, and the over-the-top state sits at the
 // top-entry height. The ladder axis is the item heading's forward vector (the
@@ -119,6 +119,17 @@ func buildLadders(vf *vfs.FS, w *world.World) []ladderItem {
 			YawDeg: float32(o.spec.HD), Height: o.ty.Proto.Height})
 	}
 	return out
+}
+
+// ladderTopGrip is the hero's step after the top entry C_DN_SC (0x7C7AB0
+// case 0x60, l.1250-1265): n = (i16)type+0x26 / 22 (C division), n % 2 == 0
+// goes on to C_DN_CA (0x5E), else C_DN_CB (0x5F) [C i53 r42, i57 row 25].
+// Only the AI / RTS path always takes 0x5E.
+func ladderTopGrip(height int) int {
+	if (int16(height)/22)%2 != 0 {
+		return actCDnCB
+	}
+	return actCDnCA
 }
 
 // ladderAttach is 0x4AC910: the hero's position and heading on the ladder.
@@ -308,7 +319,7 @@ func (ps *playSession) climbEnd() {
 			ps.climbPlay(actCIdleA)
 		}
 	case actCDnSC:
-		ps.climbPlay(actCDnCA) // [H] the top entry goes on to the A grip
+		ps.climbPlay(ladderTopGrip(c.ladder.Height))
 	case actCUpAC, actCUpBC:
 		ps.pos[2] = topZ()
 		ps.climbPlay(actCUpCS)

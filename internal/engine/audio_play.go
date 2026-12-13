@@ -93,7 +93,7 @@ func (ps *playSession) stepAudio(dtMs int, footsteps bool) {
 	rad := float32(math.Pi / 180)
 	cam := audioCamera{
 		Target: [3]float32{p.X, p.Y, p.Z}, Dist: p.Dist,
-		Yaw: p.HDir * rad, Pitch: p.VDir * rad, // pitch sign convention [H]
+		Yaw: p.HDir * rad, Pitch: p.VDir * rad, // pitch sign convention [C i53 r33, i57 row 45]
 	}
 	sit, env := ps.audioSituation(a.BattleR)
 	a.Update(dtMs, cam, sit, env)
@@ -256,9 +256,8 @@ func (ps *playSession) raining() bool {
 
 // footEnvAt is the surface query of 0x50DB80 at a stage-local position: rain
 // (0x41BF10(1)), the water test of the stage's CreateWater blocks and the base
-// terrain texture of the grid cell (the first of the GRI texture pair). [H]
-// Regions come from the stage .stg (stage-local); the .wor world-level blocks
-// and the world origin offset are not used.
+// terrain texture of the grid cell (the first of the GRI texture pair). The
+// regions are the one water list 0xA527C8 (waterRegions).
 func (ps *playSession) footEnvAt(pos [3]float32) audio.FootstepEnv {
 	env := audio.FootstepEnv{Raining: ps.raining()}
 	env.Water = inWater(ps.waterRegions(), pos)
@@ -269,9 +268,14 @@ func (ps *playSession) footEnvAt(pos [3]float32) audio.FootstepEnv {
 	return env
 }
 
-// waterRegions lists the water boxes in the stage-local frame in slot order:
-// the stage's own .stg CreateWater blocks, then the .wor ones (world frame,
-// shifted by the stage origin [H: one global list in the original]).
+// waterRegions lists the water boxes in the stage-local frame in slot order.
+// The original keeps one list 0xA527C8 with two writers: the .stg CreateWater
+// 0x4F5210 (stage origin added) and the .wor CreateWater 0x553AA0 (world
+// coordinates) [C i57 row 46]. Every .wor CreateNode (0x47AD40 -> 0x439FF0 ->
+// 0x44E5F0) loads its stage's .stg before the shipped .wor files reach their
+// CreateWater blocks (all after the last CreateNode), so the .stg blocks come
+// first and the .wor ones after, here shifted to the stage-local frame.
+// [PORT] only the current stage's .stg blocks are listed.
 func (ps *playSession) waterRegions() []resources.WaterRegion {
 	var out []resources.WaterRegion
 	if ps.pv != nil && ps.pv.stage != nil && ps.pv.stage.Stage != nil {

@@ -182,7 +182,7 @@ func (m *Mixer) SetVolumes(music, env, sfx int) {
 
 // SetMuted is the focus change: Deactivate (0x603EB0) sets music, env and the
 // sound system's mute flag; Activate (0x603F20) restores the saved volumes.
-// The SFX mute is [H]: 0x5A1D80 sets a sound-system flag that zeroes source
+// The SFX mute is [H] (i57 r11): 0x5A1D80 sets a sound-system flag that zeroes source
 // gains (0x59F700), which the decompile does not show being cleared per play.
 func (m *Mixer) SetMuted(muted bool) {
 	if m.muted == muted {

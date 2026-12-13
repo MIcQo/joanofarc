@@ -127,7 +127,8 @@ type CardModel struct {
 // ToggleGlowAt is the blink phase of the toggle at real time now: the art
 // swaps every 500 ms while the inventory page shows and combo points remain
 // (DAT_00A4D4D6 has no writer, so it stays clear [S: i56 D39]; card +0x370
-// is taken as set [H]).
+// is set: every CB_ / WP_ toggle build passes 1 to +8 of the widget at card
+// +0x368 [C i57 row 1]).
 func ToggleGlowAt(right CardRight, comboPoints int, openMs, nowMs int64) bool {
 	if right != RightInventory || comboPoints == 0 || nowMs < openMs {
 		return false

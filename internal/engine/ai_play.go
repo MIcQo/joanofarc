@@ -380,7 +380,7 @@ func (rt *aiRuntime) nation(unit *aiEnt) int16 {
 // (i44 Q2): a keep pre-pass returns the current target 96% of the time when
 // it is alive, in range and in sight, and clears it otherwise; the scan then
 // visits at most cap+1 accepted candidates (cap 2/5/10/20/100 by range) in
-// recno order as a stand-in for the grid order [H], and a final 51% roll
+// recno order as a stand-in for the grid order [H] (i57 r52), and a final 51% roll
 // writes the result (possibly 0) to the target. See searchEnemy.
 func (rt *aiRuntime) Search(u int, filter string, r int) int {
 	me := rt.get(u)
@@ -756,7 +756,7 @@ func (rt *aiRuntime) tick(dtMs int) {
 		if en.cur != nil && en.cur.ID == ai.OrderBlock {
 			en.queue.ExpireKeep(rt.clock, ai.OrderBlock) // the BLOCK executor ends itself
 		} else if en.cur != nil && en.cur.ID == ai.OrderShoot && en.shot.move != "" {
-			en.queue.ExpireKeep(rt.clock, ai.OrderShoot) // held while the shot chain runs [H]
+			en.queue.ExpireKeep(rt.clock, ai.OrderShoot) // held while the shot chain runs [H] (i57 r53)
 		} else {
 			en.queue.Expire(rt.clock)
 		}
@@ -805,7 +805,7 @@ const defIdle2Ch, defIdle3Ch = 0.2, 0.4
 // playIdle is the return-to-idle clip pick of 0x508B90 / 0x429EC0: IDLE2 /
 // IDLE3 / IDLE at 20 / 20 / 60 %. IDLE2 and IDLE3 do not loop (action ids 2
 // and 3 are in the default arm of 0x4FF9F0); tick restarts the pick when they
-// end. A unit lacking the variant row plays plain IDLE [H].
+// end. A unit lacking the variant row plays plain IDLE [H] (i57 r54).
 func (rt *aiRuntime) playIdle(en *aiEnt) {
 	a := en.act
 	act := a.idle
@@ -1073,7 +1073,7 @@ func (rt *aiRuntime) speed(en *aiEnt, g physics.Gait) float32 {
 // landLatch is the 0x52DAA0 tail (l.520): a unit whose +0x213 latch is set
 // and whose action is no longer JUMP 0x1A requests DOWN 0x18, which clears
 // the latch [C]. The port has no IDLEUP 5 stage: the jump clip's end is the
-// action leaving 0x1A, and the DOWN clip is not played [H].
+// action leaving 0x1A, and the DOWN clip is not played [H] (i57 r55).
 func (rt *aiRuntime) landLatch(en *aiEnt) {
 	if !en.airborne {
 		return
@@ -1087,7 +1087,7 @@ func (rt *aiRuntime) landLatch(en *aiEnt) {
 // 0x10 / JUMP_B 0x15 (rules.ShiftAction); the order ends when the clip is done
 // or the deadline passed (the original then returns to idle). The clips carry
 // no root motion in this port, so the unit slides along the shift direction at
-// the unit's shift speed (JUMP_B twice that [H]).
+// the unit's shift speed (JUMP_B twice that [H] (i57 r56)).
 func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 	a := en.act
 	if !en.started {

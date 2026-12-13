@@ -529,8 +529,9 @@ func (cb *combatSim) reapCorpses() {
 // horse is freed (0x482930(mount, 0): mount +0x1E6 = 0 and +0x102 = 1, so it
 // can be mounted again), and a horse's rider is dismounted (0x4FC220(0)).
 // The hero's horse copies +0x102 = 0 from the hero and is never reaped while
-// ridden, so the dismounted rider is always an AI unit; [PORT] its side
-// placement of 0x4FC220(0) is not modelled, the rider stays where it is.
+// ridden, so the dismounted rider is always an AI unit; 0x4FC220(0) then runs
+// its side probe and the clip 0x51 / 0x52, whose end moves it 30 units aside
+// (aiDismount, i57 D32).
 func (cb *combatSim) unhookMount(rec int) {
 	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.ents == nil {
 		return
@@ -551,9 +552,47 @@ func (cb *combatSim) unhookMount(rec int) {
 	if r := rdI16(u.Raw[:], unitOffRider); r != 0 {
 		if ru, ok := units.Get(int32(r)); ok && rdI16(ru.Raw[:], unitOffMount) == rec {
 			cb.ps.linkMount(r, 0)
+			cb.aiDismount(cb.units[r])
 		}
 		putU16(u.Raw[:], unitOffRider, 0)
 	}
+}
+
+// aiDismount is the side half of 0x4FC220(0) for an AI rider: the probe 30
+// units (45 for LAHIRE / ALENCON) along the left axis, then the other side;
+// the rider stays on its spot and plays H_DMNT_L (0x51) / H_DMNT_R (0x52);
+// both sides blocked leaves it standing [C i57 D32]. A missing clip ends at
+// once [PORT]; the AI step is not gated on action 0x51 / 0x52, so a clip it
+// starts meanwhile moves the shift to that clip's end [PORT].
+func (cb *combatSim) aiDismount(cu *cunit) {
+	if cu == nil || cu.hero || cu.act == nil || !cb.alive(cu) {
+		return
+	}
+	w := float32(dismountSide)
+	if c := strings.ToUpper(cu.code); c == "LAHIRE" || c == "ALENCON" {
+		w = dismountSideWider
+	}
+	pos, hd := cb.pos(cu), cb.heading(cu)
+	act := actHDmntL
+	if !cb.ps.dismountSpotAt(pos, hd, 1, w, cu.radius) {
+		if !cb.ps.dismountSpotAt(pos, hd, -1, w, cu.radius) {
+			return
+		}
+		act = actHDmntR
+	}
+	cu.action = act
+	if cb.play(cu, map[int]string{actHDmntL: "H_DMNT_L", actHDmntR: "H_DMNT_R"}[act], false) == nil {
+		cb.aiDismountEnd(cu)
+	}
+}
+
+// aiDismountEnd is 0x7C7AB0 case 0x51 / 0x52 for an AI unit: the 30-unit
+// shift, the heading change and idle [C i57 D32].
+func (cb *combatSim) aiDismountEnd(cu *cunit) {
+	p, hd := dismountShift(cu.action, cb.pos(cu), cb.heading(cu))
+	cu.act.heading = hd
+	cb.setPos(cu, p)
+	cb.toIdle(cu)
 }
 
 // moraleAfter is 0x4FE8C0 for unit record rec (morale cur): a drop of a unit

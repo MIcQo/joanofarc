@@ -45,7 +45,9 @@ func PingPrefix(owner, heroNation int) string {
 var pingScale = [5]float32{0.25, 0.5, 1, 2, 4}
 
 // PingScale is the sprite scale: the settlement scale times ex(zoom 1) /
-// ex(current zoom). Out-of-range settlements use 1 [H].
+// ex(current zoom). Out-of-range settlements use 1 [PORT]: the original reads
+// an uninitialised local (0x71A3B0), unreachable with the shipped .ter
+// scales (i57 row 9).
 func PingScale(settlement int, exZoom1, exCur float32) float32 {
 	s := float32(1)
 	if settlement >= 0 && settlement < len(pingScale) {

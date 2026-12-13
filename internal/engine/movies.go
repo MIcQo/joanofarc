@@ -116,8 +116,9 @@ func (m *moviesMode) Exit(Mode) {
 }
 
 // loadLogo is 0x6D62A0: the static texture "TREVOR" (int8x6\trevor.dds).
-// [H] the original resolves it through 0x6099C0; the loose file lookup is the
-// stand-in until docs/ghidra/i15-frontend.md says where it lives.
+// The original resolves it through the run-time texture catalogue (0x6051C0,
+// search paths 0x605540); the only TREVOR asset shipped is the loose
+// int8x6\trevor.dds [S i57 row 29].
 func (m *moviesMode) loadLogo() {
 	e := m.e
 	m.logo, m.logoW, m.logoH = 0, 0, 0

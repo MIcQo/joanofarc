@@ -248,7 +248,10 @@ func (fx *particleFX) remove(c int) {
 // scheduled effect starts an emitter on the actor (at its bone, the actor
 // position for a world effect) delayed by the effect time; a looping clip
 // tags them clipLoop (+0x1A = 2, no end time), a one-shot clip gives them the
-// end effect time + 5000 ms. [H] follow byte 0 and yaw 0 for clip effects.
+// end effect time + 5000 ms. 0x5ABE30 pushes the effect byte +0x3B (the AM2
+// record's 59th byte, Flag) as the follow byte and yaw 0; a looping clip
+// starts its emitters with delay 0 and no end, a one-shot clip delays them by
+// the effect time [C i57 D49].
 func (fx *particleFX) clipEffects(a *missionActor, effects []animation.ScheduledEffect, loop bool) {
 	if fx == nil || a == nil {
 		return
@@ -259,11 +262,11 @@ func (fx *particleFX) clipEffects(a *missionActor, effects []animation.Scheduled
 		}
 	}
 	for _, e := range effects {
-		dur := e.ExpiresMs
+		delay, dur := e.DelayMs, e.ExpiresMs
 		if loop {
-			dur = 0
+			delay, dur = 0, 0
 		}
-		s := fx.spawn(e.Script, a.pos, [3]float32{}, 0, e.DelayMs, dur, 0)
+		s := fx.spawn(e.Script, a.pos, [3]float32{}, 0, delay, dur, e.Flag)
 		if s == nil {
 			continue
 		}

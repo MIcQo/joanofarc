@@ -137,8 +137,23 @@ func d3dMul(a, b *d3dMat) d3dMat {
 	return o
 }
 
-// d3dInverse is a general 4x4 inverse (matrix_inverse, v3d_87.dll); a
-// singular matrix returns identity. [H] the DLL's singular-case result.
+// d3dSingularFill is the result of matrix_inverse for a singular input: the
+// DLL wrapper (v3d_87.dll / v3d_sse.dll 0x10001FD0) copies its result temp,
+// left at the debug fill 0xCCCCCCCC, when D3DXMatrixInverse 0x1000339D returns
+// without writing (1/det not finite, _finite 0x10006D10) [C i57 D12].
+var d3dSingularFill = func() d3dMat {
+	v := math.Float32frombits(0xCCCCCCCC)
+	var o d3dMat
+	for i := range o {
+		o[i] = [4]float32{v, v, v, v}
+	}
+	return o
+}()
+
+// d3dInverse is a general 4x4 inverse (matrix_inverse, v3d_87.dll). When the
+// float reciprocal of the determinant is not finite (a singular matrix, or a
+// determinant whose float reciprocal overflows) every element is
+// 0xCCCCCCCC (-107374176.0) [C i57 D12].
 func d3dInverse(m *d3dMat) d3dMat {
 	var a [4][8]float64
 	for i := 0; i < 4; i++ {
@@ -147,6 +162,7 @@ func d3dInverse(m *d3dMat) d3dMat {
 		}
 		a[i][4+i] = 1
 	}
+	det := 1.0
 	for c := 0; c < 4; c++ {
 		p := c
 		for r := c + 1; r < 4; r++ {
@@ -155,8 +171,12 @@ func d3dInverse(m *d3dMat) d3dMat {
 			}
 		}
 		if a[p][c] == 0 {
-			return d3dMat{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}
+			return d3dSingularFill
 		}
+		if p != c {
+			det = -det
+		}
+		det *= a[p][c]
 		a[c], a[p] = a[p], a[c]
 		inv := 1 / a[c][c]
 		for j := 0; j < 8; j++ {
@@ -170,6 +190,9 @@ func d3dInverse(m *d3dMat) d3dMat {
 				}
 			}
 		}
+	}
+	if r := float64(float32(1 / float32(det))); math.IsInf(r, 0) || math.IsNaN(r) {
+		return d3dSingularFill
 	}
 	var o d3dMat
 	for i := 0; i < 4; i++ {

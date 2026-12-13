@@ -20,7 +20,7 @@ type LightFlicker struct {
 // (0xA45FA8): mode 1 draws one rand01 per call, plus one more when a phase
 // starts or ends, so the stream advances once per call like the original's
 // once per frame. The original calls it once per world frame; Go calls it
-// once per simulation tick. [H] call rate (per sim tick, not per render frame).
+// once per simulation tick. [H] call rate (per sim tick, not per render frame) (i57 r19).
 // The original skips both modes, with no random draw, while the group has
 // no lights (0x4B01E0 == 0); the caller must not call Step then, or the Sim
 // stream diverges. Returns false when the record has no effect (unknown mode).

@@ -29,9 +29,9 @@ const (
 	boomObjectPitch          = math.Pi / 4
 	boomObjectR      float32 = 10 // +0xBC
 	boomObjectLift   float32 = 25 // +0xB8
-	boomTerrainStep  float32 = 4  // [H] march step of the terrain ray (the original tests the sector polygons)
+	boomTerrainStep  float32 = 4  // [H] (i57 r58) march step of the terrain ray (the original tests the sector polygons)
 	boomBisectSteps          = 12
-	structCameraBand float32 = 300 // [H] height of a structure footprint for the ray (as the arrows' band)
+	structCameraBand float32 = 300 // [H] (i57 r59) height of a structure footprint for the ray (as the arrows' band)
 )
 
 type boomTri struct{ a, e1, e2, n [3]float32 }
@@ -291,7 +291,7 @@ func (cw *cameraWorld) cast(a, b [3]float32) (boomHit, bool) {
 				continue
 			}
 			if t, ok := structure.SegmentHits(s, cb.structLocal(s.Pos), a, b, structCameraBand); ok && t < best.frac {
-				hd := [3]float32{-d[0], -d[1], 0} // [H] the footprint face normal: against the ray in the plane
+				hd := [3]float32{-d[0], -d[1], 0} // [H] (i57 r60) the footprint face normal: against the ray in the plane
 				if l := len3f(hd); l > 0 {
 					hd = [3]float32{hd[0] / l, hd[1] / l, 0}
 				}
@@ -385,7 +385,7 @@ func boomAdjust(p input.Pose, fwd [3]float32, l float32, n [3]float32, world boo
 	nv := v + (pitchT-v)*t
 	nd := math.Sqrt(h2)/math.Cos(nv) - m
 	p.VDir = float32(nv * 180 / math.Pi)
-	p.Dist = float32(max(nd, 0)) // [H] the original does not clamp
+	p.Dist = float32(max(nd, 0)) // [H] (i57 r61) the original does not clamp
 	p.Z += lift * float32(t)
 	return p
 }

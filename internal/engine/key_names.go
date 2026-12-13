@@ -27,7 +27,7 @@ func (h *hudRuntime) keyTables() *keyTables {
 // keyName is 0x4CB5B0(scheme, action): the display name of the first binding
 // of the original action id (1-based DEFAULTK row) in the active scheme; ""
 // when the action has no binding or the tables are missing. The scheme
-// is the stored one (the RTS mode keeps the scheme it was entered with) [H].
+// is the stored one (the RTS mode keeps the scheme it was entered with) [H] (i57 r34).
 func (h *hudRuntime) keyName(ps *playSession, orig int) string {
 	k := h.keyTables()
 	if ps == nil || ps.bindings == nil || orig < 1 || orig > len(k.rows) {

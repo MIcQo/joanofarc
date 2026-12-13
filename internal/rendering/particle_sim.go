@@ -70,7 +70,7 @@ type PEmitterDef struct {
 // PSystemDef is one compiled script\pscript file.
 type PSystemDef struct {
 	Name     string
-	Position [3]float32 // [H] added to the spawn origin
+	Position [3]float32 // [H] added to the spawn origin (i57 r16)
 	Src, Dst uint8      // D3DBLEND of SourceBlending / DestBlending
 	Seqs     []PEmitterDef
 }
