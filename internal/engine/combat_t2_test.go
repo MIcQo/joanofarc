@@ -94,21 +94,30 @@ func TestKillEPCountersAndHeroCombo(t *testing.T) {
 	if a.ep != 100 {
 		t.Fatalf("EP clamp %d", a.ep)
 	}
-	// Hit combo: counted per landed hero hit, zero after 2000 ms idle.
+	// Hit combo: counted per landed hero hit; only the widget (opened by the
+	// second hit) zeroes it, 2000 ms after the last increase it saw [C i58 Q2].
 	h := cb.units[cb.hero]
 	cb.noteHeroHit(h)
 	cb.noteHeroHit(a)
+	cb.tick(5000)
+	if cb.hitCombo != 1 || cb.combo.Active {
+		t.Fatalf("one hit, long pause: combo %d widget %+v", cb.hitCombo, cb.combo)
+	}
 	cb.noteHeroHit(h)
-	if cb.hitCombo != 2 {
-		t.Fatalf("combo %d", cb.hitCombo)
+	if cb.hitCombo != 2 || !cb.combo.Active {
+		t.Fatalf("combo %d widget %+v", cb.hitCombo, cb.combo)
 	}
 	cb.tick(1999)
 	if cb.hitCombo != 2 {
 		t.Fatal("combo reset early")
 	}
 	cb.tick(1)
-	if cb.hitCombo != 0 {
-		t.Fatal("combo not reset")
+	if cb.hitCombo != 0 || cb.combo.State != 5 {
+		t.Fatalf("combo not reset: %d %+v", cb.hitCombo, cb.combo)
+	}
+	cb.tick(299)
+	if cb.combo.Active {
+		t.Fatal("widget did not close after the 300 ms fade")
 	}
 }
 

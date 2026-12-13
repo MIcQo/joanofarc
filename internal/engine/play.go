@@ -128,12 +128,15 @@ type playSession struct {
 	drift     bool
 	moveAngle float32
 
-	ride   rideState       // mounted hero movement (ride_play.go)
-	climb  climbState      // ladder climbing (ladder_play.go)
-	mstats mountStats      // mount / dismount counters (mount_play.go)
-	pick   pickupState     // ground pick-up scan (ground_pickup.go)
-	attn   attentionStack  // attention pop-ups (nits.go)
-	auto   autoTargetState // melee auto-target (auto_target.go)
+	ride rideState // mounted hero movement (ride_play.go)
+	// overhead holds the F11 flags of the overhead bars / names (0xA48CC0
+	// +0x23/+0x27/+0x2B, on at every mission start; overhead_bars.go).
+	overhead overheadFlags
+	climb    climbState      // ladder climbing (ladder_play.go)
+	mstats   mountStats      // mount / dismount counters (mount_play.go)
+	pick     pickupState     // ground pick-up scan (ground_pickup.go)
+	attn     attentionStack  // attention pop-ups (nits.go)
+	auto     autoTargetState // melee auto-target (auto_target.go)
 	// lightning is the rain thunder-bolt state (render_lightning.go); nil
 	// when GAMEPLAY.RES could not be read.
 	lightning *lightningRT
@@ -414,6 +417,9 @@ func (ps *playSession) feed(in platform.InputSnapshot) {
 	// A press the UI took this frame (a dialog line's click) is not also a
 	// play press: no attack or jump starts from it.
 	ps.sampler.FeedTaken(in, ps.uiTakenButtons, ps.uiTakenKeys)
+	if in.IsKeyPressed(platform.KeyF11) {
+		ps.overhead.toggle() // 0x562F40: scan 0x57 -> 0x5700, before the cheat gate
+	}
 	ps.uiTakenButtons, ps.uiTakenKeys = ps.uiTakenButtons[:0], ps.uiTakenKeys[:0]
 	if d, ok := in.MouseDown[platform.MouseLeft]; ok {
 		ps.mouseDown = d

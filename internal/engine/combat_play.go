@@ -15,6 +15,7 @@ import (
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/savecompat"
+	"joanofarc/internal/ui"
 	"joanofarc/internal/world"
 )
 
@@ -70,11 +71,11 @@ type combatSim struct {
 
 	// T2 kill handler: constants, game type (DAT_00A58FA7, 2 = skip rule),
 	// the hero hit-combo counter (DAT_00A5BA62) and the hooks below.
-	kc         killConsts
-	arrAccu    int // ARR_ACCU: aim noise range (shot_aim.go)
-	gameType   int
-	hitCombo   int
-	hitComboAt uint32
+	kc       killConsts
+	arrAccu  int // ARR_ACCU: aim noise range (shot_aim.go)
+	gameType int
+	hitCombo int
+	combo    ui.ComboWidget // hit-combo widget 0x702740 (resets hitCombo)
 	// grantXP is 0x5229A0's per-recipient part (XP, command points, level-up);
 	// wireProgress sets it to the script host's AddExperience.
 	grantXP func(rec, xp int)
@@ -140,6 +141,7 @@ type cunit struct {
 	ranking  int
 	code     string  // unit type code (AUTOBOW takes no knock-back)
 	special  string  // unit.res Special column, upper case (HORSE, ANIMAL, ...)
+	trig     uint32  // type +0x11C TriggerType mask (overhead bar filter 0x6443)
 	wrange   float32 // weapon range added to the hit range (item +0x32)
 	downHit  bool    // already hit by a DOWN attack (+0x1E1)
 	radius   float32
@@ -290,6 +292,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 			armour: atoi(r["earmorid"]), weapon: weaponOf(r["pweaponid"]) + weaponOf(r["sweaponid"]), ranged: weaponOf(r["prangeweaponid"]),
 			stability: 100, code: def.Code, special: strings.ToUpper(strings.TrimSpace(r["special"])), exp: atoi(r["experience"]),
 			wrange: max(weaponRange(r["pweaponid"]), weaponRange(r["sweaponid"])),
+			trig:   def.TriggerMask,
 		}
 		if cu.height <= 0 {
 			cu.height = 78
@@ -1293,9 +1296,7 @@ func (cb *combatSim) tick(dt int) {
 	cb.tickStructures()
 	cb.stepKnock(dt)
 	cb.stepHops(dt)
-	if cb.hitCombo > 0 && cb.clock-cb.hitComboAt >= hitComboResetMs {
-		cb.hitCombo = 0
-	}
+	cb.stepCombo() // hit-combo widget 0x702740 (combat_kill.go)
 	cb.reapCorpses()
 }
 

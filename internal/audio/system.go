@@ -59,6 +59,9 @@ type System struct {
 	// footstep stamps: unit+0x1D6 (land) and unit+0x1D0 (water), game ms.
 	landStamp  map[int16]int64
 	waterStamp map[int16]int64
+
+	// Footsteps counts the footstep events posted (diagnostics and tests).
+	Footsteps int
 }
 
 // event is one entry of the original's event list (0x4EEF00) of kind 0x800.
@@ -443,6 +446,7 @@ func (s *System) PostActionSound(a ActionSound) {
 		return
 	}
 	stamps[a.Unit] = s.now
+	s.Footsteps++
 	s.post(row, a.Pos, row.MaxDist, s.now, false)
 }
 

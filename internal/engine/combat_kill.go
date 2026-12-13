@@ -17,10 +17,6 @@ const (
 	// corpseLifeMs is 1000 / |0.1| ms: a dead unit is deleted once the fade
 	// stamp (+0x38) is older than this [C i14 G2].
 	corpseLifeMs = 10000
-	// hitComboResetMs: the HUD widget 0x702740 zeroes DAT_00A5BA62 after this
-	// long without a new landed hit [C i14 section 0.3].
-	hitComboResetMs = 2000
-
 	// Unit record offsets used by the handler [C i14].
 	unitOff10C       = 0x10C // int: skip-rule flag (game type 2)
 	unitOffKillScore = 0x1AE // i16: weighted kill score
@@ -114,12 +110,22 @@ func rankWeight2(r int, code string) int {
 }
 
 // noteHeroHit counts one landed melee hit of the controlled hero (the
-// DAT_00A5BA62 hit-combo counter, events 0x400 and 1 of 0x75D540).
+// DAT_00A5BA62 hit-combo counter, events 0x400 and 1 of 0x75D540) and opens
+// the combo widget from the second hit (0x7036F0) [C i58 Q2]. Only the widget
+// resets the counter (stepCombo).
 func (cb *combatSim) noteHeroHit(a *cunit) {
-	if a.hero {
+	if a.rec == cb.hero {
 		cb.hitCombo++
-		cb.hitComboAt = cb.clock
+		cb.combo.Hit(cb.hitCombo, cb.clock)
 	}
+}
+
+// stepCombo runs the hit-combo widget 0x702740 on the game clock: it zeroes
+// the counter 2000 ms after the last increase it saw, and in RTS mode
+// (with the original's quirk of staying dead until the mission reloads).
+func (cb *combatSim) stepCombo() {
+	rts := cb.ps != nil && cb.ps.rts != nil && cb.ps.rts.Active
+	cb.combo.Step(cb.clock, rts, &cb.hitCombo)
 }
 
 // killXP is the XP formula of 0x7C6E39..0x7C6F70.

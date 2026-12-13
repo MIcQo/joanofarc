@@ -48,6 +48,9 @@ func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
 		ps.cmd.AddXP(xp, main, mode)
 		if main {
 			ps.audio.playCodeAt("EXPUP", ps.pos)
+			if hud != nil {
+				hud.xp.Push(xp) // 0x5229A0 l.49: +XP odometer 0x6FE520 [C i58 Q1]
+			}
 		}
 		if prevXP != nil {
 			prevXP(u, xp)

@@ -52,6 +52,7 @@ type hudRuntime struct {
 	// hireRefused is DAT_00A591B5: MESSAGE 2 posts once per game/load.
 	hireRefused bool
 	banner      ui.LevelBanner // level-up banner (0x6FFED0), game-time driven
+	xp          ui.XPOdometer  // +XP odometer (0x6FE520 / 0x6FE660), game-time driven
 	bannerPrev  int64
 	logSpread   int
 	seenDialog  map[int]bool
@@ -328,6 +329,7 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.syncGivenItems()
 	gt := h.e.Clock.GameTimeMS
 	h.banner.Advance(max(0, gt-h.bannerPrev))
+	h.xp.Advance(max(0, gt-h.bannerPrev))
 	h.bannerPrev = gt
 	d := currentDialog(sc)
 	// 0x63B830 (i9 Q5): the reveal only runs while the letterbox gate is open
@@ -612,8 +614,14 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	if ps.rts.Active && h.pages.Current == ui.PageNone {
 		h.renderer.Draw(ui.BuildRTS(h.assets, ui.Default, h.rtsModel(ps)))
 	}
+	if !ps.rts.Active && m.Show { // 0x6FE660: skipped in RTS mode [H: hidden with the HUD in cut scenes]
+		h.renderer.Draw(ui.BuildXPOdometer(h.assets, ui.Default, &h.xp))
+	}
 	if !ps.rts.Active && ps.cb != nil && !ps.cb.dead(int(ps.recno)) { // 0x6FFED0 gate: not RTS mode, hero alive
 		h.renderer.Draw(ui.BuildLevelBanner(h.assets, ui.Default, &h.banner))
+	}
+	if ps.cb != nil && ps.cb.units[ps.cb.hero] != nil && m.Show { // 0x702740: needs a valid hero (0x428B70) [H: HUD hidden in cut scenes]
+		h.renderer.Draw(ui.BuildHitCombo(h.assets, ui.Default, &ps.cb.combo, ps.cb.clock))
 	}
 	if ps.crit != nil && ps.crit.armed && !ps.rts.Active && (ws == nil || !ws.Cut.Active) && ps.critSwitchOn() {
 		h.renderer.Draw(ui.BuildCriticalStrip(ui.Default, ps.crit.seq, ps.crit.progress)) // 0x45FAE0 input strip

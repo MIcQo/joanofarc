@@ -33,6 +33,8 @@ type worldObjects struct {
 	e  *Engine
 	pv *stagePreview
 
+	overhead overheadArt // overhead HP bar art (overhead_bars.go)
+
 	models map[string]*weaponModel
 	// anims are the clip libraries of skinned structure models (ANIM\ +
 	// model name, i31 1.2 0x4A39F0), keyed like models.
@@ -162,10 +164,11 @@ func (wo *worldObjects) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	out = wo.propPlanes(out)
 	out = wo.groundItemPlanes(out)
 	out = wo.fx.planes(out, wo.pv.cull.camera(wo.pv), &wo.pv.cull)
-	out = wo.selectionPlanes(out) // render_select.go
-	out = wo.shotPlanes(out)      // arrows and siege shots in flight (shot_draw.go)
-	out = wo.lightningPlanes(out) // thunder bolts and flash (render_lightning.go)
-	out = wo.glowPlanes(out)      // object glows (glow_play.go)
+	out = wo.selectionPlanes(out)   // render_select.go
+	out = wo.shotPlanes(out)        // arrows and siege shots in flight (shot_draw.go)
+	out = wo.lightningPlanes(out)   // thunder bolts and flash (render_lightning.go)
+	out = wo.overheadBarPlanes(out) // overhead HP bars 0x4FB320 (overhead_bars.go)
+	out = wo.glowPlanes(out)        // object glows (glow_play.go)
 	out = wo.grassPlanes(out)
 	return out
 }
