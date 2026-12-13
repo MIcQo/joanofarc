@@ -123,6 +123,7 @@ type playSession struct {
 	navZ           float32                 // ground height under the hero for navmesh queries (navPos)
 	over           bool                    // game over interface shown (+0x9EC)
 	target         hudTarget               // HUD target panel state (hud_target.go)
+	alert          hudAlert                // hero-strip hit alert (hud_alert.go)
 	mm             minimapState            // minimap zoom, fog and territory pings (minimap_play.go)
 
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.

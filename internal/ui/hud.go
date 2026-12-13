@@ -72,6 +72,10 @@ type HeroSlot struct {
 	OnHold bool
 	// Button is the hold button state: 0 out (_OT), 1 over (_OV), 2 down (_DW).
 	Button BtnState
+	// Alert is the DSWORD frame (1..9) of the 1 s hit alert, 0 = none; AlertIcon
+	// draws DICON (blinks in the low-HP branch) [C i58 Q3, 0x6F9B60].
+	Alert     int
+	AlertIcon bool
 }
 
 // TargetInfo is the target panel at the top-left (0x6F9B60 first half).
@@ -250,6 +254,20 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 			}
 		}
 		out.SpriteTint(LayerHUD, TableMainGame, "CPTOP", x, H-100, tint)
+		if s.Alert > 0 {
+			// DICON (B-780+W, H-140), DSWORD<n> on the same point, CHIT<n> over the
+			// frame and MHIT<n> (squad leaders) for n in 1..3 [C i58 Q3].
+			if s.AlertIcon {
+				out.SpriteTint(LayerHUD, TableMainGame, "DICON", x+20, H-140, tint)
+			}
+			out.SpriteTint(LayerHUD, TableMainGame, "DSWORD"+strconv.Itoa(s.Alert), x+20, H-140, tint)
+			if s.Alert <= 3 {
+				out.SpriteTint(LayerHUD, TableMainGame, "CHIT"+strconv.Itoa(s.Alert), x, H-100, tint)
+				if s.Squad > 0 {
+					out.SpriteTint(LayerHUD, TableMainGame, "MHIT"+strconv.Itoa(s.Alert), x+6, H-21, tint)
+				}
+			}
+		}
 		// Slot HP gauge: the right-hand part of CHP, shifted so it grows from the right.
 		if s.MaxHP > 0 {
 			full := spriteW(TableMainGame, "CHP")

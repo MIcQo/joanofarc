@@ -197,6 +197,10 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 		}
 		m.Slots = []ui.HeroSlot{{Portrait: "JOANC1", HP: int(hero.HP), MaxHP: int(hero.BaseMaxHP),
 			Morale: int(hero.Morale), Controlled: true, Active: true, OnHold: unitOnHold(hero.Raw[:])}} // hud_hold.go
+		sl := &m.Slots[0]
+		if n, icon := ps.alert.step(ps.mm.clock, sl.HP, sl.MaxHP); n > 0 {
+			sl.Alert, sl.AlertIcon = n, icon // hud_alert.go
+		}
 	}
 	h.phase = (h.phase + dtMs*512/1000) % 512
 	alpha := uint8(0)

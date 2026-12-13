@@ -1123,6 +1123,9 @@ func (cb *combatSim) react(v *cunit, action int) {
 	name := map[int]string{0x23: "ATTACKED", 0x26: "BATTKED", 0x27: "LATTKED", 0x28: "RATTKED"}[action]
 	v.sw = nil
 	v.action = action
+	if cb.ps != nil && v.rec == cb.hero {
+		cb.ps.alert.hit(cb.ps.mm.clock) // event 1 of 0x75D540: hero-strip alert (hud_alert.go)
+	}
 	if cb.play(v, name, false) == nil {
 		cb.play(v, "ATTACKED", false)
 	}
