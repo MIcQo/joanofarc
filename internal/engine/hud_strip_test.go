@@ -76,21 +76,21 @@ func TestCopyGuidePath(t *testing.T) {
 	gp := [3]float32{0, 0, 5}
 	nodes := [][3]float32{gp, {100, 0, 5}, {100, 100, 7}, {200, 100, 9}}
 	u := [3]float32{0, 20, 5} // offset (0, 20): segment 1 line is y = 20, through the unit
-	got := copyGuidePath(nil, u, gp, nodes)
+	got := copyGuidePath(nil, nil, u, gp, nodes)
 	if len(got) != 4 || got[0] != u || got[1] != ([3]float32{100, 20, 5}) || got[3] != ([3]float32{200, 120, 9}) {
 		t.Fatalf("copy %v", got)
 	}
 	// Segment 1 is skipped when the unit is 5 off its line (25 >= 9); the unit
 	// is on segment 3's line (y = 100 + 20): attach there.
-	if got = copyGuidePath(nil, [3]float32{50, 120, 5}, [3]float32{50, 100, 5}, [][3]float32{{0, 0, 5}, {100, 0, 5}, {100, 100, 5}, {200, 100, 5}}); len(got) != 2 {
+	if got = copyGuidePath(nil, nil, [3]float32{50, 120, 5}, [3]float32{50, 100, 5}, [][3]float32{{0, 0, 5}, {100, 0, 5}, {100, 100, 5}, {200, 100, 5}}); len(got) != 2 {
 		t.Fatalf("late attach %v", got)
 	}
 	// Never within 3 of any line: nothing to copy.
-	if got = copyGuidePath(nil, [3]float32{70, 5, 5}, [3]float32{20, 0, 5}, [][3]float32{{0, 50, 5}, {0, 150, 5}}); got != nil {
+	if got = copyGuidePath(nil, nil, [3]float32{70, 5, 5}, [3]float32{20, 0, 5}, [][3]float32{{0, 50, 5}, {0, 150, 5}}); got != nil {
 		t.Fatalf("unattached %v", got)
 	}
 	// A zero-length segment never attaches.
-	if got = copyGuidePath(nil, u, gp, [][3]float32{gp, gp}); got != nil {
+	if got = copyGuidePath(nil, nil, u, gp, [][3]float32{gp, gp}); got != nil {
 		t.Fatalf("zero-length %v", got)
 	}
 }

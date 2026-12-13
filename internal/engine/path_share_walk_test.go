@@ -34,23 +34,24 @@ func TestCopyGuidePathWalk(t *testing.T) {
 	gp := [3]float32{20, 40, 0}
 	nodes := [][3]float32{gp, {250, 40, 0}}
 	u := [3]float32{20, 60, 0} // offset (0, +20)
-	got := copyGuidePath(nav, u, gp, nodes)
+	body := nav.FindPolygon(u[0], u[1], u[2], 0)
+	got := copyGuidePath(nav, body, u, gp, nodes)
 	if len(got) != 2 || got[1] != ([3]float32{250, 60, 0}) {
 		t.Fatalf("free walk %v", got)
 	}
 	// Past the mesh end (x = 300): the wall appends the crossing point and stops.
-	got = copyGuidePath(nav, u, gp, [][3]float32{gp, {450, 40, 0}, {450, 80, 0}})
+	got = copyGuidePath(nav, body, u, gp, [][3]float32{gp, {450, 40, 0}, {450, 80, 0}})
 	if len(got) != 2 || got[1] != ([3]float32{300, 60, 0}) {
 		t.Fatalf("wall %v", got)
 	}
 	// A blocked neighbour stops at the shared edge.
 	nav.SetBlocked(2, true)
-	got = copyGuidePath(nav, u, gp, nodes)
+	got = copyGuidePath(nav, body, u, gp, nodes)
 	if len(got) != 2 || got[1] != ([3]float32{100, 60, 0}) {
 		t.Fatalf("blocked %v", got)
 	}
-	// Unit off the mesh: nothing to copy.
-	if got = copyGuidePath(nav, [3]float32{-500, 60, 0}, gp, nodes); got != nil {
+	// Unit off the mesh (no body polygon): nothing to copy.
+	if got = copyGuidePath(nav, nil, [3]float32{-500, 60, 0}, gp, nodes); got != nil {
 		t.Fatalf("off mesh %v", got)
 	}
 }

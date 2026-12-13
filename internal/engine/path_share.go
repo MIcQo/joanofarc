@@ -20,11 +20,12 @@ import (
 // keep or clear the flag (ai.PathStatus.KeepShare / KeepShareStrict).
 //
 // Extra gate [C i66 Q2]: the unit's own body must stand on a walk-mesh polygon
-// (0x50AC20 = body +0x20E != 0), else the request is normal. The port has no
-// per-body polygon id; "stands on a nav polygon" is nav.FindPolygon != nil
-// [H: the port treats a unit with no nav object as on-mesh]. In shipped
-// stages the stage PFD is itself a mesh record, so this only drops
-// off-mesh units [S].
+// (0x50AC20 = body +0x20E != 0), else the request is normal. The port keeps
+// the body polygon per actor (missionPreview.bodyPolygon, 0x6AE8E0) [C i68
+// Q3]. Unloading a node clears the polygons of its bodies (0x42AC40 ->
+// 0x449780 -> 0x6AD450), so a unit of an unloaded node makes a normal
+// request, not a share one [C i68 Q2]. There is no self test: a unit guided
+// by itself runs share mode with offset 0 [C i68 Q1].
 //
 // The guide-route copy of 0x6AC050 (copyGuidePath) runs when the goal is
 // inside the box of the unit's world node, that node is loaded (node byte
@@ -40,10 +41,10 @@ import (
 // PathReady, meaning "plan to goal".
 func (rt *aiRuntime) shareGoal(en *aiEnt, guide int) (goal [3]float32, st ai.PathStatus, ok bool) {
 	g := rt.ents[guide]
-	if g == nil || g.dead || en.act == nil || guide == en.rec {
+	if g == nil || g.dead || en.act == nil {
 		return goal, 0, false
 	}
-	if !rt.onMesh(en.act) {
+	if !rt.onMesh(en) {
 		return goal, 0, false
 	}
 	u, gp := en.act.pos, rt.stagePos(g)
@@ -53,7 +54,7 @@ func (rt *aiRuntime) shareGoal(en *aiEnt, guide int) (goal [3]float32, st ai.Pat
 	}
 	var rest [][3]float32 // the steered hero has no path list: standing [S]
 	if g.act != nil && g.act.mover != nil {
-		rest = g.act.mover.Remaining()
+		_, rest = g.act.mover.PlanList() // goal = the list's last node (0x66E940) [C i68 Q1]
 	}
 	if len(rest) == 0 {
 		return goal, ai.PathFollowing, true
@@ -118,10 +119,24 @@ func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan
 				return ai.PathPending
 			}
 			en.shareGoal = sg
-			if rt.shareOwnMesh(en, sg) && !rt.onTrack(en) {
-				return rt.copyShare(en, o.Issuer)
+			// Step 5: 0x422F10 clears the unit's path (+0x432, +0x473) before
+			// the copy or the plan, unless a track route runs [C i68 Q4]. An
+			// empty copy then leaves the unit standing with status 3; a
+			// guide == unit has its own list (src) emptied here [C i68 Q1].
+			dropped := false
+			if !rt.trackRouteRuns(en) {
+				dropped = en.act.mover != nil
+				rt.stopWalk(en)
+				rt.moveRequested(en.act, true) // 0x422F10 also resets the detour flag
 			}
-			return rt.plan(en, sg)
+			var st ai.PathStatus
+			if rt.shareOwnMesh(en, sg) && !rt.onTrack(en) {
+				st = rt.copyShare(en, o.Issuer)
+			} else {
+				st = rt.plan(en, sg)
+			}
+			rt.standAfterClear(en, dropped)
+			return st
 		}
 	}
 	if !replan {
@@ -176,13 +191,37 @@ func (rt *aiRuntime) clearShare(en *aiEnt, o *ai.Order) {
 	en.queue.ClearTeam(o.ID)
 }
 
-// onMesh is the 0x50AC20 gate: the body stands on a nav polygon. Without a nav
-// object (tests, no stage) the unit counts as on-mesh [H].
-func (rt *aiRuntime) onMesh(a *missionActor) bool {
+// onMesh is the 0x50AC20 gate: the stored body polygon (+0x20E) is set [C i68
+// Q2/Q3]. A unit whose node is not loaded has lost it (0x6AD450). Without a
+// nav object (tests, no stage) the unit counts as on-mesh [S i68 Q2: every
+// shipped node has a PFD, so this case is test-only].
+func (rt *aiRuntime) onMesh(en *aiEnt) bool {
 	if rt.ps == nil || rt.ps.mp == nil || rt.ps.mp.stage == nil || rt.ps.mp.stage.Nav == nil {
 		return true
 	}
-	return rt.ps.mp.stage.Nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0) != nil
+	if rt.sectorOf(en) != rt.ps.mp.stage { // node unloaded: polygon cleared
+		return false
+	}
+	return rt.ps.mp.bodyPolygon(en.act) != nil
+}
+
+// standAfterClear returns a unit whose walk the step-5 clear dropped, and
+// that got no new path, to its idle clip, as the arrival branch of stepOrders
+// does [H i68 Q4: the original's action change after an empty copy is not
+// traced; the clip pick draws from the AI stream].
+func (rt *aiRuntime) standAfterClear(en *aiEnt, dropped bool) {
+	a := en.act
+	if !dropped || a == nil || a.mover != nil || a.idle == nil || a.anim == nil || rt.ps == nil || rt.idlePlaying(a) {
+		return
+	}
+	rt.playIdle(en)
+}
+
+// trackRouteRuns is the exception of the step-5 clear: a running track route
+// (+0x3C9 != 0, task 14, list non-empty, node +0x5C != 0) keeps its path [C
+// i68 Q4]. [H] node +0x5C is not modelled in the port and is not tested.
+func (rt *aiRuntime) trackRouteRuns(en *aiEnt) bool {
+	return rt.onTrack(en) && rt.RawTask(en.rec) == 14 && en.act != nil && en.act.mover != nil && !en.act.mover.Arrived()
 }
 
 // onTrack is the +0x3C9 test of step 6: exactly unit +0x3C9 != 0 (track id),
@@ -195,21 +234,29 @@ func (rt *aiRuntime) onTrack(en *aiEnt) bool {
 }
 
 // copyShare is the 0x6AC050 branch: rebuild the unit's own path from the
-// guide's remaining path and return 1 with nodes, else 3 [C i66 Q2, i67 Q3a].
+// guide's planned list and return 1 with nodes, else 3 [C i66 Q2, i67 Q3a].
+// The unit's path was cleared before (step 5), so an empty copy leaves it
+// standing [C i68 Q4].
 func (rt *aiRuntime) copyShare(en *aiEnt, guide int) ai.PathStatus {
 	g := rt.ents[guide]
 	if g == nil || g.act == nil || g.act.mover == nil || en.act == nil {
 		return ai.PathFollowing
 	}
 	u, gp := en.act.pos, rt.stagePos(g)
-	// src[0] = the guide's position [H i67: the original's list index 0 is the
-	// stored guide list head, plan-time start or passed node; open].
-	nodes := append([][3]float32{gp}, g.act.mover.Remaining()...)
+	// src = the guide's whole planned list (+0x432): [0] = the list start
+	// (header +0x1D), then every node including the passed ones [C i68 Q1].
+	start, plan := g.act.mover.PlanList()
+	if len(plan) == 0 {
+		return ai.PathFollowing
+	}
+	nodes := append([][3]float32{start}, plan...)
 	var nav *world.NavMesh
+	var poly *world.NavPoly
 	if rt.stageLoaded() {
 		nav = rt.ps.mp.stage.Nav
+		poly = rt.ps.mp.bodyPolygon(en.act)
 	}
-	pts := copyGuidePath(nav, u, gp, nodes)
+	pts := copyGuidePath(nav, poly, u, gp, nodes)
 	if len(pts) < 2 || rt.ps == nil || rt.ps.mp == nil || !rt.ps.mp.orderPath(en.act, pts[1:]) {
 		return ai.PathFollowing
 	}
@@ -222,37 +269,35 @@ func (rt *aiRuntime) copyShare(en *aiEnt, guide int) ai.PathStatus {
 // guide's path at the first segment whose infinite line passes within 3 units.
 const shareAttachDist2 = 9
 
-// copyGuidePath is the share-mode path copy 0x6AC050 [C i66 Q2, i67 Q3a].
-// nodes is the guide's path, its position first; the guide is at gp. Work is in
-// ints of the stage-local frame (port positions are stage-local, so the
-// record origin shift is 0 [S]). The offset is truncated first: offX =
+// copyGuidePath is the share-mode path copy 0x6AC050 [C i66 Q2, i67 Q3a, i68].
+// nodes is the guide's planned list (index 0 = its start); the guide is at gp.
+// Work is in ints of the stage-local frame (port positions are stage-local, so
+// the record origin shift is 0 [S]). The offset is truncated first: offX =
 // int32(u.x - gp.x), A = int32(node.x + float32(offX)), the same for y and B
 // (i67: trunc(a + trunc(d))). Segment k is attached when len2 = dx^2+dy^2 > 0
 // and cross^2/len2 < 9 with (dx,dy) = B-A, cross = dx*(P.y-A.y) - dy*(P.x-A.x)
-// (i32 products, float division); P is the unit's own position. The result
-// starts with the unit.
+// (i32 products, float division); P is the unit's own position. On attach A
+// and last become P (0x66A380 int2 copy, l.188-192) for that segment only;
+// later segments start at the shifted src[k-1] [C i68 #1]. The result starts
+// with the unit.
 //
 // With a mesh each attached segment A->B is cast through the polygons with
-// NavMesh.Walk starting at the polygon of the unit (FindPolygon stand-in for
-// the body polygon +0x20E [H]); A never moves inside a segment, each pass
-// recasts A->B in the next polygon with last = C:
+// NavMesh.Walk starting at the body polygon poly (+0x20E); A never moves inside
+// a segment, each pass recasts A->B in the next polygon with last = C:
 //   - inside (0): append B (z = PolyHeight), next segment;
 //   - exit (1): a wall or a blocked (state 1) neighbour appends C and stops;
 //     else poly = next, last = C; C == A stops;
-//   - miss (2): append last when last != A, then stop; [H: with last == A the
-//     original's stale C test is not read, stop without appending].
+//   - miss (2): append last when last != A, then stop [C i68 Q4].
 //
-// Without a mesh (nav == nil: tests, no stage) every shifted node from the
-// attach segment on is copied with the guide node's z.
-func copyGuidePath(nav *world.NavMesh, u, gp [3]float32, nodes [][3]float32) [][3]float32 {
+// The walk stays on nav: guide points outside it are clipped at its edge [C
+// i68 Q2]. Without a mesh (nav == nil: tests, no stage) every shifted node
+// from the attach segment on is copied with the guide node's z.
+func copyGuidePath(nav *world.NavMesh, poly *world.NavPoly, u, gp [3]float32, nodes [][3]float32) [][3]float32 {
 	offX, offY := int32(u[0]-gp[0]), int32(u[1]-gp[1])
 	px, py := int32(u[0]), int32(u[1])
 	out := [][3]float32{u}
-	var poly *world.NavPoly
-	if nav != nil {
-		if poly = nav.FindPolygon(u[0], u[1], u[2], 0); poly == nil {
-			return nil
-		}
+	if nav != nil && poly == nil {
+		return nil // off-mesh: the 0x50AC20 gate fails first
 	}
 	add := func(p *world.NavPoly, x, y int32, z float32) {
 		if nav != nil {
@@ -273,6 +318,7 @@ segments:
 				continue
 			}
 			attached = true
+			ax, ay = px, py // A = P on the attach segment (test above used the shifted A)
 		}
 		if nav == nil {
 			add(nil, bx, by, nodes[k][2])
@@ -282,6 +328,10 @@ segments:
 			continue
 		}
 		lastX, lastY := ax, ay
+		// [PORT] The original's loop has no counter (0x6AC050 l.117-184,
+		// 0x6736E0); it terminates on convex polygons [S i68 Q5]. The guard is
+		// unreachable for convex PFD polygons; on hitting it the copy stops
+		// and keeps the appended nodes.
 		for pass := 0; pass < len(nav.Polys)+2; pass++ {
 			r, next, cx, cy := nav.Walk(poly, ax, ay, bx, by)
 			switch r {

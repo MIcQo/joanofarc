@@ -24,6 +24,10 @@ func TestSpawnSeedsArmourID(t *testing.T) {
 	if got != "JOAN_ARMOR_LV1" {
 		t.Fatalf("hero armour %q (+0x15F = %d)", got, binary.LittleEndian.Uint16(u.Raw[entities.UnitOffArmorID:]))
 	}
+	// +0x15D = type +0x16D = EArmorId (Joan: 1) [C i68 Q6].
+	if lv := int16(binary.LittleEndian.Uint16(u.Raw[entities.UnitOffArmorLevel:])); lv != 1 || u.ArmorLevel != 1 {
+		t.Fatalf("hero armour level raw %d field %d, want 1", lv, u.ArmorLevel)
+	}
 }
 
 // The strip portrait reads the armour item id +0x15F (1-based, 0 none) through

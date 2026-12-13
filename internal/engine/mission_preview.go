@@ -50,6 +50,47 @@ type missionActor struct {
 	cartDriven, cartFreed bool
 	// mats is the per-frame material colour scratch (MaterialColours).
 	mats []animation.MaterialColour
+
+	// Body polygon of the physics body: +0x20E (bodyPoly, nil = off-mesh),
+	// the mesh it belongs to (+0x212, bodyNav) and the floor +0x218
+	// (bodyFloor) [C i68 Q3]; bodyAt is the position it was derived for.
+	// missionPreview.bodyPolygon keeps it current.
+	bodyPoly   *world.NavPoly
+	bodyNav    *world.NavMesh
+	bodyFloor  float32
+	bodyAt     [3]float32
+	bodySeeded bool
+}
+
+// bodyPolygon returns the body polygon of a (+0x20E, nil = off-mesh) after
+// bringing it up to date: the first call seeds it with FindPolygon(pos, 0)
+// (placement 0x6B0450 uses the global lookup 0x6AAE70 [S stand-in]); a moved
+// body is relocated from its previous polygon (0x6AE8E0, NavMesh.Relocate).
+// The original re-derives it on every position set (0x4FEDF0 -> 0x6AEE40 ->
+// 0x6AE610 -> 0x6AE8E0) and physics step (0x6A45A0 -> 0x6ADFD0); the port
+// relocates once per frame in stepOrders and on demand when the position
+// changed since [S: the cadence of the three 0x6ADFD0 calls is not read].
+// A body whose mesh is no longer the stage's (a stage switch) lost its
+// polygon with the unload clear 0x6AD450 and is looked up afresh, which is
+// what the next relocation from polygon 0 does [C i68 Q2; PORT: the port
+// keeps one stage, so the cleared state is never observed between frames].
+func (mp *missionPreview) bodyPolygon(a *missionActor) *world.NavPoly {
+	if mp == nil || mp.stage == nil || mp.stage.Nav == nil {
+		return nil
+	}
+	nav := mp.stage.Nav
+	switch {
+	case !a.bodySeeded || a.bodyNav != nav:
+		a.bodyPoly = nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
+		a.bodyFloor = 0
+		if a.bodyPoly != nil {
+			a.bodyFloor = nav.PolyHeight(a.bodyPoly, a.pos[0], a.pos[1])
+		}
+	case a.pos != a.bodyAt:
+		a.bodyPoly, a.bodyFloor = nav.Relocate(a.bodyPoly, a.bodyFloor, a.pos[0], a.pos[1], a.pos[2])
+	}
+	a.bodySeeded, a.bodyNav, a.bodyAt = true, nav, a.pos
+	return a.bodyPoly
 }
 
 // applyMaterialColours writes the evaluated material colours onto the body
@@ -536,6 +577,9 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		}
 		a.place()
 	}
+	for _, a := range mp.actors { // the body polygon follows every moved body (0x6ADFD0)
+		mp.bodyPolygon(a)
+	}
 }
 
 // orderMove plans a route for actor a to the stage-local goal and starts it.
@@ -559,7 +603,16 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 		r.Smooth(2 * a.unit.CylinderRadius)
 		pts = r.Walk()
 	}
-	return mp.orderPath(a, pts)
+	start := a.pos
+	if !mp.orderPath(a, pts) {
+		return false
+	}
+	// The planner (0x66CB40) and the track router (0x4D3790) write the list
+	// start through 0x66E640 with int arguments: the plan-time position
+	// truncated in the node frame, trunc(x - origin) + origin [C i68 Q1].
+	// Port positions are stage-local, so the shift is 0 [S].
+	a.mover.SetPlanStart([3]float32{float32(int32(start[0])), float32(int32(start[1])), float32(int32(start[2]))})
+	return true
 }
 
 // orderPath starts actor a on the node list pts (the tail of orderMove, also

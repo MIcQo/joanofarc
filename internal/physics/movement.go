@@ -246,6 +246,12 @@ type Mover struct {
 	Blocked bool
 	path    [][3]float32
 	next    int
+	// start is the list header +0x1D of the original's path list (unit
+	// +0x432): the start point recorded when the list was built [C i68 Q1].
+	start [3]float32
+	// first is the index of the first planned node in path (1 when Follow
+	// skipped the unit's own position, else 0).
+	first int
 }
 
 // MoveResult is what a Mover.Move callback did with a step.
@@ -268,10 +274,31 @@ func (m *Mover) Append(points [][3]float32) { m.path = append(m.path, points...)
 func (m *Mover) Follow(points [][3]float32) {
 	m.path = points
 	m.next = 0
+	m.first = 0
+	m.start = m.Pos
 	m.Desired = m.Heading
 	if len(points) > 0 && math.Hypot(float64(points[0][0]-m.Pos[0]), float64(points[0][1]-m.Pos[1])) < 0.5 {
 		m.next = 1
+		m.first = 1
+		m.start = points[0]
 	}
+}
+
+// SetPlanStart replaces the recorded list start (header +0x1D). The planner
+// writes it through 0x66E640 with int arguments, so a planned list starts at
+// the truncated plan-time position; a share copy keeps the exact float
+// position (0x6AC050 l.80-91) [C i68 Q1].
+func (m *Mover) SetPlanStart(p [3]float32) { m.start = p }
+
+// PlanList is the whole planned list of the original (unit +0x432): start is
+// index 0 (header +0x1D), nodes are indices 1..count in walk order, including
+// the ones already passed; the walker 0x52DAA0 only advances an index and
+// clears the list at the end, so an arrived mover returns nil nodes [C i68 Q1].
+func (m *Mover) PlanList() (start [3]float32, nodes [][3]float32) {
+	if m.Arrived() {
+		return m.start, nil
+	}
+	return m.start, m.path[m.first:]
 }
 
 // FollowRoute starts a world route (goal-first, as returned by FindPath).

@@ -649,10 +649,14 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 		u.Equipment = &entities.Equipment{}
 		spawnEquipment(u.Equipment, h.items, r) // the type's default weapons (spawn_equipment.go)
 	}
+	// 0x4F8550 l.85: armour level +0x15D = type +0x16D, unit.res EArmorId read
+	// by 0x525080 through atol (leading blanks, sign, digits; "NONE" -> 0)
+	// [C i68 Q6]. The carry-over restore 0x4C96F0 overrides it later.
+	u.ArmorLevel = int16(atoiC(strings.TrimLeft(r["earmorid"], " \t\r\n")))
 	u.SyncToRaw()
 	// 0x4F8550: +0x15F = type +0x16F, the 1-based item index of EArmorCode
 	// (0x525080 via 0x4A36C0, case-insensitive); 0 when the key is absent or
-	// the code is unknown [C i67 Q2]. +0x15D (type +0x16D) is not seeded here.
+	// the code is unknown [C i67 Q2].
 	if h.items != nil {
 		putU16(u.Raw[:], entities.UnitOffArmorID, uint16(int16(h.items.IDByCode(strings.TrimSpace(r["earmorcode"])))))
 	}
