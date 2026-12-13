@@ -697,4 +697,7 @@ const (
 	// RTSInitTrack / RTSDeinitTrack name the rts.cm transition tracks (1.6 s each).
 	RTSInitTrack   = "rts_init"
 	RTSDeinitTrack = "rts_deinit"
+	// RTSAimTrack is the template of the RTS exit's first track (0x4404C0,
+	// 1.6 s, played only when the hero is more than 200 from the pivot).
+	RTSAimTrack = "rts_aim"
 )

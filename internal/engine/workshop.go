@@ -13,10 +13,11 @@ const (
 	workshopUnassigned = recruitUnassign
 )
 
-// workshopType is one buildable type i: id +0xA4+2i, cost +0xB4+2i, build
-// time +0xBC+4i (ms, low i16), counter +0xCC+4i (queued + building).
+// workshopType is one buildable type i: id +0xA4+2i, required attached
+// workers +0xB4+2i (Need, RECRUIT.RES column N [C i63 Q3.1]), build time
+// +0xBC+4i (ms, low i16), counter +0xCC+4i (queued + building).
 type workshopType struct {
-	Type, Cost, BuildMs int
+	Type, Need, BuildMs int
 	Count               int
 	// Built is the per-type built counter +0xDC (0x46A040 increments it on
 	// completion; the screen's slot total starts from it). It is never
@@ -40,12 +41,13 @@ type workshopRow struct {
 type workshopQueue struct {
 	Types []workshopType
 	Rows  []workshopRow
-	// Funds is +0xF0 (i16): the count of units assigned to the workshop
-	// (0x46A8A0 adds one, max 8; 0x46A980 removes one and cancels every type
-	// whose requirement +0xB4 (Cost, the list row's int column) it no longer
-	// meets) [C]; corrects the earlier "budget cap" reading. FundMode is
-	// +0x79 (0 gold, 1 iron, 2 wood) and Fund the workshop fund +0x2F0A.
-	Funds    int
+	// Workers is +0xF0 (i16): the count of units attached to the workshop
+	// (recnos at +0xF2, 0x46A8A0 adds one, max 8; 0x46A980 removes one and
+	// cancels every type whose requirement +0xB4 (Need, the RECRUIT.RES row's
+	// N column) it no longer meets) [C i63 Q3.1]; it is not funds (corrects
+	// i30a / FACTS "funds +0xF0"). FundMode is +0x79 (0 gold, 1 iron, 2 wood)
+	// and Fund the workshop fund +0x2F0A.
+	Workers  int
 	FundMode PayKind
 	Fund     int
 	// Capacity is the screen's slot count +0x7D (12, set by the workshop
@@ -65,13 +67,14 @@ func (w *workshopQueue) typeIndex(typ int) int {
 }
 
 // enqueue is 0x46AB40(type, group): refused when the queue is full, the main
-// character is gone (mainOK false), the type is not offered, funds < cost or
-// 20 of the type are queued or building. The stamp is clock, or last+1 when
+// character is gone (mainOK false), the type is not offered, the attached
+// workers +0xF0 < the type's Need +0xB4 [C i63 Q3.1] or 20 of the type are
+// queued or building. The stamp is clock, or last+1 when
 // last <= clock (i31 4.3: in practice a sequence counter). The cost is not
 // subtracted here.
 func (w *workshopQueue) enqueue(typ, group int, clock uint32, mainOK bool) bool {
 	i := w.typeIndex(typ)
-	if len(w.Rows) >= workshopMaxRows || !mainOK || i < 0 || w.Funds < w.Types[i].Cost || w.Types[i].Count >= workshopMaxPerType {
+	if len(w.Rows) >= workshopMaxRows || !mainOK || i < 0 || w.Workers < w.Types[i].Need || w.Types[i].Count >= workshopMaxPerType {
 		return false
 	}
 	stamp := clock

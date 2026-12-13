@@ -7,6 +7,7 @@ import (
 	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/savecompat"
 	"joanofarc/internal/ui"
 )
 
@@ -72,14 +73,48 @@ func (m *missionScript) applyWorkshopList(f *liveFacility, code string) {
 			continue
 		}
 		ms := int(int16(int32(float64(r.F) * 1000.0)))
+		if len(f.ws.Types) >= recruitMaxRows {
+			continue // 0x46A6F0 refuses any call once 4 rows exist, even an overwrite
+		}
 		if i := f.ws.typeIndex(ut.ID); i >= 0 {
-			f.ws.Types[i] = workshopType{Type: ut.ID, Cost: r.N, BuildMs: ms}
+			f.ws.Types[i] = workshopType{Type: ut.ID, Need: r.N, BuildMs: ms}
 			continue
 		}
-		if len(f.ws.Types) < recruitMaxRows {
-			f.ws.Types = append(f.ws.Types, workshopType{Type: ut.ID, Cost: r.N, BuildMs: ms})
-		}
+		f.ws.Types = append(f.ws.Types, workshopType{Type: ut.ID, Need: r.N, BuildMs: ms})
 	}
+}
+
+// workshopSpec is the fresh-save input of a WORKSHOP (0x46B840 on the .pla
+// tail): pay mode, fund, and the RECRUIT.RES list id and rows of the
+// RECRUIT_LIST code with each row's unit type and its Gold (+0x161) [C i63
+// Q3.1]. Rows whose code names no unit type are left out [H: 0x46B730 reads
+// the type id the list stores].
+func (m *missionScript) workshopSpec(recruitList, payTok, resource string) savecompat.WorkshopSpec {
+	var w savecompat.WorkshopSpec
+	if m == nil {
+		return w
+	}
+	if k, ok := parsePayKind(strings.TrimSuffix(strings.TrimSpace(payTok), ";")); ok {
+		w.PayMode = int32(k)
+	}
+	w.Fund = int32(atoiC(strings.TrimSpace(resource)))
+	if m.fac == nil || m.utypes == nil {
+		return w
+	}
+	id := m.fac.recruits.IDByCode(strings.TrimSuffix(strings.TrimSpace(recruitList), ";"))
+	l, ok := m.fac.recruits.ByID(id)
+	if !ok || len(l.Rows) == 0 {
+		return w
+	}
+	w.ListID = uint32(id)
+	for _, r := range l.Rows {
+		ut, ok := m.utypes.ByCode(r.Code)
+		if !ok || ut.ID == 0 {
+			continue
+		}
+		w.Rows = append(w.Rows, savecompat.WorkshopRowSpec{Type: int16(ut.ID), Gold: int16(unitRawInt(ut, "Gold")), N: int32(r.N), F: r.F})
+	}
+	return w
 }
 
 // syncRecruitFacility reads barrack_set_recruit_list (spawn facility, list

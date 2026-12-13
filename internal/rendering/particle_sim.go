@@ -211,6 +211,19 @@ func (m *PEmitter) Start(nowMs uint32) { m.finished, m.startMs = false, nowMs }
 // Stop is 0x6771C0: no more emission; live particles finish their lives.
 func (m *PEmitter) Stop() { m.finished = true }
 
+// Clear is the instance part of 0x677120: every live particle is deleted
+// (0x663740, slots freed in index order [H: the list walk order]) and
+// emission stops (+0x2E = 1).
+func (m *PEmitter) Clear() {
+	for i := range m.slots {
+		if m.slots[i].live {
+			m.slots[i].live = false
+			m.free = append(m.free, int32(i))
+		}
+	}
+	m.live, m.finished = 0, true
+}
+
 // Live returns the number of live particles.
 func (m *PEmitter) Live() int { return m.live }
 

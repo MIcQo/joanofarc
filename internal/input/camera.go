@@ -177,9 +177,11 @@ type Camera struct {
 	// playable ground. Nil accepts every pose.
 	Valid func(Pose) bool
 	// RTSInit / RTSDeinit are the rts.cm entry/exit templates; without them
-	// mode switches are instant.
+	// mode switches are instant. RTSAim is the optional rts_aim template of
+	// the exit's first track (0x4404C0); nil skips that track.
 	RTSInit, RTSDeinit *resources.CameraTrack
-	rtsPhase           int // 0 none, 1 entry track playing, 2 exit track playing
+	RTSAim             *resources.CameraTrack
+	rtsPhase           int // rtsPhase* below
 	edgeSpeed          int
 }
 
@@ -253,14 +255,36 @@ func wrapDiff(a, b float32) float32 {
 	return float32(math.Mod(float64(b-a)+540, 360) - 180)
 }
 
-// SetMode switches controller; entering RTS keeps the current pivot.
+// RTS transition phases (rtsPhase).
+const (
+	rtsPhaseNone    = 0
+	rtsPhaseEnter   = 1 // rts_init track playing
+	rtsPhaseDeinit  = 2 // exit: rts_deinit track playing (0x442EF0, ctl+0xF5 = 3)
+	rtsPhasePending = 3 // exit requested; the next Update builds the tracks
+	rtsPhaseAim     = 4 // exit: rts_aim track playing (0x4404C0, ctl+0xF5 = 2)
+)
+
+// RTSAimMinDist is the planar pivot-to-hero distance the exit aim track
+// needs (_DAT_009CFCA0 = 200.0) [C i63 Q1].
+const RTSAimMinDist = 200.0
+
+// RTSDeinitLift is the z added to the hero's feet in the rts_deinit keys
+// (_DAT_009CFC18 = 50.0) [C i63 Q1].
+const RTSDeinitLift = 50.0
+
+// SetMode switches controller; entering RTS keeps the current pivot. Leaving
+// RTS with the templates loaded is the animated exit 0x42DF50(1) (F2, hero
+// death, quit_rts_mode); LeaveRTSInstant is 0x42DF50(0).
 func (c *Camera) SetMode(m CameraMode) {
 	if m == CameraRTS && c.Mode == CameraFollow && c.RTSInit != nil {
-		c.startRTSTransition(true)
+		c.startRTSTransition()
 		return
 	}
 	if m == CameraFollow && c.Mode == CameraRTS && c.RTSDeinit != nil {
-		c.startRTSTransition(false)
+		// The tracks are built on the next Update from the hero position and
+		// heading it receives, then advanced by that tick's dt: the same pose
+		// as building them here.
+		c.rtsPhase, c.track, c.Mode = rtsPhasePending, nil, CameraTrack
 		return
 	}
 	if m == CameraRTS && c.Mode != CameraRTS {
@@ -289,10 +313,23 @@ func (c *Camera) Track() *TrackPlayer { return c.track }
 func (c *Camera) Update(f *Frame, hero [3]float32, heading float32, dtMs int) {
 	switch c.Mode {
 	case CameraTrack:
+		if c.rtsPhase == rtsPhasePending {
+			c.startRTSExit(hero, heading)
+		}
 		if c.track != nil {
 			c.track.Advance(dtMs)
 			c.Pose = c.track.Pose()
-			if c.rtsPhase != 0 && c.track.Done() {
+			if c.rtsPhase == rtsPhaseAim && c.track.Done() {
+				// Phase 2 starts once the track player is idle: deinit from
+				// the pose the aim track ended on; the overrun carries over
+				// so the result does not depend on the frame length [H: the
+				// original starts it on the next frame].
+				over := c.track.TimeMs - c.track.Duration()
+				c.startRTSDeinit(hero, heading)
+				c.track.TimeMs = over
+				c.Pose = c.track.Pose()
+			}
+			if c.rtsPhase != rtsPhaseNone && c.rtsPhase != rtsPhaseAim && c.track.Done() {
 				c.finishRTSTransition()
 			}
 		}
@@ -444,49 +481,112 @@ func (c *Camera) rtsStartDist() float32 {
 	return max(d, c.Follow.Dist)
 }
 
-// startRTSTransition builds the rts_play track from the rts_init (entering)
-// or rts_deinit template around the current pivot (0x43fc90 / 0x442ef0) and
-// plays it through the track machinery.
-func (c *Camera) startRTSTransition(entering bool) {
-	tmpl, final, finalPitch := c.RTSInit, float32(0), c.RTS.Pitch
-	if entering {
-		final = c.rtsStartDist()
-	} else {
-		tmpl, final, finalPitch = c.RTSDeinit, c.Follow.Dist, c.basePitch()
-	}
+// startRTSTransition builds the rts_play track from the rts_init template
+// around the current pivot (0x43fc90) and plays it through the track
+// machinery. The exit is startRTSExit.
+func (c *Camera) startRTSTransition() {
+	tmpl, final := c.RTSInit, c.rtsStartDist()
 	cur := c.Pose
 	keys := make([]resources.CameraKeyframe, len(tmpl.Keyframes))
 	for i, k := range tmpl.Keyframes {
 		keys[i] = resources.CameraKeyframe{FrameTimeMS: k.FrameTimeMS, X: cur.X, Y: cur.Y, Z: cur.Z + k.Z,
 			HDir: cur.HDir, VDir: k.VDir, RotA: cur.Roll, CamDist: min(final, k.CamDist)}
-		if !entering {
-			keys[i].CamDist = k.CamDist
-		}
 	}
 	if n := len(keys); n > 0 {
 		keys[0].VDir, keys[0].CamDist = cur.VDir, cur.Dist
 		keys[n-1].CamDist = final
-		if !entering {
-			keys[n-1].VDir = finalPitch
-		}
 	}
 	c.track = NewTrackPlayer(resources.CameraTrack{MapName: tmpl.MapName, TrackName: "rts_play", Keyframes: keys})
-	c.rtsPhase = 2
-	if entering {
-		c.rtsPhase = 1
-	}
+	c.rtsPhase = rtsPhaseEnter
 	c.Mode = CameraTrack
 }
 
+// lerp32 is 0x447930: (b - a) * t + a.
+func lerp32(a, b, t float32) float32 { return (b-a)*t + a }
+
+// keyT is i/(n-1) of the exit track key loops (0 for a single key).
+func keyT(i, n int) float32 {
+	if n < 2 {
+		return 0
+	}
+	return float32(i) / float32(n-1)
+}
+
+// startRTSExit is the track part of 0x4404C0(animate) [C i63 Q1]: the "aim"
+// track built from rts_aim plays only when the hero stands more than 200
+// (planar) from the camera pivot. It pans the pivot to the hero (x, y =
+// lerp(pivot, hero, i/(n-1)), z = pivot z + template z) at the current yaw and
+// roll with the template pitch, while pulling out to the current distance +
+// the template distance (800 in rts.cm) on keys 1..n-1; key 0 keeps the
+// current distance. Otherwise (or without the template) the deinit track
+// starts at once. No hero clip is played.
+func (c *Camera) startRTSExit(hero [3]float32, heading float32) {
+	p := c.Pose
+	dx, dy := float64(hero[0]-p.X), float64(hero[1]-p.Y)
+	if c.RTSAim == nil || len(c.RTSAim.Keyframes) == 0 || math.Hypot(dx, dy) <= RTSAimMinDist {
+		c.startRTSDeinit(hero, heading)
+		return
+	}
+	tmpl := c.RTSAim
+	n := len(tmpl.Keyframes)
+	keys := make([]resources.CameraKeyframe, n)
+	for i, k := range tmpl.Keyframes {
+		t := keyT(i, n)
+		keys[i] = resources.CameraKeyframe{FrameTimeMS: k.FrameTimeMS,
+			X: lerp32(p.X, hero[0], t), Y: lerp32(p.Y, hero[1], t), Z: p.Z + k.Z,
+			HDir: p.HDir, VDir: k.VDir, RotA: p.Roll, CamDist: p.Dist + k.CamDist}
+	}
+	keys[0].CamDist = p.Dist
+	c.track = NewTrackPlayer(resources.CameraTrack{MapName: tmpl.MapName, TrackName: "rts_play", Keyframes: keys})
+	c.rtsPhase, c.Mode = rtsPhaseAim, CameraTrack
+}
+
+// startRTSDeinit is 0x442EF0 [C i63 Q1, dis 0x442FA2..0x4432D6]: from the
+// current pose p, per key x, y = hero, z = hero z + template z + 50, yaw =
+// plain lerp(p yaw, hero heading, i/(n-1)) (no angle wrap), template pitch,
+// p roll, distance min(template, p dist); key 0 is the current pose and the
+// last key ends at the follow distance and the follow pitch.
+func (c *Camera) startRTSDeinit(hero [3]float32, heading float32) {
+	p, tmpl := c.Pose, c.RTSDeinit
+	n := len(tmpl.Keyframes)
+	keys := make([]resources.CameraKeyframe, n)
+	for i, k := range tmpl.Keyframes {
+		keys[i] = resources.CameraKeyframe{FrameTimeMS: k.FrameTimeMS,
+			X: hero[0], Y: hero[1], Z: hero[2] + k.Z + RTSDeinitLift,
+			HDir: lerp32(p.HDir, heading, keyT(i, n)), VDir: k.VDir, RotA: p.Roll, CamDist: min(k.CamDist, p.Dist)}
+	}
+	if n > 0 {
+		keys[0] = resources.CameraKeyframe{FrameTimeMS: keys[0].FrameTimeMS, X: p.X, Y: p.Y, Z: p.Z,
+			HDir: p.HDir, VDir: p.VDir, RotA: p.Roll, CamDist: p.Dist}
+		keys[n-1].CamDist, keys[n-1].VDir = c.Follow.Dist, c.basePitch()
+	}
+	c.track = NewTrackPlayer(resources.CameraTrack{MapName: tmpl.MapName, TrackName: "rts_play", Keyframes: keys})
+	c.rtsPhase, c.Mode = rtsPhaseDeinit, CameraTrack
+}
+
 func (c *Camera) finishRTSTransition() {
-	entering := c.rtsPhase == 1
-	c.rtsPhase, c.track = 0, nil
+	entering := c.rtsPhase == rtsPhaseEnter
+	c.rtsPhase, c.track = rtsPhaseNone, nil
 	c.edgeSpeed = 0
 	if entering {
 		c.Mode = CameraRTS
 		return
 	}
+	// 0x447860: 0x436190(1) / 0x436190(0) then 0x4384E0 until done, so the
+	// follow yaw snaps to the hero heading [C i63 Q1.5]. The fog clamp
+	// 0x6169D0(1) has no port counterpart.
+	c.YawOffset, c.centre = 0, centreFree
 	c.Mode = CameraTrack // not RTS: skip the exit-transition branch of SetMode
+	c.SetMode(CameraFollow)
+}
+
+// LeaveRTSInstant is 0x42DF50(0) (load / teardown): the mode leaves at once,
+// with no exit tracks [C i63 Q1.1].
+func (c *Camera) LeaveRTSInstant() {
+	if c.Mode == CameraRTS || c.rtsPhase != rtsPhaseNone {
+		c.rtsPhase, c.track, c.edgeSpeed = rtsPhaseNone, nil, 0
+		c.Mode = CameraTrack // skip the animated exit branch of SetMode
+	}
 	c.SetMode(CameraFollow)
 }
 

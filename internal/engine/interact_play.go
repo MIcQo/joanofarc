@@ -226,6 +226,11 @@ func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 	}
 	st.Bribed++
 	st.BribeGold += cost
+	// B+0x219 count and B+0x21D cost sum, read by get_enemy_bribed_count /
+	// get_enemy_bribed_cost and saved in section 4 [C i63 Q3.5].
+	side := sc.Side()
+	side.Set("bribed_count", side.Get("bribed_count")+1)
+	side.Set("bribed_cost", side.Get("bribed_cost")+cost)
 	ps.audioCode("RTS_OTHER_NARRATOR_001")
 	sc.changes[int32(t)] = true
 	return true

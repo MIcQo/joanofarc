@@ -111,6 +111,53 @@ func (o *ObjectiveList) SetEnabled(recno int, on bool, textLen int, clockMs uint
 	o.Visible, o.Pinned, o.State, o.Stamp = 1, 0, BannerFadeIn, int32(clockMs)
 }
 
+// Notify is the finish notification of set_end_condition_finish (0x707960
+// WIN, kind NoteWin; 0x707B20 LOSE, kind NoteLose) [C i63 Q3.4]: every entry
+// of recno gets textLen, the kind and the time; the stamp becomes now; a
+// hidden banner fades in (state 1, visible, unpinned); a fading-out banner
+// returns to state 1 at full alpha (stamp = now - 2000: the fade-out age is 0
+// because the stamp was just set) and unpins; states 1 and 3 keep their state
+// with the stamp now. The banner is settled to now first.
+func (o *ObjectiveList) Notify(recno int, kind int16, textLen int, now uint32) {
+	o.Settle(now)
+	for i := 0; i < int(o.Count) && i < ObjectiveShortCap; i++ {
+		if o.Recno[i] == int32(recno) {
+			o.TextLen[i], o.Kind[i], o.Time[i] = int16(textLen), kind, now
+		}
+	}
+	o.Stamp = int32(now)
+	switch o.State {
+	case BannerHidden:
+		o.State, o.Visible, o.Pinned = BannerFadeIn, 1, 0
+	case BannerFadeOut:
+		o.State, o.Visible, o.Pinned = BannerFadeIn, 1, 0
+		o.Stamp = int32(now) - ObjectiveFadeInMs
+	}
+}
+
+// Key is the banner key, action 0x2E in 0x42E1A0 (dis 0x42E679..0x42E751)
+// [C i63 Q3.4], applied after settling to now: hidden -> visible, fade-in
+// with the stamp now; shown -> fade-out with the stamp now; fade-in ->
+// fade-out and fade-out -> fade-in keeping the alpha (stamps
+// now - (255 - age/2000*255)/255*3000 and now - (255 - age/3000*255)*2000/255);
+// the banner is always pinned (+0x14E = 1, not a toggle).
+func (o *ObjectiveList) Key(now uint32) {
+	o.Settle(now)
+	age := float32(int64(now) - int64(o.Stamp))
+	n := float32(now)
+	switch o.State {
+	case BannerHidden:
+		o.Visible, o.Stamp, o.State = 1, int32(now), BannerFadeIn
+	case BannerShown:
+		o.Stamp, o.State = int32(now), BannerFadeOut
+	case BannerFadeIn:
+		o.Stamp, o.State = int32(n-(255-age/2000*255)/255*3000), BannerFadeOut
+	case BannerFadeOut:
+		o.Stamp, o.State, o.Visible = int32(n-(255-age/3000*255)*2000/255), BannerFadeIn, 1
+	}
+	o.Pinned = 1
+}
+
 // Banner fade lengths of 0x704810 [C: i52; dis 0x70493C-0x704A72, consts
 // 0x9CFB6C 2000.0, 0x9CFB68 255.0, 0x9CFB64 3000.0]: the fade-in alpha
 // trunc(min(255, t/2000*255)) reaches 255 at t = 2000 (state 1 -> 3, the

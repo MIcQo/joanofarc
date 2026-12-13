@@ -1026,6 +1026,12 @@ func (h *hudRuntime) rtsModel(ps *playSession) *ui.RTSModel {
 	m := &ui.RTSModel{ElapsedMs: time.Now().UnixMilli()}
 	m.CursorX, m.CursorY, _ = conv(ps.rtsCX, ps.rtsCY)
 	switch u := ps.rtsPick.Unit; {
+	case u == nil && ps.rtsPick.Item != nil && len(ps.rts.Selection()) > 0:
+		// Kind 2 (rts_items.go): 0x4450F0 sets the attack cursor and calls
+		// 0x6FE340(item) every frame, refreshing the item target panel [C i63 Q6.5].
+		m.Order = ui.OrderAttack
+		ps.target.setItem(ps, ps.rtsPick.Item.Recno)
+		m.Attack = h.attackClass(ps)
 	case u == nil:
 		if ps.rtsPick.OnMap && len(ps.rts.Selection()) > 0 {
 			m.Order = ui.OrderMove

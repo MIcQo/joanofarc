@@ -9,6 +9,7 @@ import (
 
 	"joanofarc/internal/animation"
 	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/platform"
@@ -218,6 +219,8 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 				ps.cam.RTSInit = &tracks[i]
 			case strings.EqualFold(tracks[i].TrackName, input.RTSDeinitTrack):
 				ps.cam.RTSDeinit = &tracks[i]
+			case strings.EqualFold(tracks[i].TrackName, input.RTSAimTrack):
+				ps.cam.RTSAim = &tracks[i] // the exit aim track (0x4404C0); absent: deinit only [H]
 			}
 		}
 	}
@@ -369,14 +372,56 @@ func (ps *playSession) nationsHostile(a, b int16) bool {
 // ResetRTS is the hard RTS exit without animation (mission teardown / load).
 func (ps *playSession) ResetRTS() {
 	ps.rts.Reset()
-	ps.cam.SetMode(input.CameraFollow)
+	ps.cam.LeaveRTSInstant() // 0x42DF50(0): no exit tracks
 }
 
 // QuitRTSMode is the script builtin quit_rts_mode (0x65A320).
 func (ps *playSession) QuitRTSMode(storedScheme, prevMode int) {
 	if ps.rts.ScriptQuit(storedScheme, prevMode) {
 		ps.cam.SetMode(input.CameraFollow)
+		ps.rtsExitReset()
 	}
+}
+
+// rtsExitReset is the unit part of the animated RTS exit 0x4404C0(1) [C i63
+// Q1.2], after the optional control switch: the controlled hero (ctl[0])
+// gets +0x102 = 0 and +0x23F = 0, its orders are interrupted and its task
+// block +0x2A5 is saved to +0x2BE and cleared; every member of its squad
+// (+0x33 list) has its orders and task cleared. The body flag and the
+// selection clear (0x451430, RTS.Toggle) need nothing more here.
+func (ps *playSession) rtsExitReset() {
+	if ps.mp == nil || ps.mp.ents == nil {
+		return
+	}
+	rec := ps.recno
+	if sc := ps.mp.script; sc != nil && sc.State().Main[1] != 0 {
+		rec = int32(sc.State().Main[1])
+	}
+	u, ok := ps.mp.ents.Units.Get(rec)
+	if !ok {
+		return
+	}
+	const orderOff, orderLen, savedOff = 0x2A5, 0x19, 0x2BE
+	u.Raw[0x102], u.Raw[0x103], u.Raw[0x23F] = 0, 0, 0
+	if ps.ai != nil {
+		ps.ai.cancelOrders(int(rec))
+	}
+	copy(u.Raw[savedOff:savedOff+orderLen], u.Raw[orderOff:orderOff+orderLen])
+	clear(u.Raw[orderOff : orderOff+orderLen])
+	if u.Sub33 != nil {
+		for _, m := range teamList(u.Sub33[:]) {
+			mu, ok := ps.mp.ents.Units.Get(int32(m))
+			if !ok {
+				continue
+			}
+			if ps.ai != nil {
+				ps.ai.cancelOrders(m)
+			}
+			clear(mu.Raw[orderOff : orderOff+orderLen])
+			mu.SyncFromRaw()
+		}
+	}
+	u.SyncFromRaw()
 }
 
 func (ps *playSession) setAnim(a *animation.Action, loop bool) {
@@ -440,7 +485,9 @@ func (ps *playSession) tick(dtMs int) {
 			ps.stepAudio(dtMs, false) // directors and fades keep running in the pause
 			return
 		}
-		ps.pv.stepDayClock(sc.State(), dtMs)                        // 0x476BB0 runs before the script VM
+		if ps.pv.stepDayClock(sc.State(), dtMs) { // 0x476BB0 runs before the script VM
+			ps.weatherRollover() // day tick 0x4953D0 -> 0x45B160
+		}
 		ps.stepLightFlicker(uint32(ps.mm.clock)+uint32(dtMs), dtMs) // 0x4B0780 next (render_flicker.go)
 	} else if ps.pv != nil {
 		ps.pv.stepDayClock(nil, dtMs)
@@ -464,12 +511,20 @@ func (ps *playSession) tick(dtMs int) {
 			return
 		}
 		ps.pv.syncDayLight(sc.State()) // 0x4A7F70 in the camera update
+		ps.stepWeatherSched()          // 0x4A7F70 l.140-176 (weather_sched.go)
 		ps.stepCutCamera(sc, dtMs)
 	}
 	f := ps.sampler.Tick()
 	ps.mm.zoomKey(&f, ps.rts.Active, ps.audio.playCode) // 0x70EB20, action 0x2D
 	if f.IsPressed(input.ActCloseMessage) {
 		ps.attn.dismiss() // 0x49AB70, action 0x2B (nits.go)
+	}
+	// 0x42E1A0 action 0x2E (IN GAME OBJECTIVE): the banner key, logged for the
+	// section 17 replay (ObjectiveList.Key) [C i63 Q3.4]. [H] of the usual
+	// hotkey gates only the cut-scene lock is applied.
+	if sc := ps.mp.script; sc != nil && f.IsPressed(input.ActObjectives) && !ps.cutActive() {
+		ws := sc.State()
+		ws.EndLog = append(ws.EndLog, gscript.EndOp{Note: gscript.EndNoteKey, Clock: sc.Clock()})
 	}
 	if ps.cam.Mode == input.CameraTrack {
 		if tp := ps.cam.Track(); tp != nil && tp.Done() {
@@ -478,6 +533,7 @@ func (ps *playSession) tick(dtMs int) {
 	}
 	if ps.rts.HeroDeathExit(ps.heroDead()) {
 		ps.cam.SetMode(input.CameraFollow)
+		ps.rtsExitReset()
 	}
 	if f.IsPressed(input.ActRTSToggle) && ps.cam.Mode != input.CameraTrack && !ps.cutActive() &&
 		input.CanToggle(ps.scenario, ps.rtsAllow, false) {
@@ -495,6 +551,7 @@ func (ps *playSession) tick(dtMs int) {
 				ps.switchHero(i)
 			}
 			ps.rts.LastHero = 0
+			ps.rtsExitReset()
 		}
 	}
 
@@ -978,7 +1035,8 @@ func (ps *playSession) screenPick(f *input.Frame) ([]input.ScreenUnit, input.Pic
 	}
 	ps.fillTypeIDs(units)
 	ground, onMap := ps.groundUnder(cam, float32(f.CursorX), float32(f.CursorY), w, h)
-	return units, input.PickAt(float32(f.CursorX), float32(f.CursorY), units, nil, ground, onMap)
+	items := ps.rtsScreenItems(vp, eye, w, h) // kind 2 candidates (rts_items.go)
+	return units, input.PickAt(float32(f.CursorX), float32(f.CursorY), units, items, ground, onMap)
 }
 
 func project(vp mgl32.Mat4, p mgl32.Vec3, w, h int) (float32, float32, bool) {

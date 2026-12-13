@@ -130,10 +130,10 @@ func (s *saveSession) heroesAvailable() bool {
 // live state (shadowed from a loaded save when there was one).
 func missingSaveState() []string {
 	return []string{
-		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; Finish notifications and pinning not modelled)",
-		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; whether a node unload deletes its triggers is open",
-		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state) from the .pla, WORKSHOP (16) is skipped (the .pla RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE placement in its 0x2E9B record is not decoded), shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
-		"B: bribed counters, profile list B changes (carried from the load only)",
+		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4] and the banner key (action 0x2E, pin) follows 0x42E1A0)",
+		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; a node unload keeps its triggers [C i63 Q3.6], but the re-post (append, no dedupe) of a later stream-in of the same node is not modelled",
+		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state) and WORKSHOP (16, 0x2E9B record from RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE, i63 Q3.1) from the .pla, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
+		"B: profile list B changes (carried from the load only)",
 		"section 2 saved speed +0x48 is written as 1 (the port has no speed-2 control)",
 		"recno-keyed script side state (WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags) has no section of its own in the original: it lives in the unit/item/facility records of sections 8-13 and is lost unless mirrored there",
 		"territory ownership is runtime state in the original; only script set_territory_nation overrides and loaded owners are kept",
@@ -223,6 +223,9 @@ func (s *saveSession) battleView() savecompat.BattleView {
 		StopUnits:   s.stopUnits,
 		TotalPlayMs: uint32(s.totalPlayMs(clock)),
 		ListA:       s.m.UniqueGot, ListB: s.listB, // list A is the live unique registry (unique_drop.go)
+		// B+0x219 / +0x21D / +0x221: the live bribe counters [C i63 Q3.5]
+		Bribed: uint32(s.m.Side().Get("bribed_count")), BribedCost: uint32(s.m.Side().Get("bribed_cost")),
+		BribedKills: uint32(s.m.Side().Get("bribed_kills")),
 	}
 	for i := range b.CountTime {
 		b.CountTime[i] = uint32(ws.CountTime[i])
@@ -264,6 +267,9 @@ func (s *saveSession) applyBattle(b savecompat.BattleView) {
 			Desc: c.Desc, TerritoryLink: c.Link}
 	}
 	ws.Misc.StepRequest = int(b.TargetStage)
+	s.m.Side().Set("bribed_count", int(int32(b.Bribed)))
+	s.m.Side().Set("bribed_cost", int(int32(b.BribedCost)))
+	s.m.Side().Set("bribed_kills", int(int32(b.BribedKills)))
 	for i := range ws.CountTime {
 		ws.CountTime[i] = int(b.CountTime[i])
 	}
@@ -600,6 +606,8 @@ func (s *saveSession) lightView(minute float32, playMs int64) savecompat.LightVi
 	v := s.shadow.Light
 	if !s.shadow.LightSet {
 		v = s.freshLight(v, playMs)
+	} else if w := s.m.wx; w != nil {
+		v.Words = w.words() // the live schedule since the load
 	}
 	fsys, w := s.m.fsys, s.m.world
 	if fsys == nil || w == nil || w.Day == nil || len(w.Day.Stages) == 0 {
@@ -824,6 +832,12 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 		s.shadow.Light = savecompat.LightView{Stage: l[8], Weather: [2][]byte{l[9], l[10]}}
 		for i := 0; i < 8; i++ {
 			s.shadow.Light.Words[i] = binaryLE32(l[i])
+		}
+		// 0x41EA60: the start minutes are kept, the remaining minutes and the
+		// flags cleared, so a mid-rain save rains again from the first tick
+		// with a fresh duration (weather_sched.go) [C i63 Q2.11].
+		if w := s.m.weather(); w != nil {
+			w.fromWords(s.shadow.Light.Words)
 		}
 	}
 	if h := sf.Sections[16].FixedRecs; len(h) == 9 {

@@ -553,7 +553,7 @@ func (pv *stagePreview) syncWeather() {
 		pv.weather = rendering.WeatherLightning
 	case ps.raining():
 		pv.weather = rendering.WeatherRain
-	case ps.mp != nil && ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Snow:
+	case ps.snowing():
 		pv.weather = rendering.WeatherSnow
 	default:
 		pv.weather = rendering.WeatherNone

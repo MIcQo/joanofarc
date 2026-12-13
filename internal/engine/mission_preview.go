@@ -229,6 +229,10 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 	if day == nil {
 		day = st.Day
 	}
+	// The environment's weather roll is kept so the Sim stream keeps its
+	// order; with a mission script the live weather is the schedule of
+	// weather_sched.go (i63 Q2) and env.Weather is only the script-less
+	// preview fallback.
 	mp.env = world.NewEnvironment(day, e.RNG.Sim)
 
 	cache := map[string]*unitAssets{}

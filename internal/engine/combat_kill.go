@@ -204,6 +204,14 @@ func (cb *combatSim) onDeath(v, k *cunit) {
 		return
 	}
 	v.died, v.diedAt = true, cb.clock
+	// 0x7C6240 l.98-104: a bribed killer (+0x2EB == 2) of a unit whose nation
+	// is named "English" counts B+0x221 (get_bribed_enemy_kill_count) [C i63
+	// Q3.5; S: the port's nation 1 is the English record (nationSlots)].
+	if kr != nil && vr != nil && rdI16(kr.Raw[:], unitOffBribeFlag) == 2 && vr.NationID != 0 &&
+		int(vr.NationID) == nationSlots["ENGLISH"] && cb.ps != nil && cb.ps.mp != nil && cb.ps.mp.script != nil {
+		side := cb.ps.mp.script.Side()
+		side.Set("bribed_kills", side.Get("bribed_kills")+1)
+	}
 	if k != nil && kr != nil && vr != nil {
 		cb.rewardKiller(v, k, vr, kr)
 		cb.moraleRipple(v, k, vr, kr)

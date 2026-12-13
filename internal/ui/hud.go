@@ -106,7 +106,8 @@ type NameLabel struct {
 const FontNameLabel = "verdana12_reg_outline"
 
 // Name label colours 0x42A260 (r,g,b,a): hostile to the controlled hero and
-// otherwise [C bytes i62 Q1.4; S channel order].
+// otherwise [C bytes i62 Q1.4; C channel order i63 Q6.1: 0x5E95B0 packs a
+// little-endian D3DCOLOR (B, G, R, A) from the R, G, B, A arguments].
 var (
 	NameHostile  = color.NRGBA{R: 245, G: 65, B: 33, A: 255}
 	NameFriendly = color.NRGBA{R: 76, G: 127, B: 255, A: 255}

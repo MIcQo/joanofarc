@@ -13,6 +13,7 @@ import (
 	"joanofarc/internal/input"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/savecompat"
 	"joanofarc/internal/world"
 )
 
@@ -38,6 +39,10 @@ type missionScript struct {
 	cfgs  []func(*gscript.Config)
 	world *world.World
 	fac   *facilityRuntime // live facilities (facility_play.go)
+	// wx is the weather schedule and wxRoll its mission-start roll
+	// (weather_sched.go).
+	wx     *weatherSched
+	wxRoll *savecompat.WeatherRoll
 }
 
 // newMissionScript loads the script at path over the host. cfgs adjust the VM
@@ -291,6 +296,9 @@ func (ps *playSession) afterLoad() {
 		return
 	}
 	ps.bowLeaveFor() // 0x41EA60 -> 0x42B6E0: the range mode ends at a load
+	// 0x41EA60 -> 0x4A5970 -> 0x689D00(0): every weather emitter stops.
+	ps.weatherFXEdge(0, false)
+	ps.weatherFXEdge(1, false)
 	ps.recno = sc.playHero
 	ps.rts.Heroes[input.ActHero1] = ps.recno
 	if ps.audio != nil && ps.audio.Sys != nil {

@@ -174,7 +174,7 @@ func (ps *playSession) terrainScript(h *resources.AnimScript, slot, rec int, pos
 	if inWater(ps.waterRegions(), pos) || rec != int(ps.recno) {
 		return ""
 	}
-	if ps.raining() || (ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Snow) {
+	if ps.raining() || ps.snowing() {
 		return ""
 	}
 	tex := terrainTextureAt(ps.pv.stage.GRI, pos[0], pos[1])

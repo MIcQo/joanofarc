@@ -16,8 +16,11 @@ import (
 // unit (opaque, lit). [C i58 Q4] the in-flight model is the item's second
 // ModelName (SetLevel(2): ARROW flies as arrow01_hold.smo), the base Model
 // when there are fewer than two. The orientation is fixed at launch for
-// families 0, 3, 4, 5 and follows the velocity for 1 and 2. [H] the model
-// is oriented along +X.
+// families 0, 3, 4, 5 and follows the velocity for 1 and 2. Local +X is the
+// flight direction [C i63 Q5: 0x5AC6A0 / 0x5AC810 rebuild the rotation with
+// 0x60BF40 = RotZ(yaw)·RotY(pitch)·RotX(roll), yaw = atan2(dy, dx), pitch =
+// asin(-dz), so M·(1,0,0) = d; shotMatrix is the same matrix]. [H] that the
+// shipped arrow01_hold.SMO has its tip on +X (no bbox check was run).
 
 // shotFlightModel is the flight model name of an ammo item ("" for none).
 func shotFlightModel(it resources.ItemDef) string {
@@ -64,7 +67,8 @@ func (cb *combatSim) shotModelName(s *cunit) string {
 }
 
 // shotMatrix places a projectile model: translation to the stage-local
-// position, yaw to the velocity heading and pitch to its climb (+X forward).
+// position, yaw to the velocity heading and pitch to its climb (+X forward,
+// [C i63 Q5]).
 func shotMatrix(pos, vel [3]float32) mgl32.Mat4 {
 	yaw := math.Atan2(float64(vel[1]), float64(vel[0]))
 	pitch := math.Atan2(float64(vel[2]), math.Hypot(float64(vel[0]), float64(vel[1])))

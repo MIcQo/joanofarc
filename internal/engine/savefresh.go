@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"encoding/binary"
+	"math"
 	"path"
 	"strings"
 	"sync"
 
-	"joanofarc/internal/engine/rng"
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/savecompat"
@@ -56,7 +58,7 @@ func (s *saveSession) freshEntities() *freshEntities {
 		return f
 	}
 	f.buildItems(fsys, w)
-	f.buildFacilities(w)
+	f.buildFacilities(w, s.m.workshopSpec)
 	return f
 }
 
@@ -198,7 +200,7 @@ func objectHP(class int, ty resources.ObjectType) int32 {
 	return 0
 }
 
-func (f *freshEntities) buildFacilities(w *world.World) {
+func (f *freshEntities) buildFacilities(w *world.World, workshop func(recruitList, payTok, resource string) savecompat.WorkshopSpec) {
 	f.facilities = &savecompat.FacilityArraySnapshot{}
 	placeRecno := map[string]int{}
 	n := 0
@@ -222,11 +224,15 @@ func (f *freshEntities) buildFacilities(w *world.World) {
 				f.Skipped = append(f.Skipped, "facility "+pd.FacilityClass+" "+pd.FacilityName)
 				continue
 			}
-			fac, err := savecompat.NewFacility(savecompat.FacilitySpec{
+			spec := savecompat.FacilitySpec{
 				Class: class, Recno: len(f.facilities.Slots) + 1, Name: pd.FacilityName,
 				X: float32(float64(pd.X) + float64(int32(st.Origin[0]))), Y: float32(float64(pd.Y) + float64(int32(st.Origin[1]))), Z: pd.Z, HD: float64(pd.HD),
 				Width: pd.Width, Length: pd.Length, Height: pd.Height, Place: uint16(placeRecno[strings.ToLower(pd.Name)]),
-			})
+			}
+			if class == facClassWorkshop && workshop != nil {
+				spec.Workshop = workshop(pd.RecruitList, pd.WorkshopType, pd.WorkshopRes)
+			}
+			fac, err := savecompat.NewFacility(spec)
 			if err != nil {
 				f.Skipped = append(f.Skipped, "facility "+pd.FacilityClass+" "+pd.FacilityName)
 				continue
@@ -257,10 +263,23 @@ func (s *saveSession) objectives(clock int64) savecompat.HudView {
 			continue
 		}
 		n := 0
-		if op.On && op.Recno >= 1 && op.Recno <= len(ws.EndCond) {
+		if (op.On || op.Note != 0) && op.Recno >= 1 && op.Recno <= len(ws.EndCond) {
 			n = len(savecompat.EncodeCP1252(s.saveText(ws.EndCond[op.Recno-1].Desc))) + 1
 		}
-		o.SetEnabled(op.Recno, op.On, n, uint32(op.Clock))
+		switch op.Note {
+		case 1:
+			o.Notify(op.Recno, savecompat.NoteWin, n, uint32(op.Clock))
+		case 2:
+			o.Notify(op.Recno, savecompat.NoteLose, n, uint32(op.Clock))
+		case gscript.EndNoteKey:
+			o.Key(uint32(op.Clock))
+			continue
+		case 3:
+			// NORMAL is 0x707400, the enable insert (a no-op for a listed entry).
+			o.SetEnabled(op.Recno, true, n, uint32(op.Clock))
+		default:
+			o.SetEnabled(op.Recno, op.On, n, uint32(op.Clock))
+		}
 	}
 	o.Settle(uint32(clock))
 	return o.Hud()
@@ -280,28 +299,45 @@ func (s *saveSession) weatherParams() (savecompat.WeatherParams, bool) {
 
 // freshLight fills the eight dwords and the two weather records of a save that
 // did not come from a load. The roll uses the engine's gameplay LCG seeded with
-// the mission seed once per session: the original's process-wide RNG state at a
-// mission start is not saved anywhere, so the start minute is a [H] (i57 r36) value
-// (distribution [C]); the same session therefore saves the same weather.
+// the mission seed once per session: the original seeds its RNGs with
+// time(NULL) at process start and saves no seed [C i63 Q3.2], so any
+// deterministic seed is a port choice (distribution [C]); the same session
+// therefore saves the same weather. Once the live schedule runs
+// (weather_sched.go) its words (start, remaining) are written.
 func (s *saveSession) freshLight(v savecompat.LightView, playMs int64) savecompat.LightView {
 	p, ok := s.weatherParams()
 	if !ok {
 		return v
 	}
-	if s.roll == nil {
-		cs, ce := float32(0), float32(1440)
-		if sd := s.m.State().StartDate; sd[5] > sd[4] {
-			cs, ce = float32(sd[4]), float32(sd[5])
-		}
-		g := rng.New(s.m.seed)
-		r := savecompat.RollWeather(p, func(n int) int { return int(g.Range(uint32(n))) }, cs, ce)
-		s.roll = &r
+	r := s.m.missionWeatherRoll(p) // the live schedule's roll (weather_sched.go)
+	s.roll = &r
+	v.Words = savecompat.LightWords(p, r)
+	if w := s.m.wx; w != nil {
+		v.Words = w.words()
 	}
-	v.Words = savecompat.LightWords(p, *s.roll)
 	if playMs >= freshSaveMs {
-		v.Weather = [2][]byte{savecompat.WeatherDefaultsRec(), savecompat.WeatherDefaultsRec()}
+		v.Weather = [2][]byte{savecompat.WeatherDefaultsRec(), s.weatherRec()}
 	}
 	return v
+}
+
+// weatherRec is the in-flight weather record (rec 10) the port writes: the
+// defaults-only block, timer 0, and once a rain or snow blend has run the
+// weather rate +0x190 = pct / 100 that 0x4C02B0 left there [C i63 Q3.3]. The
+// live record's 60-minute scatter deltas are not written: the loader zeroes
+// the remaining time and restarts the weather (with a new blend) anyway, so
+// only the first 60 minutes of scatter blend after a load differ [H].
+func (s *saveSession) weatherRec() []byte {
+	b := savecompat.WeatherDefaultsRec()
+	if w := s.m.wx; w != nil {
+		for i := range w.k {
+			if w.k[i].ran { // [H] the kind that ran last is not tracked: rain first
+				binary.LittleEndian.PutUint32(b[0x190:], math.Float32bits(float32(float64(w.k[i].pct)/100)))
+				break
+			}
+		}
+	}
+	return b
 }
 
 // ---- section 19 ----

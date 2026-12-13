@@ -10,7 +10,6 @@ import (
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
-	"joanofarc/internal/world"
 )
 
 // lightningRT is the thunder-bolt state of a play session (weather object
@@ -143,7 +142,7 @@ func (ps *playSession) stepLightning(realMs int) {
 	lt := ps.lightning
 	now := uint32(ps.mm.clock)
 	rain := ps.raining()
-	snow := ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Snow
+	snow := ps.snowing()
 	ps.stepWeatherFX(1, rain, realMs, func() {
 		if lt != nil {
 			lt.l.Trigger(now, lightningCamera(ps.pv.pose), ps.cb.rng)

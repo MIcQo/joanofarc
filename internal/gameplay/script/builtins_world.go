@@ -77,12 +77,15 @@ type EndCondition struct {
 	TerritoryLink string // set_end_condition_territory_link
 }
 
-// EndOp is one call of add_end_condition (Add) or set_end_condition_enabled
-// (Recno, On) with the game clock in ms.
+// EndOp is one call of add_end_condition (Add), set_end_condition_enabled
+// (Recno, On) or a set_end_condition_finish state change (Note: 1 WIN
+// 0x707960, 2 LOSE 0x707B20, 3 NORMAL 0x707400) with the game clock in ms,
+// or a press of the banner key (Note EndNoteKey, action 0x2E in 0x42E1A0).
 type EndOp struct {
 	Add   bool
 	Recno int
 	On    bool
+	Note  int
 	Clock int64
 }
 
@@ -841,12 +844,15 @@ func registerWorld(r Registry, p Predicates) {
 		case s == "WIN" && e.Finish != 1:
 			e.Finish = 1
 			w.event(now(c), "OBJECTIVE_FINISH", "", a.Int(0))
+			w.endNote(a.Int(0), 1, now(c))
 		case s == "LOSE" && e.Finish != 2:
 			e.Finish = 2
 			w.event(now(c), "OBJECTIVE_LOSE", "", a.Int(0))
+			w.endNote(a.Int(0), 2, now(c))
 		case s == "NORMAL" && e.Finish != 0:
 			e.Finish = 0
 			w.event(now(c), "OBJECTIVE_SHOW", "", a.Int(0))
+			w.endNote(a.Int(0), 3, now(c))
 		}
 		return Int(1), nil
 	})
@@ -961,18 +967,31 @@ func registerWorld(r Registry, p Predicates) {
 	})
 	ret1("change_mission_gold_to_real_gold", func(c *Ctx, a Args, w *WorldState) { w.GoldRealConverted = true }) // 0x659B80
 	ret1("set_main_character", func(c *Ctx, a Args, w *WorldState) {                                             // 0x658F70
+		// Slot 0 (the only form the tactic scripts use mid-mission: S5L1 l.3089,
+		// S9L1 l.2682 / l.5773) hits neither branch and does nothing [C i63 Q7].
 		k, u := a.Int(1), a.Int(0)
 		if k != 1 && k != 2 {
 			return
 		}
+		old := w.Main[1]
 		w.Main[k] = u // slot 1: DAT_A47C36, slot 2: DAT_A5B9EC
 		if k != 1 {
 			return
 		}
 		// Slot 1 also: unit +0x102 = 0 (every spawned unit has 1, the hero 0),
-		// the player nation DAT_A57FAE = unit +2, and camera slot 0 reset to
-		// the unit heading (+0x1A).
+		// the core rebind 0x42F9C0 (the previous controlled unit gets +0x102 =
+		// 1 back [S: ctl[0] is the previous DAT_A47C36]), the player nation
+		// DAT_A57FAE = unit +2, and camera slot 0 reset to the unit heading
+		// (+0x1A, instant). It does NOT call 0x5639F0: the follow-camera target
+		// camMgr+8 keeps the old unit [C i63 Q7]; harmless in shipped data,
+		// where the call runs in init blocks before 0x41C810 sets camMgr+8.
 		if uh, ok := c.Host.(UnitHost); ok {
+			if old != 0 && old != u {
+				if r := unitRec(uh, old); r != nil {
+					r.s16(uSpawned, 1)
+					uh.Touch(TabUnit, old)
+				}
+			}
 			if r := unitRec(uh, u); r != nil {
 				r.s16(uSpawned, 0)
 				w.PlayerNation = r.i16(uNation)
@@ -1608,4 +1627,15 @@ func hostUnitRec(c *Ctx, u int) rec {
 		return unitRec(h, u)
 	}
 	return nil
+}
+
+// EndNoteKey is the EndOp.Note of the objective banner key.
+const EndNoteKey = 4
+
+// endNote logs a banner notification of set_end_condition_finish for the
+// section 17 replay (0x65A4A0 -> 0x707960 / 0x707B20 / 0x707400) [C i63 Q3.4].
+func (w *WorldState) endNote(id, note int, clock int64) {
+	if id >= 1 && id <= w.EndCount {
+		w.EndLog = append(w.EndLog, EndOp{Recno: id, Note: note, Clock: clock})
+	}
 }

@@ -63,6 +63,9 @@ func buildStructures(vf *vfs.FS, w *world.World) *structure.Set {
 		if cls == structure.ClassBox {
 			s.Content, s.ContentLevel = o.spec.Treasure, o.spec.Level
 		}
+		if cls == structure.ClassGate {
+			s.FinalState = structure.GateState(o.obj.FinalState)
+		}
 		set.Add(s)
 	}
 	return set

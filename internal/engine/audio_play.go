@@ -251,9 +251,17 @@ func (ps *playSession) battleEFilter(c *cunit) bool {
 	return ps.ai.searchEFilter(ce, c.class)
 }
 
-// raining is 0x41BF10(1): the day cycle's current weather is rain.
+// raining is 0x41BF10(1): the rain flag of the weather schedule
+// (weather_sched.go); a preview without a mission script keeps the
+// environment's rolled weather [PORT].
 func (ps *playSession) raining() bool {
-	return ps.mp != nil && ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Rain
+	if ps.mp == nil {
+		return false
+	}
+	if sc := ps.mp.script; sc != nil {
+		return sc.weather().on(0)
+	}
+	return ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Rain
 }
 
 // footEnvAt is the surface query of 0x50DB80 at a stage-local position: rain
