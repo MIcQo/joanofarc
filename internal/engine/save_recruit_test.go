@@ -47,4 +47,13 @@ func TestSaveRecruitFacilityLive(t *testing.T) {
 	if len(fac.SubLists[2]) != 1 || le.Uint16(fac.SubLists[2][0][0:]) != 12 || le.Uint32(fac.SubLists[2][0][2:]) != 9999 || le.Uint32(fac.SubLists[2][0][6:]) != 2 {
 		t.Errorf("pending rows % x", fac.SubLists[2])
 	}
+
+	// Loaded path: a section 9 snapshot read back from a save (the shape the
+	// exported live snapshot has after a load) is rewritten from live state.
+	f.pending = f.pending[:0]
+	snap := sf.Sections[8].Facilities
+	sc.mirrorRecruitFacilities(snap)
+	if got := snap.Slots[f.Recno-1].Facility.SubLists[2]; len(got) != 0 {
+		t.Errorf("loaded snapshot keeps stale pending rows % x", got)
+	}
 }

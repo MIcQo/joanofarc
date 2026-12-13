@@ -38,6 +38,8 @@ type combatSim struct {
 	diffD   float32
 	// jumpMaxD is JUMPMAXD (ms of key hold that ends the jump charge).
 	jumpMaxD int
+	// clbIdle is CLB_IDLE: ms after a ladder detach before the unit can act.
+	clbIdle int
 	// minDexS/maxDexS are MINDEXS/MAXDEXS (dexterity speed bonus range).
 	minDexS, maxDexS int
 	// DefChance is BLOCKPER * the _B (== _A) difficulty factor, in percent.
@@ -133,8 +135,11 @@ type swing struct {
 }
 
 type cunit struct {
-	rec      int
-	act      *missionActor // nil for the hero
+	rec int
+	act *missionActor // nil for the hero
+	// clbStamp is unit+0x20F: game clock ms of the last ladder detach
+	// (0x4FAB10 / 0x42D450); 0 = never.
+	clbStamp uint32
 	hero     bool
 	nation   int16
 	class    int
@@ -256,6 +261,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	cb.arw = gp.Projectiles["ARW"]
 	cb.projs = gp.Projectiles
 	cb.jumpMaxD = gp.JumpMaxD
+	cb.clbIdle = gp.ClbIdle
 	cb.minDexS, cb.maxDexS = gp.MinDexS, gp.MaxDexS
 	cb.items = items
 	cb.aim = rules.AimConsts{R: gp.AimR, MaxDist: gp.AimMxD, HalfAngle: gp.AimHA}

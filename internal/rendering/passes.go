@@ -225,25 +225,26 @@ func (f *FogDistance) Update(stageFog, minute float32, weather bool, frameMS flo
 	if f.ViewDist-FogFarMargin < target {
 		target = f.ViewDist - FogFarMargin
 	}
+	// The original moves E by clamp(frame ms, 20, 50)/1000*500 per frame while
+	// |E-target| > 100, so above 50 fps it eases faster and stops anywhere
+	// inside the dead band. The port moves 500 units per second of real frame
+	// time (capped at 50 ms per frame as the original) and stops exactly on the
+	// dead band edge, so the ease is the same at any frame length [PORT].
 	if d := f.End - target; d > 100 || d < -100 {
 		ms := frameMS
-		if ms < 20 {
-			ms = 20
+		if ms < 0 {
+			ms = 0
 		}
 		if ms > 50 {
 			ms = 50
 		}
 		step := ms / 1000 * 500
-		if f.End < target {
+		if d < 0 {
+			step = min(step, -d-100)
 			f.End += step
-			if f.End > target {
-				f.End = target
-			}
 		} else {
+			step = min(step, d-100)
 			f.End -= step
-			if f.End < target {
-				f.End = target
-			}
 		}
 	}
 	if f.ClampFar && f.End > f.ViewDist-FogFarMargin {

@@ -222,6 +222,11 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 		if err != nil {
 			return err
 		}
+		if mw != nil {
+			// The mission view (0x5615C0) runs the per-frame fog and far clip
+			// machine 0x5634E0 from the CONFIG.DAT view distance.
+			ss.Scene.Fog = e.missionFog()
+		}
 
 		pose = ss.DefaultPose()
 		if opts.Pose != "" {
@@ -662,4 +667,10 @@ func (pv *stagePreview) updateCamera(dt float32, in platform.InputSnapshot, e *E
 			}
 		}
 	}
+}
+
+// missionFog is the mission view's fog and far clip state (0x5615C0 sets the
+// clamp flag; 0x5634E0 reads the CONFIG.DAT view distance each frame).
+func (e *Engine) missionFog() *rendering.FogDistance {
+	return rendering.NewFogDistance(float32(e.configDat().ViewDistance()))
 }

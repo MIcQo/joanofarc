@@ -208,6 +208,27 @@ func TestFogDistance(t *testing.T) {
 	}
 }
 
+// TestFogDistanceFrameLength: the fog end ease covers the same distance for
+// 2 ms and 33 ms frames over the same real time.
+func TestFogDistanceFrameLength(t *testing.T) {
+	a, b := NewFogDistance(16385), NewFogDistance(16385)
+	for i := 0; i < 495; i++ {
+		a.Update(2000, 720, false, 2)
+	}
+	for i := 0; i < 30; i++ {
+		b.Update(2000, 720, false, 33)
+	}
+	if d := a.End - b.End; d > 0.01 || d < -0.01 || a.End < 4096-495.1 || a.End > 4096-494.9 {
+		t.Fatalf("2ms %v 33ms %v", a.End, b.End)
+	}
+	for i := 0; i < 2000; i++ {
+		a.Update(2000, 720, false, 2)
+	}
+	if a.End != 2100 {
+		t.Fatalf("dead band edge %v", a.End)
+	}
+}
+
 func TestShadowZBiasAndClear(t *testing.T) {
 	dev := platform.NewNullRenderDevice()
 	st := NewStateCache(dev)

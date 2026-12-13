@@ -513,9 +513,11 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 		}
 		if snaps.Facilities == nil || s.useFreshFacilities(ents.Facilities.LiveCount()) {
 			snaps.Facilities = f.facilities
-			s.m.mirrorRecruitFacilities(snaps.Facilities) // i64 F5
 		}
 	}
+	// i64 F5: the live RECRUIT state goes into section 9 on both the fresh and
+	// the loaded (exported) facility paths.
+	s.m.mirrorRecruitFacilities(snaps.Facilities)
 	minute := float32(720)
 	if sd := ws.StartDate; sd != [6]int{} {
 		minute = float32(sd[3]) // headless: the clock stays at set_game_start_date's minute

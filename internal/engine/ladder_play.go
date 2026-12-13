@@ -383,6 +383,7 @@ func (ps *playSession) leaveLadder() {
 	if ps.cb != nil {
 		if cu := ps.cb.get(int(ps.recno)); cu != nil {
 			cu.action = 0
+			cu.clbStamp = ps.cb.clock // +0x20F = DAT_00A500BA (0x4FAB10)
 		}
 	}
 	ps.climbPlace()

@@ -24,11 +24,16 @@ const (
 // heroCU is the controlled hero's combat unit.
 func (ps *playSession) heroCU() *cunit { return ps.cb.get(int(ps.recno)) }
 
-// heroCanAct is 0x500BA0 [H: alive, not reacting or down, no attack clip
-// still playing, not mounted].
+// heroCanAct is 0x500BA0: first gate now >= stamp(+0x20F) + CLB_IDLE [C],
+// then [H: alive, not reacting or down, no attack clip still playing, not
+// mounted]. A never-set stamp (0) passes [H: the original compares 0 + 20 ms
+// with the game clock, which is past it after the first frames].
 func (ps *playSession) heroCanAct() bool {
 	cu := ps.heroCU()
 	if cu == nil || !ps.cb.alive(cu) || ps.cb.heroLocked() || ps.cb.mounted(cu) {
+		return false
+	}
+	if cu.clbStamp != 0 && !physics.ClbIdleReady(int(ps.cb.clock), int(cu.clbStamp), ps.cb.clbIdle) {
 		return false
 	}
 	return ps.cb.heroSwing() == nil || ps.cb.clipDone(cu)

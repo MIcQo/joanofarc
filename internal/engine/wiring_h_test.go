@@ -27,3 +27,34 @@ func TestItemAttachBoneTable(t *testing.T) {
 		t.Fatalf("hand bone %q %v", b, ok)
 	}
 }
+
+// TestMissionFogFromConfig: the mission scene gets the 0x5634E0 fog state from
+// the CONFIG.DAT view distance; the default 0x2001 (8193) clips far at
+// min(8193, 4096+200).
+func TestMissionFogFromConfig(t *testing.T) {
+	e, _ := newTestEngine(t, DefaultConfig())
+	f := e.missionFog()
+	if f.ViewDist != float32(e.configDat().ViewDistance()) || !f.ClampFar || f.Far != 4296 {
+		t.Fatalf("%+v", f)
+	}
+}
+
+// TestClbIdleGate: a ladder detach stamps the hero (+0x20F) and 0x500BA0
+// refuses actions until CLB_IDLE ms of game clock have passed.
+func TestClbIdleGate(t *testing.T) {
+	ps := jumpSession(t)
+	ps.cb.clbIdle = 20
+	ps.cb.clock = 1000
+	if !ps.heroCanAct() {
+		t.Fatal("fresh hero cannot act")
+	}
+	ps.leaveLadder()
+	ps.cb.clock = 1019
+	if ps.heroCanAct() {
+		t.Fatal("acts 19 ms after the detach")
+	}
+	ps.cb.clock = 1020
+	if !ps.heroCanAct() {
+		t.Fatal("still locked at CLB_IDLE")
+	}
+}
