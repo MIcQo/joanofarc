@@ -94,17 +94,19 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 // Displace moves a unit by step (world units) with the same wall, slide and
 // push-out rules as Drive: a move that leaves the walkable polygons slides
 // along the blocking edge or, failing that, along the fan (wallSlide), else
-// is dropped. The unit's cylinder radius is
-// the wall clearance [C: radius test 0x6718C0/0x671FB0, walls within the
-// radius block the body; H: a unit already inside the clearance band tests
-// with radius 0 so it cannot get stuck].
+// is dropped. The wall clearance is self.WallRadius: 0 for the hero and AI
+// units on foot, so their move is a point-in-polygon test and the slide uses
+// the segment crossing (0x664C60) [C i58 Q5, CORRECTS i25 sec 3]. A body with
+// a clearance tests walls within it (0x6718C0/0x671FB0) [C; H: a body already
+// inside its clearance band tests with radius 0 so it cannot get stuck].
+// self.Radius is only the cylinder push-out against others.
 func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cylinder, others []world.Cylinder) DriveResult {
 	r := DriveResult{Pos: pos}
 	step := [2]float64{float64(step32[0]), float64(step32[1])}
 	if step[0] == 0 && step[1] == 0 {
 		return r
 	}
-	clear := self.Radius
+	clear := self.WallRadius
 
 	// A unit that is not on the mesh (placed by hand or knocked off) may move
 	// freely over the terrain until it is back on a polygon, instead of being

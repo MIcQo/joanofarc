@@ -53,11 +53,12 @@ func TestDriveDiagonalUsesShiftLeftSpeed(t *testing.T) {
 
 func worldCyl() world.Cylinder { return world.Cylinder{Radius: 15, Height: 78} }
 
-// Walls block the body within its cylinder radius, and a unit already inside
-// the band can still move away [C: 0x6718C0 radius clearance; H: fallback].
+// A body with a wall clearance (types 9/0xA/0xB/0xE/0xF/0x11, i58 Q5) is
+// blocked by walls within it, and one already inside the band can still move
+// away [C: 0x6718C0 radius clearance; H: fallback].
 func TestDisplaceWallClearance(t *testing.T) {
 	w := oneStage() // walkable x 1000…1400, y 0…200
-	self := world.Cylinder{Radius: 15, Height: 78}
+	self := world.Cylinder{Radius: 15, Height: 78, WallRadius: 15}
 	// Straight into the band: the edge slide has |cos| = 0, so the fan turns
 	// the step until it stays out of the band: +1.21 rad is the first walkable
 	// angle (-0.01, +0.21, -0.21, ..., +1.01, -1.01 all end within 15 units).
@@ -72,5 +73,23 @@ func TestDisplaceWallClearance(t *testing.T) {
 	r = Displace(w, [3]float32{1100, 195, 7}, [2]float32{0, -5}, self, nil)
 	if r.Pos[1] != 190 {
 		t.Fatalf("leaving the band: %+v", r)
+	}
+}
+
+// On-foot units (hero type 0, AI type 1) move with wall radius 0: the centre
+// may go right up to the wall whatever the cylinder radius [C i58 Q5,
+// CORRECTS i25 sec 3].
+func TestDisplaceUnitRadiusZero(t *testing.T) {
+	w := oneStage() // walkable x 1000…1400, y 0…200
+	r := Displace(w, [3]float32{1100, 180, 7}, [2]float32{0, 10}, world.Cylinder{Radius: 15, Height: 78}, nil)
+	if r.Blocked || r.Pos[1] != 190 {
+		t.Fatalf("radius 0 into the old band: %+v", r)
+	}
+	r = Displace(w, [3]float32{1100, 195, 7}, [2]float32{0, 10}, world.Cylinder{Radius: 15, Height: 78}, nil)
+	if !r.Blocked || r.Pos[1] > 200 {
+		t.Fatalf("radius 0 still stops at the wall: %+v", r)
+	}
+	if world.MoveRadius(0, 30, 40) != 0 || world.MoveRadius(1, 30, 40) != 0 || world.MoveRadius(9, 30, 40) != 40 || world.MoveRadius(6, 30, 45) != 15 {
+		t.Fatal("MoveRadius table")
 	}
 }

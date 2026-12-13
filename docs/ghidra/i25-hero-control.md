@@ -32,7 +32,7 @@ Go was using the run speed for all four diagonals and played the RUN clip. Now: 
 - The `Mother` bone matrix (0x417F20 applies it to the key positions if the skeleton has one) is not applied [H].
 
 ## 3. Wall clearance [C/H]
-The original tests walls with the body radius (0x6718C0: a wall side within `radius` of the point fails). Go's Drive tested the centre point only (`FindPolygon(...,0)`), so the hero's cylinder visibly overlapped wall textures. `Displace`/`Drive` now pass the unit's `CylinderRadius`. [H] a unit already inside the clearance band tests with radius 0 so it cannot be pinned.
+**CORRECTED by i58 Q5:** the radius test (0x6718C0: a wall side within `radius` of the point fails) applies only to body types 6/7 (max extent / 3) and 9/0xA/0xB/0xE/0xF/0x11 (max extent). The hero (body type 0) and AI units on foot (type 1) move with radius 0: a point-in-polygon test, and the wall slide uses the segment crossing 0x664C60. `Displace`/`Drive` therefore take the wall clearance from `Cylinder.WallRadius` (0 for on-foot units); `Cylinder.Radius` is only the unit-to-unit push-out. The earlier claim that units test walls with their `CylinderRadius` blocked the 12-25 unit wide Watchtower01 ramps of S1L1.
 
 ## 4. Mouse look (0x431790) [C, unchanged]
 Already documented in FACTS (h1#3.1-3.4): yaw = ftol(dx*k) per frame, k = ((sens+1)*0.7+0.2)*0.2, hero and camera turn together. Differences found and fixed:

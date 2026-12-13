@@ -9,6 +9,24 @@ type Cylinder struct {
 	X, Y, Z float32 // base centre
 	Radius  float32
 	Height  float32
+	// WallRadius is the navmesh wall clearance of the per-frame body move
+	// (0x6A45A0 l.462-486 -> 0x6718C0 / 0x6A9570): max(body +0x27E, +0x282)
+	// for body types 9, 0xA, 0xB, 0xE, 0xF, 0x11, a third of it for types 6/7,
+	// and 0 for the hero (type 0), AI units on foot (type 1) and projectiles
+	// [C i58 Q5]. Radius stays the unit-to-unit separation radius.
+	WallRadius float32
+}
+
+// MoveRadius is the wall clearance rule of the body move for body type bt
+// with shape half-extents sx, sy [C i58 Q5; S: types 6/7 are mounts].
+func MoveRadius(bt int, sx, sy float32) float32 {
+	switch bt {
+	case 9, 0xA, 0xB, 0xE, 0xF, 0x11:
+		return max(sx, sy)
+	case 6, 7:
+		return max(sx, sy) / 3
+	}
+	return 0
 }
 
 // Overlaps reports whether two cylinders intersect (strictly: touching
