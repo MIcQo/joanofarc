@@ -65,7 +65,7 @@ type HeroSlot struct {
 	Morale     int  // 0..100: floor(morale*6/100) pips
 	Squad      int  // follower count shown in the small box (0 hides it)
 	Controlled bool // the hero being played: no frame / base / morale (they are in the panel)
-	Active     bool // alive and not hidden: full alpha, else 0x80FFFFFF
+	Active     bool // tint: unit +0x2F == 0 && prisoner +0x2E1 == 0 && view test 0x717A90, else 0x80FFFFFF (dead heroes are not in the list) [C i66]
 	// OnHold selects the HOLD sprite set over RESUME: the unit has no task and a
 	// saved task exists (unit+0x2A5 == 0 && +0x2AA != 0); the button itself is
 	// drawn for every non-controlled slot [C: i37 sec 7].
@@ -182,6 +182,49 @@ func HUDPortrait(cFileName string) string {
 		return ""
 	}
 	return n + "1"
+}
+
+// StripPortrait is the hero-strip slot sprite name of 0x6F9B60 [C i66 Q1]: a
+// case-insensitive chain on the type CFileName, then the armour item code
+// (<HERO>_ARMOR_LV1..3). Joan swaps 1 and 2: LV1 gives JOANC2, LV2 gives
+// JOANC1. No match, or an armour code outside LV1..3, gives "": no portrait is
+// drawn (0x633500 returns on an empty name) while the rest of the slot is.
+// The _P.AM1 portrait model (0x6FE480 is an empty stub) and the HUD face state
+// (hud +0x30, every branch appends "1") are dead in the original and not
+// ported [C i66].
+func StripPortrait(cFileName, armourCode string) string {
+	code := strings.ToUpper(strings.TrimSpace(armourCode))
+	lv := func(hero string) int {
+		for n := 1; n <= 3; n++ {
+			if code == hero+"_ARMOR_LV"+strconv.Itoa(n) {
+				return n
+			}
+		}
+		return 0
+	}
+	cf := strings.ToUpper(strings.TrimSpace(cFileName))
+	switch cf {
+	case "JOAN":
+		switch lv(cf) {
+		case 1:
+			return "JOANC2"
+		case 2:
+			return "JOANC1"
+		case 3:
+			return "JOANC3"
+		}
+	case "JEAN", "LAHIRE":
+		if n := lv(cf); n > 0 {
+			return cf + "C" + strconv.Itoa(n)
+		}
+	case "ALENCON":
+		if n := lv(cf); n > 0 {
+			return "ALENCOC" + strconv.Itoa(n)
+		}
+	case "RICHEMON", "CHARLES", "FLAVY", "BASTARD":
+		return cf
+	}
+	return ""
 }
 
 // XPPercent is the HUD level-bar label: ftol(float(xp-prev)/float(next-prev)*100)

@@ -40,6 +40,10 @@ type hudRuntime struct {
 
 	levels *entities.LevelTable
 
+	// armourWorn is the armour item code per unit recno set by WearArmour
+	// (+0x15F = item+4 [C i29]); absent: the type's EArmorCode [S i66].
+	armourWorn map[int32]string
+
 	pages     ui.Pages
 	userPause bool // the pause key's toggle (SetPaused without a page)
 	held      bool // this runtime currently holds the engine pause
@@ -196,11 +200,13 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 			Level: lvl, XP: int(hero.XP), XPPrev: prev, XPNext: next,
 			Ammo: h.heroAmmo(ps),
 		}
-		m.Slots = []ui.HeroSlot{{Portrait: "JOANC1", HP: int(hero.HP), MaxHP: int(hero.BaseMaxHP),
-			Morale: int(hero.Morale), Controlled: true, Active: true, OnHold: unitOnHold(hero.Raw[:])}} // hud_hold.go
-		sl := &m.Slots[0]
-		if n, icon := ps.alert.step(ps.mm.clock, sl.HP, sl.MaxHP); n > 0 {
-			sl.Alert, sl.AlertIcon = n, icon // hud_alert.go
+		m.Slots = h.strip(ps) // rebuilt every frame (0x6FF950, hud_strip.go)
+		for k := range m.Slots {
+			if sl := &m.Slots[k]; sl.Controlled { // the hit alert follows the played hero
+				if n, icon := ps.alert.step(ps.mm.clock, sl.HP, sl.MaxHP); n > 0 {
+					sl.Alert, sl.AlertIcon = n, icon // hud_alert.go
+				}
+			}
 		}
 	}
 	alpha := minimap.PulseAlpha(&h.phase, dtMs) // flag-0 marker pulse
@@ -259,6 +265,18 @@ func (h *hudRuntime) heroAmmo(ps *playSession) int {
 		return max(sc.Side().Get(ammoKey(ps.recno)), 0)
 	}
 	return 0
+}
+
+// strip is the hero strip list of the current frame.
+func (h *hudRuntime) strip(ps *playSession) []ui.HeroSlot {
+	ents, types := ps.mp.ents, (*entities.UnitTypeTable)(nil)
+	if sc := ps.mp.script; sc != nil {
+		ents, types = sc.ents, sc.utypes
+	}
+	if ents == nil {
+		return nil
+	}
+	return heroStrip(ents, types, ps.recno, h.armourCodeOf)
 }
 
 func (h *hudRuntime) hero(ps *playSession) *entities.Unit {

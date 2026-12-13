@@ -559,6 +559,12 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 		r.Smooth(2 * a.unit.CylinderRadius)
 		pts = r.Walk()
 	}
+	return mp.orderPath(a, pts)
+}
+
+// orderPath starts actor a on the node list pts (the tail of orderMove, also
+// the issue of a share-mode path copy, 0x6AC050).
+func (mp *missionPreview) orderPath(a *missionActor, pts [][3]float32) bool {
 	gait, clip := physics.Run, a.run
 	if mp.walkGait != nil && mp.walkGait(a, physics.PathLength3D(pts)) {
 		if w := clipFor(a, animation.ActionKey{Movement: "WALK"}); w != nil {

@@ -376,6 +376,12 @@ func (c *cardHost) WearArmour(it ui.ItemInfo) {
 		return
 	}
 	c.u.ArmorLevel = int16(it.Def.Defense)
+	if c.h != nil { // +0x15F = item code, read by the strip portrait (0x6F9B60) [C i66]
+		if c.h.armourWorn == nil {
+			c.h.armourWorn = map[int32]string{}
+		}
+		c.h.armourWorn[int32(c.u.Recno)] = it.Def.Code
+	}
 	binary.LittleEndian.PutUint16(c.u.Raw[entities.UnitOffArmorLevel:], uint16(it.Def.Defense))
 	if cu := c.cu(); cu != nil {
 		cu.armour = it.Def.Defense

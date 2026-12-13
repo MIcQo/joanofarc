@@ -59,11 +59,15 @@ type aiRuntime struct {
 	// T3 hooks: moveFn starts a path-found walk (default mp.orderMove), tracks
 	// resolves a track id to world node positions, gates reads a gate's state
 	// byte, RecruitHook buys and spawns one soldier for a leader (0 = none).
-	items       *resources.ItemCatalogue // potion amounts of the auto-heal
-	moveFn      func(a *missionActor, goal [3]float32) bool
-	tracks      func(id int) [][3]float32
-	gates       func(id int) int
-	RecruitHook func(leader int) int
+	items  *resources.ItemCatalogue // potion amounts of the auto-heal
+	moveFn func(a *missionActor, goal [3]float32) bool
+	// shareOwnMesh is the sector gate of the 0x6AC050 branch (goal inside the
+	// sector box and sector +0x43 set); nil = false (writer of +0x43 not
+	// located, no sector records in the port) [H, i66].
+	shareOwnMesh func(en *aiEnt, goal [3]float32) bool
+	tracks       func(id int) [][3]float32
+	gates        func(id int) int
+	RecruitHook  func(leader int) int
 	// GateEvents lists the 0x20 toggle events GATE_OPEN posted.
 	GateEvents []GateEvent
 	// mission returns the campaign mission number DAT_00A58FA7 (1..8).

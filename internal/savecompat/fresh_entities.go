@@ -311,6 +311,13 @@ func NewFacility(s FacilitySpec) (FacilitySnapshot, error) {
 		// recruit link) stays 0 until barrack_set_recruit_list runs. The
 		// lists at tail +0x00 / +0x04 start null: their only creator 0x468790
 		// is called from barrack_set_recruit_list 0x654F10 alone.
+		//
+		// +0x93 (tail +0x1A) stays 0 [C i66 Q3]: the per-tick update 0x468600
+		// rewrites it every world tick as trunc(pool - 0.95 * pop) of the place
+		// (20 for the default 400/400), nothing reads it (save copy only), and
+		// the first-frame autosave (render before world update, 0x499960) is
+		// taken before the first tick. A linked RECRUIT (+0x91 != 0) in a
+		// mid-mission save would write int32(trunc(pool - 0.95*pop)) instead.
 		f.WriterKind, f.Extra = FacilityWriterExtra20, make([]byte, 0x20)
 		put32(f.Extra, 0x10, 1)
 		f.Extra[0x1E], f.Extra[0x1F] = 1, 1
