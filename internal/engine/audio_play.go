@@ -86,7 +86,9 @@ func (ps *playSession) stepAudio(dtMs int, footsteps bool) {
 		return
 	}
 	// 0x50DB80: footsteps only while the controller mode DAT_00A5B9F8 != 4 (RTS).
-	if footsteps && ps.current != nil && !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) && (ps.rts == nil || !ps.rts.Active) {
+	// [PORT] and not during a cut scene: the hero's clip is whatever it was
+	// when the controls were taken, so a RUN row left playing must not step.
+	if footsteps && ps.current != nil && !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) && (ps.rts == nil || !ps.rts.Active) && !ps.cutActive() {
 		a.actionSounds(int(ps.recno), ps.pos, ps.current, true)
 	}
 	p := ps.cam.Pose

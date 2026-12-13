@@ -173,6 +173,9 @@ func abortCutScene(ws *gscript.WorldState) {
 // cutActive reports whether the script's cut scene owns the screen (the
 // cut-scene object is running or the cut-scene flag is set, ctl+0x744).
 func (ps *playSession) cutActive() bool {
+	if ps.mp == nil {
+		return false
+	}
 	sc := ps.mp.script
 	if sc == nil {
 		return false

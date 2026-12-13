@@ -865,7 +865,14 @@ func (cb *combatSim) launchVertical(v *cunit, vz float32) {
 		cb.ps.body.OnGround = false
 		return
 	}
-	v.hop = physics.Body{VZ: vz}
+	// A unit still in the air keeps its height: each hit restarts the climb
+	// from where it is (a fresh body at Z 0 would let stepHops bake the
+	// current height into the ground level).
+	z := float32(0)
+	if v.hopping {
+		z = v.hop.Z
+	}
+	v.hop = physics.Body{Z: z, VZ: vz}
 	v.hopping = true
 }
 
@@ -1425,12 +1432,42 @@ func (cb *combatSim) stepKnock(dt int) {
 		vel := u.knock.Step([2]float32{}, float32(dt))
 		p := cb.pos(u)
 		dist := vel[0] * eff / 1000 * physics.UnitsPerMetre
-		src := [3]float32{p[0] - u.knockDir[0], p[1] - u.knockDir[1], p[2]}
-		np := physics.KnockBack(cb.local, p, src, dist)
+		if dist <= 0 {
+			continue
+		}
+		// The move is made on the ground under the unit: an actor's hop
+		// height is taken out for the floor search (the nav polygon window is
+		// +-16 units) and put back after, so a hop never becomes ground level.
+		g := p
+		if !u.hero {
+			g[2] -= u.hopZ
+		}
+		// [PORT] The knock moves the body through the wall / slide rules of
+		// walking, with the unit's cylinder radius as clearance. The
+		// original sets an AI body's knock position directly, without nav or
+		// wall checks (0x6A45A0 l.1063/1137, i58 Q10 [S]); the port keeps the
+		// check because its actors take their z from the nav polygon and
+		// would otherwise be knocked off the map. Other units do not push
+		// the knocked unit.
+		step := [2]float32{u.knockDir[0] * dist, u.knockDir[1] * dist}
+		np := physics.Displace(cb.local, g, step, world.Cylinder{Radius: cb.radius(u), Height: 78}, nil).Pos
 		if u.hero {
 			np[2] = p[2] // the hero's z rides the physics body: keep the vertical hop [C i23 5.2]
+		} else {
+			np[2] += u.hopZ
 		}
 		cb.setPos(u, np)
-		u.hopZ = 0 // KnockBack re-grounds z
 	}
+}
+
+// radius is the unit's cylinder radius (unit.res CylinderRadius, 15 when
+// unset).
+func (cb *combatSim) radius(u *cunit) float32 {
+	switch {
+	case u.act != nil:
+		return radiusOf(u.act.unit)
+	case u.hero && cb.ps != nil && cb.ps.hero != nil:
+		return radiusOf(cb.ps.hero.unit)
+	}
+	return 15
 }

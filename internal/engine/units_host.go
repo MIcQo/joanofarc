@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"joanofarc/internal/ai"
 	"joanofarc/internal/entities"
 	fscript "joanofarc/internal/format/script"
 	gscript "joanofarc/internal/gameplay/script"
@@ -61,6 +62,10 @@ type unitsHost struct {
 	// TaskSet runs after a task was stored (0x527FB0 tail: order queue
 	// dropped, task 15 forces a think); the AI runtime installs it.
 	TaskSet func(u, task int)
+	// Orders is the AI order queue behind give_order / stop_all_order and
+	// the give_order completion test; the AI runtime installs it (nil: no
+	// orders, every give_order is done at once).
+	Orders orderHooks
 	// ItemHook is the item search 0x503680 of search_for_item; the AI runtime
 	// installs it (nil finds nothing).
 	ItemHook func(u int, filter string, r, flag int) int
@@ -289,6 +294,10 @@ func (h *unitsHost) SeedMission(w *world.World) {
 		if sp.Type != nil {
 			tier = rankingID(sp.Type.Def.Raw["ranking"])
 		}
+		// 0x558A60 sets the type ranking after the spawn (0x5089E0 with type
+		// +0x149); the team objects come from SeedSectorTeams below [C: dq
+		// 0x558A60 l.70].
+		putU32(u.Raw[:], entities.UnitOffTier, uint32(tier))
 		h.SetLevel(int(sp.Recno), levelOr1(sp.Placement.UnitLevel))
 		sector = append(sector, gscript.SeedTeamUnit{Recno: int(sp.Recno), Tier: tier, Group: sp.Placement.Group})
 		if t := fscript.TaskID(sp.Placement.Task); t != 0 {
@@ -383,6 +392,85 @@ func (h *unitsHost) storeTask(u, task, prio int, p [3]int, deadline int) bool {
 		h.TaskSet(u, task)
 	}
 	return true
+}
+
+// unitOffTaskSaved is the saved task block (+0x2BE, 25 bytes like the current
+// one at +0x2A5) [C: i35, dis 0x5283E4].
+const (
+	unitOffTaskSaved = 0x2BE
+	taskBlockLen     = 0x19
+)
+
+// StopCurrTask is stop_curr_task 0x652370 -> 0x528300 on the unit itself (no
+// leader fallback): a LARGE_WEAPON_PUSH (15) crew unit with a cached slot
+// (+0x380 >= 0) frees that slot of the engine in p1 and its crew link; then
+// the current (+0x2A5) and saved (+0x2BE) task blocks are zeroed
+// (0x4E4520(0,...) twice). The order queue is untouched, so the next
+// give_task of any priority is accepted (0x527F10 sees task 0) [C: dq
+// 0x652370, 0x528300; i58 Q6].
+func (h *unitsHost) StopCurrTask(u int) {
+	up, ok := h.ents.Units.Get(int32(u))
+	if !ok {
+		return
+	}
+	b := up.Raw[:]
+	if rdI32(b, entities.UnitOffTask) == ai.TaskLargeWeaponPush {
+		if slot := rdI32(b, unitOffAttCache); slot >= 0 {
+			eng := rdI32(b, entities.UnitOffTaskP1)
+			if arr := h.side.Attach[eng]; arr != nil {
+				if slot < len(arr.Occ) {
+					arr.Occ[slot] = 0
+				}
+				if slot < len(arr.Res) {
+					arr.Res[slot] = 0
+				}
+			}
+			putU32(b, unitOffAttEngine, 0)
+			putU32(b, unitOffAttIndex, 0)
+			putU32(b, unitOffAttCache, 0xFFFFFFFF)
+		}
+	}
+	for i := 0; i < taskBlockLen; i++ {
+		b[entities.UnitOffTask+i] = 0
+		b[unitOffTaskSaved+i] = 0
+	}
+}
+
+// orderHooks are the AI order-queue services of the script order verbs.
+type orderHooks struct {
+	// Give is give_order 0x661340 (p = prio, team, p1..p4, timeout ms).
+	Give func(u, id int, p [7]int)
+	// StopAll is stop_all_order 0x6618F0.
+	StopAll func(u int)
+	// Pending reports the order running or queued on u (0x4BB8D0).
+	Pending func(u, id int) bool
+}
+
+// GiveOrder is the give_order verb: arguments after the order name are
+// (priority, team flag, p1, p2, p3, p4, timeout ms) [C: FACTS g1#Q4.4 args
+// 3..9, i31 0x546050; the S1L1 TURN calls pass prio 3, team 0, rotation,
+// 0, 0, 0, 2500].
+func (h *unitsHost) GiveOrder(u, order int, p [7]int) {
+	if h.Orders.Give != nil && h.UnitValid(u) {
+		h.Orders.Give(u, order, p)
+	}
+}
+
+// StopAllOrder is stop_all_order 0x6618F0.
+func (h *unitsHost) StopAllOrder(u int) {
+	if h.Orders.StopAll != nil && h.UnitValid(u) {
+		h.Orders.StopAll(u)
+	}
+}
+
+// OrderDone is the tail of 0x661CA0: done when the order is neither running
+// nor queued (an invalid unit is done; core.go tests validity and the
+// cut-scene skip first).
+func (h *unitsHost) OrderDone(u, order int) bool {
+	if h.Orders.Pending == nil {
+		return true
+	}
+	return !h.Orders.Pending(u, order)
 }
 
 // CurrTaskPara is get_curr_task_para 0x652190: parameter n of the unit's task,
@@ -570,7 +658,10 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 		spawnEquipment(u.Equipment, h.items, r) // the type's default weapons (spawn_equipment.go)
 	}
 	u.SyncToRaw()
-	putU32(u.Raw[:], entities.UnitOffTier, uint32(rankingID(r["ranking"])))
+	// 0x4F8550 l.70 writes ranking +0x104 = 0: the type ranking comes later
+	// (map placement 0x558A60, set_unit_ranking), through 0x5089E0, so a
+	// script's set_unit_ranking(hero, "GENERAL") creates the team object.
+	putU32(u.Raw[:], entities.UnitOffTier, 0)
 	putU32(u.Raw[:], 0x335, 1) // one world region
 	// 0x4F8550: sight +0x3C1 = DAT_00A3CC44, GAMEPLAY.RES {MINIMAP} VISION_R
 	// (shipped 2000; the port uses the constant, the key is not read).
@@ -830,6 +921,11 @@ func (h *unitsHost) SpawnUnitByType(typeID, nation int) int {
 	up.Recno = int16(rec)
 	up.SyncToRaw()
 	h.initUnit(up, ut.Def.Code)
+	// The garrison and barrack spawners follow 0x51DFC0 with 0x5089E0(type
+	// +0x149), the type ranking [C: dq 0x467590 l.54/137, 0x46A040 l.85]; the
+	// team set-up is theirs. recruit_team_member's 0x4C09A0 passes 0 instead,
+	// which the port does not split out [H: a recruit keeps its type ranking].
+	putU32(up.Raw[:], entities.UnitOffTier, uint32(rankingID(ut.Def.Raw["ranking"])))
 	return int(rec)
 }
 

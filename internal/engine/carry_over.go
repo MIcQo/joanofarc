@@ -214,6 +214,10 @@ func (h *unitsHost) LoadUnit(code, nation string) int {
 	if rec == 0 {
 		return 0
 	}
+	// 0x4C91C0 l.31-55: the restored hero (ranking +0x104 copied raw by
+	// 0x4C96F0, no 0x5089E0) always gets its team object (0x447600), then
+	// the followers join it [C: i58 Q8].
+	gscript.MakeTeam(h, rec)
 	var team []int
 	for i := range ch.Heroes {
 		if f := h.spawnCarried(&ch.Heroes[i]); f != 0 {
