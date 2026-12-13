@@ -228,6 +228,26 @@ func (c *Camera) easeCentre(held bool, dtMs int) {
 	}
 }
 
+// Retarget is the camera part of the hero switch 0x432300 [C i63 Q7.2]:
+// step 7, 0x5639F0 sets the follow target camMgr+8 to the new hero; the
+// follow camera 0x563A20 reads it every frame, so the pivot jumps to the new
+// hero with no smoothing and the yaw stays where it was (the offset becomes
+// the old yaw relative to the new heading). Step 8, FPS only (ease):
+// 0x436190(1) starts the yaw ease toward the new hero's heading, stepped by
+// 0x4384E0 at the Shift-centre rate. Outside the follow mode (RTS, tracks,
+// aim) only the ease state is set: those modes place the pose themselves.
+func (c *Camera) Retarget(hero [3]float32, heading float32, ease bool) {
+	if c.Mode == CameraFollow && c.inited {
+		c.YawOffset = wrap180(c.Pose.HDir - heading)
+		c.Pose.X, c.Pose.Y, c.Pose.Z = hero[0], hero[1], hero[2]+c.Follow.PivotHeight
+	}
+	if ease {
+		// 0x436190(1) sets state 2; the next frame's 0x436190(0) makes it 1
+		// (returning), which 0x4384E0 clears once the yaw is reached.
+		c.centre = centreReturning
+	}
+}
+
 func (c *Camera) basePitch() float32 {
 	if c.Mounted {
 		return c.Follow.MountedPitch
@@ -384,9 +404,12 @@ func (c *Camera) updateFollow(f *Frame, hero [3]float32, heading float32, dtMs i
 	}
 	c.Follow.Dist = clamp(d, t.MinDist, t.MaxDist)
 
-	// Shift-centre ease (K/J, 0x4384E0).
+	// Shift-centre ease (K/J, 0x4384E0). In FPS only the hero-switch ease
+	// runs (Retarget): the FPS chain's 0x436190(0) releases it every frame.
 	if c.ShiftCentre {
 		c.easeCentre(f.IsDown(ActCenterCamera), dtMs)
+	} else if c.centre != centreFree {
+		c.easeCentre(false, dtMs)
 	}
 
 	// Yaw drift (FUN_004352f0): K/J only, see StrafeDrift.

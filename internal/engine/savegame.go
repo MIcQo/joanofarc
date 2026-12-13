@@ -131,7 +131,7 @@ func (s *saveSession) heroesAvailable() bool {
 func missingSaveState() []string {
 	return []string{
 		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4] and the banner key (action 0x2E, pin) follows 0x42E1A0)",
-		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; a node unload keeps its triggers [C i63 Q3.6], but the re-post (append, no dedupe) of a later stream-in of the same node is not modelled",
+		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; a node unload keeps its triggers [C i63 Q3.6] and a load appends the re-stream of the nodes around the loaded hero (no dedupe, 0x41EA60 -> 0x547630); the port plays one stage, so the per-frame stream-in / unload while walking (0x44C800 -> 0x547630) and its re-posts are not modelled",
 		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 4, 10, 17, 20; WALL base bytes other than category, ITEMTYPE and level copy the class 3 template [H]; LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state plus the live barrack_set_recruit_list lists, link, level and pending list, i64 F5) and WORKSHOP (16, 0x2E9B record from RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE, i63 Q3.1) from the .pla, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
 		"B: profile list B changes (carried from the load only)",
 		"section 2 saved speed +0x48 is written as 1 (the port has no speed-2 control)",
@@ -457,6 +457,49 @@ func (s *saveSession) triggers() []savecompat.Trigger {
 	if s.shadow.TriggersSet {
 		return s.shadow.Triggers
 	}
+	out := s.streamTriggers(func(name string) int {
+		return s.freshEntities().slotByName[strings.ToLower(name)]
+	})
+	return append(out, s.gateTriggers(s.m.Clock())...)
+}
+
+// restreamTriggers are the triggers a load appends to the loaded section 19
+// list. 0x41EA60 reads section 19 (0x477E80 -> 0x4735C0 -> 0x485F50, which
+// clears the list first) and later streams the nodes around the loaded hero
+// in again (0x547630 over +-8000; the reader zeroed node +0x43, so every node
+// in the box goes 0 -> 2 -> 0x4329E0 -> 0x4F2F80 -> 0x44E5F0(stg, 1) ->
+// 0x450EA0), which posts their .stg triggers once more with no duplicate
+// check; a node unload never deletes triggers [C i63 Q3.6; load chain read
+// from 0x41EA60 l.95/437, S for the list being untouched in between: the
+// 0xA5CCD0 call of 0x470D40 is the empty 0x4EEDF0]. The 0x100 target item is
+// found by name among the loaded items (0x49F420: descending, name +0xC) and
+// its id is the item's modify slot rec[+2]. Gate triggers are not re-posted:
+// the loaded list already holds them.
+func (s *saveSession) restreamTriggers() []savecompat.Trigger {
+	return s.streamTriggers(s.loadedItemSlot)
+}
+
+// loadedItemSlot is 0x49F420 over the live item array (descending recno,
+// case-insensitive name at object +0xC = Raw +0x08): the item's modify slot
+// (object +6 = Raw +2), 0 if none.
+func (s *saveSession) loadedItemSlot(name string) int {
+	items := s.m.ents.Items
+	for r := int32(items.Slots()); r >= 1; r-- {
+		it, ok := items.Get(r)
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(cString(it.Raw[0x08:0x48]), name) {
+			return rdI16(it.Raw[:], 2)
+		}
+	}
+	return 0
+}
+
+// streamTriggers is 0x450EA0 for every node of the stream box around the
+// controlled hero, in node and .stg file order; slotOf resolves the target
+// item of a TRIGGER_PLAY_ANIMATION to its modify slot (0: skipped).
+func (s *saveSession) streamTriggers(slotOf func(name string) int) []savecompat.Trigger {
 	fsys, w := s.m.fsys, s.m.world
 	if fsys == nil || w == nil {
 		return nil
@@ -488,15 +531,15 @@ func (s *saveSession) triggers() []savecompat.Trigger {
 				out = append(out, savecompat.NewSoundTrigger(typ, int16(row.ID), x(t), y(t), t.Pos[2], t.Radius))
 			case strings.EqualFold(t.Type, "TRIGGER_PLAY_ANIMATION"):
 				// Skipped when the item is missing or has no modify slot.
-				slot, ok := s.freshEntities().slotByName[strings.ToLower(strings.TrimSpace(t.Target))]
-				if !ok || slot == 0 {
+				slot := slotOf(strings.TrimSpace(t.Target))
+				if slot == 0 {
 					continue
 				}
 				out = append(out, savecompat.NewAnimTrigger(int16(slot), x(t), y(t), t.Pos[2], t.Radius))
 			}
 		}
 	}
-	return append(out, s.gateTriggers(s.m.Clock())...)
+	return out
 }
 
 // ---- snapshot ----
@@ -829,6 +872,9 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	}
 	if t := sf.Sections[18].Triggers; t != nil {
 		s.shadow.Triggers, s.shadow.TriggersSet = append([]savecompat.Trigger(nil), t.Recs...), true
+		// 0x41EA60 -> 0x547630: the re-stream around the loaded hero appends
+		// the streamed nodes' .stg triggers again (restreamTriggers).
+		s.shadow.Triggers = append(s.shadow.Triggers, s.restreamTriggers()...)
 	}
 	if l := sf.Sections[15].FixedRecs; len(l) == 11 {
 		s.shadow.LightSet = true

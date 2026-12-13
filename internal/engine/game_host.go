@@ -3,6 +3,7 @@ package engine
 import (
 	"joanofarc/internal/format/mapmarker"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/input"
 )
 
 // gameHooks are the live-game services behind the six Q4.27 script built-ins
@@ -102,9 +103,26 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 
 // switchHero is 0x432300(arg): every caller (the script built-in, the dead
 // main character, the SWITCH CHARACTER key, the RTS exit) comes here. It
-// resolves the target hero unit and records the request; the unit-record state
-// is rebound by rebindState; the live controller (model, camera, HUD) needs a
-// second hero actor and is not done [H, not done].
+// resolves the target hero unit and then runs the success order of
+// dis 0x4324AD..0x4326D0 [C i63 Q7.2]:
+//  1. 0x42B6E0(1): the old hero leaves the bow range mode;
+//  2. ctl+0x31 = mounted(new): the port derives the mounted state from the
+//     controlled unit's record (mountOf), so it follows ctl[0];
+//  3. 0x42F9C0(new): ctl[0] and the bodies (swapControlled), the record
+//     flags (rebindState); the HUD snapshot 0x703750 (steps 3 and 5) and the
+//     minimap hero 0x70FB70 (step 6) read the controlled unit live, so they
+//     follow ctl[0] from this frame on (the HUD portrait is the unit type's
+//     sprite, hud.go; the 3-D "_P.AM1" portrait model is not drawn by the
+//     port);
+//  4. the player nation (rebindState);
+//  7. 0x5639F0: the follow target, the pivot jumps at the current yaw;
+//  8. FPS only: 0x436190(1), the yaw eases to the new heading;
+//  9. the new hero's orders are interrupted (rebindState) and it idles;
+//  10. RTS returns here; 11-13 outside RTS: the task save, the squad clear
+//     and the old task restore (rebindState).
+//
+// Not modelled: the stream focus world+0x339 (+0x60) (the port streams no
+// nodes) and the direct path's DAT_00A48CE2 / DAT_00A48CE0 hotkey block.
 func (ps *playSession) switchHero(arg int) int {
 	ps.SwitchRequests++
 	sc := ps.mp.script
@@ -115,14 +133,36 @@ func (ps *playSession) switchHero(arg int) int {
 	if target == 0 {
 		return 0
 	}
-	ps.bowLeaveFor() // 0x432300 -> 0x42B6E0 (bow_aim.go)
 	ps.SwitchTarget = target
+	ps.switchTo(target)
+	return target
+}
+
+// switchTo is the success order of 0x432300 for a resolved target (see
+// switchHero).
+func (ps *playSession) switchTo(target int) {
+	ps.bowLeaveFor() // 0x432300 -> 0x42B6E0 (bow_aim.go)
 	if ps.rebind != nil {
 		ps.rebind(target)
-	} else {
-		ps.rebindState(target)
+		return
 	}
-	return target
+	swapped := ps.swapControlled(int32(target))
+	ps.rebindState(target)
+	if !swapped {
+		return
+	}
+	if ps.cam != nil {
+		// Step 8 runs only for ctl[4] == 3 (FPS): not in RTS, nor inside the
+		// RTS exit, where ctl[4] is still 4.
+		inRTS := ps.switchRTS || (ps.rts != nil && ps.rts.Active)
+		ps.cam.Retarget(ps.pos, ps.heading, ps.scheme == input.SchemeFPS && !inRTS)
+	}
+	// 0x508B90(0, 1) on the new hero [H: a mounted hero keeps the ride
+	// clips, which the mounted movement picks every tick].
+	if idle := ps.anims["IDLE"]; idle != nil && ps.mountOf(target) == 0 {
+		ps.current = nil
+		ps.setAnim(idle, true)
+	}
 }
 
 // rebindState is the unit-record part of the rebind sequence 0x42F9C0 /
@@ -136,10 +176,10 @@ func (ps *playSession) switchHero(arg int) int {
 // interrupted and its task cleared; the old unit gets its saved block back
 // unless saved.task == 0 && saved.p1 != 0, and the saved block is reset to
 // 0x4E4520(0, 0, 1, ...) (task 0, prio 0, p1 1: the "nothing saved" mark).
-// The camera retarget 0x5639F0, the HUD / portrait snapshot 0x703750, the
-// minimap hero 0x70FB70, the bodies and the idle clips, and the live hero
-// actor (ps.recno, physics body, model) are NOT rebound [H, not done]: the
-// port has a single hero body.
+// The bodies, the camera and the idle clips are switchHero / swapControlled.
+// The RTS exit runs the switch while ctl[4] is still 4 (0x4404C0 calls
+// 0x432300 before the exit tracks; the scheme changes only in 0x447860), so
+// switchRTS selects the RTS branch there [C i63 Q1.2, Q7.2 step 10].
 func (ps *playSession) rebindState(target int) {
 	if ps.mp == nil || ps.mp.script == nil || ps.mp.ents == nil {
 		return
@@ -154,7 +194,7 @@ func (ps *playSession) rebindState(target int) {
 		orderOff, orderLen, savedOff = 0x2A5, 0x19, 0x2BE
 		p1Off                        = 5 // i32 p1 after the i32 task and the i8 priority
 	)
-	rts := ps.rts != nil && ps.rts.Active
+	rts := (ps.rts != nil && ps.rts.Active) || ps.switchRTS
 	ou, oldOK := ps.mp.ents.Units.Get(int32(old))
 	if oldOK {
 		ou.Raw[0x102], ou.Raw[0x103] = 1, 0 // AI driven

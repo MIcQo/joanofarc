@@ -214,6 +214,19 @@ func (ps *playSession) weatherRollover() {
 
 // weatherFXEdge restarts (0x689FB0 -> 0x677250) or clears (0x68AB40 ->
 // 0x677120) the emitters of kind i: rain with its ripple, or snow.
+//
+// The rain loop sound: 0x68AB40 (kinds 0/1) and 0x689D00 stop and free the
+// handle at weather object +4 (0xA5029C) when it is non-zero, but no code
+// ever writes a non-zero value there: the weather methods 0x689CA0..0x68C40B
+// and every function called with ECX = 0xA50298 (0x41BF10, 0x68AA10,
+// 0x68C600, 0x689CA0, 0x689FB0, 0x4A9940, 0x68A170, 0x68C2A0, 0x68A010,
+// 0x689B10, 0x689BF0, 0x68C570, 0x68C440, 0x652A10, 0x68C6C0) only write it
+// back to 0, and no instruction addresses 0xA5029C directly. So the "+4 stop"
+// is dead code and has no port counterpart [S: writer scan; this conflicts
+// with i63 Q2.4 and its Go spec, which say the loop stops at once]. The
+// audible rain is the ambience channel 0 RAIN row, which follows the rain
+// flag (raining() -> EnvSituation.Raining) from the same tick and fades as
+// any channel 0 switch (0x4E6FE0, i19).
 func (ps *playSession) weatherFXEdge(i int, on bool) {
 	fx := ps.fx()
 	if fx == nil {
