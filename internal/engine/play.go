@@ -259,6 +259,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		b, c, g := e.configDat().Gamma()
 		ps.lightning = newLightningRT(gp, b, c, g) // render_lightning.go
 		// The video options apply live (0x74A700).
+		ps.lightning.flashGamma = e.Config.Video.LightningFlashGamma
 		ps.lightning.cfg = func() (float32, float32, float32) { return e.configDat().Gamma() }
 	}
 	// CONFIG.DAT MeleeAutoTargetOff (auto_target.go)

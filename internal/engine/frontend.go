@@ -305,6 +305,9 @@ func (e *Engine) closePreview() {
 	if pv.play != nil && pv.play.cursor != nil {
 		pv.play.cursor.SetCursorCaptured(false)
 	}
+	if pv.play != nil {
+		pv.play.shutdownLightning() // 0x68C6C0 on leaving the mission: gamma restored
+	}
 	if pv.voice != nil {
 		pv.voice.close()
 	}

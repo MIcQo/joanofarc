@@ -199,6 +199,11 @@ type shot struct {
 	origin  [3]float32
 	dead    bool
 	fam     int // projectile family (physics.FamARW..FamCAN; shot_hits.go)
+	// model is the ammo item's flight model name (shot_draw.go), "" for none.
+	model string
+	// dir is the launch velocity: families 0, 3, 4, 5 keep this orientation
+	// (i58 Q4), families 1 and 2 follow the velocity.
+	dir [3]float32
 }
 
 // Fallen-action helpers.
@@ -1141,7 +1146,7 @@ func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.ArrowLaunch(prm, from, to)
 	pr := physics.NewProjectile("ARW", prm, from, l)
-	sh := &shot{pr: pr, shooter: s.rec, origin: cb.pos(s)}
+	sh := &shot{pr: pr, shooter: s.rec, origin: cb.pos(s), model: cb.shotModelName(s), dir: pr.Velocity}
 	cb.shots = append(cb.shots, sh)
 	cb.Shots++
 	if s.hero {

@@ -158,6 +158,9 @@ func (e *Engine) prewarmWeaponModels() error {
 			return
 		}
 		seen[strings.ToUpper(code)] = true
+		if it, ok := items.ByCode(def.Raw["srangeweaponid"]); ok { // the shot in flight, siege ammo included (shot_draw.go)
+			c.load(shotFlightModel(it))
+		}
 		for _, key := range unitWeaponKeys {
 			if it, ok := items.ByCode(def.Raw[key]); ok {
 				if _, model, ok := attachedModel(it); ok {
@@ -187,6 +190,7 @@ func (e *Engine) prewarmWeaponModels() error {
 				c.load(model)
 			}
 		}
+		c.load(shotFlightModel(it)) // the projectile in flight (shot_draw.go)
 	}
 	return nil
 }

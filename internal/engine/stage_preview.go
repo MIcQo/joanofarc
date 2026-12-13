@@ -413,6 +413,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				pv.play.devCapture(cam) // JOA_GLOW_MS / JOA_RTS_GHOST (particles_dev.go)
 			}
 			pv.refreshActorsFor(cam, w, h) // the frame's cull, as in play
+			pv.syncWeather()
 			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.renderMinute(), pv.weather, e.Rules)
 			if err != nil {
 				return fmt.Errorf("engine: capture %s: %w", opts.CaptureOut, err)
@@ -521,6 +522,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					pv.refreshActors() // the camera moved since the cull: draw every actor
 				}
 				cam := rendering.NewCamera(pv.pose, fbW, fbH)
+				pv.syncWeather()
 				if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.renderMinute(), pv.weather, e.Rules); err != nil {
 					e.Logger.Error("stage render error", "err", err)
 				}
@@ -532,6 +534,30 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 		return nil
 	})
 	return phases, nil
+}
+
+// syncWeather picks the special.lgt stage of the frame: the Lightning stage
+// while a bolt flashes (0x614760 swaps the fog / scatter record on 0x68C570,
+// and the fog colour is the clear colour, so the sky lights up), else the
+// Rain / Snow stage of the day cycle's weather. [H] the Rain / Snow stage
+// is applied at once (the original blends over 60 game minutes, 0x4C02B0),
+// (i58 Q9: the Lightning stage swaps only the fog colour and scatter, the
+// sun and ambient stay; rendering.Evaluate does that). A preview without a play session keeps its weather.
+func (pv *stagePreview) syncWeather() {
+	ps := pv.play
+	if ps == nil {
+		return
+	}
+	switch {
+	case ps.lightning != nil && ps.lightning.l.Flashing():
+		pv.weather = rendering.WeatherLightning
+	case ps.raining():
+		pv.weather = rendering.WeatherRain
+	case ps.mp != nil && ps.mp.env != nil && ps.mp.env.Weather.Kind == world.Snow:
+		pv.weather = rendering.WeatherSnow
+	default:
+		pv.weather = rendering.WeatherNone
+	}
 }
 
 func (pv *stagePreview) updateCamera(dt float32, in platform.InputSnapshot, e *Engine) {
@@ -626,6 +652,7 @@ func (pv *stagePreview) updateCamera(dt float32, in platform.InputSnapshot, e *E
 	case in.IsKeyPressed(platform.KeyF12):
 		pv.refreshActors() // the last frame's list is culled for the window's aspect
 		cam := rendering.NewCamera(pv.pose, rendering.SavePreviewWidth, rendering.SavePreviewHeight)
+		pv.syncWeather()
 		bmp, err := pv.stage.Scene.RenderSavePreviewBMP(cam, pv.renderMinute(), pv.weather, e.Rules)
 		if err == nil {
 			out := filepath.Join(e.Config.SaveDir, "preview.bmp")

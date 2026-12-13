@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 )
 
@@ -133,7 +134,9 @@ func TestMission1StartsAtNormal12(t *testing.T) {
 		t.Fatalf("at 990: stage %q", sc.ForcedLightStage)
 	}
 	lc := sc.Lights
-	got := lc.Evaluate(pv.renderMinute(), pv.weather, eng.Rules)
+	// The blend is the schedule's; mission 1 rains, so the frame weather (the
+	// Rain stage, stage_preview.go syncWeather) is left out.
+	got := lc.Evaluate(pv.renderMinute(), rendering.WeatherNone, eng.Rules)
 	a, _ := lc.EvaluateNamedStage("Normal_12")
 	b, _ := lc.EvaluateNamedStage("Normal_15")
 	for i := range 3 {

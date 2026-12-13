@@ -56,6 +56,7 @@ func TestSceneRampFollowsConfig(t *testing.T) {
 	lt := newLightningRT(&resources.GameplayConfig{}, 0, 1.44, 0.85)
 	b, c, g := float32(0), float32(1.44), float32(0.85)
 	lt.cfg = func() (float32, float32, float32) { return b, c, g }
+	lt.flashGamma = true // the flash gamma reaches the ramp only with the video switch on [PORT]
 	if r := lt.sceneRamp(); r.Contrast != 1.44 || r.Gamma != 0.85 || r.Off != [3]int32{20, 15, 7} {
 		t.Fatalf("start ramp %+v", *r)
 	}

@@ -96,6 +96,7 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 	texLoader := resources.NewTextureLoader(fsys, quality)
 	stageDir := path.Dir(prefix)
 	gpuTexCache := make(map[string]platform.TextureID)
+	gpuTexMiss := make(map[string]struct{})
 
 	resolveTex := func(name string, extraDirs ...string) platform.TextureID {
 		name = strings.TrimSpace(name)
@@ -106,9 +107,15 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 		if id, ok := gpuTexCache[key]; ok {
 			return id
 		}
+		// A miss is cached per directory list: another caller may search
+		// other directories (texture/particle) for the same name.
+		missKey := key + "|" + strings.ToLower(strings.Join(extraDirs, ","))
+		if _, miss := gpuTexMiss[missKey]; miss {
+			return 0
+		}
 		decoded, _, err := texLoader.Load(name, extraDirs...)
 		if err != nil {
-			gpuTexCache[key] = 0
+			gpuTexMiss[missKey] = struct{}{}
 			return 0
 		}
 		id := UploadTexture(dev, decoded, false, false)

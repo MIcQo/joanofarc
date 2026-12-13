@@ -117,8 +117,8 @@ func (l *Lightning) newBolt(start uint32, cam LightningCamera, g Rand15) Lightni
 	return b
 }
 
-// flashing is 0x68C570: any bolt flashing.
-func (l *Lightning) flashing() bool {
+// Flashing is 0x68C570: any bolt flashing.
+func (l *Lightning) Flashing() bool {
 	for i := range l.Bolts {
 		if l.Bolts[i].Flashing {
 			return true
@@ -137,7 +137,7 @@ func (l *Lightning) Draw(now uint32, out []*LightningBolt) []*LightningBolt {
 			continue
 		}
 		out = append(out, b)
-		if !l.flashing() && now <= b.FlashEnd {
+		if !l.Flashing() && now <= b.FlashEnd {
 			b.SavedGamma = l.Gamma
 			l.Gamma = l.P.Gamma
 			l.GammaChanged = true
