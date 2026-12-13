@@ -369,18 +369,19 @@ func (c *cardHost) Drink(it ui.ItemInfo, ignoreFull bool) bool {
 }
 
 // WearArmour is the class 0x10 right-click: a better Defense replaces the
-// worn armour value (+0x15D). The model variant (0x511060) and the armour id
-// +0x15F are not ported (0x511060 swaps the actor model: cosmetic).
+// worn armour value (+0x15D) and the armour item id +0x15F. The model variant
+// (0x511060) is not ported (0x511060 swaps the actor model: cosmetic).
 func (c *cardHost) WearArmour(it ui.ItemInfo) {
 	if int(c.u.ArmorLevel) >= it.Def.Defense {
 		return
 	}
 	c.u.ArmorLevel = int16(it.Def.Defense)
-	if c.h != nil { // +0x15F = item code, read by the strip portrait (0x6F9B60) [C i66]
-		if c.h.armourWorn == nil {
-			c.h.armourWorn = map[int32]string{}
+	// +0x15F = the armour item id (0x6D8AC0 l.199 / l.266), read by the strip
+	// portrait (0x6F9B60) [C i67 Q2].
+	if c.h != nil {
+		if items := c.h.cardItems(c.ps); items != nil {
+			binary.LittleEndian.PutUint16(c.u.Raw[entities.UnitOffArmorID:], uint16(int16(items.IDByCode(it.Def.Code))))
 		}
-		c.h.armourWorn[int32(c.u.Recno)] = it.Def.Code
 	}
 	binary.LittleEndian.PutUint16(c.u.Raw[entities.UnitOffArmorLevel:], uint16(it.Def.Defense))
 	if cu := c.cu(); cu != nil {

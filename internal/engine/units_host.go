@@ -650,6 +650,12 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 		spawnEquipment(u.Equipment, h.items, r) // the type's default weapons (spawn_equipment.go)
 	}
 	u.SyncToRaw()
+	// 0x4F8550: +0x15F = type +0x16F, the 1-based item index of EArmorCode
+	// (0x525080 via 0x4A36C0, case-insensitive); 0 when the key is absent or
+	// the code is unknown [C i67 Q2]. +0x15D (type +0x16D) is not seeded here.
+	if h.items != nil {
+		putU16(u.Raw[:], entities.UnitOffArmorID, uint16(int16(h.items.IDByCode(strings.TrimSpace(r["earmorcode"])))))
+	}
 	// 0x4F8550 l.70 writes ranking +0x104 = 0: the type ranking comes later
 	// (map placement 0x558A60, set_unit_ranking), through 0x5089E0, so a
 	// script's set_unit_ranking(hero, "GENERAL") creates the team object.

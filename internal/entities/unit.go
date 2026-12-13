@@ -47,6 +47,7 @@ const (
 	UnitOffDefense            = 0x159           // i16
 	UnitOffLeadership         = 0x15B           // i16
 	UnitOffArmorLevel         = 0x15D           // i16
+	UnitOffArmorID            = 0x15F           // i16 armour item id, 1-based into the item table, 0 none [C i67 Q2]
 	UnitOffMorale             = 0x163           // i16
 	UnitOffCritFlag           = 0x1B4           // u8
 	UnitOffCritCount          = 0x1B5           // i16

@@ -99,6 +99,8 @@ Surprises first:
 
 ## Q2. 0x6AC050
 
+> **Correction (i67):** sector byte `+0x43` is not an "own mesh" flag. It is the stream state of the world node record (0 unloaded, 1 loaded), see [i67](i67-sector-43-15f.md) Q1. The "blocked" return value 2 of `0x6736E0` is a geometric miss (i67 Q3a), and unit `+0x15F` is the armour item id that neither `0x505DD0` nor `0x6AC050` touches (i67 Q2). Where this section disagrees, i67 wins.
+
 ### ANSWER
 - [C] 0x6AC050 is the **share-mode path copy on the walk mesh**. It rebuilds the unit's own path list by tracing the guide's remaining path, shifted by the unit's offset to the guide, through the nav polygons of the unit's placed-model mesh. It starts from the unit's current polygon and clips at the first wall.
 - [C] One caller: 0x505DD0 at 0x506107 (the path request; via thunk 0x401D11).

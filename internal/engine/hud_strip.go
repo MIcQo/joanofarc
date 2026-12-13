@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"encoding/binary"
 	"strings"
 
 	"joanofarc/internal/entities"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/ui"
 )
@@ -21,10 +23,10 @@ const unitOffStripGate = 0x30
 // type is in stripTypes and 0x42D0E0 (dead) is false; the lowest recno wins
 // per type; the list is compacted in table order (capped at 8). The i36 note
 // "dead heroes not hidden" was wrong: dead heroes leave the strip.
-// armour returns the armour item code of a unit (+0x15F -> item code).
-// Tint Active is +0x2F == 0 && +0x2E1 == 0; the view-window position test
-// 0x717A90 is not modelled and counted true [H].
-func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl int32, armour func(rec int32, t entities.UnitType) string) []ui.HeroSlot {
+// armour returns the armour item code of a unit (+0x15F armour item id -> item code).
+// Tint Active is +0x2F == 0 && +0x2E1 == 0 && onMap(rec), the view test 0x717A90
+// (hudRuntime.minimapWindow; nil: true) [C i66 Q1, i67 Q3b].
+func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl int32, armour func(rec int32, t entities.UnitType) string, onMap func(rec int32) bool) []ui.HeroSlot {
 	cu, ok := ents.Units.Get(ctl)
 	if !ok || types == nil {
 		return nil
@@ -57,19 +59,27 @@ func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl 
 			Portrait: ui.StripPortrait(cf, armour(recs[i], utype[i])),
 			HP:       int(u.HP), MaxHP: int(u.BaseMaxHP), Morale: int(u.Morale),
 			Controlled: recs[i] == ctl,
-			Active:     u.Raw[0x2F] == 0 && u.Raw[unitOffPrisoner] == 0,
+			Active:     u.Raw[0x2F] == 0 && u.Raw[unitOffPrisoner] == 0 && (onMap == nil || onMap(recs[i])),
 			OnHold:     unitOnHold(u.Raw[:]),
 		})
 	}
 	return out
 }
 
-// armourCodeOf is the armour item code of a unit [S i66: +0x15F is
-// initialised from unit.res EArmorCode, initialiser not read]: the code of the
-// last armour worn through WearArmour, else the type's EArmorCode.
-func (h *hudRuntime) armourCodeOf(rec int32, t entities.UnitType) string {
-	if c, ok := h.armourWorn[rec]; ok {
-		return c
+// armourCode returns the strip's armour lookup: unit +0x15F is the armour item
+// id (1-based, 0 none), seeded at spawn from the type's EArmorCode (initUnit,
+// 0x4F8550) and overwritten by WearArmour / set_unit_armor_id [C i67 Q2]; the
+// item code is read from the item table. An unknown id gives "" (no portrait).
+func armourCode(ents *entities.WorldEntities, items *resources.ItemCatalogue) func(rec int32, t entities.UnitType) string {
+	return func(rec int32, _ entities.UnitType) string {
+		u, ok := ents.Units.Get(rec)
+		if !ok {
+			return ""
+		}
+		d, ok := items.ByID(int(int16(binary.LittleEndian.Uint16(u.Raw[entities.UnitOffArmorID:]))))
+		if !ok {
+			return ""
+		}
+		return strings.TrimSpace(d.Code)
 	}
-	return strings.TrimSpace(t.Def.Raw["earmorcode"])
 }

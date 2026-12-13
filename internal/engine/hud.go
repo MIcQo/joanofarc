@@ -40,10 +40,6 @@ type hudRuntime struct {
 
 	levels *entities.LevelTable
 
-	// armourWorn is the armour item code per unit recno set by WearArmour
-	// (+0x15F = item+4 [C i29]); absent: the type's EArmorCode [S i66].
-	armourWorn map[int32]string
-
 	pages     ui.Pages
 	userPause bool // the pause key's toggle (SetPaused without a page)
 	held      bool // this runtime currently holds the engine pause
@@ -276,7 +272,17 @@ func (h *hudRuntime) strip(ps *playSession) []ui.HeroSlot {
 	if ents == nil {
 		return nil
 	}
-	return heroStrip(ents, types, ps.recno, h.armourCodeOf)
+	return heroStrip(ents, types, ps.recno, armourCode(ents, h.cardItems(ps)), func(rec int32) bool { return h.minimapWindow(ps, h.unitPos(ps, rec)) })
+}
+
+// unitPos is the position of unit rec (the hero's own for the controlled one).
+func (h *hudRuntime) unitPos(ps *playSession, rec int32) [3]float32 {
+	if rec != ps.recno && ps.cb != nil {
+		if cu := ps.cb.get(int(rec)); cu != nil {
+			return ps.cb.pos(cu)
+		}
+	}
+	return ps.pos
 }
 
 func (h *hudRuntime) hero(ps *playSession) *entities.Unit {
