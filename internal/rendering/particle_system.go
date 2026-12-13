@@ -61,6 +61,16 @@ func (s *PSystem) Stop() {
 	}
 }
 
+// Clear is 0x677120: the render batch is reset (no quads) and every live
+// particle is deleted, so the system vanishes in one frame (the weather stop,
+// i63 Q2.4).
+func (s *PSystem) Clear() {
+	for _, q := range s.Seqs {
+		q.Clear()
+	}
+	s.quads = false
+}
+
 // Started reports whether the start time has passed.
 func (s *PSystem) Started() bool { return s.started }
 

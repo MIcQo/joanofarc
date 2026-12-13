@@ -70,6 +70,14 @@ func approach(w World, u, target, a, b, prio int, team bool) {
 	issueN(w, u, OrderApproachEnemy, prio, team, []int{target, a, b, 0, 30000})
 }
 
+// profile holds the engage radii. attackR is the ATTACK-mode search radius
+// (150 for type 1, [C i63 Q4: 0x534090]); it exceeds the swing reach (hit
+// script Range + weapon range, about 105) and the original has no gap closer:
+// ATTACK issues only TURN + COMBO, APPROACH_ENEMY (60/60) runs only outside
+// ATTACK, COMBO (0x4BBF20) never moves toward the target and the hit test is
+// 3-D centre distance <= R + w with no radii. A swing begun 120..150 away
+// whose root motion is shorter than the deficit misses in the original too, so
+// the port adds no lunge or compensation.
 type profile struct {
 	attackR, activeR int
 	circle           bool

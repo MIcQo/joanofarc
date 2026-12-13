@@ -126,13 +126,20 @@ func (ps *playSession) switchHero(arg int) int {
 }
 
 // rebindState is the unit-record part of the rebind sequence 0x42F9C0 /
-// 0x432300 [C i24 s7]: the controller id (WorldState.Main[1] = DAT_00A47C36),
-// the old unit becomes AI driven (+0x102 = 1) and keeps its saved order record,
-// the new unit is directly controlled (+0x102 = 0), its own order record is
-// saved (+0x2A5 -> +0x2BE) and cleared (0x4E4520 with no order). The camera
-// swing, HUD / portrait copy, minimap hero and the live hero actor (ps.recno,
-// physics body, model) are NOT rebound [H, not done]: the port has a single
-// hero body.
+// 0x432300 [C i24 s7, i63 Q7; dis 0x4324AD..0x4326D0]: the controller id
+// (WorldState.Main[1] = DAT_00A47C36) and the player nation; the old unit
+// becomes AI driven (+0x102 = 1); the new unit is directly controlled (+0x102
+// = 0, 1 in RTS) with +0x23F = 0, and its orders are interrupted. In RTS
+// (ctl[4] == 4) the sequence returns there. Otherwise: the new unit's task
+// block (+0x2A5, 25 bytes) is saved to +0x2BE when task != 0 || p1 == 0 and
+// then cleared; every member of its squad (+0x33 list) has its orders
+// interrupted and its task cleared; the old unit gets its saved block back
+// unless saved.task == 0 && saved.p1 != 0, and the saved block is reset to
+// 0x4E4520(0, 0, 1, ...) (task 0, prio 0, p1 1: the "nothing saved" mark).
+// The camera retarget 0x5639F0, the HUD / portrait snapshot 0x703750, the
+// minimap hero 0x70FB70, the bodies and the idle clips, and the live hero
+// actor (ps.recno, physics body, model) are NOT rebound [H, not done]: the
+// port has a single hero body.
 func (ps *playSession) rebindState(target int) {
 	if ps.mp == nil || ps.mp.script == nil || ps.mp.ents == nil {
 		return
@@ -143,29 +150,57 @@ func (ps *playSession) rebindState(target int) {
 	if !ok || old == target {
 		return
 	}
-	const orderOff, orderLen, savedOff = 0x2A5, 0x19, 0x2BE
-	nu.Raw[0x102], nu.Raw[0x103] = 0, 0 // directly controlled
-	copy(nu.Raw[savedOff:savedOff+orderLen], nu.Raw[orderOff:orderOff+orderLen])
-	clear(nu.Raw[orderOff : orderOff+orderLen])
-	if ou, ok := ps.mp.ents.Units.Get(int32(old)); ok {
+	const (
+		orderOff, orderLen, savedOff = 0x2A5, 0x19, 0x2BE
+		p1Off                        = 5 // i32 p1 after the i32 task and the i8 priority
+	)
+	rts := ps.rts != nil && ps.rts.Active
+	ou, oldOK := ps.mp.ents.Units.Get(int32(old))
+	if oldOK {
 		ou.Raw[0x102], ou.Raw[0x103] = 1, 0 // AI driven
-		saved := ou.Raw[savedOff : savedOff+orderLen]
-		if !allZero(saved) || allZero(ou.Raw[orderOff:orderOff+orderLen]) {
-			copy(ou.Raw[orderOff:orderOff+orderLen], saved)
+	}
+	nu.Raw[0x102], nu.Raw[0x103] = 0, 0 // directly controlled
+	if rts {
+		nu.Raw[0x102] = 1
+	}
+	nu.Raw[0x23F] = 0
+	ws.Main[1] = target
+	ws.PlayerNation = rdI16(nu.Raw[:], 2) // DAT_00A57FAE = unit +2
+	if ps.ai != nil {
+		ps.ai.cancelOrders(target) // 0x4BB660 / 0x584580(1)
+	}
+	if !rts {
+		cur := nu.Raw[orderOff : orderOff+orderLen]
+		if rdI32(cur, 0) != 0 || rdI32(cur, p1Off) == 0 {
+			copy(nu.Raw[savedOff:savedOff+orderLen], cur)
+			clear(cur)
 		}
+		if nu.Sub33 != nil {
+			for _, m := range teamList(nu.Sub33[:]) {
+				mu, ok := ps.mp.ents.Units.Get(int32(m))
+				if !ok {
+					continue
+				}
+				if ps.ai != nil {
+					ps.ai.cancelOrders(m)
+				}
+				clear(mu.Raw[orderOff : orderOff+orderLen])
+				mu.SyncFromRaw()
+			}
+		}
+		if oldOK {
+			saved := ou.Raw[savedOff : savedOff+orderLen]
+			if !(rdI32(saved, 0) == 0 && rdI32(saved, p1Off) != 0) {
+				copy(ou.Raw[orderOff:orderOff+orderLen], saved)
+				clear(saved)
+				saved[p1Off] = 1
+			}
+		}
+	}
+	if oldOK {
 		ou.SyncFromRaw()
 	}
 	nu.SyncFromRaw()
-	ws.Main[1] = target
-}
-
-func allZero(b []byte) bool {
-	for _, c := range b {
-		if c != 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // refreshEquipment re-reads the unit's weapon reach after the script recreated

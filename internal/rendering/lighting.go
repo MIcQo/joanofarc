@@ -64,7 +64,25 @@ type ActiveLightState struct {
 	HeightFogDens float32
 	ShadowAlpha   float32 // 0.5 default (0x80) modulated by light magnitude (doc 06 §7)
 	Scatter       ScatterUniforms
+	// scRaw are the .sca stage parameters the weather blend moves (i63 Q2):
+	// colour R, G, B, Rayleigh, Mie, Inscattering, G, DistanceModifier;
+	// scHave marks a stage that has a scatter record.
+	scRaw  [scRawN]float32
+	scHave bool
 }
+
+// scRaw indices.
+const (
+	scRawR = iota
+	scRawG
+	scRawB
+	scRawRayleigh
+	scRawMie
+	scRawInscatter
+	scRawPhaseG
+	scRawDistMod
+	scRawN
+)
 
 // LightController evaluates time-of-day light & scattering stages from .day,
 // common.lgt/.sca, and special.lgt/.sca (doc 06 §5).
@@ -130,9 +148,20 @@ func DefaultLightState() ActiveLightState {
 // behaviour, not an enhancement).
 func (lc *LightController) Evaluate(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
 	_ = r
+	return lc.EvaluateWith(minute, weather, "")
+}
+
+// EvaluateWith is Evaluate while the day path shows the held stage `forced`
+// ("" for the day blend): a weather blend starts from that stage.
+func (lc *LightController) EvaluateWith(minute float32, weather WeatherOverride, forced string) ActiveLightState {
 	if lc != nil && lc.BlendWeather && lc.Schedule != nil {
-		lc.stepWeather(minute, weather)
-		st := lc.blendValue(minute)
+		lc.stepWeather(minute, weather, forced)
+		var st ActiveLightState
+		if lc.wb.on {
+			st = lc.blendValue()
+		} else {
+			st = lc.base(minute, forced)
+		}
 		if weather == WeatherLightning {
 			// i58 Q9: the Lightning stage swaps only the scatter record (fog /
 			// clear colour 0x614760, sky 0x5EBAC0); sun and ambient stay.
@@ -328,6 +357,9 @@ func (lc *LightController) resolveStage(name string, preferSpecial bool) (Active
 	st.ShadowAlpha = clampF32(0.25+0.35*mag, 0.15, 0.55)
 
 	if foundScatter {
+		st.scHave = true
+		st.scRaw = [scRawN]float32{scatter.Red, scatter.Green, scatter.Blue, scatter.Rayleigh, scatter.Mie,
+			scatter.Inscattering, scatter.G, scatter.DistanceModifier}
 		st.Scatter = buildScatterUniforms(scatter, st.SunDirection, st.SunColor)
 		// Blend fog color gently toward atmospheric scatter sun/sky color.
 		scCol := normalizeColorRGB(scatter.Red, scatter.Green, scatter.Blue)
@@ -488,6 +520,10 @@ func lerpLightState(a, b ActiveLightState, t float32) ActiveLightState {
 			SunDirection:       sunDir,
 			TerrainReflectance: lerp3(a.Scatter.TerrainReflectance, b.Scatter.TerrainReflectance),
 		},
+		scHave: a.scHave || b.scHave,
+	}
+	for i := range out.scRaw {
+		out.scRaw[i] = lerp1(a.scRaw[i], b.scRaw[i])
 	}
 	return out
 }

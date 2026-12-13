@@ -25,6 +25,9 @@ type StageObject struct {
 	Treasure      string // container content item code ("" = none)
 	TreasureLevel int    // -1 = item default
 	InitState     int
+	// FinalState is the gate's FinalState key (0x4F3DF0 -> gate +0xD2,
+	// atoi to a byte) [C i63 Q6.5].
+	FinalState int
 }
 
 // ParseStageObjects extracts the CreateObject blocks of a .stg payload in file
@@ -46,6 +49,7 @@ func ParseStageObjects(b []byte) ([]StageObject, error) {
 			ObjectName: str("ObjectName"), ObjectFile: str("ObjectFile"), Path: str("Path"),
 			X: f32("X"), Y: f32("Y"), Z: f32("Z"), HD: f64(str("HD")), Scale: f32("Scale"),
 			Kingdom: str("Kingdom"), Treasure: str("Treasure"), TreasureLevel: -1, InitState: num("InitState"),
+			FinalState: num("FinalState"),
 		}
 		if _, ok := blk.Get("TreasureLevel"); ok {
 			o.TreasureLevel = num("TreasureLevel")

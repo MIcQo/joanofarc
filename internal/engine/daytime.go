@@ -147,20 +147,23 @@ func nextGameDay(sd *[6]int) {
 
 // stepDayClock is 0x476BB0 for one world tick of dtMs scaled ms (the caller
 // skips it while paused: speed 0 freezes the clock). It runs before the
-// script VM, as in 0x4E5FC0.
-func (pv *stagePreview) stepDayClock(ws *gscript.WorldState, dtMs int) {
+// script VM, as in 0x4E5FC0. It reports whether the day tick 0x4953D0 ran
+// (the clock wrapped; the caller then re-rolls the weather, 0x45B160).
+func (pv *stagePreview) stepDayClock(ws *gscript.WorldState, dtMs int) bool {
 	if pv == nil || pv.day == nil {
-		return
+		return false
 	}
 	d := pv.day
 	calStart := float32(0)
 	if ws != nil && ws.DayClock {
 		calStart = float32(ws.StartDate[4])
 	}
-	if d.advance(int64(dtMs), calStart) && ws != nil {
+	wrapped := d.advance(int64(dtMs), calStart)
+	if wrapped && ws != nil {
 		nextGameDay(&ws.StartDate)
 	}
 	pv.syncDayClock(ws)
+	return wrapped
 }
 
 // syncDayLight applies a pending set_game_start_date snap (0x659550 ->
@@ -201,6 +204,9 @@ func (pv *stagePreview) setDayMinute(ws *gscript.WorldState, m float32) {
 	pv.day.snap(m)
 	if ws != nil {
 		ws.DayClock, ws.DayMinute, ws.DaySnap = true, m, false
+	}
+	if pv.stage != nil && pv.stage.Scene != nil && pv.stage.Scene.Lights != nil {
+		pv.stage.Scene.Lights.ResetWeather() // 0x41EA60 re-initialises the light object
 	}
 	pv.syncDayLight(ws)
 }

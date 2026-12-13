@@ -664,6 +664,10 @@ func (s *Scene) renderGammaRamp(target platform.FramebufferID, winW, winH int) e
 
 func (s *Scene) resolveActiveLight(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
 	if s.ForcedLightStage != "" && s.Lights != nil {
+		// A weather blend starts from the held stage (i63 Q2).
+		if s.Lights.BlendWeather && s.Lights.Schedule != nil && (weather == WeatherRain || weather == WeatherSnow || s.Lights.Weathering()) {
+			return s.Lights.EvaluateWith(minute, weather, s.ForcedLightStage)
+		}
 		if st, ok := s.Lights.EvaluateNamedStage(s.ForcedLightStage); ok {
 			return st
 		}

@@ -140,7 +140,7 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 
 // FacilityClassID maps a .pla FACILITY_CLASS to the section 9 class id:
 // BARRACK 1, SHOP 2 [C on Mission2-AutoSave]; RECRUIT 3 and WORKSHOP 16 (i23
-// 9.1, 0x46D820). NewFacility has no writer layout for those two yet.
+// 9.1, 0x46D820).
 func FacilityClassID(name string) (uint16, bool) {
 	switch strings.ToUpper(strings.TrimSpace(name)) {
 	case "BARRACK":
@@ -165,6 +165,84 @@ type FacilitySpec struct {
 	Width, Length float32
 	Height        float32
 	Place         uint16 // recno of the place named PLACE_NAME (the tail u16)
+	// Workshop (class 16) only: the .pla tail after RECRUIT_LIST (0x46B840)
+	// and the RECRUIT.RES list it names.
+	Workshop WorkshopSpec
+}
+
+// WorkshopSpec is the .pla / RECRUIT.RES input of a fresh WORKSHOP record.
+type WorkshopSpec struct {
+	PayMode int32 // WORKSHOP_TYPE: 0 NORMAL, 1 IRON, 2 WOOD (+0x79)
+	Fund    int32 // WORKSHOP_RESOURCE atoi (+0x2F0A)
+	// ListID is the 1-based RECRUIT.RES list id of the RECRUIT_LIST code (0
+	// when not found or the list has no rows: 0x46B730 then changes nothing).
+	ListID uint32
+	Rows   []WorkshopRowSpec // the list rows in file order
+}
+
+// WorkshopRowSpec is one RECRUIT.RES row resolved to the unit type.
+type WorkshopRowSpec struct {
+	Type int16   // unit type id
+	Gold int16   // unit type +0x161 (Gold) [S: gold cost]
+	N    int32   // row int column: required attached workers
+	F    float32 // row float column: build seconds
+}
+
+// Fresh WORKSHOP record offsets (relative to the 0x2E9B extra = obj - 0x79)
+// [C i63 Q3.1].
+const (
+	wsOffPayMode   = 0x00   // obj +0x79 i32
+	wsOffSlots     = 0x04   // obj +0x7D i32 = 12 (0x469FA0) [H: meaning]
+	wsOffRowCount  = 0x29   // obj +0xA2 i16
+	wsOffRowType   = 0x2B   // obj +0xA4 i16[4]
+	wsOffRowGold   = 0x33   // obj +0xAC i16[4]
+	wsOffRowNeed   = 0x3B   // obj +0xB4 i16[4]
+	wsOffRowMs     = 0x43   // obj +0xBC i32[4]
+	wsOffListID    = 0x73   // obj +0xEC u32
+	wsOffCurRow    = 0x2E8B // obj +0x2F04 i16 = 0xFFFF
+	wsOffFund      = 0x2E91 // obj +0x2F0A i32
+	wsOffBillboard = 0x2E97 // obj +0x2F10 ptr (rebuilt on load, i39)
+	wsMaxRows      = 4
+)
+
+// newWorkshopExtra is the fresh 0x2E9B record: ctor 0x469E90 memsets it,
+// init 0x469FA0 sets the current row 0xFFFF, +0x7D = 12 and the progress
+// billboard, the line parser 0x46B840 the pay mode, the fund and (via
+// 0x46B730 / 0x46A6F0) the rows: upsert by type, refused once 4 rows exist
+// (even an overwrite) or for type 0; build ms = movsx16(ftol(F * 1000.0)).
+// The attached-worker count +0xF0, its recnos +0xF2, the counters +0xCC and
+// the queue +0x112 / +0x114 start 0.
+func newWorkshopExtra(w WorkshopSpec) []byte {
+	b := make([]byte, 0x2E9B)
+	put32(b, wsOffPayMode, uint32(w.PayMode))
+	put32(b, wsOffSlots, 12)
+	put16(b, wsOffCurRow, 0xFFFF)
+	put32(b, wsOffFund, uint32(w.Fund))
+	put32(b, wsOffBillboard, 1) // a non-zero pointer: presence flag
+	if w.ListID == 0 || len(w.Rows) == 0 {
+		return b
+	}
+	put32(b, wsOffListID, w.ListID)
+	n := 0
+	for _, r := range w.Rows {
+		if n >= wsMaxRows || r.Type == 0 {
+			continue
+		}
+		i := 0
+		for i < n && le16at(b, wsOffRowType+2*i) != r.Type {
+			i++
+		}
+		put16(b, wsOffRowType+2*i, uint16(r.Type))
+		put16(b, wsOffRowGold+2*i, uint16(r.Gold))
+		put16(b, wsOffRowNeed+2*i, uint16(int16(r.N)))
+		ms := int32(int16(int32(float64(r.F) * 1000.0)))
+		put32(b, wsOffRowMs+4*i, uint32(ms))
+		if i == n {
+			n++
+		}
+	}
+	put16(b, wsOffRowCount, uint16(n))
+	return b
 }
 
 // NewFacility builds a section 9 snapshot: class, recno, name, centre, rotation
@@ -207,6 +285,8 @@ func NewFacility(s FacilitySpec) (FacilitySnapshot, error) {
 		put32(f.Extra, 0x10, 1)
 		f.Extra[0x1E], f.Extra[0x1F] = 1, 1
 		f.SubLists = [][][]byte{nil, nil, {}}
+	case 16:
+		f.WriterKind, f.Extra = FacilityWriterExtra2E9B, newWorkshopExtra(s.Workshop)
 	default:
 		return f, fmt.Errorf("savecompat: facility class %d has no writer", s.Class)
 	}

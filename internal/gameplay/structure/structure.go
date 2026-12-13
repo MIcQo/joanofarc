@@ -228,6 +228,10 @@ type Structure struct {
 	NeedKey      int       // gate +0xCE (locked when != 0)
 	Attacked     bool      // gate +0xD0
 	State        GateState // gate +0xD1
+	// FinalState is gate +0xD2, the .stg FinalState byte (0x4F3DF0); the RTS
+	// hover 0x44AC60 offers a gate as an attack target only while +0xD2 == 1
+	// and +0xD1 != +0xD2 [C i63 Q6.5].
+	FinalState GateState
 	// Blockers: the gate's navigation blockers are inserted (0x48D4B0).
 	Blockers bool
 

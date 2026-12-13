@@ -211,6 +211,10 @@ func TestInteractPrisonerTalkBribeLive(t *testing.T) {
 	if u.NationID != hero || rdI16(u.Raw[:], unitOffBribeFlag) != 2 || sc.State().Gold != 7 || ps.stats().Bribed != 1 {
 		t.Fatalf("bribe: nation %d flag %d gold %d (cost %d)", u.NationID, rdI16(u.Raw[:], unitOffBribeFlag), sc.State().Gold, cost)
 	}
+	// i63 Q3.5: B+0x219 count and B+0x21D cost sum feed the script getters.
+	if sc.Side().Get("bribed_count") != 1 || sc.Side().Get("bribed_cost") != cost {
+		t.Fatalf("bribe counters: count %d cost %d (want 1, %d)", sc.Side().Get("bribed_count"), sc.Side().Get("bribed_cost"), cost)
+	}
 	// The next script pass rebuilds the actor and the combat unit on the new side.
 	runTicks(ps, 1)
 	a, cu := ps.mp.actorByRecno(int32(tgt)), ps.cb.get(tgt)
@@ -371,7 +375,7 @@ func TestPlacePoolRegenLive(t *testing.T) {
 // same sample times at 2 ms and 33 ms frames; FIFO by stamp, 20 per type.
 func TestWorkshopQueueFrameLength(t *testing.T) {
 	run := func(dt int) []int {
-		w := &workshopQueue{Types: []workshopType{{Type: 5, Cost: 10, BuildMs: 3000}, {Type: 6, Cost: 10, BuildMs: 1000}}, Funds: 100}
+		w := &workshopQueue{Types: []workshopType{{Type: 5, Need: 10, BuildMs: 3000}, {Type: 6, Need: 10, BuildMs: 1000}}, Workers: 100}
 		w.enqueue(5, 1, 0, true)
 		w.enqueue(6, 2, 0, true)
 		var got, out []int
@@ -389,14 +393,14 @@ func TestWorkshopQueueFrameLength(t *testing.T) {
 	if fmt.Sprint(a) != fmt.Sprint(b) {
 		t.Fatalf("2 ms %v\n33 ms %v", a, b)
 	}
-	w := &workshopQueue{Types: []workshopType{{Type: 5, Cost: 10, BuildMs: 3000}}, Funds: 100}
+	w := &workshopQueue{Types: []workshopType{{Type: 5, Need: 10, BuildMs: 3000}}, Workers: 100}
 	for i := 0; i < 25; i++ {
 		w.enqueue(5, 1, 0, true)
 	}
 	if len(w.Rows) != workshopMaxPerType || w.Types[0].Count != workshopMaxPerType {
 		t.Fatalf("per-type cap: %d rows", len(w.Rows))
 	}
-	if w.enqueue(7, 1, 0, true) || (&workshopQueue{Types: w.Types, Funds: 5}).enqueue(5, 1, 0, true) {
+	if w.enqueue(7, 1, 0, true) || (&workshopQueue{Types: w.Types, Workers: 5}).enqueue(5, 1, 0, true) {
 		t.Fatal("unoffered type or short funds accepted")
 	}
 	gold := w.confirm(nil, 40, 100, 0, true)

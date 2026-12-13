@@ -49,6 +49,8 @@ func TestWorldTableDriven(t *testing.T) {
 			FUNC("add_reputation", 5) FUNC("add_reputation", 7) r = FUNC("get_reputation")
 			FUNC("set_total_food", 40) f = FUNC("get_total_food") g = FUNC("set_kill_citizen_limit", 0) }`, map[string]int{"r": 12, "f": 40, "g": 0}},
 		{"main character", `{ INT a FUNC("set_main_character", 4, 1) a = FUNC("get_main_character") }`, map[string]int{"a": 4}},
+		// i63 Q7: slot 0 (the mid-mission form) is a no-op.
+		{"main character slot 0", `{ INT a FUNC("set_main_character", 4, 1) FUNC("set_main_character", 9, 0) a = FUNC("get_main_character") }`, map[string]int{"a": 4}},
 		{"time limit", `{ INT a FUNC("set_game_time_limit", 900) a = FUNC("get_game_time_limit") }`, map[string]int{"a": 900}},
 		{"unit flags", `{ INT a INT b INT c INT d
 			FUNC("set_can_interact_flag", 3, 1) a = FUNC("get_can_interact_flag", 3)

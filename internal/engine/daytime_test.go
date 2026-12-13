@@ -135,7 +135,9 @@ func TestMission1StartsAtNormal12(t *testing.T) {
 	}
 	lc := sc.Lights
 	// The blend is the schedule's; mission 1 rains, so the frame weather (the
-	// Rain stage, stage_preview.go syncWeather) is left out.
+	// Rain stage, stage_preview.go syncWeather) is left out, and so is the
+	// rain integrator's slowed day rate (i63 Q2: rate 1 - pct).
+	lc.ResetWeather()
 	got := lc.Evaluate(pv.renderMinute(), rendering.WeatherNone, eng.Rules)
 	a, _ := lc.EvaluateNamedStage("Normal_12")
 	b, _ := lc.EvaluateNamedStage("Normal_15")

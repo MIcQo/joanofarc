@@ -17,23 +17,35 @@ import (
 // RTS mode only the selected units show one. Text = name + " (" + level + ")":
 // a leader shows its own +0x3D name, a member its leader's +0x7F ShortName;
 // the level is the labelled unit's own (+0x124). Font verdana12_reg_outline,
-// colour (245,65,33) hostile to the controlled hero else (76,127,255) [C
-// bytes, S channel order].
+// colour 0x42A260(r,g,b,a) = (245,65,33,255) hostile to the controlled hero
+// else (76,127,255,255) [C i63 Q6.1: the vertex packer 0x5E95B0 stores a
+// little-endian D3DCOLOR, so the arguments are R, G, B, A]. Companions are
+// labelled too: every spawn path sets +0x102 = 1 and only the controlled hero
+// has 0 [C i63 Q6.3]; the port's filter has no +0x102 test, so nothing to do.
 //
 // Anchor: feet + 96 (+30 mounted) + 0.064 * k with k = depth / near, the text
-// centred on it. The original draws a camera-facing glyph mesh of constant
-// screen size (0.0044 * k per font pixel, about 1.02 screen px per font px at
-// 768 lines); the port has no world-space text pass, so the label is queued as
-// HUD text at the font's native size centred on the projected anchor [H].
+// centred on it. The original draws a camera-facing glyph mesh (quads in the
+// local YZ plane, one mesh unit = one font pixel, 0x625C50 scale 1.0) sized
+// h = k * 0.0044 * (+0x33), w = k * 0.0044 * (+0x2F) [C i63 Q6.2]: a constant
+// 0.0044/near * yScale * H/2 screen px per font px = 0.0011 * cot(22.5 deg) *
+// 384 = 1.02 at 768 lines with the default 45 deg fov (nameGlyphScale). The
+// port has no world-space text pass, so the label is queued as HUD text at the
+// font's native size centred on the projected anchor (2 % smaller) [H].
 const (
-	nameAnchorZ  = 96.0  // 0x9D7A80
-	nameLiftK    = 0.064 // 0x9D7A88
-	nameMountedZ = 30.0  // 0x9CFC04
+	// nameGlyphScale is the label's screen px per font px at 768 lines:
+	// 0.0044 / overheadNear * cot(22.5 deg) * 384 [C i63 Q6.2].
+	nameGlyphScale = 0.0044 / overheadNear * 2.4142135 * 384
+	nameAnchorZ    = 96.0  // 0x9D7A80
+	nameLiftK      = 0.064 // 0x9D7A88
+	nameMountedZ   = 30.0  // 0x9CFC04
 )
 
-// nameOn is the +0x2B flag. [H] the original freezes the label while it is
-// off (and F11 flips it together with the bar flag, which hides it in the
-// driver), so off simply hides it here.
+// nameOn is the +0x2B flag. F11 (0x562F40, key 0x5700) flips +0x23, +0x27
+// and +0x2B together, and the driver 0x43B890 calls 0x522850 (remove bar and
+// name) when +0x27 == 0, so F11 hides the labels [C i63 Q6.4]. The i62
+// "frozen label" case needs +0x27 != 0 && +0x2B == 0, which F11 cannot
+// produce; a cut scene zeroes all three (0x6CB9E0 / 0x6CAD50) and 0x6CC6A0
+// restores them. Off therefore hides the label.
 func (f *overheadFlags) nameOn() bool { return !f.set || f.name }
 
 // overheadNameText is the label text of 0x520E80: the leader's own name or the
