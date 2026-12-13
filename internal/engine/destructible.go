@@ -261,7 +261,9 @@ func (cb *combatSim) meleeStructures(a *cunit, hs *animation.HitScript) {
 		if s.Removed {
 			continue
 		}
-		if r := set.Post(s, structure.Event{Kind: structure.EvMelee, Sub: 1, Att: at, Pos: s.Pos}); r.Damage != 0 || r.Stepped {
+		r := set.Post(s, structure.Event{Kind: structure.EvMelee, Sub: 1, Att: at, Pos: s.Pos})
+		cb.structHit(s, r) // 0x6FE340 by the main character's hit
+		if r.Damage != 0 || r.Stepped {
 			cb.StructHits++
 		}
 	}
@@ -315,7 +317,9 @@ func (cb *combatSim) arrowStructure(sh *shot, from, to [3]float32, limit float32
 		return false
 	}
 	set.Clock, set.HeroNation = cb.clock, cb.structHeroNation()
-	if r := set.Post(best, structure.Event{Kind: structure.EvArrow, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: to}); r.Damage != 0 || r.Stepped {
+	r := set.Post(best, structure.Event{Kind: structure.EvArrow, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: to})
+	cb.structHit(best, r) // 0x6FE340 by the main character's arrow
+	if r.Damage != 0 || r.Stepped {
 		cb.StructHits++
 	}
 	return true

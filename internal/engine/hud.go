@@ -230,6 +230,7 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 	}
 	m.Minimap = mm
 	m.Target = ps.targetInfo()
+	m.Names = ps.overheadNames() // 0x5215F0 name labels (overhead_names.go)
 	return m
 }
 

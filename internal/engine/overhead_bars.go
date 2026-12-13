@@ -26,10 +26,9 @@ import (
 // (hostile to the hero) or bar_french, coloured by hostility and rank with
 // alpha 0x80 and drawn twice like the original's two fill quads.
 //
-// The LOD gate unit+0x22 < 3 is overheadLOD. Not ported: the name label
-// (0x520E80 / 0x5215F0, a text billboard: font, colours and size are not in
-// the specs, and the port has no world-space text pass) [H]; the class-0
-// label+0x52 hide [H].
+// The LOD gate unit+0x22 < 3 is overheadLOD. The name label (0x520E80 /
+// 0x5215F0) is overhead_names.go (i62), drawn as projected HUD text; the
+// class-0 label+0x52 hide is not ported [H].
 
 // overheadFlags are +0x23 / +0x27 (bars) / +0x2B (names) of 0xA48CC0.
 type overheadFlags struct {

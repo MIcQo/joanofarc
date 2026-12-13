@@ -198,7 +198,9 @@ func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32, limit float32)
 		if s != best && !s.InFootprint(hit, shotAreaRadius) {
 			continue
 		}
-		if r := set.Post(s, ev); r.Damage != 0 || r.Stepped {
+		r := set.Post(s, ev)
+		cb.structHit(s, r) // 0x6FE340 by the main character's shot
+		if r.Damage != 0 || r.Stepped {
 			cb.StructHits++
 		}
 	}

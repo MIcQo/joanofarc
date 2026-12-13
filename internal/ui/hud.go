@@ -86,6 +86,77 @@ type TargetInfo struct {
 	HP       int
 	MaxHP    int
 	Fraction float64 // when MaxHP == 0: display fraction 0..1 (hp ratio scaled by the caller)
+	// Item marks the item (building) branch of 0x6F9B60 (hud +0x37 == 0): the
+	// bar width ItemW is computed by the caller (ItemBarWidth, it needs the
+	// type HP / gate max HP), Icon is the StructionType sprite and no name
+	// text is drawn [C i62 Q2.3].
+	Item  bool
+	ItemW int
+}
+
+// NameLabel is one overhead unit name (0x520E80 / 0x5215F0) already projected
+// to the 1024x768 canvas: X, Y is the centre of the text box.
+type NameLabel struct {
+	Text    string
+	X, Y    int
+	Hostile bool
+}
+
+// FontNameLabel is the overhead name font 0xA5CDC0 [C i62 Q1.4].
+const FontNameLabel = "verdana12_reg_outline"
+
+// Name label colours 0x42A260 (r,g,b,a): hostile to the controlled hero and
+// otherwise [C bytes i62 Q1.4; S channel order].
+var (
+	NameHostile  = color.NRGBA{R: 245, G: 65, B: 33, A: 255}
+	NameFriendly = color.NRGBA{R: 76, G: 127, B: 255, A: 255}
+)
+
+// nameBoxW / nameLineH size the centring box of a name label (16 px cell font).
+const (
+	nameBoxW  = 512
+	nameLineH = 16
+)
+
+// ItemBarScale is the full-bar scale of the SBASE layouts (0x9DE8E0 = 78.0);
+// the unit sword layout uses 94.0 (0x9DE8B0) [C i62 Q2.3].
+const ItemBarScale = 78.0
+
+// ItemBarWidth is the bar width of the item branch of 0x6F9B60: the float
+// quotient shown / max times 78.0 truncated by ftol into a short, 1 when the
+// snapshot is non-zero and the width <= 1; not clamped to the maximum.
+// [H] a zero or negative divisor gives width 0 (the original's float division
+// by zero yields an indefinite ftol result whose low word is 0).
+func ItemBarWidth(shown, max int32) int {
+	w := int16(0)
+	if max > 0 {
+		w = int16(int32(float32(shown) / float32(max) * ItemBarScale))
+	}
+	if shown != 0 && w <= 1 {
+		w = 1
+	}
+	return int(w)
+}
+
+// ItemIcon is the StructionType (T+0x1C) -> TUI sprite switch of 0x6F9B60:
+// 1 TOWER, 2 WALL, 3 GATE, 4 WOODGATE, 5 DOOR (keyword WOODDOOR), 6 TRUNK; any
+// other value draws no icon [C i62 Q2.3].
+func ItemIcon(kind int) string {
+	switch kind {
+	case 1:
+		return "TOWER"
+	case 2:
+		return "WALL"
+	case 3:
+		return "GATE"
+	case 4:
+		return "WOODGATE"
+	case 5:
+		return "DOOR"
+	case 6:
+		return "TRUNK"
+	}
+	return ""
 }
 
 // HUDModel is everything the main HUD shows.
@@ -94,9 +165,10 @@ type HUDModel struct {
 	Player   PlayerStats
 	Slots    []HeroSlot
 	Target   *TargetInfo
-	Scenario int    // DAT_00A58FA7
-	Counter  string // mission-8 text at (823, 220)
-	RTSBack  bool   // the BACK button sprite at (18, H-77) (param & 1 branch)
+	Names    []NameLabel // overhead unit names (drawn under the HUD)
+	Scenario int         // DAT_00A58FA7
+	Counter  string      // mission-8 text at (823, 220)
+	RTSBack  bool        // the BACK button sprite at (18, H-77) (param & 1 branch)
 	Minimap  *MinimapModel
 }
 
@@ -154,10 +226,37 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 		return r.Width
 	}
 
-	if t := m.Target; t != nil {
+	// Overhead names: a world text pass in the original, drawn here as screen
+	// text at native size centred on the projected anchor [H: the original
+	// scales the text by about 1.02 at 768 lines, see i62 Q1.5].
+	for _, n := range m.Names {
+		c := NameFriendly
+		if n.Hostile {
+			c = NameHostile
+		}
+		out.TextBoxEx(LayerHUD, FontNameLabel, n.Text, n.X-nameBoxW/2, n.Y-nameLineH/2, nameBoxW, AlignCenter, c, 0, nameLineH)
+	}
+
+	if t := m.Target; t != nil && t.Item {
+		// Item branch of 0x6F9B60 (pass 1): EHPBAR crop, EHPTIP, SBASE, icon;
+		// no text [C i62 Q2.3].
+		if w := t.ItemW; w != 0 {
+			out.SpriteCrop(LayerHUD, TableTarget, "EHPBAR", 67, 114, w, 8)
+			out.Sprite(LayerHUD, TableTarget, "EHPTIP", 67+w, 114)
+		}
+		out.Sprite(LayerHUD, TableTarget, "SBASE", 0, 80)
+		if t.Icon != "" {
+			out.Sprite(LayerHUD, TableTarget, t.Icon, 8, 60)
+		}
+	} else if t != nil {
 		hpw := 0
 		full := spriteW(TableTarget, "EHPBAR")
+		if t.Building {
+			full = ItemBarScale // the unit-building layout scales by 78.0 [C i62 Q2.3]
+		}
 		switch {
+		case t.MaxHP > 0 && t.Building:
+			hpw = ItemBarWidth(int32(t.HP), int32(t.MaxHP))
 		case t.MaxHP > 0:
 			hpw = barWidth(full, t.HP, t.MaxHP)
 		default:
