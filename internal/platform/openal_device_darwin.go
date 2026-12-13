@@ -33,7 +33,7 @@ type openALDevice struct {
 // OpenOpenALDevice opens the original's device name "DirectSound3D"
 // (alcOpenDevice at 0x7A9420) and falls back to the default output device
 // when the implementation does not know that name (always the case outside
-// Windows [H]), creates the context, disables doppler and allocates the
+// Windows [PORT]), creates the context, disables doppler and allocates the
 // sources.
 func OpenOpenALDevice() (Device, error) {
 	name := C.CString("DirectSound3D")

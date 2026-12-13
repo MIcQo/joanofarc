@@ -245,7 +245,7 @@ const siegeKindRam = 11
 
 // releaseCrewSlot frees the slot V held on its engine (the original reads the
 // host from V +0x1C2/+0x1C4; the port keeps the crew link at +0x384/+0x388,
-// where the attach built-ins write it [H]).
+// where the attach built-ins write it [PORT]).
 func (cb *combatSim) releaseCrewSlot(v *cunit, vr *entities.Unit) {
 	w, i := rdI32(vr.Raw[:], unitOffAttEngine), rdI32(vr.Raw[:], unitOffAttIndex)
 	if w == 0 || cb.ps.mp.script == nil {
@@ -471,6 +471,19 @@ func (cb *combatSim) corpseProtected(cu *cunit) bool {
 	return false
 }
 
+// heroMount reports a horse ridden by the controlled hero: 0x482930 copies
+// the rider's +0x102 (0 for the hero) onto the mount, and 0x51E280 deletes
+// only +0x102 != 0, so such a corpse fades but stays [C i55 Q2]. [PORT] the
+// port's AI records do not all carry +0x102 = 1, so the rider link stands in
+// for the copied flag.
+func (cb *combatSim) heroMount(cu *cunit) bool {
+	if cb.ps == nil || cb.ps.recno == 0 {
+		return false
+	}
+	r := cb.record(cu)
+	return r != nil && rdI16(r.Raw[:], unitOffRider) == int(cb.ps.recno)
+}
+
 // corpseFadeAlpha is the per-frame fade of 0x5AB6E0 for a dead unit (rate
 // -0.1, start alpha 255): a = 255 + ftol(t/1000 * 255 * -0.1), below 1 -> 0,
 // clamped to a byte [C i23 section 8]. 255 at death, 128 at 5 s, 0 at 10 s.
@@ -499,15 +512,47 @@ func (cb *combatSim) reapCorpses() {
 	var gone []*cunit
 	for _, rec := range cb.order {
 		cu := cb.units[rec]
-		if cu.died && !cb.alive(cu) && !cb.corpseProtected(cu) && cb.clock-cu.diedAt > corpseLifeMs {
+		if cu.died && !cb.alive(cu) && !cb.corpseProtected(cu) && !cb.heroMount(cu) && cb.clock-cu.diedAt > corpseLifeMs {
 			gone = append(gone, cu)
 		}
 	}
 	for _, cu := range gone {
+		cb.unhookMount(cu.rec)
 		cb.leaveTeam(cu.rec)
 		cb.ps.mp.ents.Units.Delete(int32(cu.rec)) // 0x51E1F0 -> 0x471530 free
 		cb.ps.removeMissionActor(cu.act)
 		cb.Reaped++
+	}
+}
+
+// unhookMount is 0x461F10 l.141-150 for a deleted unit [C i55 Q2]: a rider's
+// horse is freed (0x482930(mount, 0): mount +0x1E6 = 0 and +0x102 = 1, so it
+// can be mounted again), and a horse's rider is dismounted (0x4FC220(0)).
+// The hero's horse copies +0x102 = 0 from the hero and is never reaped while
+// ridden, so the dismounted rider is always an AI unit; [PORT] its side
+// placement of 0x4FC220(0) is not modelled, the rider stays where it is.
+func (cb *combatSim) unhookMount(rec int) {
+	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.ents == nil {
+		return
+	}
+	units := cb.ps.mp.ents.Units
+	u, ok := units.Get(int32(rec))
+	if !ok {
+		return
+	}
+	if m := rdI16(u.Raw[:], unitOffMount); m != 0 {
+		if mu, ok := units.Get(int32(m)); ok {
+			putU16(mu.Raw[:], unitOffRider, 0)
+			putU16(mu.Raw[:], unitOffAIFlag, 1)
+		}
+		putU16(u.Raw[:], unitOffMount, 0)
+		u.Raw[unitOffMountFlag] = 0
+	}
+	if r := rdI16(u.Raw[:], unitOffRider); r != 0 {
+		if ru, ok := units.Get(int32(r)); ok && rdI16(ru.Raw[:], unitOffMount) == rec {
+			cb.ps.linkMount(r, 0)
+		}
+		putU16(u.Raw[:], unitOffRider, 0)
 	}
 }
 
@@ -531,7 +576,7 @@ func (cb *combatSim) moraleAfter(rec int, ur *entities.Unit, cur, next int) int 
 
 // statUnit is the stat view of unit record rec for the enhancer folds: the
 // combat copy when the unit is drawn, else a copy built from its record
-// (strength and dexterity, which the record does not type, read 0 [H]).
+// (strength and dexterity, which the record does not type, read 0 [PORT]).
 func (cb *combatSim) statUnit(rec int) *cunit {
 	if cu := cb.units[rec]; cu != nil {
 		return cu

@@ -42,9 +42,12 @@ import (
 // 0x41E850: 10 for the ammunition types 0xD..0x12, else the bounding sphere
 // of the item's world model; itemPickRadius) plus the unit cylinder radius.
 //
-// [H] Both model scales are 1; the unit radius and height (+0xF0 / +0xF4)
-// are the unit.res CylinderRadius / Height (80 when missing); the nation
-// record test (0x41B3F0()+2) is taken as passed; the pickers run in recno
+// Collision 0x6A1BB0 multiplies the sizes by model +0x28: 1 for units (no
+// scale key), the .stg CreateObject Scale for stage items (0x4F3DF0
+// l.264-268) and 1 for items spawned at run time [C i53, i55 Q8]. The unit
+// radius and height (+0xF0 / +0xF4) are the unit.res CylinderRadius / Height
+// (80 when missing). [PORT] the nation record test (0x41B3F0()+2) is taken
+// as passed; the pickers run in recno
 // order and dead units do not scan; the class
 // 0xF barrel-of-gold quest branch (hidden condition) is not modelled and such
 // items go to the inventory; the item level of a floor item the port did not
@@ -222,7 +225,7 @@ func (ps *playSession) pickupFor(sc *missionScript, cu *cunit, at [3]float32) {
 		x := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos:]))
 		y := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+4:]))
 		z := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+8:]))
-		reach := float64(ps.itemPickRadius(id) + uR)
+		reach := float64(ps.itemPickRadius(id)*ps.itemModelScale(id) + uR)
 		if math.Hypot(float64(at[0]-x), float64(at[1]-y)) > reach || math.Abs(float64(at[2]-z)) > float64(uH) {
 			continue
 		}
@@ -233,7 +236,8 @@ func (ps *playSession) pickupFor(sc *missionScript, cu *cunit, at [3]float32) {
 // itemPickRadius is the collision sphere radius of item type id's world model
 // (model +0xC8 as 0x41E850 sets it): 10 for the ammunition types 0xD..0x12,
 // else the model file's bounding sphere radius (the .SMO / .AM1 header
-// sphere; [H] that model +0xC8 is this header field and the scale is 1). No
+// sphere; [H] that model +0xC8 is this header field), unscaled: the caller
+// multiplies by itemModelScale. No
 // item.res row carries a CollisionType override (+0x1E9). Missing models give
 // 0. Cached per type.
 func (ps *playSession) itemPickRadius(id int) float32 {
@@ -381,3 +385,13 @@ func (h *unitsHost) itemDef(id int) *resources.ItemDef {
 	}
 	return &h.items.Items[id-1]
 }
+
+// itemModelScale is model +0x28 of a floor item of type id: the .stg
+// CreateObject Scale for stage-placed items, 1.0 for items created at run
+// time [C i53, i55 Q8]. CreateObject types come from the object table
+// (0x4A36C0, ids 251 and up). The 9 shipped CreateObject blocks with a
+// Scale other than 1.00 (brokenwall01, _rock02/03/04, irongate_s) have no
+// Pickable key in their .pro, so every pickable floor item has scale 1.0
+// with the shipped data. [PORT] the port's pick-up only takes item.res types
+// (ids 1..250, itemDef), not Pickable object types.
+func (ps *playSession) itemModelScale(id int) float32 { return 1 }

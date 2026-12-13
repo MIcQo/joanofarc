@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"joanofarc/internal/animation"
+	"joanofarc/internal/physics"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
@@ -129,8 +130,13 @@ func (cb *combatSim) hasWeaponModel(cu *cunit) bool {
 //
 // The name is "<slot name>_" + mud | snow | other (strstr on the ground
 // texture name, case-sensitive, mud first) + ".txt", and must exist. On
-// success the unit's terrain clock is set (0x41A2A0 writes +0x3A4). [H] the
-// mount checks of the ridden mount (+0x1FE / +0x20E) are not modelled.
+// success the unit's terrain clock is set (0x41A2A0 writes +0x3A4). Last,
+// the unit's OWN body (+0x2F5 -> +0x5C, not a mount) [C i52 #1, i55 Q8]:
+// nothing when the body is more than 0.5 m above its floor (+0x218 / 46.1 +
+// 0.5 < +0x1FE) or stands on a polygon with a model reference (+0x20E,
+// polygon +0x24 != 0: a building floor). [H] +0x1FE is the body z in metres
+// (game z / 46.1) and +0x218 the floor height in game units; the port takes
+// the floor from the nav mesh at the unit.
 func (ps *playSession) terrainScript(h *resources.AnimScript, slot, rec int, pos [3]float32) string {
 	fx := ps.fx()
 	if fx == nil || slot >= len(h.Emitters) || ps.mp == nil || ps.pv == nil || ps.pv.stage == nil {
@@ -163,6 +169,9 @@ func (ps *playSession) terrainScript(h *resources.AnimScript, slot, rec int, pos
 	}
 	name := strings.TrimSpace(em.FileName) + "_" + kind + ".txt"
 	if fx.def(name) == nil {
+		return ""
+	}
+	if ps.mp.stage != nil && ps.mp.stage.Nav != nil && terrainBodySkips(ps.mp.stage.Nav, pos) {
 		return ""
 	}
 	return name
@@ -269,7 +278,7 @@ func (fx *particleFX) weatherSys(i int) *fxSystem {
 // (rain emitter 250 above the hero, then roll() - the lightning roll - then
 // the ripple), kind 2 snow (at the hero height). It returns whether kind 1
 // ran its body (the lightning roll is made in between by the caller via
-// roll). [H] the kind 4 shelter areas (0x60D5F0) are not modelled (never
+// roll). [PORT] rule known (i47 9.2), not ported: the kind 4 shelter areas (0x60D5F0) are not modelled (never
 // sheltered). The original puts the rain emitter at the ridden mount's
 // +0x218 + 250 while riding (confirmed; cosmetic, not added).
 func (ps *playSession) stepWeatherFX(kind int, on bool, dtMs int, roll func()) {
@@ -332,4 +341,17 @@ func (wo *worldObjects) stageFX() {
 	for _, p := range resources.LoadStageParticles(wo.e.FS, ss.Prefix) {
 		wo.fx.spawn(p.Name, [3]float32{p.X, p.Y, p.Z}, [3]float32{}, p.Yaw, 0, 0, 1)
 	}
+}
+
+// terrainBodySkips is the body test of 0x41B640 l.94-109 for a unit at pos.
+func terrainBodySkips(nav *world.NavMesh, pos [3]float32) bool {
+	p := nav.FindPolygon(pos[0], pos[1], pos[2], 0)
+	floor := nav.GridHeight(pos[0], pos[1])
+	if p != nil {
+		floor = nav.PolyHeight(p, pos[0], pos[1])
+	}
+	if floor*1.0/physics.UnitsPerMetre+0.5 < pos[2]/physics.UnitsPerMetre {
+		return true
+	}
+	return p != nil && p.ModelRef != 0
 }

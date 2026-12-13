@@ -38,7 +38,7 @@ type Shape struct {
 // Box3dSupX/Y/Z; CylinderCenterX/Y/Z, CylinderRadius, CylinderHeight
 // [C: i34 3.6]. The shipped data has no Sphere; its keys SphereCenterX/Y/Z and
 // SphereRadius are [C: i34 §3.6] (the parser reads the four values positionally). The
-// model scale (+0x28) is taken as 1 [H].
+// model scale (+0x28) is 1 for units (no scale key) [C i53]; items use the .stg Scale.
 func ShapeFromRaw(raw map[string]string) (Shape, bool) {
 	kind, ok := raw["collisiontype"]
 	if !ok {

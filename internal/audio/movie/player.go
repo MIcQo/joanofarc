@@ -23,7 +23,7 @@ import (
 )
 
 // audioLead is how far ahead of the video clock audio is decoded so the
-// output queue does not run dry between frames [H].
+// output queue does not run dry between frames [PORT].
 const audioLead = 100 * time.Millisecond
 
 // ErrNotFound reports that the converted movie is not in any VFS layer: the

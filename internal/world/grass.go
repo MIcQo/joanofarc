@@ -60,8 +60,8 @@ type GrassInstance struct {
 	Model string
 	// Pos is the world position (z already lowered by 10 on medium slopes).
 	Pos [3]float32
-	// Yaw and Tilt are the rotation 0x60BF40(yaw, tilt) in radians [S: rotation
-	// about Z, then about the local X axis].
+	// Yaw and Tilt are the rotation 0x60BF40(yaw, tilt, 0) in radians: about
+	// Z, then about the yawed local Y axis [C i55 Q5].
 	Yaw, Tilt float32
 }
 

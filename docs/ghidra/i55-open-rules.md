@@ -201,7 +201,7 @@ Counts: CONFIRMED 20, WRONG 14, UNDECIDABLE 8, PORT 54, PRIOR 22, **NOT JUDGED 6
 | ui/popup.go:83 | titleH = len(lines) * f.LineHeight() // [H] title box height = wrapped lines | CONFIRMED | 0x6D3CB0: title height = 0x6253F0(2, 1.0) (wrapped-text height of the title at width w-96) + 20 added to the 48 base, i.e. wrapped lines x line height [S for 0x6253F0 = height] |
 | ui/popup.go:144 | popupFrame draws the nine-patch frame at r with 48 px corners (edges and centre stretched  | CONFIRMED | [S] 0x6D3CB0 draws FRAME_T/FRAME_L/... once each with source du2 = min(span, sprite size) - 1 and destination right/bottom edge x2/y2 = span end (0x633500 signature, i35): source cropped to the span, then stretched |
 | ui/text.go:241 | b.WriteString(tmpl[start:i]) // [H] missing argument: keep the code | NOT JUDGED | formatter 0x5A6660 missing-argument path not read |
-| ui/brief.go:59 | Show2DHelp bool // [H] show 2D VIEW and HELP instead of BACK (page not identified) | NOT JUDGED | page not identified |
+| ui/brief.go:59 | Show2DHelp bool // [H] show 2D VIEW and HELP instead of BACK (page not identified) | NOT JUDGED | page not identified **Update 2026-12-13 (i56 D38): judged WRONG; page 5 (fifth title tab) shows 2D VIEW at x 387 with BACK moved to 537, page 9 shows HELP at 537 with BACK at 387; BACK is never replaced.** |
 | ui/strategic.go:170 | out.Rect(2, strategicRowX, y, strategicRowW, strategicRowH, selRow) // [H] Go-only highlig | PORT | Go-only highlight |
 | ui/minimap_draw.go:196 | that one tile replaces the hero tile [C: i37 sec 11.3]. [H] the border has | PRIOR |  |
 | ui/ending_test.go:19 | if w.W != 1821 // w.H != 1323 { // doc i22 says 1822 x 1323: a one pixel [H] rounding diff | PORT | test tolerance |
@@ -251,7 +251,7 @@ Counts: CONFIRMED 20, WRONG 14, UNDECIDABLE 8, PORT 54, PRIOR 22, **NOT JUDGED 6
 | physics/detour.go:17 | the same game time at any frame length [H]. | PORT | frame-independence choice |
 | engine/glow_play.go:26 | [H] The stage props are the port's world items here: the heading is the | PORT | port data mapping |
 | savecompat/fresh.go:128 | 0. [H] the original stamps the frame that crossed 11999; the port uses | PORT | frame stamp deviation, rule stated |
-| engine/mission_script.go:118 | [H] The party table 0x9F861C is filled at run time; heroTypeCodes stands | UNDECIDABLE | party table 0x9F861C is filled at run time: dump 0x9F861C after mission load |
+| engine/mission_script.go:118 | [H] The party table 0x9F861C is filled at run time; heroTypeCodes stands | UNDECIDABLE | party table 0x9F861C is filled at run time: dump 0x9F861C after mission load **Correction 2026-12-13 (i56): the party table 0x9F861C is static read-only data (JOAN_OF_ARC, JEAN_DE_METZ, LAHIRE, ALENCON, no writer); the table is not filled at run time, so `heroTypeCodes` is the right model (CONFIRMED, not UNDECIDABLE).** |
 | engine/brief_nav.go:15 | the help popup; the six unit rows are not ported [H]). Townships (3) and | PORT | not ported |
 | savecompat/fresh_entities.go:90 | +0x7B = 2: OpenWithInteract objects and (M2: 3 of 3) gates without a nation [H]. | NOT JUDGED | +0x7B for gates without nation not read |
 | savecompat/fresh_entities.go:166 | sell list (the sell lists are script state [H]). | PORT | script state |
@@ -333,7 +333,7 @@ Counts: CONFIRMED 20, WRONG 14, UNDECIDABLE 8, PORT 54, PRIOR 22, **NOT JUDGED 6
 | engine/ride_play.go:82 | st.move = physics.HorseMove{} // the walk slot restarts in the new direction [H] | NOT JUDGED | walk-slot restart on direction change not read |
 | engine/ride_play.go:106 | capMS, accel = physics.HorseWalkCap, physics.HorseWalkAccel // [H] H_BACK never gallops | NOT JUDGED | H_BACK gait cap not read (0x43D7A0 sets H_BACK 0x45 for moveCode<0) |
 | engine/facility_screens.go:26 | workshop after the barrack. [H] a workshop request replaces a barrack one | NOT JUDGED | request precedence not read |
-| engine/card_switch.go:19 | l.99-106; [H] heroTypeCodes stands in for the run-time table 0x9F861C). | UNDECIDABLE | same run-time table 0x9F861C as mission_script.go:118 |
+| engine/card_switch.go:19 | l.99-106; [H] heroTypeCodes stands in for the run-time table 0x9F861C). | UNDECIDABLE | same run-time table 0x9F861C as mission_script.go:118 **Correction 2026-12-13 (i56): the party table 0x9F861C is static read-only data (JOAN_OF_ARC, JEAN_DE_METZ, LAHIRE, ALENCON, no writer); the table is not filled at run time, so `heroTypeCodes` is the right model (CONFIRMED, not UNDECIDABLE).** |
 | engine/facility_play.go:444 | (0x4E4520 + 0x527FB0) [C: 0x467590 l.78-105, 150-181]. [H] not ported: | PORT | not ported, rule [C] |
 | engine/facility_play.go:509 | pool are charged with the screen's pending totals. [H] the barrack screen | NOT JUDGED | barrack pending totals not read |
 | engine/particles.go:181 | when it has ended. [H] the gates 0x4AEDE0 and emitter +0x1A == 2 are not | CONFIRMED | Q7: 0x4AEDE0 = live-emitter count (no-op); +0x1A == 2 = looping-clip emitters stepped by the actor draw 0x5AD060 -> port must skip them in the walk |

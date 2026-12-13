@@ -16,7 +16,7 @@ func advanceTo(e *EndingModel, ms, dt int64) {
 func TestTweenScaleAnchorsAndTruncates(t *testing.T) {
 	w := Tween{X: 0, Y: 0, W: 1024, H: 744}
 	w.Scale(endingZoom, 1, 0, true, 0)
-	if w.W != 1821 || w.H != 1323 { // doc i22 says 1822 x 1323: a one pixel [H] rounding difference
+	if w.W != 1821 || w.H != 1323 { // doc i22 says 1822 x 1323: a one pixel rounding difference [PORT]
 		t.Fatalf("size %dx%d", w.W, w.H)
 	}
 	if w.X != 1024-1821 || w.Y != 744-1323 {

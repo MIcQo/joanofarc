@@ -143,9 +143,8 @@ func (rt *aiRuntime) searchFOperator(c int) bool {
 // searchEFilter is the 'E' candidate filter of the 0x54B480 scan after
 // hostility and LOS (l.350-385): prisoner byte +0x2E1 (0x432B90, dis
 // 0x54C056: the candidate) != 2, type mask +0x11C & 1 (TRIGGER_ATTACK), not
-// class 8 and not an 'F' operator. The same-building / room rule (l.318-340)
-// needs the body building +0x212 and room +0x20E, which the port does not
-// model; it is not applied [H].
+// class 8 and not an 'F' operator. The same-building rule (l.318-340) is
+// searchRoomSplit, applied to every candidate of the scan.
 func (rt *aiRuntime) searchEFilter(c *aiEnt, cls int) bool {
 	if c.noAtkTrig || cls == rules.ClassSiege {
 		return false
@@ -161,9 +160,8 @@ func (rt *aiRuntime) searchEFilter(c *aiEnt, cls int) bool {
 // without scanning). A target whose record is gone is left untouched; every
 // other failure clears it. The 96% roll is drawn only after the alive and
 // 3-D range tests pass; hostility, type mask and ang1 are not re-checked.
-// After the roll the 'F'-operator rule drops the target (0x54B480
-// l.155-166); the same-building rule before it (l.140-154) is not modelled
-// (no body building/room data) [H].
+// After the roll the same-building rule (l.140-154, searchRoomSplit) and the
+// 'F'-operator rule (l.155-166) drop the target.
 func (rt *aiRuntime) searchKeep(me *aiEnt, ctr [3]float32, r int, o searchOpt) bool {
 	t := rt.ents[me.target]
 	if me.target == 0 || t == nil {
@@ -173,7 +171,7 @@ func (rt *aiRuntime) searchKeep(me *aiEnt, ctr [3]float32, r int, o searchOpt) b
 		me.target = 0
 		return false
 	}
-	if rt.searchFOperator(t.rec) {
+	if rt.searchRoomSplit(me, t) || rt.searchFOperator(t.rec) {
 		me.target = 0
 		return false
 	}
@@ -261,8 +259,9 @@ func (rt *aiRuntime) searchEnemy(me *aiEnt, r int, o searchOpt) int {
 			hp, tier, cls = cu.hp, cu.tier, cu.class
 		}
 		if o.siege {
-			// 'S': class 8 with type mask 0x40 (not modelled [H]) and LOS.
-			if cls != rules.ClassSiege || !rt.searchLOS(me, c) {
+			// 'S': class 8 with type mask +0x11C & 0x40 (TRIGGER_STONE_ATTACK:
+			// CANNON, TREBUCHET, SIEGE_TOWER) and LOS [C 0x54B480 l.409-431].
+			if cls != rules.ClassSiege || !c.stoneTrig || !rt.searchLOS(me, c) {
 				continue
 			}
 		} else {
@@ -285,6 +284,12 @@ func (rt *aiRuntime) searchEnemy(me *aiEnt, r int, o searchOpt) int {
 			continue
 		}
 		if rt.searchAng1Fails(me, c, o.ang1) || rt.searchAng2Fails(me, c, o.ang2) {
+			continue
+		}
+		// The room rule runs before the distance test in the original (l.318-
+		// 340); it draws nothing and has no side effect, so testing it last
+		// skips the same candidates.
+		if rt.searchRoomSplit(me, c) {
 			continue
 		}
 		n++
@@ -534,7 +539,8 @@ func (rt *aiRuntime) ItemHP(i int) int {
 	return 0
 }
 
-// ItemSize is short(item type +0x24): not loaded [H], 0.
+// ItemSize is short(item type +0x24), the item width [C i52 #5]. [PORT] the
+// item type +0x24 is not loaded yet: 0.
 func (rt *aiRuntime) ItemSize(i int) int { return 0 }
 
 // RotationToItem is 0x653000: ftol(heading - 0x5059B0) (dis 0x653023-
@@ -594,3 +600,49 @@ func (rt *aiRuntime) RelAngleItem(u, i int) int {
 }
 
 func (rt *aiRuntime) GateState(i int) int { return rt.gateState(i) }
+
+// searchRoomExempt is local_20 of 0x54B480 (l.119-130): searchers of class
+// 5 / 6, and class 8 of kind 4, 5, 6, 9, 10 or 12, skip the room rule.
+func (rt *aiRuntime) searchRoomExempt(me *aiEnt) bool {
+	cls := me.class
+	if cu := rt.cb.get(me.rec); cu != nil {
+		cls = cu.class
+	}
+	switch cls {
+	case rules.ClassArcher, rules.ClassCrossbow:
+		return true
+	case rules.ClassSiege:
+		if me.act == nil {
+			return false
+		}
+		switch specialKind(me.act.unit.Raw["special"]) {
+		case 4, 5, 6, 9, 10, 12:
+			return true
+		}
+	}
+	return false
+}
+
+// searchRoomSplit is the same-building rule of 0x54B480 (keep l.140-154,
+// scan l.318-340) [C i55 Q1]: an AI searcher (+0x102 != 0: not the directly
+// played hero) that is not exempt rejects a candidate whose walk-mesh
+// polygon lies in another connected component (+0x70, NavMesh Room) of the
+// same mesh. Off-mesh bodies (polygon 0) skip the rule. [PORT] the body
+// polygon +0x20E is FindPolygon at the unit's position (the port keeps no
+// per-body polygon); one stage mesh is loaded, so +0x212 always matches.
+func (rt *aiRuntime) searchRoomSplit(me, c *aiEnt) bool {
+	if me == nil || c == nil || rt.ps == nil || me.rec == int(rt.ps.recno) || rt.ps.mp == nil || rt.ps.mp.stage == nil {
+		return false // the directly controlled unit has +0x102 == 0
+	}
+	nav := rt.ps.mp.stage.Nav
+	if nav == nil || rt.searchRoomExempt(me) {
+		return false
+	}
+	a, b := rt.stagePos(me), rt.stagePos(c)
+	pa := nav.FindPolygon(a[0], a[1], a[2], 0)
+	if pa == nil {
+		return false
+	}
+	pb := nav.FindPolygon(b[0], b[1], b[2], 0)
+	return pb != nil && pa.Room != pb.Room
+}

@@ -223,9 +223,9 @@ func (wo *worldObjects) buildPatch(p *world.GrassPatch, origin [2]float32) []gra
 			mi = len(b.models)
 			b.models[in.Model] = mi
 		}
-		// 0x60BF40(yaw, tilt) [S: about Z, then the local X axis].
-		mat := mgl32.Translate3D(in.Pos[0]-origin[0], in.Pos[1]-origin[1], in.Pos[2]).
-			Mul4(mgl32.HomogRotate3DZ(in.Yaw)).Mul4(mgl32.HomogRotate3DX(in.Tilt))
+		// 0x60BF40(yaw, tilt, 0): about Z, then about the yawed local Y axis
+		// (M row 1) [C i55 Q5], column form RotZ(yaw)·RotY(tilt).
+		mat := grassMatrix(in.Pos[0]-origin[0], in.Pos[1]-origin[1], in.Pos[2], in.Yaw, in.Tilt)
 		for oi, o := range m.smo.Objects {
 			if len(o.Vertices) == 0 || len(o.Triangles) == 0 {
 				continue
@@ -329,4 +329,9 @@ func (wo *worldObjects) grassPlanes(out []rendering.RenderPlane) []rendering.Ren
 		}
 	}
 	return out
+}
+
+// grassMatrix is T · RotZ(yaw) · RotY(tilt), the 0x60BF40 rotation with roll 0.
+func grassMatrix(x, y, z, yaw, tilt float32) mgl32.Mat4 {
+	return mgl32.Translate3D(x, y, z).Mul4(mgl32.HomogRotate3DZ(yaw)).Mul4(mgl32.HomogRotate3DY(tilt))
 }

@@ -5,7 +5,7 @@
 // a fixed seed replays identically.
 //
 // The scripts' fields are decoded [C]; how the original engine applies them
-// is mostly [H] (S02/S07 open item). The model used here:
+// is mostly settled in i47 / i55 Q7. [PORT] the model used here:
 //   - an event sequence starts TimeDelay seconds after the system;
 //   - it emits EmitRate particles per second (rate sampled when it starts),
 //     at most NumParticles alive at once; Loop 0 stops after NumParticles have

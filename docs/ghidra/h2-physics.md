@@ -182,6 +182,8 @@ default: // 1..5
 // hit: segment test units then walls; skip shooter, dead units, actions {0x40,0x41,0x42,0x3C,0x29,0x4E}, body type 9;
 // damage if projZ < unit.z + unit.height; remove projectile; lifetime rec.TL ms.
 ```
+
+> Correction 2026-12-13 (i56 Q3a, [C]): the "lead" re-solve in the pseudocode above is not a velocity lead. When dist > 300 and the dot of the solved horizontal velocity with the shooter facing (shooter +0x2F5 -> +0x8C -> matrix `_11`, `_12`) is below 0.9 (`0x9CF83C`), the target point is replaced by `base + |noisy target - base| * facing` (base = shooter position, z += type +0x109 * 0.8), with new x/y noise, and the solve runs again. Item targets (+0x2DD) take the same path; families 3-5 add a z offset by type +0x1E9 and have no noise.
 (`MXD`, `MND`, `AV`, `GL`, `M` as in `0x496D40(.., param_8 = M, param_9 = MXD, param_10 = MND (unused), param_11 = AV, param_12 = GL, floor)`.)
 
 ---

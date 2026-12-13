@@ -100,6 +100,9 @@ type aiEnt struct {
 	// noAtkTrig: the type mask +0x11C lacks TRIGGER_ATTACK (bit 0, 0x525080);
 	// the 'E' search skips such units (0x54B480).
 	noAtkTrig bool
+	// stoneTrig: the type mask has TRIGGER_STONE_ATTACK (0x40); only such
+	// class 8 units are 'S' targets (0x54B480 l.409-431).
+	stoneTrig bool
 	// itemTarget is the item target +0x2D9 (0x503680 writes it).
 	itemTarget int
 
@@ -213,14 +216,14 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		rt.shotClips.of(a)
 	}
 	rt.ents[rt.hero] = &aiEnt{rec: rt.hero, nation: ps.heroNation(), typeName: ps.hero.unit.Code,
-		noAtkTrig: ps.hero.unit.TriggerMask&1 == 0}
+		noAtkTrig: ps.hero.unit.TriggerMask&1 == 0, stoneTrig: ps.hero.unit.TriggerMask&0x40 != 0}
 	sort.Ints(rt.order)
 	return rt
 }
 
 func (rt *aiRuntime) addActor(a *missionActor) {
 	en := &aiEnt{rec: int(a.recno), act: a, nation: a.nation, typeName: a.unit.Code,
-		noAtkTrig: a.unit.TriggerMask&1 == 0}
+		noAtkTrig: a.unit.TriggerMask&1 == 0, stoneTrig: a.unit.TriggerMask&0x40 != 0}
 	raw := a.unit.Raw
 	en.class = unitClassID(raw["unitclass"])
 	en.ranking = rankingID(raw["ranking"])
@@ -391,7 +394,8 @@ func (rt *aiRuntime) Search(u int, filter string, r int) int {
 			return t.rec
 		}
 	case 'P':
-		if h := rt.ents[rt.hero]; h != nil && !h.dead && rt.hero != u && rt.Dist(u, rt.hero) <= float32(searchRange(r)) {
+		// The room rule of the common candidate loop applies to 'P' too.
+		if h := rt.ents[rt.hero]; h != nil && !h.dead && rt.hero != u && rt.Dist(u, rt.hero) <= float32(searchRange(r)) && !rt.searchRoomSplit(me, h) {
 			return rt.hero
 		}
 	case 'E', 'S':
@@ -437,7 +441,7 @@ const (
 
 // behaviourMode maps the behaviour string to the +0x16B selection mode;
 // NEAREST_ARCHER -> class priority and NEAREST_HIGH_PRIORITY -> ranking
-// priority are assumed [H].
+// priority [C i52 0x651690].
 func behaviourMode(b string) int {
 	switch strings.ToUpper(b) {
 	case ai.BehaviourWeakest:
@@ -1383,7 +1387,7 @@ func (rt *aiRuntime) Describe() string {
 // onTaskSet is the tail of 0x527FB0 after a task was stored: the order queue
 // is dropped (0x528300) and LARGE_WEAPON_PUSH (15) sets +0x29D = 1 and runs
 // the think cadence 0x49D810 synchronously (0x527FB0 l.65-67, i50): the
-// think happens inside the give_task call once 1 + interval < clock. [H] A
+// think happens inside the give_task call once 1 + interval < clock. [PORT] A
 // task given by the mission script reads the AI clock, which the world tick
 // advances after the script VM, so it is one tick behind the script's clock.
 func (rt *aiRuntime) onTaskSet(u, task int) {

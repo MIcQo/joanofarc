@@ -37,7 +37,7 @@ func (t Token) String() string {
 
 // Lex splits Windows-1252 source into tokens. Comments run from // to the end
 // of the line; CRLF and tabs are whitespace; a NUL (the terminator of banked
-// payloads) ends the input. The pow operator is written '^' ([H], g1 Q4.7);
+// payloads) ends the input. The pow operator is written '^' (token table 0xA214C8, i30e);
 // there is no '%' operator.
 func Lex(src []byte) ([]Token, error) {
 	var ts []Token

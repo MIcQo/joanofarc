@@ -50,7 +50,7 @@ func TestFormatGrammar(t *testing.T) {
 		{"%1d% x", []any{5}, "5%x"},  // % + non-digit drops the next character
 		{"[%1x]", []any{5}, "[]"},    // unknown type letter prints nothing
 		{"[%0p{a|b}]%1d", []any{5}, "[]5"},
-		{"%1d %2d", []any{1}, "1 %2d"}, // [H] missing argument stays verbatim
+		{"%1d %2d", []any{1}, "1 %2d"}, // [PORT] the port formatter keeps a missing argument verbatim
 		{"%1d%", []any{4}, "4"},
 	}
 	for _, c := range cases {

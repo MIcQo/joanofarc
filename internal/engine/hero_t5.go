@@ -142,7 +142,7 @@ func (ps *playSession) stepBody(gh float32, dtMs int) {
 // airSteerPhase is the +0x213 == 1 block of 0x4352F0: rising sets ctl+0xA6 =
 // 1; descending (vz <= 0) from 1 with the hero able to act (0x500BA0) sets 2
 // [C: dq 0x4352F0]. The descent action 0x501190(6) and the key-flag reset
-// that go with it are not modelled [H].
+// that go with it are not modelled [PORT].
 func (ps *playSession) airSteerPhase() {
 	j := &ps.jump
 	if ps.body.VZ > 0 {

@@ -174,7 +174,7 @@ func (h *unitsHost) spawnCarried(hs *savecompat.HeroSnapshot) int {
 }
 
 // refillCarried is the HP / EP refill of 0x655200 / 0x51DFC0: HP = 0x523320
-// (max HP +0x13D), EP = 0x523700 (max EP +0x149). [H] the equipment bonus of
+// (max HP +0x13D), EP = 0x523700 (max EP +0x149). [PORT] the equipment bonus of
 // 0x497E10(1/2) is not added here (the combat model adds it when it reads
 // the record).
 func refillCarried(u *entities.Unit) {

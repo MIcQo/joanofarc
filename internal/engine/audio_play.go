@@ -120,7 +120,7 @@ func (ps *playSession) audioSituation(battleR int) (audio.Situation, audio.EnvSi
 // without an audio device (headless runs and captures). They make the same
 // gameplay-generator draws as the audible ones (0x4E6FE0 runs whether or not
 // sound plays), so a headless run keeps the interactive sim sequence; they
-// load and play nothing. [H] The headless front end has no menu-track
+// load and play nothing. [PORT] The headless front end has no menu-track
 // director, so its draws before the mission are not made.
 type silentDirectors struct {
 	music   *audio.Director

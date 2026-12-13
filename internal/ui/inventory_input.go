@@ -285,7 +285,7 @@ func (s *InvState) returnToOrigin(d *InvData, host InvHost, rightClick bool) boo
 			}
 		}
 		if d.Slots[slot] != nil {
-			return false // [H] the original re-equips without testing; refusing keeps the slot's item
+			return false // [PORT] the original re-equips without testing; the port refuses and keeps the slot's item
 		}
 		d.setSlot(slot, &h)
 	case InvZoneBelt, InvZoneBag, InvZoneTroop:

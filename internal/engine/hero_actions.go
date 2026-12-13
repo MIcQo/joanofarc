@@ -192,7 +192,7 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 	// (forward) reaches 0x4367C0. Then, on any frame with a keyboard event,
 	// ctl+0x82 = the first edge-pressed of keys 4..7 (forward, back, strafe
 	// left, strafe right) else 0, and ctl+0x86 = clock: any other key press
-	// between the two forward taps cancels the tap. [H] "a keyboard event"
+	// between the two forward taps cancels the tap. [C i51 0x430480] "a keyboard event"
 	// (DAT_00A51D5E) is any action pressed this frame; the dodge taps 5..7
 	// (tasks 0x15..0x17) are not ported.
 	tap := false
@@ -247,7 +247,7 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 	return false
 }
 
-// anyPressed reports a frame with a key press (DAT_00A51D5E != 0 [H]).
+// anyPressed reports a frame with a key press (DAT_00A51D5E != 0, any keyboard event this frame [C i51]).
 func anyPressed(f *input.Frame) bool {
 	for _, p := range f.Pressed {
 		if p {

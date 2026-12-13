@@ -611,7 +611,7 @@ func (c *Camera) edgeDir(f *Frame, fx, fy, rx, ry float32) (dx, dy float32, ok b
 // 0.5(P[i+1]-P[i]), a missing neighbour being the key itself); h_dir, v_dir,
 // rot_a and cam_dist are linear on their raw values (0x427BB0), so the
 // unwrapped h_dir (up to 532° in S2L1) turns the long way as authored. At a
-// key time the pose equals that key. [H] the original truncates the track
+// key time the pose equals that key. [PORT] the original truncates the track
 // time to whole ms (ftol); the port keeps the fraction.
 type TrackPlayer struct {
 	Track  resources.CameraTrack

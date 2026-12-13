@@ -39,7 +39,7 @@ func drawnWeaponKeys(items *resources.ItemCatalogue, def resources.UnitDef) []st
 type weaponModel struct {
 	rigid   *rendering.RigidMesh
 	skinned *rendering.SkinnedMesh
-	// palette is the rest pose of a skinned item: identity per bone [H]. The
+	// palette is the rest pose of a skinned item: identity per bone [PORT]. The
 	// shipped weapon .AM3 files carry names only and the unit clip libraries
 	// have no tracks for the item bones (single-bone swords are exact; the
 	// 3/7-bone bows show their bind data, with only sub-unit seams).

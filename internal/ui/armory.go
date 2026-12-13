@@ -74,7 +74,7 @@ func BuildArmory(a Assets, l Layout, m *ArmoryModel) *DrawList {
 	for _, b := range ArmoryButtons(a, l) {
 		c := White
 		if b.ID == m.Hover {
-			c = facGrey // [H] the hit widget has no sprite; the hover tint is a guess
+			c = facGrey // [PORT] the hit widget has no sprite, so the port picks a hover tint
 		}
 		out.BoxText(3, FontScreenBody, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, c)
 	}

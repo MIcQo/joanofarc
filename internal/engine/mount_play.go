@@ -26,12 +26,14 @@ import (
 // when that spot is blocked (refused when both are), clip H_DMNT_L (0x51) /
 // H_DMNT_R (0x52), and clears the links.
 //
-// [H] The gate's rider
-// fields +0x173 / +0x17B are never written by the port, so a rider whose
-// action table has an H_IDLE row counts as having the horse set; the rider
-// snaps onto the horse at once (the mounting clip plays over it); the side
-// offset uses the mount heading's left/right vector and the stage nav mesh
-// plus the structure blockers as the collision test 0x693170.
+// The gate's rider fields +0x173 / +0x17B are copied at unit creation from the
+// type's +0x185 / +0x189 (0x4F8550 l.234/236), which are the unit.res columns
+// HorseRiding / ElephantRiding (0x525080; JOAN_OF_ARC 10 / 0) [C i55 Q2]. The
+// port reads the record field and, when the port never wrote it, the unit.res
+// column. [PORT] the rider snaps onto the horse at once (the mounting clip
+// plays over it); the side offset uses the mount heading's left/right vector
+// and the stage nav mesh plus the structure blockers as the collision test
+// 0x693170.
 
 const (
 	unitOffRider       = 0x1E6 // mount: rider recno
@@ -58,10 +60,9 @@ func (ps *playSession) mountGateFor(rider int, mountKind int) bool {
 		return false
 	}
 	horse, eleph := int32(rdI32(u.Raw[:], unitOffHorseSet)), int32(rdI32(u.Raw[:], unitOffElephSet))
-	if horse == 0 && rider == int(ps.recno) && ps.actions != nil {
-		if a, ok := ps.actions.Find(animation.ActionKey{Movement: "H_IDLE"}); ok && a.HasClip {
-			horse = 1 // [H] see the file comment
-		}
+	if horse == 0 && eleph == 0 {
+		d := ps.unitDefOf(rider)
+		horse, eleph = int32(atoiC(d.Raw["horseriding"])), int32(atoiC(d.Raw["elephantriding"]))
 	}
 	return physics.MountAllowed(false, mountKind, horse, eleph)
 }
@@ -72,9 +73,11 @@ func (ps *playSession) mountGateFor(rider int, mountKind int) bool {
 // port does not run [S]), the first one whose type kind is 2 within a 3-D
 // distance of 70 is the answer; no alive or rider filter applies inside the
 // search. 0x43C7D0 then refuses the mount when that unit has a rider
-// (+0x1E6 != 0) instead of trying the next one. [H] A dead first hit is
-// refused as well (0x4FC220's checks on a dead mount were not traced), and
-// records without a combat unit (no type known to the port) are skipped.
+// (+0x1E6 != 0) instead of trying the next one. No test on the mount's HP
+// exists on the path (0x42A4D0 tests the rider, 0x482930 only +0x1E6) [C i55
+// Q2]: a dead horse is mountable while its corpse lasts (reapCorpses deletes
+// it 10 s after death). [PORT] records without a combat unit (no type known
+// to the port) are skipped.
 func (ps *playSession) mountCandidate() int {
 	if ps.cb == nil || ps.mp == nil || ps.mp.ents == nil {
 		return 0
@@ -97,7 +100,7 @@ func (ps *playSession) mountCandidate() int {
 		if float32(math.Sqrt(dx*dx+dy*dy+dz*dz)) > mountReachHorse {
 			continue
 		}
-		if rdI16(u.Raw[:], unitOffRider) != 0 || !ps.cb.alive(cu) {
+		if rdI16(u.Raw[:], unitOffRider) != 0 {
 			return 0 // 0x43C7D0: the first hit decides
 		}
 		return rec

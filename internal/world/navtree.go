@@ -74,12 +74,15 @@ func (t *navTree) build(m *NavMesh, elems []int32, lo, hi int) int32 {
 	if dx == 0 && dy == 0 && dz == 0 {
 		mid = (lo + hi) / 2
 	} else {
-		// 0x674FC0: keep elements whose doubled centroid is below the node
-		// centre; swap the others to the end and re-test the swapped-in one.
+		// 0x674FC0 with comparator 0x6750B0: keep elements whose doubled
+		// centroid is below the centre of the CENTROID box (built at
+		// 0x674AB9..0x674AE4 from the centroid min/max, not the node's polygon
+		// box) [C i55 Q3]; swap the others to the end and re-test the
+		// swapped-in one.
 		i, end := lo, hi
 		for i < end {
 			pmin, pmax := polyBox(&m.Polys[elems[i]])
-			c := (pmin[axis]+pmax[axis])/2*2 - (nmin[axis] + nmax[axis])
+			c := (pmin[axis]+pmax[axis])/2*2 - (cmin[axis] + cmax[axis])
 			if c < 0 {
 				i++
 			} else {
@@ -88,10 +91,11 @@ func (t *navTree) build(m *NavMesh, elems []int32, lo, hi int) int32 {
 			}
 		}
 		mid = i
-		// TODO(ghidra g3 Q3.17b): the original has no guard for a one-sided
-		// partition; fall back to a median split so the build terminates.
+		// With a non-zero extent on the axis the min-centroid element goes
+		// left and the max-centroid one right, so neither side is empty; the
+		// original has no guard because it cannot occur.
 		if mid == lo || mid == hi {
-			mid = (lo + hi) / 2
+			panic("world: one-sided nav tree partition")
 		}
 	}
 	c1 := t.build(m, elems, lo, mid)
@@ -100,10 +104,10 @@ func (t *navTree) build(m *NavMesh, elems []int32, lo, hi int) int32 {
 	return idx
 }
 
-// candidates appends the leaf polygons whose boxes overlap the query box in x
-// and y, visiting node, child 1, child 2 (0x6752C0). z is not filtered: the
-// containment test does not read polygon z and the ground-height test follows.
-func (t *navTree) candidates(qmin, qmax [2]int32) []int32 {
+// candidates appends the leaf polygons whose boxes overlap the query box on
+// all three axes, visiting node, child 1, child 2 (0x6752C0 [C i55 Q3]): per
+// axis (nmin <= q0 <= nmax) || (q0 <= nmin <= q1).
+func (t *navTree) candidates(qmin, qmax [3]int32) []int32 {
 	var out []int32
 	if len(t.nodes) == 0 {
 		return out
@@ -111,7 +115,7 @@ func (t *navTree) candidates(qmin, qmax [2]int32) []int32 {
 	var visit func(ni int32)
 	visit = func(ni int32) {
 		n := &t.nodes[ni]
-		for k := 0; k < 2; k++ {
+		for k := 0; k < 3; k++ {
 			ok := (n.min[k] <= qmin[k] && qmin[k] <= n.max[k]) || (qmin[k] <= n.min[k] && n.min[k] <= qmax[k])
 			if !ok {
 				return

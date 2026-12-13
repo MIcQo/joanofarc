@@ -158,7 +158,7 @@ func (cb *combatSim) requirementsMet(cu *cunit, it equipItem) bool {
 // its own morale (+0x163); in a team without its own team object (+0x33 ==
 // 0, a member) the leader's 0x5103C0 (via 0x4216D0); a leader with members
 // averages its morale with every valid member's, integer division by
-// 1 + valid members; a leader with an empty list keeps its own. [H] An
+// 1 + valid members; a leader with an empty list keeps its own. [PORT] An
 // invalid leader (the original would call through a null record) and a
 // leader chain deeper than 4 give the unit's own morale.
 func (cb *combatSim) teamMorale(rec, depth int) int {

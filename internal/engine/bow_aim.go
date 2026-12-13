@@ -350,7 +350,7 @@ func (ps *playSession) bowFrame(cu *cunit) {
 	}
 	ps.bowAim(cu)
 	for cb.clock-b.frameAt > crosshairStep {
-		b.frameAt += crosshairStep + 1 // [H] the original re-stamps to now; this keeps 2 ms == 33 ms
+		b.frameAt += crosshairStep + 1 // [PORT] the original re-stamps to now; this keeps 2 ms == 33 ms
 		b.frame++
 		if b.frame > crosshairCount {
 			b.frame = 1

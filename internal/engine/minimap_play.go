@@ -297,7 +297,7 @@ func (ps *playSession) fogHostile(rec int, nation int16) bool {
 
 // rtsFogHidden is the per-unit model gate of 0x7190B0 on the live session.
 // Hostility is 0x5094D0: false for a dead unit (other than the main
-// character) and for nation 0, else the nation relation. [H] the two effect
+// character) and for nation 0, else the nation relation. [PORT] the two effect
 // objects +0x32D / +0x331 are not hidden (no effect objects per unit in the
 // port).
 func (ps *playSession) rtsFogHidden(rec int) bool {

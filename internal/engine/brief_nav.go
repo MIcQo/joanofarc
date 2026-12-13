@@ -12,7 +12,7 @@ import (
 // the hub (0x721A60(0)), on the hub it closes the menu. Implemented pages:
 // 1 / 2 / 5 (background, objectives, battleground: the BriefModel tabs), 8
 // (strategic command) and 9 (siege weapons: the shell with 2D VIEW / HELP and
-// the help popup; the six unit rows are not ported [H]). Townships (3) and
+// the help popup; the six unit rows are not ported [PORT]). Townships (3) and
 // commanders (4) have no Go page, their hub rows do nothing.
 type briefNav struct {
 	page  int // 0 hub, else the page number

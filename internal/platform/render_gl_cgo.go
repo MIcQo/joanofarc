@@ -258,7 +258,7 @@ func (d *glDevice) UpdateUniformBuffer(id UniformBufferID, data []byte) {
 	}
 	gl.BindBuffer(gl.UNIFORM_BUFFER, uint32(id))
 	// Orphan the store first: a buffer an earlier draw of the frame still
-	// reads is then never rewritten in place. [H] Without it, on macOS, the
+	// reads is then never rewritten in place. [PORT] Without it, on macOS, the
 	// pixels of an on-screen unit depended on whether an off-screen skinned
 	// draw preceded it (seen in captures; the driver mechanism is inferred).
 	if n := d.uboSize[id]; n >= len(data) {

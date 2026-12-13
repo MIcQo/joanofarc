@@ -497,7 +497,7 @@ func (c *cardState) gameplay(h *hudRuntime) *resources.GameplayConfig {
 // STR_PER strength (and STR_PER*STR_HP max HP), DEX_PER dexterity, DEF_PER
 // defense (and DEF_PER*DEF_HP max HP), LDS_PER leadership, HP_PER max HP or
 // EP_PER max EP. A raised maximum raises the current value by the same delta
-// (0x45B720 / 0x45BBA0). The setters' 1..999 clamps are not applied [H].
+// (0x45B720 / 0x45BBA0), which have no 1..999 clamp (only unit_add_* clamps) [C i50 #1].
 func (h *hudRuntime) upgradeAttribute(ps *playSession, u *entities.Unit, id int) {
 	gp := h.card.gameplay(h)
 	if gp == nil {

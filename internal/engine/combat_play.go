@@ -1366,15 +1366,17 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 		return // interrupted swings deal nothing
 	}
 	ms := a.anim.ElapsedMs()
-	clipMs := 0
-	if _, c, ok := a.anim.Clip(); ok {
-		clipMs = int(c.DurationMs())
-	}
 	hs := sw.hit
-	if hs == nil { // [H] no hit script: a frontal window over the middle of the clip
+	if hs == nil {
+		// The original has no fallback window [C i53]: with a body 0x501190
+		// reads the hit script record unchecked (a missing script reads
+		// garbage), without a body it posts the unit event at clock now with
+		// radius weaponRange + 50. [PORT] the undefined read is replaced by
+		// that bodiless event: start 0, sphere Range 50 (+ weapon range), no
+		// horizontal cone.
 		hs = &animation.HitScript{}
-		hs.StartTime, hs.EndTime, hs.Range = clipMs*2/5, clipMs*3/5, 120
-		hs.StartHorizontalAngle, hs.EndHorizontalAngle = -60, 60
+		hs.StartTime, hs.EndTime, hs.Range = 0, 0, 50
+		hs.StartHorizontalAngle, hs.EndHorizontalAngle = -180, 180
 		hs.StartVerticalAngle, hs.EndVerticalAngle = -90, 90
 	}
 	// Every hit action, the energy attacks 0x1E-0x21 included, posts the same

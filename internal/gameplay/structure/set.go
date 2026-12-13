@@ -697,7 +697,7 @@ func (st *Set) dropContent(s *Structure, r *Result) {
 //     first pass spawns the content and starts the RateBox fade (-0.5,
 //     2000 ms); once now - stamp > 2000 the box is marked +0xC9 = 1.
 //
-// [H] the original deletes on the item-loop pass after the one that set
+// [PORT] the original deletes on the item-loop pass after the one that set
 // +0xC9; the port deletes in the same pass (a threshold on the clock, so
 // the outcome does not depend on the frame length).
 func (st *Set) boxTick(s *Structure) {

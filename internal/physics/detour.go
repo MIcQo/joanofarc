@@ -14,7 +14,7 @@ const detourBlockMs = 500
 type Detour struct {
 	// Wait and WaitInit are in nominal 33 ms ticks. The original counts unit
 	// ticks (frames); the port counts dtMs/33 per call so that the wait lasts
-	// the same game time at any frame length [H].
+	// the same game time at any frame length [PORT].
 	Wait     float32
 	WaitInit int
 	// Tried is +0x3F2: set by every detour, cleared only by a path clear

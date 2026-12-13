@@ -95,7 +95,7 @@ func (c *criticalStrip) armFrom(switchOn, hasTable bool, nowMs int64, rand func(
 		}
 	}
 	if !any {
-		return false // [H] see critMaxRedraws
+		return false // [PORT] see critMaxRedraws
 	}
 	for i := 0; !critAvailable(a); i++ {
 		if i == critMaxRedraws {

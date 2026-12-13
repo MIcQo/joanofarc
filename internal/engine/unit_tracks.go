@@ -79,7 +79,7 @@ func (rt *aiRuntime) wireTracks() {
 		t := set.Get(ps.unitTrackID(int(a.recno)))
 		if t == nil {
 			// 0x4EB810 fails without a track; the port keeps such a unit
-			// on the nav mesh so a cart given a plain MOVE still moves [H].
+			// on the nav mesh so a cart given a plain MOVE still moves [PORT].
 			return nil, false
 		}
 		var o [2]float32

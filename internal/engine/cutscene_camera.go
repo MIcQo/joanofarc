@@ -199,7 +199,7 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			continue
 		}
 		wx, wy := float32(cmd.Pose[0]), float32(cmd.Pose[1])
-		// [H] only one stage is loaded: a camera aimed at another stage keeps
+		// [PORT] only one stage is loaded: a camera aimed at another stage keeps
 		// the current view instead of showing an empty scene.
 		if !stage.Contains(wx, wy) {
 			continue

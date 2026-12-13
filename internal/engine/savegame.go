@@ -742,7 +742,7 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 		m.changes[r] = r != hero // the controlled actor is only "moved", never recreated
 	}
 
-	// Section 1: the calendar (date and time of day) is restored. [H] section 2
+	// Section 1: the calendar (date and time of day) is restored. [PORT] section 2
 	// (sys clock ms and speed) is not: the engine clock is monotonic.
 	if cal := sf.Sections[0].FixedRecs; len(cal) == 1 && len(cal[0]) >= 0x50 {
 		c := savecompat.ViewFromCalendar(cal[0])

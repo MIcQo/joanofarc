@@ -64,7 +64,7 @@ const (
 	ladderClass     = 0xB
 	ladderRung      = 22.0   // _DAT_009D75C0
 	ladderBottomEps = 1.0e-4 // _DAT_009D5360
-	climbFallbackMs = 600    // [H] a climb clip missing from the table
+	climbFallbackMs = 600    // [PORT] a climb clip missing from the table
 )
 
 // ladderTable is one row of the 0x4AC910 / 0x4FAB10 tables.

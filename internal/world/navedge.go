@@ -14,8 +14,9 @@ import "math"
 // when none is within the radius the segment test is used.
 func (m *NavMesh) BlockingSide(fx, fy, tx, ty, radius float32) (a, b [2]float32, ok bool) {
 	r := max(radius, 0)
-	lo := [2]int32{int32(math.Floor(float64(min(fx, tx) - r))), int32(math.Floor(float64(min(fy, ty) - r)))}
-	hi := [2]int32{int32(math.Ceil(float64(max(fx, tx) + r))), int32(math.Ceil(float64(max(fy, ty) + r)))}
+	// z is unbounded: the wall search is planar.
+	lo := [3]int32{int32(math.Floor(float64(min(fx, tx) - r))), int32(math.Floor(float64(min(fy, ty) - r))), math.MinInt32}
+	hi := [3]int32{int32(math.Ceil(float64(max(fx, tx) + r))), int32(math.Ceil(float64(max(fy, ty) + r))), math.MaxInt32}
 	cand := m.spatialIndex().candidates(lo, hi)
 	bestCross, bestNear := float32(-1), float32(-1)
 	var crossA, crossB, nearA, nearB [3]int32

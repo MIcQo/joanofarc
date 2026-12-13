@@ -6,7 +6,7 @@ import "image/color"
 // victory and debrief, buy, letter, ingame menu, options, save/load) and the
 // RTS cursor. Geometry is from docs/ghidra/h5-ui.md sec 6 and
 // docs/ghidra/i2-map-rts-ui.md sec 3; every value that was not recovered is a
-// named constant with an [H] comment (settled values: i28 Q4, i32, i37, i41).
+// named constant with an [H] or [PORT] comment (settled values: i28 Q4, i32, i37, i41).
 
 // Sprite tables of the screens.
 const (

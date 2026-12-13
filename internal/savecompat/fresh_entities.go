@@ -163,7 +163,7 @@ type FacilitySpec struct {
 // NewFacility builds a section 9 snapshot: class, recno, name, centre, rotation
 // and the corner pair centre -/+ (width/2, length/2) with z from Z-64 to Z+HEIGHT+64 at +0x35 [C on the 58
 // M2 facilities]; shops carry the 0x15 extra with the selling ratio 0.5 and no
-// sell list (the sell lists are script state [H]).
+// sell list (the sell lists are script state [PORT]).
 func NewFacility(s FacilitySpec) (FacilitySnapshot, error) {
 	f := FacilitySnapshot{Class: s.Class}
 	b := f.Raw[:]

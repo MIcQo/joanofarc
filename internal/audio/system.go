@@ -3,7 +3,7 @@
 // WF_RANDMAX variant rule, the 0x800 delayed event queue (0x4C0680), footsteps,
 // stage sound triggers, dialog voices and the music/ambience directors.
 //
-// Confidence tags follow i7: [C] code read, [S] strong, [H] inferred. Every [H]
+// Confidence tags follow i7: [C] code read, [S] strong, [H] inferred, [PORT] port-side deviation. Every [H]
 // decision is marked in a comment so it can be replaced when settled.
 package audio
 

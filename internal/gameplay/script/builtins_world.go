@@ -471,13 +471,24 @@ func (w *WorldState) Digest() string {
 	return hex.EncodeToString(s[:8])
 }
 
-// AdvanceTimers adds dt ms to the three scenario count timers (the original
-// never writes them outside the resets, so the port counts game time, [H]).
+// AdvanceTimers is 0x4CD5D0 for one world update of dt scaled ms (DAT_A500BE)
+// [C i55 Q6]: nothing once the mission result is set (DAT_A59298 != 0); the
+// time limit first (it runs in cut scenes too), then the three count timers
+// 0xA59171/75/79, which skip cut scenes (ctl+0x744, Cut.Active). The pause
+// gate (DAT_A500D2) and the stopped world block (speed 0) reach the port as
+// dt 0 or a skipped script tick. The counters still advance in the update
+// whose time limit expires (the result is tested once at entry).
 func (w *WorldState) AdvanceTimers(dt int) {
+	if w.Result != ResultRunning {
+		return
+	}
+	w.tickTimeLimit(dt)
+	if w.Cut.Active {
+		return
+	}
 	for i := range w.CountTime {
 		w.CountTime[i] += dt
 	}
-	w.tickTimeLimit(dt)
 }
 
 // DrainCamera returns and clears the camera command queue.

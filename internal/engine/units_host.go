@@ -428,7 +428,7 @@ func (h *unitsHost) initPlaced(u *entities.Unit, pl resources.UnitPlacement) {
 	}
 	if l := h.drops.Index(pl.Treasure); l != 0 {
 		if h.DropRand == nil {
-			return // no draw stream: no list draw [H]
+			return // no draw stream: no list draw [PORT]
 		}
 		id, lvl := h.drops.Draw(l, h.DropRand)
 		putU16(u.Raw[:], 0x1C5, uint16(id)) // 0x464030 writes 0 when nothing is drawn
@@ -543,7 +543,7 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	putU32(u.Raw[:], unitOffVision, visionR)
 	// Crew state (S06 +0x380..+0x38C): no cached slot, and a type with attach
 	// points (siege engines) has +0x38C set, which is_all_attached and the other
-	// attach built-ins test first. Nothing else in the port writes it [H].
+	// attach built-ins test first. Nothing else in the port writes it [PORT].
 	putU32(u.Raw[:], 0x380, 0xFFFFFFFF)
 	if len(ut.Def.AttachPoints) > 0 {
 		putU16(u.Raw[:], 0x38C, 1)

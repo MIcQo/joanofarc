@@ -53,6 +53,8 @@ Per-unit fields therefore: recno (slot index), type id `+0x3B`, nation `+2`, pos
 
 `load_unit` (id 86, `0x655200`): returns **0 immediately when `DAT_A58F95 == 0`** (new game; mission 1) and when `0x4CA290()==0`. Otherwise allocates a unit (slot taken), looks the code up in the carry-over table (`0x4C91C0`: table `+0x20` count, `+0x24` array stride `0x77`, stricmp on the name; entry `+0x21` = saved hero data, `+0x25` = follower count, `+0x23+4i` = follower data) and `0x4C96F0` copies type, names `+0x3D/+0xC1`, `+0x104/+0x108/+0x10A`, `+0x31`, blobs `+0x11C` (0x53 B), `+0x16F` (0x38 B), `+0x1AA`, `+0x1C1`, `+0x3C5`; then **creates one new unit per saved follower** (`0x438F80(hero)` joins them to the hero's team). On a miss it frees the slot (`0x51E1F0`), which goes to the array's free list, and the next allocation pops it, so recnos stay dense. `0x51DFC0` itself also restores from the table whenever `DAT_A58F95 != 0` (applies to map-placed units of a saved code, too) [S].
 
+> Correction 2026-12-13 (i56 Q3b, [C]): the blob at `+0x16F` copied by `0x4C96F0` is 0x3B bytes (14 dwords + short + byte; 0x16F + 0x3B = 0x1AA, the next field), not 0x38.
+
 `set_main_character(unit, slot)` (id 157, `0x658F70`): slot 1: `unit+0x102 = 0`, **`DAT_A47C36 = recno`**, `0x42F9C0(recno)` (controller), `DAT_A57FAE = unit+2` (player nation slot), `0x70FB70(recno)` (UI), camera slot 0 pose reset to the unit heading (`+0x1A`); slot 2: `DAT_A5B9EC = recno`. Returns 1. The player slot/hero is simply whatever recno the script passes; nothing else assigns it.
 
 ### 1.4 Recno assignment [C]

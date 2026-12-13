@@ -167,7 +167,7 @@ func BuildStrategic(a Assets, l Layout, m *StrategicModel) *DrawList {
 	for i := 0; i < strategicRows; i++ {
 		y := strategicRowY0 + 40*i + sh
 		if m.Offset+i == m.Selected {
-			out.Rect(2, strategicRowX, y, strategicRowW, strategicRowH, selRow) // [H] Go-only highlight
+			out.Rect(2, strategicRowX, y, strategicRowW, strategicRowH, selRow) // [PORT] Go-only highlight
 		}
 		out.BoxText(2, FontScreenBoldBlack, a.String("OBJMENU", 45+m.Offset+i), strategicRowX, y, strategicRowX+strategicRowW-1, y+strategicRowH-1, White)
 	}

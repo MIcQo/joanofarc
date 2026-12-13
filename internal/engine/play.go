@@ -731,7 +731,7 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	ps.placeHero()
 	switch {
 	case ps.jumpPhase:
-		// the UP clip plays on; the jump has no locomotion clip [H]
+		// the UP clip plays on; the jump has no locomotion clip [PORT]
 	case !r.Moving && in.Forward == 0 && in.Strafe == 0:
 		ps.setAnim(ps.anims["IDLE"], true)
 	case r.Gait == physics.Walk && ps.anims["WALK"] != nil:

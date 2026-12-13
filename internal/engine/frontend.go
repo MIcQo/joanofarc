@@ -658,7 +658,7 @@ type loadingMode struct {
 	fe *frontEnd
 	m  *ui.LoadingModel
 	// skip drops the next frame's dt: it carries the blocking load time and
-	// would jump the 2000 ms fade [H].
+	// would jump the 2000 ms fade [PORT].
 	skip bool
 	// steps is the phase 5 work; one runs per frame so the loading screen
 	// keeps drawing (and events keep pumping) between them.

@@ -71,13 +71,14 @@ func (cb *combatSim) stepGhost(u *cunit) {
 }
 
 // ghostClear is clearGround for a ghosted mount, leaving out the units whose
-// mount (+0x1E2) is u. [H] The original unhooks the rider (0x482930(0)), so
+// mount (+0x1E2) is u. [PORT] The original unhooks the rider (0x482930(0), H_DROP
+// 0x48B460) [C i51], so
 // only other bodies can block; the port keeps the link, and a rider still on
 // the horse's spot would otherwise keep it translucent for ever.
 func (cb *combatSim) ghostClear(u *cunit) bool {
 	p := cb.pos(u)
 	for _, o := range cb.units {
-		if o == u || o.ghost || !cb.alive(o) { // clearGround: kind-0 (ghosted) bodies never block; living only [H]
+		if o == u || o.ghost || !cb.alive(o) { // clearGround: kind-0 (ghosted) bodies never block; a dead body has kind 0 (0x7C6240 l.509) [S i55]
 			continue
 		}
 		if r := cb.record(o); r != nil && int(rdI16(r.Raw[:], unitOffMount)) == u.rec {

@@ -513,10 +513,10 @@ func (m *PEmitter) Bounds() (lo, hi [3]float32, ok bool) {
 	return lo, hi, ok
 }
 
-// QuadIns appends the live particles as quad builder input (slot order,
-// highest first like the draw loop of 0x67FAF0 [H]).
+// QuadIns appends the live particles as quad builder input in slot order,
+// ascending like the draw loop of 0x67FAF0 (l.258 walks 1..count) [S i55 Q8].
 func (m *PEmitter) QuadIns(out []ParticleQuadIn) []ParticleQuadIn {
-	for i := len(m.slots) - 1; i >= 0; i-- {
+	for i := range m.slots {
 		p := &m.slots[i]
 		if !p.live {
 			continue

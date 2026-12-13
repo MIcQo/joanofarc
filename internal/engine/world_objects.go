@@ -51,7 +51,7 @@ type worldObjects struct {
 	items       *resources.ItemCatalogue
 	itemsLoaded bool
 	// initialItems are the floor items present when the mission started:
-	// the stage bake already draws them [H].
+	// the stage bake already draws them [PORT].
 	initialItems map[int32][3]float32
 
 	// fx runs and draws every particle emitter (particles.go); tower fire
@@ -97,7 +97,7 @@ type structDraw struct {
 func (e *Engine) newWorldObjects(pv *stagePreview) *worldObjects {
 	wo := &worldObjects{e: e, pv: pv, models: map[string]*weaponModel{},
 		grassModels: map[string]*grassModel{}, grassMeshes: map[*world.GrassPatch][]grassPart{}}
-	g := rng.New(0) // [H] engine without streams (tests): a fixed generator
+	g := rng.New(0) // [PORT] engine without streams (tests): a fixed generator
 	if e.RNG != nil {
 		g = e.RNG.Sim // particles draw from the gameplay stream 0xA45FA8 (i47 section 9)
 	}

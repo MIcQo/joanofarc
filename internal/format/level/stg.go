@@ -40,7 +40,7 @@ type WaterRegion struct {
 
 // Bounds are the region box [minX,maxX] x [minY,maxY]: centre +/- half extent
 // (the original adds the stage origin world+0x44/+0x48, zero in the stage-local
-// frame [H]).
+// frame [PORT]).
 func (w WaterRegion) Bounds() (minX, minY, maxX, maxY float32) {
 	return w.X - w.Width/2, w.Y - w.Length/2, w.X + w.Width/2, w.Y + w.Length/2
 }

@@ -42,6 +42,9 @@ type NavPoly struct {
 	// or -1 (0-based polygon index).
 	Neighbors []int32
 	State     int32
+	// Room is the connected-component label +0x70 of the open polygons
+	// (RecomputeRooms, 0x675660); -1 for blocked polygons.
+	Room int32
 	// Class is the per-polygon class value (+0x64). The loader sets 1 for every
 	// polygon; the search orders the open list by the largest class along the
 	// path first, then by f.
@@ -179,7 +182,43 @@ func NewNavMesh(f *resources.PFD) *NavMesh {
 			p.State = PolyNarrow
 		}
 	}
+	m.RecomputeRooms() // 0x670980 ends with 0x675660
 	return m
+}
+
+// RecomputeRooms is 0x675660 [C i55 Q1]: every polygon gets Room -1; then,
+// for ids from the highest down, a polygon that is not blocked and has no
+// label seeds a flood fill over its non-blocked neighbours (an intrusive
+// stack through +0x44; narrow polygons included), labelling the component
+// with the next number. Run after the load and after every polygon state
+// write (gate block / unblock), so a closed gate can split a room in two.
+func (m *NavMesh) RecomputeRooms() {
+	for i := range m.Polys {
+		m.Polys[i].Room = -1
+	}
+	pushed := make([]bool, len(m.Polys))
+	var stack []int32
+	n := int32(0)
+	for i := len(m.Polys) - 1; i >= 0; i-- {
+		if m.Polys[i].State == PolyBlocked || m.Polys[i].Room != -1 {
+			continue
+		}
+		pushed[i] = true
+		stack = append(stack[:0], int32(i))
+		for len(stack) > 0 {
+			j := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			p := &m.Polys[j]
+			p.Room = n
+			for _, nb := range p.Neighbors {
+				if nb >= 0 && !pushed[nb] && m.Polys[nb].State != PolyBlocked {
+					pushed[nb] = true
+					stack = append(stack, nb)
+				}
+			}
+		}
+		n++
+	}
 }
 
 // side returns the endpoints of side k of p.
@@ -385,15 +424,21 @@ func (m *NavMesh) planeHeight(p *NavPoly, x, y float32) float32 {
 // the first, so the winner is the last matching leaf in DFS order, not the
 // highest id. The ground height is truncated toward zero (ftol).
 func (m *NavMesh) FindPolygon(x, y, z, radius float32) *NavPoly {
-	r := int32(radius)
-	if r < 0 {
-		r = 0
-	}
-	// TODO(ghidra g3 Q3.17b): the exact query box of 0x6752C0 is not
-	// recorded; x/y widened by the radius is a superset of every match.
+	// 0x66C020 query box [C i55 Q3, dis 0x66C0FA..0x66C1B2]: x/y +- 1.0, z
+	// +- (16.0 + 1.0), each truncated toward zero (__ftol); the radius only
+	// reaches the per-polygon test. [PORT] z is not boxed: terrain (flag 0)
+	// polygons have point z 0 in the shipped PFDs, so their boxes (rebuilt
+	// from the points by 0x663CB0) sit at z 0 and the original's box only
+	// matches them near z 0. 0x66C020 has one caller, the path request
+	// 0x66CB40, which uses it only without a body polygon and falls back to
+	// 0x66C710; the port's FindPolygon also stands in for the body polygon
+	// the original keeps current (0x6AE8E0 / 0x6ADFD0), so it must find
+	// terrain polygons at any height. The ground-height test below still
+	// bounds z.
+	x64, y64 := float64(x), float64(y)
 	cand := m.spatialIndex().candidates(
-		[2]int32{int32(math.Floor(float64(x))) - r, int32(math.Floor(float64(y))) - r},
-		[2]int32{int32(math.Ceil(float64(x))) + r, int32(math.Ceil(float64(y))) + r})
+		[3]int32{int32(x64 - 1.0), int32(y64 - 1.0), math.MinInt32},
+		[3]int32{int32(x64 + 1.0), int32(y64 + 1.0), math.MaxInt32})
 	for i := len(cand) - 1; i >= 0; i-- {
 		p := &m.Polys[cand[i]]
 		if !m.Contains(p, x, y, radius, false) {
@@ -412,9 +457,8 @@ func (m *NavMesh) FindPolygon(x, y, z, radius float32) *NavPoly {
 // only when its squared box distance is <= the best so far; a leaf's distance
 // is the truncated minimum over its sides of the squared point-to-segment
 // distance; strictly smaller replaces, so the earlier-visited wins ties; the
-// nearer child (child 1 on ties) is visited first.
-// TODO(ghidra g3 Q3.17b): blocked polygons are skipped as before; the report
-// does not say whether 0x66C710 does.
+// nearer child (child 1 on ties) is visited first. There is no state test:
+// blocked polygons are candidates too (0x66C710 / 0x675430) [C i55 Q3].
 func (m *NavMesh) NearestPolygon(x, y float32) *NavPoly {
 	t := m.spatialIndex()
 	if len(t.nodes) == 0 {
@@ -431,7 +475,7 @@ func (m *NavMesh) NearestPolygon(x, y float32) *NavPoly {
 		}
 		if n.poly >= 0 {
 			p := &m.Polys[n.poly]
-			if p.State == PolyBlocked || len(p.Verts) == 0 {
+			if len(p.Verts) == 0 {
 				return
 			}
 			d := math.MaxFloat64
@@ -488,6 +532,7 @@ func (m *NavMesh) SetBlocked(id int32, blocked bool) {
 	if p == nil {
 		return
 	}
+	defer m.RecomputeRooms() // 0x6AF710 / 0x6AFB10 re-label after the state write
 	if blocked {
 		p.State = PolyBlocked
 		return

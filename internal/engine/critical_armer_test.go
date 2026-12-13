@@ -57,7 +57,7 @@ func TestCritArmFromDraws(t *testing.T) {
 	if !c.armFrom(true, true, 9, rand) || n != 3 || string(c.seq) != "BBA" || c.stampMs != 9 {
 		t.Fatalf("armed %q after %d draws", c.seq, n)
 	}
-	// No available row: the original hangs; the port gives up [H].
+	// No available row: the original hangs; the port gives up [PORT].
 	var d criticalStrip
 	d.buildList(&animation.ActionSet{Actions: []*animation.Action{critRow("DEFAULT", "ATTACK", "AB", "N")}})
 	if d.armFrom(true, true, 0, func(int) int { return 0 }) {

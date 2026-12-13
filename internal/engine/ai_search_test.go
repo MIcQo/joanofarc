@@ -137,6 +137,10 @@ func TestSearchSiegeLetter(t *testing.T) {
 	}
 	rt.ents[100].class = rules.ClassSiege
 	w.cb.units[100].class = rules.ClassSiege
+	if got := rt.Search(me.rec, "S", 1000); got != 0 {
+		t.Fatalf("siege unit without TRIGGER_STONE_ATTACK: %d", got)
+	}
+	rt.ents[100].stoneTrig = true
 	if got := rt.Search(me.rec, "S", 1000); got != 100 {
 		t.Fatalf("siege unit: %d", got)
 	}

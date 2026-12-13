@@ -381,7 +381,7 @@ func (rt *aiRuntime) placeBox(id int) (lo, hi [3]float32, ok bool) {
 // A random point is re-rolled when no walk is running [H: the original runs
 // the branch every frame the unit is ready and lets 0x505DD0 keep the path];
 // the stop of the "no free slot" case ends the order without the move
-// 0x505DD0 the original still issues after it [H].
+// 0x505DD0 the original still issues after it [PORT].
 func (rt *aiRuntime) approachPlace(en *aiEnt, o *ai.Order) {
 	lo, hi, ok := rt.placeBox(o.P[0])
 	if !ok || rt.inH(en) {

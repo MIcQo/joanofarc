@@ -23,7 +23,7 @@ import (
 // frozen in a pause). The draw 0x486D10 colours the plane white with alpha
 // trunc(alpha * 255).
 //
-// [H] The stage props are the port's world items here: the heading is the
+// [PORT] The stage props are the port's world items here: the heading is the
 // prop yaw HD and the position the prop position. The occlusion test is the
 // camera-to-glow segment against the static stage meshes other than the
 // glow's own object (0x486DE0 also tests sector polygons and the bodies'

@@ -281,7 +281,7 @@ func New(id int, p *Proto, pos [3]float32, yawRad float32, nation int) *Structur
 	}
 	if p.Class == ClassGate {
 		s.Clip = "f_closed"
-		s.Blockers = !p.NotBlock // [H] notBlock gates never insert blockers
+		s.Blockers = !p.NotBlock // notBlock gates never insert blockers (0x48D4B0) [C i53]
 	}
 	return s
 }

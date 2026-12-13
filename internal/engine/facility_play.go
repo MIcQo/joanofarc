@@ -441,7 +441,7 @@ func groupLeader(ents *entities.WorldEntities, group int) int {
 // the block's order id +0x101 is set, both get that order (0x4BAC60, prio
 // +0x105, p1..p4, deadline clock + +0x11E); a member then gets the task
 // FOLLOW_UNIT (10, prio 5, p1 = +0x13C) when +0x13C is a valid unit
-// (0x4E4520 + 0x527FB0) [C: 0x467590 l.78-105, 150-181]. [H] not ported:
+// (0x4E4520 + 0x527FB0) [C: 0x467590 l.78-105, 150-181]. [PORT] not ported:
 // the skill auto-upgrade 0x4A95A0 for ranking < 4 (spends +0x12A/+0x12C,
 // draws the gameplay RNG) and the 0x4CD510 == 2 mode flags (+0x10C).
 func (ps *playSession) garrisonSpawn(f *liveFacility, typ, level, leader int) int {

@@ -79,7 +79,7 @@ func (ps *playSession) toggleHold(rec int, squad bool) bool {
 }
 
 // stopRTSWalk ends the RTS move of rec the way an arrival does (idle clip).
-// [H] RTS moves are not task records in the port (IssueOrder starts the
+// [PORT] RTS moves are not task records in the port (IssueOrder starts the
 // walk directly), so a hold stops them and RESUME cannot restart them.
 func (ps *playSession) stopRTSWalk(rec int) {
 	mp := ps.mp

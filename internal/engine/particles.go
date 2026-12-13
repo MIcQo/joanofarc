@@ -72,6 +72,11 @@ type fxSystem struct {
 	// tag identifies owner-kept emitters (tower fire) so they are not
 	// spawned twice; "" for fire-and-forget effects.
 	tag string
+	// clipLoop is emitter +0x1A == 2: started from the effect list of a
+	// looping clip (0x5ABE30). The manager walk skips it; the owning actor's
+	// draw steps it (0x5AD060 l.140-145) and the clip reset removes it
+	// (0x5AAF10) [C i55 Q7].
+	clipLoop bool
 }
 
 // newParticleFX makes the manager; g is the gameplay generator (e.RNG.Sim).
@@ -179,8 +184,11 @@ func (fx *particleFX) tagged(tag string) bool {
 // tick is the manager walk 0x41BC60 for one world update of dtMs: the
 // emitters from the last to the first (for c = count; c > 0; c--), each
 // stepped once by 0x41AB50 and removed (0x41BBF0, the later ones shift down)
-// when it has ended. [H] the gates 0x4AEDE0 and emitter +0x1A == 2 are not
-// modelled (no port state maps to them).
+// when it has ended. The walk's gate 0x4AEDE0 is the live-emitter count
+// (count +0xC minus free slots +0x25), so it only skips an empty manager
+// [C i55 Q7]. Emitters with +0x1A == 2 (clipLoop) are neither stepped nor
+// removed here. [PORT] the port does not yet start emitters from clip effect
+// lists (animation.EffectsForClip is only recorded), so none is clipLoop.
 func (fx *particleFX) tick(dtMs int) {
 	if fx == nil {
 		return
@@ -188,6 +196,9 @@ func (fx *particleFX) tick(dtMs int) {
 	fx.nowMs += uint32(dtMs)
 	for c := len(fx.systems) - 1; c >= 0; c-- {
 		s := fx.systems[c]
+		if s.clipLoop {
+			continue
+		}
 		if s.attach != nil {
 			if p, ok := s.attach(); ok {
 				s.sys.Pos = p
@@ -263,7 +274,7 @@ func (fx *particleFX) prewarm() {
 		}
 	}
 	// Dynamic mesh pool, so the first effects (stage emitters, a first hit)
-	// create no GPU object after the loading screen. [H] pool size.
+	// create no GPU object after the loading screen. [PORT] pool size.
 	if sc := fx.wo.pv.stage.Scene; sc != nil && sc.State != nil {
 		dev := sc.State.Device()
 		for len(fx.free) < fxMeshPool {
@@ -321,18 +332,22 @@ func (fx *particleFX) systemPlanes(out []rendering.RenderPlane, s *fxSystem, dev
 			s.meshes[i] = 0
 		}
 	}
-	if !ps.Started() || ps.Hidden || !ps.HasQuads() {
+	if !ps.Started() || ps.Hidden {
 		return out
 	}
 	lo, hi, ok := ps.Bounds()
 	if !ok || !cull.box(lo, hi) {
 		return out
 	}
+	out = fx.modelParticles(out, ps)
+	if !ps.HasQuads() {
+		return out
+	}
 	{
 		for i, q := range ps.Seqs {
 			d := q.Def
 			if d.IsSmo || q.Live() == 0 {
-				continue // [H] model particles (IsSmo) are simulated but not drawn
+				continue // model particles are drawn by modelParticles
 			}
 			fx.ins = q.QuadIns(fx.ins[:0])
 			e := rendering.QuadEmitter(d)
@@ -360,4 +375,114 @@ func (fx *particleFX) systemPlanes(out []rendering.RenderPlane, s *fxSystem, dev
 		}
 	}
 	return out
+}
+
+// modelParticles draws the IsSmo sequences of a system [C i55 Q7]: the
+// spawn 0x681070 gives each particle its own model actor (sequence Model,
+// translucent, kind 2) and the update 0x662F60 puts it at the particle
+// position, scales it by the particle size (+0x28 = +0x1C) and colours it
+// with the particle RGBA (0x5E95B0); the actor is drawn by the model path in
+// the transparent pass (key 2) with the system's blend pair. The rotation
+// is fixed at the spawn from the sequence Orientation (smoRotation).
+// [H] lit as the quads are (unlit); the combine word (seq +0x12C | 0x20000 |
+// +0x130) is not mapped. [PORT] the velocity-offset rotation by the actor
+// yaw (0x662F60 l.74-95) is not applied to the simulated position.
+func (fx *particleFX) modelParticles(out []rendering.RenderPlane, ps *rendering.PSystem) []rendering.RenderPlane {
+	if fx.wo == nil || fx.wo.pv == nil || fx.wo.pv.stage == nil {
+		return out
+	}
+	for _, q := range ps.Seqs {
+		d := q.Def
+		if !d.IsSmo || q.Live() == 0 || d.Model == "" {
+			continue
+		}
+		m := fx.wo.model(d.Model+".SMO", "model")
+		if m == nil {
+			continue
+		}
+		rot := smoRotation(d.Axis, d.OriR)
+		for i := range q.Slots() {
+			p := &q.Slots()[i]
+			if !p.Alive() {
+				continue
+			}
+			mat := mgl32.Translate3D(p.Pos[0], p.Pos[1], p.Pos[2]).Mul4(rot).Mul4(mgl32.Scale3D(p.Size, p.Size, p.Size))
+			n := len(out)
+			out = m.appendPlanes(out, "particle", mat)
+			col := [4]float32{float32(p.RGBA[0]) / 255, float32(p.RGBA[1]) / 255, float32(p.RGBA[2]) / 255, float32(p.RGBA[3]) / 255}
+			for j := n; j < len(out); j++ {
+				out[j].Diffuse, out[j].Transparent, out[j].Unlit = col, true, true
+				out[j].Blend = [2]uint8{ps.Def.Src, ps.Def.Dst}
+			}
+		}
+	}
+	return out
+}
+
+// smoRotation is the model-particle orientation of 0x681070 l.141-238 from
+// the sequence Orientation (ox, oy, oz) and OriR [C i55 Q7, dis
+// 0x6814F9..0x6818C1]; each setter overwrites the angle it sets:
+//  1. ox > 0: yaw 0; ox < 0: yaw pi.
+//  2. oy > 0: yaw pi/2; oy < 0: yaw -pi/2.
+//  3. oz > 0: pitch -pi/2; oz < 0: pitch pi/2.
+//  4. ox != 0 && oy != 0: yaw = +-acos(ox / |(ox, oy, 0)|), negative when
+//     oy < 0.
+//  5. ox != 0 && oz != 0: pitch = +-acos(|ox| / |(ox, 0, oz)|); else, when
+//     oy != 0 && oz != 0: pitch = +-acos(|oy| / |(0, oy, oz)|); negative when
+//     oz > 0.
+//  6. OriR != 0: roll = OriR degrees.
+//
+// The matrix is 0x60BF40(yaw, pitch, roll): RotZ(yaw) · RotY(pitch) ·
+// RotX(roll) in column form (i55 Q5).
+func smoRotation(o [3]float32, oriR float32) mgl32.Mat4 {
+	ox, oy, oz := o[0], o[1], o[2]
+	var yaw, pitch, roll float32
+	const hp = float32(math.Pi / 2)
+	switch {
+	case ox > 0:
+		yaw = 0
+	case ox < 0:
+		yaw = math.Pi
+	}
+	switch {
+	case oy > 0:
+		yaw = hp
+	case oy < 0:
+		yaw = -hp
+	}
+	switch {
+	case oz > 0:
+		pitch = -hp
+	case oz < 0:
+		pitch = hp
+	}
+	// The dot / length / length quotient is float32, acos (0x7B2274) double.
+	acos := func(dot, la, lb float32) float32 { return float32(math.Acos(float64(dot / la / lb))) }
+	l3 := func(x, y, z float32) float32 { return float32(math.Sqrt(float64(x*x + y*y + z*z))) }
+	if ox != 0 && oy != 0 {
+		a := acos(ox, 1, l3(ox, oy, 0))
+		if oy < 0 {
+			a = -a
+		}
+		yaw = a
+	}
+	if ox == 0 || oz == 0 {
+		if oy != 0 && oz != 0 {
+			a := acos(oy*oy, l3(0, oy, 0), l3(0, oy, oz))
+			if oz > 0 {
+				a = -a
+			}
+			pitch = a
+		}
+	} else {
+		a := acos(ox*ox, l3(ox, 0, 0), l3(ox, 0, oz))
+		if oz > 0 {
+			a = -a
+		}
+		pitch = a
+	}
+	if oriR != 0 {
+		roll = oriR * 0.017453292 // fmuls 0x9CF884
+	}
+	return mgl32.HomogRotate3DZ(yaw).Mul4(mgl32.HomogRotate3DY(pitch)).Mul4(mgl32.HomogRotate3DX(roll))
 }

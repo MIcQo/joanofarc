@@ -97,7 +97,7 @@ func unitDropRadius(def resources.UnitDef) float32 {
 	at := func(k string) float32 { return float32(atoiC(strings.TrimSpace(def.Raw[k]))) }
 	switch strings.ToLower(strings.TrimSpace(def.Raw["collisiontype"])) {
 	case "sphere":
-		return at("sphereradius") // [H] key name: no shipped type uses Sphere
+		return at("sphereradius") // key SphereRadius [C i34 3.6]; no shipped type uses Sphere
 	case "box3d":
 		return -at("box3dinfx")
 	case "cylinder":

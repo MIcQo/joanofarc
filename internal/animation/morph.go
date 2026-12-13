@@ -209,7 +209,7 @@ func (a *MorphAnim) Weights(t float32, loop bool, out []float32) []float32 {
 	if !loop && a.Duration <= t {
 		for _, tr := range a.Tracks {
 			// The original reads keys[count-1] without a count check; a frame
-			// without a track would read before a null array. [H] 0 here.
+			// without a track would read before a null array. [PORT] 0 here.
 			w := float32(0)
 			if len(tr) > 0 {
 				w = tr[len(tr)-1].W

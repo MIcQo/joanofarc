@@ -125,7 +125,7 @@ const (
 // (1) for 2000 ms; shown (3) while pinned or until now - stamp > 11999 (the
 // stamp of the fade-in start), when it fades out (2) with stamp = the
 // transition time; hidden (0, Visible 0) once the fade-out alpha truncates to
-// 0. [H] the original stamps the frame that crossed 11999; the port uses
+// 0. [PORT] the original stamps the frame that crossed 11999; the port uses
 // stamp + 12000, so the result does not depend on the frame length.
 func (o *ObjectiveList) Settle(now uint32) {
 	if o.Visible == 0 {

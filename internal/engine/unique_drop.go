@@ -14,7 +14,8 @@ var _ gscript.UniqueDropper = (*missionScript)(nil)
 // (+0x1C5, level +0x1C7) is created on the floor at the unit's position,
 // with the item nation +8 = the unit nation and the 0x52 pick-up record
 // (type, level +0x1C7, count type +0x2A) at +0xA2 (spawnFloorItem: the
-// tail record plus the port's floor table). [H] the heading (0x499FD0),
+// tail record plus the port's floor table). [PORT] rule known (FACTS i51), not
+// ported: the heading (0x499FD0),
 // the building floor z (+0x218 + 0.1 when the body has a building) and the
 // +0x114 tail (0x42CF20) are not written; the "game type 2" skip is not
 // modelled (the port has no game type 2).

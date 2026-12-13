@@ -30,6 +30,7 @@ func (h *WorldHost) State() *gscript.WorldState { return h.World() }
 // Advance moves the script clock (0xA500BA) by dt ms and advances the three
 // scenario count timers. Call it once per battle tick before the script step.
 func (h *WorldHost) Advance(dtMs int) {
+	h.BaseHost.CutsceneActive() // settle ctl+0x744 at the update's start for the count-timer gate
 	h.Now += int64(dtMs)
 	h.World().AdvanceTimers(dtMs)
 }

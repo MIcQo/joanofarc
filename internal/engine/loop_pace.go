@@ -28,8 +28,11 @@ import "math"
 // path). There the pacer feeds the mean of the last paceWindow raw deltas,
 // keeping the fraction and paying back the difference to the raw total, so
 // game time stays in step with real time (|raw total - fed total| stays
-// below a frame). [H: a port-side compensation for the compositor; the
-// original, unsynchronised, needs none.] A raw delta far above the mean (a
+// below a frame). [PORT] a deliberate deviation [i49 #6, i55 Q8]: the
+// original feeds the raw whole-ms dt with no averaging; the pacer exists only
+// because a compositor imposes vertical sync on a window, which the original's
+// full-screen IMMEDIATE present never had. It is off with -no-vsync, where the
+// port feeds the raw dt as the original does. A raw delta far above the mean (a
 // stall, a load) goes through unchanged and restarts the window, so a real
 // hitch is not stretched over later frames.
 type framePacer struct {
@@ -41,15 +44,16 @@ type framePacer struct {
 }
 
 const (
-	// paceWindow is the averaging window in frames. [H] 16 frames: 133 ms
+	// paceWindow is the averaging window in frames. [PORT] 16 frames: 133 ms
 	// at 120 Hz, 267 ms at 60 Hz; long enough to flatten the 3-frame swap
 	// cadence seen on macOS, short enough to follow a refresh-rate change.
 	paceWindow = 16
 	// paceHitchMS and paceHitchFactor define a stall: a delta above both
-	// passes through unsmoothed. [H]
+	// passes through unsmoothed. [PORT] tuning, no original counterpart.
 	paceHitchMS     = 50
 	paceHitchFactor = 3
-	// paceMaxCorrMS caps the per-frame pay-back of the raw/fed difference. [H]
+	// paceMaxCorrMS caps the per-frame pay-back of the raw/fed difference.
+	// [PORT] tuning, no original counterpart.
 	paceMaxCorrMS = 0.5
 )
 

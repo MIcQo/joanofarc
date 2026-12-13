@@ -41,7 +41,7 @@ type Popup struct {
 	Pressed   bool
 }
 
-// popupBtnX is the absolute x (the (l.W-1024)/2 shift for other canvases is [H]) of button i of n [C]: (473 - n*189)/2 + 284 + i*189 (n=1: 426; n=2: 331, 520; n=3: 237, 426, 615).
+// popupBtnX is the absolute x (the (l.W-1024)/2 shift for other canvases is [PORT]: the original canvas is 1024x768 only) of button i of n [C]: (473 - n*189)/2 + 284 + i*189 (n=1: 426; n=2: 331, 520; n=3: 237, 426, 615).
 func popupBtnX(n, i int) int { return (473-n*popupBtnPitch)/2 + 284 + i*popupBtnPitch }
 
 func (p *Popup) fonts() (title, body string) {
@@ -80,7 +80,7 @@ func (p *Popup) Size(a Assets) (w, h, titleH int) {
 			for _, ln := range lines {
 				titleW = max(titleW, MeasureText(f, ln))
 			}
-			titleH = len(lines) * f.LineHeight() // [H] title box height = wrapped lines
+			titleH = len(lines) * f.LineHeight() // title box height = wrapped lines (0x6D3CB0, 0x6253F0) [i55]
 		}
 	}
 	w = p.W
@@ -141,7 +141,7 @@ func PopupButtons(a Assets, l Layout, p *Popup) []Button {
 	return bs
 }
 
-// popupFrame draws the nine-patch frame at r with 48 px corners (edges and centre stretched [H]).
+// popupFrame draws the nine-patch frame at r with 48 px corners (edges and centre stretched: the source is cropped to the span, then stretched, 0x6D3CB0 [S i55]).
 func popupFrame(out *DrawList, layer int, r Rect) {
 	c := popupCorner
 	midW, midH := max(0, r.W-2*c), max(0, r.H-2*c)

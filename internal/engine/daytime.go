@@ -192,7 +192,7 @@ func (pv *stagePreview) syncDayClock(ws *gscript.WorldState) {
 }
 
 // setDayMinute restores a loaded clock (save section 1): the loader keeps
-// the saved light blocks, which the port approximates with a snap [H].
+// the saved light blocks, which the port approximates with a snap [PORT].
 func (pv *stagePreview) setDayMinute(ws *gscript.WorldState, m float32) {
 	if pv.day == nil {
 		pv.minute = m

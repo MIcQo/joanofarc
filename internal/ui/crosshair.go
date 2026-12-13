@@ -53,7 +53,7 @@ func CrosshairTexture(frame int, locked bool) string {
 }
 
 // BuildCrosshair draws the crosshair at its texture size; a texture that
-// does not load is drawn 32 x 32 [H] so the renderer reports it missing.
+// does not load is drawn 32 x 32 [PORT] so the renderer reports it missing.
 func BuildCrosshair(a Assets, l Layout, m CrosshairModel) *DrawList {
 	out := &DrawList{}
 	if !m.Show {

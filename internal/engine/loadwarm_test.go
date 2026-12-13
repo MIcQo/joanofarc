@@ -65,7 +65,7 @@ func (h stepLog) WithGroup(n string) slog.Handler { return stepLog{h.Handler.Wit
 // loadStepBudgetMS is the longest a single loading step may block a frame.
 // Warm-cache steps measure under 70 ms (target 100); the limit leaves room for a
 // busy machine. Only the second (warm-cache) pass is held to it: the first pass
-// reads the install cold from disk and is just logged [H].
+// reads the install cold from disk and is just logged [PORT].
 const loadStepBudgetMS = 150
 
 // The first gameplay frames after the loading screen create no GPU object and

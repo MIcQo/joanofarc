@@ -228,7 +228,7 @@ func contains(l []*world.Stage, st *world.Stage) bool {
 // become items 1..119 in node and file order with section 11 slots 1..119;
 // every field the loader keeps equals the retail record. Masked: heap pointers
 // and residue (+0x82..85, +0x9E..9F, +0xA6..B5) and the class 1 extra/sub record
-// bytes that are open ([H]: extra +0xF/+0x11.., sub record pointers).
+// bytes that are open ([PORT]: extra +0xF/+0x11.., sub record pointers).
 func TestFreshM2Items(t *testing.T) {
 	_, root := saveTestFS(t)
 	retSF := retailSave(t, root, "Mission2-AutoSave.SAV")
@@ -290,7 +290,7 @@ func TestFreshM2Items(t *testing.T) {
 // TestFreshM2Facilities: the 58 CreateFacility blocks become facilities 1..58
 // in node and file order (BARRACK 1, SHOP 2) with the place recno of PLACE_NAME
 // as tail; equal to retail except heap pointers (+0x69..) and the shop extra
-// (pointer, sell list: script state [H]); one y coordinate differs by 1 ulp
+// (pointer, sell list: script state [PORT]); one y coordinate differs by 1 ulp
 // because the port parses .pla floats as float32 where the original uses doubles.
 func TestFreshM2Facilities(t *testing.T) {
 	_, root := saveTestFS(t)
