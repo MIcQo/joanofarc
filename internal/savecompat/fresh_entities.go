@@ -193,6 +193,20 @@ func NewFacility(s FacilitySpec) (FacilitySnapshot, error) {
 	case 2:
 		f.WriterKind, f.Extra = FacilityWriterExtra15, make([]byte, 0x15)
 		putF32(f.Extra, 4, 0.5)
+	case 3:
+		// RECRUIT: the ctor 0x468300 zeroes obj+0x79..+0x98 and the init
+		// 0x468410 sets +0x97 = +0x98 = 1 and allocates the pending list at
+		// +0x89 (0x5843D0(10, 0x1E, 0): records of 0x0A bytes, empty at the
+		// start) [C i53, i31 4.4]. The writer 0x480880 emits a list for each
+		// non-zero pointer at tail +0x00, +0x04 and +0x10; the pointer is a
+		// presence flag replaced on load (i39 1.2), written as 1. +0x91 (the
+		// recruit link) stays 0 until barrack_set_recruit_list runs. The
+		// lists at tail +0x00 / +0x04 start null: their only creator 0x468790
+		// is called from barrack_set_recruit_list 0x654F10 alone.
+		f.WriterKind, f.Extra = FacilityWriterExtra20, make([]byte, 0x20)
+		put32(f.Extra, 0x10, 1)
+		f.Extra[0x1E], f.Extra[0x1F] = 1, 1
+		f.SubLists = [][][]byte{nil, nil, {}}
 	default:
 		return f, fmt.Errorf("savecompat: facility class %d has no writer", s.Class)
 	}

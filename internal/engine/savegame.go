@@ -132,9 +132,9 @@ func missingSaveState() []string {
 	return []string{
 		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; Finish notifications and pinning not modelled)",
 		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; whether a node unload deletes its triggers is open",
-		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1) and SHOP (2) from the .pla, RECRUIT/WORKSHOP class ids are open and skipped, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
+		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 10, 17, 20; WALL, LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state) from the .pla, WORKSHOP (16) is skipped (the .pla RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE placement in its 0x2E9B record is not decoded), shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
 		"B: bribed counters, profile list B changes (carried from the load only)",
-		"calendar day roll-over, section 2 speed (always 1.0)",
+		"section 2 saved speed +0x48 is written as 1 (the port has no speed-2 control)",
 		"recno-keyed script side state (WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags) has no section of its own in the original: it lives in the unit/item/facility records of sections 8-13 and is lost unless mirrored there",
 		"territory ownership is runtime state in the original; only script set_territory_nation overrides and loaded owners are kept",
 	}
@@ -526,10 +526,6 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	// The time of day rolls into the date past 1440 minutes.
 	date := time.Date(sd[0], time.Month(sd[1]), sd[2], 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(minute)/1440)
 	minute -= float32(int(minute) / 1440 * 1440)
-	speed := float32(1)
-	if s.speed != nil {
-		speed = s.speed()
-	}
 	var flag byte
 	if auto {
 		flag = 1
@@ -538,7 +534,7 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	in := savecompat.SynthInput{
 		Now: now, Local: time.Local, Description: desc, AutoFlag: flag,
 		Calendar: savecompat.NewCalendarView(date.Year(), int(date.Month()), date.Day(), minute, int32(s.playMs(clock)/1000), int32(now.Unix())),
-		Sys:      savecompat.SysView{Speed: speed, SavedSpeed: 1, Running: 1, ClockMs: uint32(clock)},
+		Sys:      s.sysView(clock),
 		Ending:   s.shadow.Ending,
 		World:    s.worldSource(),
 		Battle:   bv,
@@ -554,6 +550,27 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 		in.Messages.Entries = append(in.Messages.Entries, savecompat.MsgView{Mission: int16(e.Mission), Kind: e.Kind, Stamp: e.Stamp, Text: e.Text, Portrait: e.Portrait})
 	}
 	return in, nil
+}
+
+// sysView is section 2: the game speed sys+0x44, the saved speed sys+0x48
+// (DAT_00A500D0), the running flag sys+0x4A (DAT_00A500D2) and the game clock.
+// A pausing interface (the save menu among them) stores __ftol(speed) in
+// +0x48, clears +0x4A and sets the speed to 0 (0x42F930) [C g8 Q4.8, i38 2.6],
+// so a save made from the menu holds 0 / 1 / 0 (retail joan0000.SAV) and the
+// first-frame auto-save 1 / 1 / 1 (both retail auto-saves). The pause is the
+// engine's (the script driver's Paused hook, e.Paused in a play session).
+// [H] +0x48 is written as 1: the port only runs missions at speed 1, so the
+// speed in force when a pause opens is always 1; a speed-2 control would have
+// to report its own value here.
+func (s *saveSession) sysView(clock int64) savecompat.SysView {
+	v := savecompat.SysView{Speed: 1, SavedSpeed: 1, Running: 1, ClockMs: uint32(clock)}
+	if s.speed != nil {
+		v.Speed = s.speed()
+	}
+	if p := s.m.driver.Paused; p != nil && p() {
+		v.Speed, v.Running = 0, 0
+	}
+	return v
 }
 
 // playMs is the mission play time (B+0x1F1): the loaded value plus the real
