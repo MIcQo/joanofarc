@@ -620,10 +620,12 @@ func (h *hudRuntime) debriefModel(sc *missionScript, ps *playSession) *ui.Debrie
 		}
 	}
 	// EnemyTotal = sum of the member counters (+0x10, never decremented on
-	// death) of the nations hostile to the hero's [C i40 sec 4].
+	// death) of the nations hostile to the hero's [C i40 sec 4]: hostile here
+	// is the relation status byte R+3 < 2 (war or tense) or no record, not
+	// the hostility byte R+1 (status 2 keeps R+1) [C i64 C3].
 	if hn := ps.heroNation(); ps.mp != nil && ps.mp.ents != nil {
 		for n := int32(1); n <= int32(len(nationSlots)); n++ {
-			if int16(n) != hn && ps.nationsHostile(hn, int16(n)) {
+			if int16(n) != hn && debriefEnemy(ps.mp.script, int(hn), int(n)) {
 				gi.EnemyTotal += ps.mp.ents.NationMembers(n)
 			}
 		}
@@ -631,6 +633,15 @@ func (h *hudRuntime) debriefModel(sc *missionScript, ps *playSession) *ui.Debrie
 	gi.SideDone, gi.SideTotal = d.SideDone, d.SideTotal
 	d.Grade = ui.DebriefGrade(gi)
 	return d
+}
+
+// debriefEnemy is the nation filter of 0x72A620: relation status R+3 of the
+// hero's nation toward n below 2, or no relation record [C i37, i64 C3].
+func debriefEnemy(sc *missionScript, hero, n int) bool {
+	if sc == nil || sc.ents == nil {
+		return hero != n
+	}
+	return relationStatus(sc, hero, n) < 2
 }
 
 // ---- per-frame input ----
