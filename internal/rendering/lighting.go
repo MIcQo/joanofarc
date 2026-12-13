@@ -74,6 +74,10 @@ type LightController struct {
 	SpecialLights  *resources.LightSet
 	CommonScatter  *resources.ScatterSet
 	SpecialScatter *resources.ScatterSet
+	// BlendWeather makes Rain / Snow blend in over 60 game minutes at weight
+	// Percentage/100 (lighting_weather.go); off, the weather stage snaps.
+	BlendWeather bool
+	wb           weatherBlend
 }
 
 // DefaultLightState returns a clean daylight fallback when no .day/.lgt files
@@ -126,16 +130,29 @@ func DefaultLightState() ActiveLightState {
 // behaviour, not an enhancement).
 func (lc *LightController) Evaluate(minute float32, weather WeatherOverride, r rules.Rules) ActiveLightState {
 	_ = r
+	if lc != nil && lc.BlendWeather && lc.Schedule != nil {
+		lc.stepWeather(minute, weather)
+		st := lc.blendValue(minute)
+		if weather == WeatherLightning {
+			// i58 Q9: the Lightning stage swaps only the scatter record (fog /
+			// clear colour 0x614760, sky 0x5EBAC0); sun and ambient stay.
+			return lc.withLightningScatter(st)
+		}
+		return st
+	}
 	if weather == WeatherLightning {
-		// i58 Q9: the Lightning stage swaps only the scatter record (fog /
-		// clear colour 0x614760, sky 0x5EBAC0); sun and ambient stay.
-		return lc.withLightningScatter(lc.Evaluate(minute, WeatherNone, r))
+		return lc.withLightningScatter(lc.dayEvaluate(minute))
 	}
 	if weather != WeatherNone {
 		if st, ok := lc.resolveStage(weather.StageName(), true); ok {
 			return st
 		}
 	}
+	return lc.dayEvaluate(minute)
+}
+
+// dayEvaluate is the stateless day-cycle blend of Evaluate (no weather).
+func (lc *LightController) dayEvaluate(minute float32) ActiveLightState {
 	if lc == nil || lc.Schedule == nil || len(lc.Schedule.Stages) == 0 {
 		return DefaultLightState()
 	}

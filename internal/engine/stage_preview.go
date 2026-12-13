@@ -539,8 +539,8 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 // syncWeather picks the special.lgt stage of the frame: the Lightning stage
 // while a bolt flashes (0x614760 swaps the fog / scatter record on 0x68C570,
 // and the fog colour is the clear colour, so the sky lights up), else the
-// Rain / Snow stage of the day cycle's weather. [H] the Rain / Snow stage
-// is applied at once (the original blends over 60 game minutes, 0x4C02B0),
+// Rain / Snow stage of the day cycle's weather. The stage blends in over
+// 60 game minutes at weight Percentage/100 (0x4C02B0, rendering/lighting_weather.go),
 // (i58 Q9: the Lightning stage swaps only the fog colour and scatter, the
 // sun and ambient stay; rendering.Evaluate does that). A preview without a play session keeps its weather.
 func (pv *stagePreview) syncWeather() {
