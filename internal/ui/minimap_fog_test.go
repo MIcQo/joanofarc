@@ -99,3 +99,20 @@ func TestMinimapPingSprites(t *testing.T) {
 		t.Fatalf("step 1 shows rings 1 and 2: %d sprites", n)
 	}
 }
+
+// Unit markers (0x70FBE0) draw a 2x2 quad per unit inside the window with a
+// visible fog cell, in every mode.
+func TestMinimapUnitMarkers(t *testing.T) {
+	a, m := fogModel()
+	m.Units = []MinimapUnit{{X: 1100, Y: 1000, Kind: MinimapUnitRed}, {X: 900, Y: 1000, Kind: MinimapUnitGreen},
+		{X: 1000, Y: 900, Kind: MinimapUnitWhite}, {X: 5000, Y: 5000, Kind: MinimapUnitRed}}
+	isRed := func(c Cmd) bool { return c.Color == minimapRedTint && c.W == 2 && c.H == 2 }
+	if n := countRects(BuildMinimap(a, Default, m), isRed); n != 1 {
+		t.Fatalf("red markers = %d (the far unit is outside the window)", n)
+	}
+	m.FogShapes = nil
+	m.Fog = MinimapFog(a, m)
+	if n := countRects(BuildMinimap(a, Default, m), func(c Cmd) bool { return c.Color == minimapRedTint }); n != 0 {
+		t.Fatalf("hidden fog cell must gate the marker, got %d", n)
+	}
+}

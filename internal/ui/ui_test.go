@@ -305,3 +305,40 @@ func TestRendererHeadless(t *testing.T) {
 		t.Fatal("atlases not freed")
 	}
 }
+
+// A cropped Rotation:1 sprite (sbvb_ce, stored 100 wide x 4 high, logical 4x100)
+// crops along the logical y, which is the stored x axis.
+func TestSpriteQuadRotatedCrop(t *testing.T) {
+	a := newFake().add("T", "ce", 4, 100, 10, 20)
+	r := a.sprites["T/CE"]
+	r.Rotation = 1
+	r.SrcX2, r.SrcY2 = r.SrcX1+99, r.SrcY1+3
+	a.sprites["T/CE"] = r
+	l := &DrawList{}
+	l.SpriteCrop(1, "T", "ce", 0, 0, 4, 30)
+	q, _ := l.Expand(a)
+	if len(q) != 1 || q[0].W != 4 || q[0].H != 30 || q[0].Rot != 3 {
+		t.Fatalf("quad = %+v", q)
+	}
+	// Rot 3: the logical top is the stored right edge.
+	if q[0].SX1 != 10+70 || q[0].SX2 != 10+99 || q[0].SY1 != 20 || q[0].SY2 != 23 {
+		t.Fatalf("source = %v", q[0])
+	}
+}
+
+func TestBuildCriticalStrip(t *testing.T) {
+	l := BuildCriticalStrip(Default, []byte("ABA"), 1)
+	want := []struct {
+		name string
+		x    int
+	}{{"LIGHT", 18}, {"HEAVYOFF", 63}, {"LIGHTOFF", 108}}
+	if len(l.Cmds) != 3 {
+		t.Fatalf("cmds %d", len(l.Cmds))
+	}
+	for i, w := range want {
+		c := l.Cmds[i]
+		if c.Sprite != w.name || c.X != w.x || c.Y != Default.H-161 || c.Layer != 10 || c.Table != TableCritical {
+			t.Fatalf("cmd %d = %+v want %v", i, c, w)
+		}
+	}
+}

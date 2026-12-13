@@ -298,10 +298,12 @@ func (cb *combatSim) areaHit(sh *shot, a, v *cunit, kind int) {
 	dist := float32(math.Hypot(float64(p[0]-sh.origin[0]), float64(p[1]-sh.origin[1])))
 	dmg := cb.dc.RangedDamage(cb.fighter(a, 0), cb.fighter(v, 0), dist, kind, cb.diffD, rules.PierceFor(rel, 0, 0))
 	if dmg == 0 {
+		cb.targetHit(a, v) // 0x5051E0 sets the target even for zero damage
 		return
 	}
 	cb.AreaHits++
 	cb.applyDamage(v, dmg)
+	cb.targetHit(a, v) // 0x5051E0: HUD target 0x6FE280 (after the HP write)
 	cb.retaliate(v, a, dmg, 5, true)
 	if cb.afterDamage(v, a) {
 		return

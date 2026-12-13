@@ -220,7 +220,11 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 	if h.assets != nil {
 		ps.mm.fill(ps, mm, h.assets) // zoom, fog of war, gold markers, territory pings (minimap_play.go)
 	}
+	if sc := ps.scriptHost(); sc != nil { // set_minimap_rotation, mod 4
+		mm.Rotation = ((sc.State().MinimapRotation % 4) + 4) % 4
+	}
 	m.Minimap = mm
+	m.Target = ps.targetInfo()
 	return m
 }
 
@@ -610,6 +614,9 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	}
 	if !ps.rts.Active && ps.cb != nil && !ps.cb.dead(int(ps.recno)) { // 0x6FFED0 gate: not RTS mode, hero alive
 		h.renderer.Draw(ui.BuildLevelBanner(h.assets, ui.Default, &h.banner))
+	}
+	if ps.crit != nil && ps.crit.armed && !ps.rts.Active && (ws == nil || !ws.Cut.Active) && ps.critSwitchOn() {
+		h.renderer.Draw(ui.BuildCriticalStrip(ui.Default, ps.crit.seq, ps.crit.progress)) // 0x45FAE0 input strip
 	}
 	if ps.crit != nil && ps.crit.banner.Active && (ws == nil || !ws.Cut.Active) {
 		h.renderer.Draw(ui.BuildCritical(h.assets, ui.Default, &ps.crit.banner, h.e.Clock.GameTimeMS))

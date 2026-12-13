@@ -47,6 +47,8 @@ type MinimapModel struct {
 	FogShapes []minimap.Shape
 	// Gold are the S7_GOLDBAR / s7_goldbag item positions (0x71ABA0).
 	Gold []MinimapPoint
+	// Units are the non-hero unit markers of 0x70FBE0 (every mode).
+	Units []MinimapUnit
 	// Pings are the territory pings of 0x71A3B0; Clock is the game clock and
 	// HeroNation the controlled hero's nation (F_ / E_ / N_ prefix).
 	Pings      []MinimapPing
@@ -59,6 +61,24 @@ type MinimapModel struct {
 type MinimapRevealer struct {
 	X, Y float32
 	R    int
+}
+
+// MinimapUnitKind selects the marker colour of 0x70FBE0.
+type MinimapUnitKind int
+
+const (
+	MinimapUnitRed   MinimapUnitKind = iota // hostile (DAT_00A6A5A8)
+	MinimapUnitEnemy                        // hostile, tier 4: the !ENEMY marker
+	MinimapUnitWhite                        // hostile class 8 engine without crew (DAT_00A6A5A0)
+	MinimapUnitGreen                        // allied, relation status 4 (DAT_00A6A59C)
+	MinimapUnitBlue                         // own nation, tier < 3 (DAT_00A6A5B4)
+	MinimapUnitModel                        // own nation !capt / !siege model, drawn as a quad [H]
+)
+
+// MinimapUnit is a unit marker position in the minimap frame.
+type MinimapUnit struct {
+	X, Y float32
+	Kind MinimapUnitKind
 }
 
 // MinimapPoint is a world position.
@@ -77,6 +97,12 @@ type MinimapPing struct {
 var (
 	minimapFogTint  = color.NRGBA{0, 0, 0, 0x80}     // texel 0x80000000 where hidden
 	minimapGoldTint = color.NRGBA{255, 255, 0, 0xCC} // DAT_00A6A5A4
+	// Unit marker tints: the constants written by 0x70DF10 (green), 0x70DF70
+	// (red), 0x70E090 / 0x70DFD0 (white) and 0x70DEB0 (blue) [C], alpha 0xCC.
+	minimapRedTint   = color.NRGBA{255, 0, 0, 0xCC}
+	minimapGreenTint = color.NRGBA{0, 255, 0, 0xCC}
+	minimapWhiteTint = color.NRGBA{255, 255, 255, 0xCC}
+	minimapBlueTint  = color.NRGBA{0, 0, 255, 0xCC}
 )
 
 const tableMiniMP = "MINI_MP" // ping ring atlas F_/E_/N_ 1..3
@@ -163,6 +189,7 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 		out.Append(mapTiles(a, l, m, table, rows, cols, int(ex), int(ey)))
 		out.Append(markers(a, l, m, view))
 		out.Append(minimapGold(l, m, view))
+		out.Append(minimapUnits(l, m, view))
 		out.Append(minimapPings(a, l, m, view, ex))
 		appendMinimapFogOverlay(out, l, m)
 	}
@@ -397,4 +424,35 @@ func appendMinimapFogOverlay(out *DrawList, l Layout, m *MinimapModel) {
 		}
 		out.Rect(LayerHUD, x, y, rw, rh, minimapFogTint)
 	})
+}
+
+// minimapUnits is 0x70FBE0 for the non-hero units: inside the window and with a
+// non-zero fog cell, a 2x2 quad (px -/+ 1, layer 10) in the colour of the
+// unit's relation. [H] the !ENEMY model (tier 4) is drawn as a 4x4 red quad.
+func minimapUnits(l Layout, m *MinimapModel, view minimap.View) *DrawList {
+	out := &DrawList{}
+	for _, u := range m.Units {
+		if m.Fog != nil && !m.Fog.VisibleWorld(u.X, u.Y) {
+			continue
+		}
+		sx, sy := view.Place(u.X, u.Y, float32(l.W), m.Rotation)
+		if !minimap.Inside(sx, sy, 0, float32(l.W)) {
+			continue
+		}
+		tint, half := minimapRedTint, 1
+		switch u.Kind {
+		case MinimapUnitWhite:
+			tint = minimapWhiteTint
+		case MinimapUnitGreen:
+			tint = minimapGreenTint
+		case MinimapUnitBlue:
+			tint = minimapBlueTint
+		case MinimapUnitModel:
+			tint, half = minimapBlueTint, 2
+		case MinimapUnitEnemy:
+			half = 2
+		}
+		out.Rect(LayerHUD+1, int(sx)-half, int(sy)-half, 2*half, 2*half, tint)
+	}
+	return out
 }

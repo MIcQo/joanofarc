@@ -164,3 +164,9 @@ func (ps *playSession) critHeroFrame() {
 	c.armed = true // DAT_00A4F838 = 1, also after an early return (an empty sequence never compares)
 	u.MaxHP = hp
 }
+
+// critSwitchOn is the script switch +0x38 of the CRITICAL object ("critical_attack").
+func (ps *playSession) critSwitchOn() bool {
+	sc := ps.mp.script
+	return sc != nil && sc.unitsHost != nil && sc.unitsHost.Side().Get("critical_attack") != 0
+}

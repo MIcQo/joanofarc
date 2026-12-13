@@ -6,6 +6,7 @@ import (
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
 	"joanofarc/internal/savecompat"
+	"joanofarc/internal/ui"
 	"joanofarc/internal/ui/minimap"
 )
 
@@ -175,5 +176,48 @@ func TestTerritoryPingFrameLength(t *testing.T) {
 	}
 	if a2 || a33 || !b2 || !b33 {
 		t.Fatalf("activity 2 ms %v %v, 33 ms %v %v", b2, a2, b33, a33)
+	}
+}
+
+func TestUnitMarkerKind(t *testing.T) {
+	allied := func(n int) bool { return n == 3 }
+	cases := []struct {
+		u       fogUnit
+		hostile bool
+		want    ui.MinimapUnitKind
+		ok      bool
+	}{
+		{fogUnit{Recno: 5, Nation: 2}, true, ui.MinimapUnitRed, true},
+		{fogUnit{Recno: 5, Nation: 2, Tier: 4}, true, ui.MinimapUnitEnemy, true},
+		{fogUnit{Recno: 5, Nation: 2, Tier: 4, Class: 8, NoCrew: true}, true, ui.MinimapUnitWhite, true},
+		{fogUnit{Recno: 5, Nation: 3, Tier: 4}, false, ui.MinimapUnitGreen, true},
+		{fogUnit{Recno: 5, Nation: 4}, false, 0, false},
+		{fogUnit{Recno: 5, Nation: 1, Class: 1}, false, ui.MinimapUnitBlue, true},
+		{fogUnit{Recno: 5, Nation: 1, Class: 0}, false, ui.MinimapUnitWhite, true},
+		{fogUnit{Recno: 5, Nation: 1, Tier: 3}, false, ui.MinimapUnitModel, true},
+		{fogUnit{Recno: 5, Nation: 1, TypeCode: "Lahire"}, false, 0, false}, // named hero path
+		{fogUnit{Recno: 1, Nation: 2}, true, 0, false},                      // the hero itself
+		{fogUnit{Recno: 5, Nation: 2, Dead: true}, true, 0, false},
+	}
+	for i, c := range cases {
+		k, ok := unitMarkerKind(c.u, 1, 1, c.hostile, allied)
+		if ok != c.ok || (ok && k != c.want) {
+			t.Fatalf("case %d: %v %v", i, k, ok)
+		}
+	}
+}
+
+// The minimap ctor 0x70E1D0 starts at zoom 1; set_minimap_rotation reaches the model.
+func TestMinimapDefaultZoomAndRotation(t *testing.T) {
+	eng, _ := uiEngine(t)
+	ps, h := eng.preview.play, eng.preview.hud
+	if ps.mm.zoom != 1 {
+		t.Fatalf("default zoom %d", ps.mm.zoom)
+	}
+	if sc := ps.scriptHost(); sc != nil {
+		sc.State().MinimapRotation = 6
+		if m := h.model(ps, 33); m.Minimap.Rotation != 2 {
+			t.Fatalf("rotation %d", m.Minimap.Rotation)
+		}
 	}
 }

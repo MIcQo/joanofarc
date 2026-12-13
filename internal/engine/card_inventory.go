@@ -29,14 +29,15 @@ type cardState struct {
 	rightDown bool
 	// tapUp is a latched short tap (pressed and released between two polls):
 	// it was a press this frame, its release is delivered on the next frame.
-	tapUp    bool
-	mx, my   int     // cursor in canvas pixels
-	winX     float64 // cursor in window pixels (world picking)
-	winY     float64
-	movedMs  int64 // real time the cursor last moved (card tooltip delay)
-	knownTop int   // known-list scroll offset (+0x427F)
-	learnTop int   // learnable-list scroll offset (+0x44E0)
-	shown    int32 // card +0x6AF: the unit the card shows (0 = the controlled hero)
+	tapUp     bool
+	mx, my    int     // cursor in canvas pixels
+	winX      float64 // cursor in window pixels (world picking)
+	winY      float64
+	movedMs   int64 // real time the cursor last moved (card tooltip delay)
+	knownDrag bool  // scroll-bar drag latched by a press inside the band
+	knownTop  int   // known-list scroll offset (+0x427F)
+	learnTop  int   // learnable-list scroll offset (+0x44E0)
+	shown     int32 // card +0x6AF: the unit the card shows (0 = the controlled hero)
 
 	gp    *resources.GameplayConfig
 	gpTry bool
@@ -281,13 +282,20 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 		if press {
 			h.comboClick(ps, u)
 		}
-		if down { // known-list scroll bar: press or drag inside the track
-			if m := h.comboModel(ps, u); ui.ComboKnownTrack(h.assets).Contains(float32(c.mx), float32(c.my)) {
-				c.knownTop = m.KnownScrollAt(c.my)
-			}
+		// Known-list scroll bar (0x62C930): a press inside the band latches the
+		// drag; while the button is down the value follows the mouse y whatever
+		// the x; the release clears it.
+		if press && ui.ComboKnownTrack(h.assets).Contains(float32(c.mx), float32(c.my)) {
+			c.knownDrag = true
+		}
+		if !down || release {
+			c.knownDrag = false
+		} else if c.knownDrag {
+			c.knownTop = h.comboModel(ps, u).KnownScrollAt(c.my)
 		}
 		return
 	}
+	c.knownDrag = false
 	d := h.invData(ps, u)
 	if d == nil {
 		return

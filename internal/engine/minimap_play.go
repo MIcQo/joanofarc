@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"strings"
 
 	"joanofarc/internal/entities"
@@ -72,6 +73,8 @@ type fogUnit struct {
 	Hostile  bool // 0x5094D0 toward the hero (RTS model gate)
 	Recno    int
 	TypeCode string
+	Tier     int  // +0x104 (4: the !ENEMY marker in 0x70FBE0)
+	NoCrew   bool // class 8 and neither crew mask full (0x50D550(1) == 0 && (2) == 0)
 }
 
 // revealers is the unit filter of 0x70EC50: live, type kind not 2 / 7, class
@@ -185,6 +188,12 @@ func (m *minimapState) fill(ps *playSession, mm *ui.MinimapModel, a ui.Assets) {
 
 	m.units = ps.fogUnits(m.units[:0], sc, ox, oy) // scratch: revealers copies what it keeps
 	mm.FogUnits = revealers(m.units, heroNation, allied)
+	mm.Units = mm.Units[:0]
+	for _, fu := range m.units {
+		if k, ok := unitMarkerKind(fu, ps.recno, heroNation, ps.fogHostile(fu.Recno, int16(fu.Nation)), allied); ok {
+			mm.Units = append(mm.Units, ui.MinimapUnit{X: fu.X, Y: fu.Y, Kind: k})
+		}
+	}
 	var shapes []minimap.Shape
 	if ps.mp.world != nil {
 		side := sc.Side()
@@ -238,11 +247,21 @@ func (ps *playSession) fogUnits(out []fogUnit, sc *missionScript, ox, oy float32
 		info := sc.UnitTypeInfo(unitTypeID(u))
 		r := int(int32(uint32(u.Raw[unitOffVision]) | uint32(u.Raw[unitOffVision+1])<<8 |
 			uint32(u.Raw[unitOffVision+2])<<16 | uint32(u.Raw[unitOffVision+3])<<24))
-		out = append(out, fogUnit{
+		fu := fogUnit{
 			X: u.X - ox, Y: u.Y - oy, R: r, Nation: int(u.NationID),
 			Dead: rules.IsDead(u.HP, u.StateFlag), Kind: info.Kind, Class: info.Class,
 			Hostile: ps.nationsHostile(u.NationID, heroNation), Recno: int(rec),
-		})
+			Tier: int(int32(binary.LittleEndian.Uint32(u.Raw[entities.UnitOffTier:]))),
+		}
+		if sc.unitsHost != nil && sc.unitsHost.utypes != nil {
+			if ut, ok := sc.unitsHost.utypes.ByID(unitTypeID(u)); ok {
+				fu.TypeCode = ut.Code
+				if info.Class == 8 {
+					fu.NoCrew = !ps.crewRowsFull(int(rec), ut.Def.AttachPoints, 1) && !ps.crewRowsFull(int(rec), ut.Def.AttachPoints, 2)
+				}
+			}
+		}
+		out = append(out, fu)
 	}
 	return out
 }
@@ -318,4 +337,55 @@ func (ps *playSession) rtsFogHidden(rec int) bool {
 	}
 	hostile := ps.fogHostile(rec, u.NationID)
 	return rtsModelHidden(ps.mm.fog, true, hostile, false, u.X-ox, u.Y-oy)
+}
+
+// minimapHeroTypes are the type codes the own-nation chain of 0x70FBE0 draws
+// as named hero models (!joan, !metz, !alen, !lahi, !bast, !flav, !char,
+// !rich); those keep the hero marker path, not the 2x2 quads [g7 Q3.12].
+var minimapHeroTypes = map[string]bool{"JOAN_OF_ARC": true, "JEAN_DE_METZ": true, "ALENCON": true, "LAHIRE": true,
+	"ORLEAN": true, "FLAVY": true, "CHARLIE7": true, "ARTHUR_DE_RICHEMONT": true}
+
+// unitMarkerKind is the marker choice of 0x70FBE0 for a non-hero unit (it runs
+// in every mode; only 0x7190B0 is RTS-only, disassembly 0x70E604-0x70E614).
+// Dead units and the controlled hero are skipped. Hostile (0x5094D0): class 8
+// engines with no crew row full are white, tier 4 draws !ENEMY, else red.
+// Non-hostile units of another nation whose relation status is 4 are green.
+// Own-nation units (not the named heroes): tier < 3: class 0 white, class 8
+// white without crew else !siege, other classes blue; tier >= 3 !capt. Colours
+// are the constants written by 0x70DF10 / 0x70DF70 / 0x70DEB0 / 0x70E090 /
+// 0x70DFD0 [C], alpha 0xCC. [H] the early returns on +0x167 / 0x561320 are not
+// modelled and the !ENEMY / !siege / !capt .SMO models are drawn as 4x4 quads.
+func unitMarkerKind(u fogUnit, heroRec int32, heroNation int, hostile bool, allied func(int) bool) (ui.MinimapUnitKind, bool) {
+	if u.Dead || int32(u.Recno) == heroRec {
+		return 0, false
+	}
+	if hostile {
+		switch {
+		case u.Class == 8 && u.NoCrew:
+			return ui.MinimapUnitWhite, true
+		case u.Tier == 4:
+			return ui.MinimapUnitEnemy, true
+		}
+		return ui.MinimapUnitRed, true
+	}
+	if u.Nation == heroNation {
+		switch {
+		case minimapHeroTypes[strings.ToUpper(u.TypeCode)]:
+			return 0, false
+		case u.Tier >= 3:
+			return ui.MinimapUnitModel, true
+		case u.Class == 0:
+			return ui.MinimapUnitWhite, true
+		case u.Class == 8:
+			if u.NoCrew {
+				return ui.MinimapUnitWhite, true
+			}
+			return ui.MinimapUnitModel, true
+		}
+		return ui.MinimapUnitBlue, true
+	}
+	if allied != nil && allied(u.Nation) {
+		return ui.MinimapUnitGreen, true
+	}
+	return 0, false
 }

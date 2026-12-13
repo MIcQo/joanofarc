@@ -1034,6 +1034,7 @@ func (h *hudRuntime) rtsModel(ps *playSession) *ui.RTSModel {
 		m.Order = ui.OrderNone
 	case !u.Neutral && len(ps.rts.Selection()) > 0:
 		m.Order = ui.OrderAttack
+		ps.target.set(ps, u.Recno) // 0x4450F0: the attack cursor over a unit sets the HUD target
 		m.Attack = h.attackClass(ps)
 	}
 	if x0, y0, ok := ps.rts.Drag(); ok {

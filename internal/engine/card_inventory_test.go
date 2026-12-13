@@ -176,3 +176,38 @@ func TestCardInventoryTap(t *testing.T) {
 		t.Fatal("hold state must return to 0")
 	}
 }
+
+// The known-list scroll bar drag latches on a press inside the band and keeps
+// following the mouse outside it until the release (0x62C930).
+func TestCardKnownScrollDragLatch(t *testing.T) {
+	eng, win := uiEngine(t)
+	ps, h := eng.preview.play, eng.preview.hud
+	if h.hero(ps) == nil {
+		t.Fatal("hero missing")
+	}
+	pressKey(eng, win, platform.KeyF1)
+	h.card.right = ui.RightCombo
+	mouse := func(x, y float64, down bool) {
+		win.EnqueueInput(platform.InputSnapshot{Focused: true, MouseX: x, MouseY: y,
+			MouseDown: map[platform.MouseButton]bool{platform.MouseLeft: down}})
+		eng.StepFrame(33 * time.Millisecond)
+	}
+	mouse(300, 300, true) // press outside the band: no latch
+	mouse(300, 300, false)
+	if h.card.knownDrag {
+		t.Fatal("press outside the band must not latch")
+	}
+	mouse(758, 200, false)
+	mouse(758, 200, true)
+	if !h.card.knownDrag {
+		t.Fatal("press inside the band must latch")
+	}
+	mouse(400, 340, true) // far outside in x: still dragging
+	if !h.card.knownDrag {
+		t.Fatal("drag must survive leaving the band")
+	}
+	mouse(400, 340, false)
+	if h.card.knownDrag {
+		t.Fatal("release must clear the drag")
+	}
+}

@@ -92,3 +92,32 @@ func BuildCritical(a Assets, l Layout, c *CriticalBanner, now int64) *DrawList {
 	}
 	return out
 }
+
+// Combo input strip of 0x45FAE0 [C: i33 sec 8.2, FACTS l.677]: one sprite per
+// combo letter at x = 18 + 45*i, y = H - 161, layer 10; 'A' is LIGHT and 'B'
+// is HEAVY. Letters already entered (i < progress) use the lit sprite, the
+// pending ones LIGHTOFF / HEAVYOFF.
+const (
+	criticalStripX    = 18
+	criticalStripStep = 45
+	criticalStripYOff = 161
+)
+
+// BuildCriticalStrip draws the strip for the displayed sequence seq ('A' / 'B'
+// letters) with progress letters entered.
+func BuildCriticalStrip(l Layout, seq []byte, progress int) *DrawList {
+	out := &DrawList{}
+	for i, c := range seq {
+		name := "LIGHT"
+		if c == 'B' {
+			name = "HEAVY"
+		} else if c != 'A' {
+			continue
+		}
+		if i >= progress {
+			name += "OFF"
+		}
+		out.Sprite(10, TableCritical, name, criticalStripX+criticalStripStep*i, l.H-criticalStripYOff)
+	}
+	return out
+}

@@ -121,6 +121,7 @@ type playSession struct {
 	onMap          func(p [3]float32) bool // 0x717A90 (hudRuntime.minimapWindow); nil: true
 	bodyStepped    bool                    // locomote stepped the vertical body this tick
 	over           bool                    // game over interface shown (+0x9EC)
+	target         hudTarget               // HUD target panel state (hud_target.go)
 	mm             minimapState            // minimap zoom, fog and territory pings (minimap_play.go)
 
 	// drift/moveAngle carry this tick's K/J camera-drift request to cam.Update.
@@ -189,6 +190,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		pv: pv, mp: pv.mission, hero: pv.actor, scheme: scheme, bindings: bind,
 		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
 		anims: map[string]*animation.Action{}, Orders: map[int]int{}, rtsAllow: true,
+		mm: minimapState{zoom: 1}, // ctor 0x70E1D0 sets zoom 1
 	}
 	ps.rts.World = ps // the 0x44AC60 unit kinds (rts_world.go)
 	ps.cutTpl = loadCutTemplate(e.FS)
@@ -425,6 +427,7 @@ func (ps *playSession) tick(dtMs int) {
 		ps.ai.tick(dtMs)
 	}
 	ps.mm.clock += int64(dtMs)
+	ps.target.step(ps, dtMs)           // 0x6FD8B0: 3000 ms clear, HP ease
 	ps.tickFacilities(dtMs)            // facility_play.go: 0x4C55D0, 0x46D4A0
 	ps.stepTerritoryPings(ps.mm.clock) // 0x4E4BB0: one territory per world tick
 	// 0x4E5FC0 l.20-32: the scenario / script step 0x471620 runs after the

@@ -935,6 +935,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 	cb.noteHeroHit(a)
 	if down {
 		cb.applyDamage(v, dmg)
+		cb.targetHit(a, v)                 // 0x5048B0: HUD target 0x6FE280 (after the HP write)
 		cb.retaliate(v, a, dmg, 10, false) // 0x75D540 l.511-540: before the death test
 		if cb.afterDamage(v, a) {
 			return
@@ -961,6 +962,7 @@ func (cb *combatSim) melee(a, v *cunit) {
 		return
 	}
 	cb.applyDamage(v, dmg)
+	cb.targetHit(a, v)                 // 0x5048B0: HUD target 0x6FE280 (after the HP write)
 	cb.retaliate(v, a, dmg, 10, false) // 0x75D540 l.511-540: before the death test
 	died := cb.afterDamage(v, a)
 	if died || dmg == 0 {
@@ -1235,6 +1237,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	dmg := cb.dc.RangedDamage(cb.fighter(a, 0), cb.fighter(v, 0), dist, rules.KindArrow, cb.diffD, rules.PierceFor(rel, 0, 0))
 	cb.ArrowHits++
 	cb.applyDamage(v, dmg)
+	cb.targetHit(a, v)               // 0x5051E0: HUD target 0x6FE280 (after the HP write)
 	cb.retaliate(v, a, dmg, 5, true) // 0x75D540 l.369-395: before the death test
 	if cb.afterDamage(v, a) {
 		return

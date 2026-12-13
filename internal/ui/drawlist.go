@@ -285,9 +285,23 @@ func spriteQuad(a Assets, c Cmd) (Quad, bool) {
 	} else if q.Rot == 0 {
 		sx2, sy2 = q.SX1+dw-1, q.SY1+dh-1
 	} else {
-		// Crop of a rotated sprite is not used by the original; keep the
-		// uncropped source.
-		dw, dh = w, h
+		// Stored sideways: the source rectangle is h wide and w high. A logical
+		// crop (lx,ly,dw,dh) maps to the stored axes by the inverse turn [H: the
+		// original crops rotated sprites the same way; sbvb_ce is the user].
+		if c.CropW == 0 && c.CropH == 0 && c.SrcX == 0 && c.SrcY == 0 {
+			dw, dh = w, h
+		} else {
+			x0, y0 := row.SrcX1, row.SrcY1
+			switch q.Rot {
+			case 3: // drawn counter-clockwise: logical y runs against stored x
+				q.SX1, q.SX2 = x0+h-c.SrcY-dh, x0+h-c.SrcY-1
+				q.SY1, q.SY2 = y0+c.SrcX, y0+c.SrcX+dw-1
+			default: // 1: drawn clockwise: logical x runs against stored y
+				q.SX1, q.SX2 = x0+c.SrcY, x0+c.SrcY+dh-1
+				q.SY1, q.SY2 = y0+w-c.SrcX-dw, y0+w-c.SrcX-1
+			}
+			sx2, sy2 = q.SX2, q.SY2
+		}
 	}
 	q.SX2, q.SY2, q.W, q.H = sx2, sy2, dw, dh
 	if c.DstW > 0 && c.DstH > 0 && q.Rot == 0 {
