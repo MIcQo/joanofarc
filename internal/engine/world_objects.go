@@ -523,12 +523,18 @@ type structAnim struct {
 }
 
 // palette is the bone palette of view v at clock: the view's clip at
-// clock - ClipStart, held on its last frame (structure clips do not loop
-// [H]); an unknown clip shows the library's first frame [H].
+// clock - ClipStart, held on its last frame (gate clips play with
+// 0x5ABE30(.., loop 0) [C i56 row 26]). An unknown clip name makes 0x5B4A60
+// return 0 ("Cannot find a action for ACTION_ID"), so no clip is started and
+// the model keeps the pose it had [S i56 row 26]; a model that never had a
+// clip shows the library's first frame [H: the pose before any clip].
 func (a *structAnim) palette(v structure.View, clock uint32) [][16]float32 {
 	clip, ok := a.lib.Clip(v.Clip)
 	t := float32(clock - v.ClipStart)
 	if !ok {
+		if a.pal != nil {
+			return a.pal
+		}
 		if len(a.lib.Clips) > 0 {
 			clip = a.lib.Clips[0]
 		}

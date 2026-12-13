@@ -248,7 +248,7 @@ func RebaseTracks(tracks [][]QuatKey, parents []int) {
 func rebaseBone(child, parent []QuatKey) {
 	// The cursor starts at keys 0 / 1 and only advances (child keys are
 	// assumed ascending). A one-key parent reads past the array in the
-	// original; [H] here both ends are key 0.
+	// original (undefined); [PORT] here both ends are key 0.
 	n := len(parent)
 	lower := &parent[0]
 	upper := lower

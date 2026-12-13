@@ -71,7 +71,8 @@ func TestRTSSelectionAndOrders(t *testing.T) {
 	if o, ok := order(510, 505, true); !ok || o.Task != TaskRTSAttackItem || o.Target != 4 {
 		t.Fatalf("item order = %+v", o)
 	}
-	if o, ok := order(200, 100, true); !ok || o.Task != TaskRTSMoveTo || o.Point != units[1].Pos {
+	// A friend no kind matches falls through to the ground pick (LAB_0044C25F).
+	if o, ok := order(200, 100, true); !ok || o.Task != TaskRTSMoveTo || o.Point != ground {
 		t.Fatalf("order on a friend = %+v", o)
 	}
 	if _, ok := order(600, 600, false); ok {
@@ -278,8 +279,9 @@ func TestRTSOrderTasksAndFormation(t *testing.T) {
 	if o, _ = r.Order(Pick{Item: &ScreenItem{Recno: 9, Interactive: true}}, false); o.Task != 15 {
 		t.Fatal("weapon")
 	}
-	if o, _ = r.Order(Pick{Unit: &ScreenUnit{Recno: 9, Friendly: true, Leader: true}}, false); o.Task != 10 {
-		t.Fatal("follow")
+	if o, ok := r.Order(Pick{Unit: &ScreenUnit{Recno: 9, Friendly: true, Leader: true, Pos: [3]float32{1, 2, 3}}}, false); !ok ||
+		o.Task != TaskRTSMoveTo || o.Point != [3]float32{1, 2, 3} {
+		t.Fatalf("a friend no kind matches, with the ground ray missed, moves to its feet: %+v", o)
 	}
 	if formationCols(1) != 1 || formationCols(4) != 2 || formationCols(9) != 3 {
 		t.Fatal("cols")

@@ -37,6 +37,9 @@ type ObjectProto struct {
 	NeedKey       int    // T+0x66 (GATE, BOX, KEG)
 	Levels        []ObjectLevel
 	Width, Height int // T+0x24 / T+0x26 (footprint of the gate reach rays)
+	// HasBoundingBox is T+0x1C5: a gate with it gets a navigation box
+	// (0x6AFB10) instead of the line-of-sight quads of 0x48D4B0.
+	HasBoundingBox int
 	// Sound, Sound2, Sound3 are T+0x231 (open/close, box break), T+0x235
 	// (LAHIRE hit) and T+0x239 (destroyed).
 	Sound, Sound2, Sound3 string
@@ -52,7 +55,7 @@ type ObjectProto struct {
 func ParseObjectProto(doc *text.KeyValueDoc, itemClass string) ObjectProto {
 	p := ObjectProto{
 		ItemType: kvStr(doc, "ItemType"), StructionType: kvStr(doc, "StructionType"), Model: kvStr(doc, "Model"),
-		Width: kvInt(doc, "Width"), Height: kvInt(doc, "Height"),
+		Width: kvInt(doc, "Width"), Height: kvInt(doc, "Height"), HasBoundingBox: kvInt(doc, "HasBoundingBox"),
 		Sound: kvStr(doc, "Sound"), Sound2: kvStr(doc, "Sound2"), Sound3: kvStr(doc, "Sound3"),
 	}
 	pairs := doc.Pairs

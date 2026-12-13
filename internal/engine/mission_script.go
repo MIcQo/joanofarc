@@ -20,13 +20,16 @@ import (
 // places are available at startup and the script creates all units.
 type missionScript struct {
 	*unitsHost
-	floor    map[int32]floorItem // items the port put on the floor (ground_pickup.go)
-	driver   gscript.Driver
-	path     string
-	changes  map[int32]bool // true if the slot was created or deleted
-	log      *slog.Logger
-	playHero int32
-	failure  error
+	// realPlayMs is the real time since the mission start or the last load:
+	// the play-time counters DAT_A596D0 / DAT_A59181 (B+0x740 / B+0x1F1).
+	realPlayMs int64
+	floor      map[int32]floorItem // items the port put on the floor (ground_pickup.go)
+	driver     gscript.Driver
+	path       string
+	changes    map[int32]bool // true if the slot was created or deleted
+	log        *slog.Logger
+	playHero   int32
+	failure    error
 
 	// What a load needs to rebuild the VM like 0x41EA60 does: the opener, the
 	// seed and the config hooks, and the world whose step names the _des script.
@@ -92,6 +95,17 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 	return m, nil
 }
 
+// stepRealPlay is the top of 0x4E5FC0 (l.12-14), run every frame before the
+// speed gate, so also while paused or closing: while the mission result is
+// open (DAT_00A59298 == 0) both play-time counters add the real frame time
+// DAT_00A500B6 [C i56 Q5].
+func (m *missionScript) stepRealPlay(realDtMs int64) {
+	if m == nil || m.State().Result != gscript.ResultRunning {
+		return
+	}
+	m.realPlayMs += realDtMs
+}
+
 func (m *missionScript) tick(dtMs int) error {
 	if m.driver.Paused != nil && m.driver.Paused() {
 		return nil
@@ -115,8 +129,9 @@ func (m *missionScript) tick(dtMs int) error {
 // payObjectiveXP is the XP leg of an objective payout (0x471620 l.50-72):
 // every unit record, counted down with no alive test, whose ranking +0x104
 // is above 3 and whose type is a party hero (0x42FF90) gets 0x5229A0(xp).
-// [H] The party table 0x9F861C is filled at run time; heroTypeCodes stands
-// in for it.
+// The party table 0x9F861C is static read-only data (JOAN_OF_ARC,
+// JEAN_DE_METZ, LAHIRE, ALENCON; stride 0x104, no writer) [C i56 row 3]:
+// heroTypeCodes is that table.
 func (m *missionScript) payObjectiveXP(xp int) {
 	units := m.ents.Units
 	for i := units.Slots(); i >= 1; i-- {
@@ -250,6 +265,8 @@ func (ps *playSession) removeMissionActor(a *missionActor) {
 		ps.rts.Forget(a.recno)
 	}
 	ps.mp.actors = slices.DeleteFunc(ps.mp.actors, func(x *missionActor) bool { return x == a })
+	ps.fx().clipEffects(a, nil, false) // its looping-clip emitters go with the actor
+	a.drawn = false
 	delete(ps.cb.units, recno)
 	ps.cb.order = slices.DeleteFunc(ps.cb.order, func(rec int) bool { return rec == recno })
 	ps.cb.shots = slices.DeleteFunc(ps.cb.shots, func(s *shot) bool { return s.shooter == recno })
@@ -273,6 +290,7 @@ func (ps *playSession) afterLoad() {
 	if sc == nil {
 		return
 	}
+	ps.bowLeaveFor() // 0x41EA60 -> 0x42B6E0: the range mode ends at a load
 	ps.recno = sc.playHero
 	ps.rts.Heroes[input.ActHero1] = ps.recno
 	if ps.audio != nil && ps.audio.Sys != nil {

@@ -5,18 +5,12 @@ text L3 "Attack:" font=Goudy12 Bold Black @132,152 rgba=32,32,32,255
 text L3 "Defense:" font=Goudy12 Bold Black @236,152 rgba=32,32,32,255
 text L3 "Dexterity:" font=Goudy12 Bold Black @340,152 rgba=32,32,32,255
 text L3 "Unit Type:" font=Goudy12 Bold Black @444,152 rgba=32,32,32,255
-sprite L3 BARRACK/ia_ov @472,104
-sprite L3 COMMELE2/aw_r_ot @492,124
-sprite L3 COMMELE2/aw_l_ot @492,156
 sprite L3 BARRACK/i_ot @36,204
 sprite L3 BARRACK/graybar @128,244
 text L3 "Attack:" font=Goudy12 Bold Black @132,252 rgba=32,32,32,255
 text L3 "Defense:" font=Goudy12 Bold Black @236,252 rgba=32,32,32,255
 text L3 "Dexterity:" font=Goudy12 Bold Black @340,252 rgba=32,32,32,255
 text L3 "Unit Type:" font=Goudy12 Bold Black @444,252 rgba=32,32,32,255
-sprite L3 BARRACK/ia_ov @472,204
-sprite L3 COMMELE2/aw_r_ot @492,224
-sprite L3 COMMELE2/aw_l_ot @492,256
 sprite L3 BARRACK/frame @635,91
 sprite L3 BARRACK/titlebar @654,106
 text L3 "LOCATION" font=Goudy14(22) white @658,108 rgba=32,32,32,255

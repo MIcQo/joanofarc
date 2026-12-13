@@ -66,34 +66,61 @@ var (
 	ComboDownRect = Rect{648, 420, 24, 24}
 )
 
-// Known-list scroll bar: SRBAR (744,105) is the track [C], 10 rows (280 px)
-// tall [H]; the widget class 0x761990 was not decompiled, so the thumb (a
-// translucent rectangle proportional to the visible share) and the click /
-// drag mapping are Go-side [H].
+// Known-list scroll widget [C: i52 row combo.go:70, i56 row 40]: 0x6EF3D0
+// lays out the vertical widget 0x761AE0(x 744, y 105, page 10) with the style
+// 0x761990: up arrow sbup_* (748,109), down arrow sbdw_* (748,356), the
+// sbvb_top / sbvb_ce / sbvb_dw track (758,136)-(762,354) with 4 px end caps,
+// and the 20x20 sb_bull thumb on the slider 0x62C750 whose band is
+// (748,136)-(768,349). All of them are COMMELE sprites; SRBAR (744,105) is
+// the page backdrop behind them.
+//
+// The slider (0x62C750) has min 0, max = known count - 1 (0x6F0FE0 l.81), a
+// page of 10 and a thumb length +0x71 of 0, so [C: 0x62CFB0, 0x62D2F0]:
+//
+//	thumb top = clamp(136 + (value * 214) / count, 136, 349)
+//	value     = clamp(((214 + (y - 136) * count * 2) / 214) / 2, 0, count - 10)
+//
+// (C integer division). A press anywhere in the band sets the value at the
+// pointer, and a drag follows it (0x62C930).
 const (
-	comboTrackX, comboTrackY = 744, 105
-	comboTrackH              = ComboKnownRows * 28
+	comboSBX, comboSBY       = 748, 136 // slider band top-left
+	comboSBW                 = 20
+	comboSBBottom            = 349
+	comboSBLen               = comboSBBottom - comboSBY + 1 // 214
+	comboTrackX, comboTrackY = 758, 136                     // sbvb track
+	comboTrackH              = 354 - 136
+	comboCap                 = 4
 )
 
-// ComboKnownTrack is the hit rectangle of the known-list scroll bar.
-func ComboKnownTrack(a Assets) Rect {
-	w := 16
-	if r, ok := a.Sprite(TableAttCombo, "srbar"); ok && r.Width > 0 {
-		w = r.Width
-	}
-	return Rect{comboTrackX, comboTrackY, w, comboTrackH}
+// Known-list arrows (0x761AE0 vertical branch: 20x20 at (748,109), (748,356)).
+var (
+	ComboKnownUpRect   = Rect{748, 109, 20, 20}
+	ComboKnownDownRect = Rect{748, 356, 20, 20}
+)
+
+// ComboKnownTrack is the hit rectangle of the known-list slider band.
+func ComboKnownTrack(_ Assets) Rect {
+	return Rect{comboSBX, comboSBY, comboSBW, comboSBLen}
 }
 
-// KnownScrollAt maps a canvas y inside the track to a known-list offset (the
-// thumb centre follows the pointer), clamped to the scrollable range.
+// KnownScrollAt is 0x62D2F0: the known-list offset of a canvas y in the band.
 func (m *ComboModel) KnownScrollAt(y int) int {
-	span := len(m.Known) - ComboKnownRows
+	n := len(m.Known)
+	span := n - ComboKnownRows
 	if span <= 0 {
 		return 0
 	}
-	th := max(16, comboTrackH*ComboKnownRows/len(m.Known))
-	f := float64(y-comboTrackY-th/2) / float64(comboTrackH-th)
-	return min(max(int(f*float64(span)+0.5), 0), span)
+	v := ((comboSBLen + (y-comboSBY)*n*2) / comboSBLen) / 2
+	return min(max(v, 0), span)
+}
+
+// knownThumbY is 0x62CFB0: the thumb top for the current offset.
+func (m *ComboModel) knownThumbY() int {
+	n := len(m.Known)
+	if n-1 < ComboKnownRows-1 || n < 1 { // 0x62CF70: no range, the thumb rests at the top
+		return comboSBY
+	}
+	return min(max(comboSBY+m.KnownScroll*comboSBLen/n, comboSBY), comboSBBottom)
 }
 
 // HoverKnown is the visible known row under the cursor (+0x44DE), -1 none.
@@ -131,15 +158,21 @@ func BuildCombo(a Assets, m *ComboModel) *DrawList {
 	if m == nil {
 		m = &ComboModel{}
 	}
-	if span := len(m.Known) - ComboKnownRows; span > 0 { // thumb [H]
-		tr := ComboKnownTrack(a)
-		th := max(16, comboTrackH*ComboKnownRows/len(m.Known))
-		ty := tr.Y + (comboTrackH-th)*min(m.KnownScroll, span)/span
-		out.Rect(comboLayer, tr.X+2, ty, max(1, tr.W-4), th, color.NRGBA{255, 255, 255, 0x66})
-	}
+	// Scroll widget 0x763530: arrows, the capped track, then the thumb. The
+	// sprites are 24x24 in COMMELE while the widget rects are 20x20; they are
+	// drawn 1:1 at the rect origin [S].
+	out.Sprite(comboLayer, TableCommonEle, m.art("sbup_", ComboKnownUpRect, "out", "ov", "dw"), ComboKnownUpRect.X, ComboKnownUpRect.Y)
+	out.Sprite(comboLayer, TableCommonEle, m.art("sbdw_", ComboKnownDownRect, "out", "ov", "dw"), ComboKnownDownRect.X, ComboKnownDownRect.Y)
+	out.Sprite(comboLayer, TableCommonEle, "sbvb_top", comboTrackX, comboTrackY)
+	out.SpriteCrop(comboLayer, TableCommonEle, "sbvb_ce", comboTrackX, comboTrackY+comboCap, 4, comboTrackH-2*comboCap)
+	out.Sprite(comboLayer, TableCommonEle, "sbvb_dw", comboTrackX, comboTrackY+comboTrackH-comboCap)
+	out.Sprite(comboLayer, TableCommonEle, "sb_bull", comboSBX, m.knownThumbY())
 	hover := m.HoverKnown()
-	for k := 0; k < ComboLearnRows; k++ { // [H] all three backdrops are drawn, even for empty rows
-		// [H] the row backdrop shows ATT_OV while hovered (also when pressed).
+	// 0x6EF9E0 l.76-80: row k's ATT_ backdrop and LEARN button are drawn only
+	// when the learn slot exists (+0x44D8 + 2k != -1) [C: i56 row 41]; the
+	// backdrop shows ATT_OV while hovered and while pressed (0x6211D0 normal
+	// ATT_OT, down ATT_OV, over ATT_OV) [C: i56 row 42].
+	for k := 0; k < ComboLearnRows && m.LearnScroll+k < len(m.Learnable); k++ {
 		out.Sprite(comboLayer, TableAttCombo, m.art("att_", Rect{348, 468 + 40*k, 360, 24}, "ot", "ov", "ov"), 348, 468+40*k)
 	}
 	for i := 0; i < ComboKnownRows; i++ {
@@ -212,6 +245,15 @@ func (m *ComboModel) ComboClick(x, y int) ComboAction {
 			act.Learn = m.Learnable[m.LearnScroll+k].Index
 			return act
 		}
+	}
+	n := len(m.Known)
+	switch { // known-list arrows: one row per click [H: 0x762A00 step not read]
+	case ComboKnownUpRect.Contains(fx, fy):
+		m.KnownScroll = max(0, m.KnownScroll-1)
+		return act
+	case ComboKnownDownRect.Contains(fx, fy):
+		m.KnownScroll = max(0, min(m.KnownScroll+1, n-ComboKnownRows))
+		return act
 	}
 	total := len(m.Learnable)
 	switch {

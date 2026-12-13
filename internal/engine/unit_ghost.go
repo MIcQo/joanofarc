@@ -32,8 +32,8 @@ import (
 // The mount's rider link +0x1E6 is cleared and +0x102 set (0x482930(0),
 // 0x48B460 l.73-83), so the ghosted horse is free for the mount search; the
 // rider keeps its +0x1E2 (hDrop). The ghosted horse does not block clearGround
-// (collision kind 0). [H] Unit bodies do not otherwise block each other in
-// the port.
+// (collision kind 0). [PORT] Unit bodies do not otherwise block each other
+// in the port.
 
 const (
 	ghostMs        = 3000 // 0x48B460: +0x1ED = clock + 3000

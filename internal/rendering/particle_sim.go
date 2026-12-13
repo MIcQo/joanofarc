@@ -182,10 +182,16 @@ type Particle struct {
 }
 
 // PEmitter is one sequence instance: the particle slot pool (capacity
-// MaxLive, slots reused lowest first [H]) and the emission state I.
+// MaxLive) and the emission state I. The pool is the dynarray of spawn
+// 0x663800 -> 0x5857A0: a new particle pops the most recently freed slot
+// from the free stack (+0x1D, depth +0x25), else takes slot ++count; the
+// free 0x663850 -> 0x5858C0 pushes the slot [C i56 D32]. Slots are reused
+// last freed first.
 type PEmitter struct {
 	Def      *PEmitterDef
 	slots    []Particle
+	free     []int32 // freed slots, the last pushed on top
+	used     int     // slots handed out so far (the dynarray count)
 	live     int
 	finished bool    // I+0x2E
 	count    int     // I+0x32 spawns of a Loop sequence
@@ -195,7 +201,8 @@ type PEmitter struct {
 
 // NewPEmitter makes an instance of def with its pool preallocated.
 func NewPEmitter(def *PEmitterDef) *PEmitter {
-	return &PEmitter{Def: def, slots: make([]Particle, max(def.MaxLive, 0))}
+	n := max(def.MaxLive, 0)
+	return &PEmitter{Def: def, slots: make([]Particle, n), free: make([]int32, 0, n)}
 }
 
 // Start is 0x677250: emission (re)starts at nowMs.
@@ -221,14 +228,15 @@ func randV3(g Rand15, lo, hi [3]float32) [3]float32 {
 // pre-warm range). follow is the system follow mode (3 and 4 put the spawn
 // point into the offset).
 func (m *PEmitter) spawn(at [3]float32, dt float32, follow uint8, g Rand15) {
-	slot := -1
-	for i := range m.slots {
-		if !m.slots[i].live {
-			slot = i
-			break
-		}
-	}
-	if slot < 0 {
+	var slot int
+	switch {
+	case len(m.free) > 0:
+		slot = int(m.free[len(m.free)-1])
+		m.free = m.free[:len(m.free)-1]
+	case m.used < len(m.slots):
+		slot = m.used
+		m.used++
+	default:
 		return
 	}
 	e := m.Def
@@ -423,6 +431,7 @@ func (m *PEmitter) Update(dt float32, nowMs uint32, at, delta [3]float32, follow
 		if !updateParticle(p, dt, at, delta, follow) {
 			p.live = false
 			m.live--
+			m.free = append(m.free, int32(i))
 			continue
 		}
 		if e.Frames > 1 && !e.IsSmo {

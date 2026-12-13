@@ -113,8 +113,11 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 		}
 	case 9:
 		n.siege.Hover = id
-		if click && id == ui.BriefHelp {
+		switch {
+		case click && id == ui.BriefHelp:
 			h.openHelpPopup(ui.SiegeHelpPopup(h.assets, h.desFile(ui.SiegeHelpFile)))
+		case click && id == ui.BriefBack:
+			back = true // BACK returns to the hub (0x721A60(0))
 		}
 	default: // 1, 2, 5: the brief model
 		s.brief.Hover = id

@@ -87,8 +87,15 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 		putF32(b, itemRecOffPos+4*i, v)
 	}
 	putF32(b, itemRecOffPos+12, float32(s.HD*math.Pi/180))
-	// +0x7B = 2: OpenWithInteract objects and (M2: 3 of 3) gates without a nation [H].
-	if s.Open || (s.Class == 1 && s.Nation == 0) {
+	// +0x7B is object +0x7F, the high byte of dword +0x7E = 0x200 [S i56 D37]:
+	// written for OpenWithInteract types (0x489FB0), by the gate class init
+	// 0x48C360 unconditionally, for every created class 0xB item (LADDER in
+	// the STD.SET ITEMCLASS table, not gates as i56 reads it; ladders are not
+	// synthesized here) and by set_item_can_interact_flag; the load reset
+	// 0x485450 clears it. The zeros of the M2 gates with a nation are not
+	// explained statically, so the observed rule stays (Mission2-AutoSave:
+	// 3 of 3 gates without a nation have 2) [H: nation gates 0].
+	if s.Open || (s.Class == 1 && s.Nation == 0) || s.Class == 11 {
 		b[itemRecOffOpen] = 2
 	}
 	if s.Class == 10 {

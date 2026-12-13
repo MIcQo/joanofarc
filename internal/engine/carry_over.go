@@ -7,6 +7,7 @@ import (
 
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/rules"
 	"joanofarc/internal/savecompat"
 )
 
@@ -173,13 +174,29 @@ func (h *unitsHost) spawnCarried(hs *savecompat.HeroSnapshot) int {
 	return int(rec)
 }
 
-// refillCarried is the HP / EP refill of 0x655200 / 0x51DFC0: HP = 0x523320
-// (max HP +0x13D), EP = 0x523700 (max EP +0x149). [PORT] the equipment bonus of
-// 0x497E10(1/2) is not added here (the combat model adds it when it reads
-// the record).
-func refillCarried(u *entities.Unit) {
-	u.HP, u.MaxHP, u.Energy = u.BaseMaxHP, u.BaseMaxHP, u.MaxEnergy
+// refillCarried is the HP / EP refill of 0x655200 / 0x51DFC0 [C i56 D50]:
+// 0x4FE510(0x523320()) writes only the current HP +0x135 = max HP +0x13D +
+// 0x497E10(1) and 0x4FE5D0(0x523700()) only the current EP +0x145 = max EP
+// +0x149 + 0x497E10(2); each bonus only with an equipment object. The max
+// fields stay at base (MaxHP mirrors +0x13D), so the combat model's
+// read-side bonus is not doubled.
+func (h *unitsHost) refillCarried(u *entities.Unit) {
+	u.HP, u.MaxHP, u.Energy = u.BaseMaxHP+int32(h.enhBonus(u, rules.EnhMaxHP)), u.BaseMaxHP, u.MaxEnergy+int32(h.enhBonus(u, rules.EnhMaxEP))
 	u.SyncToRaw()
+}
+
+// enhBonus is 0x497E10(t, unit) for a unit record outside the combat sim:
+// the combat fold (enhance.go) over a transient combat view of the record's
+// stats; 0 without equipment or item data (0x523320 adds the bonus only
+// with an equipment object, l.10).
+func (h *unitsHost) enhBonus(u *entities.Unit, t int) int {
+	if h.items == nil || h.ents == nil || u.Equipment == nil {
+		return 0
+	}
+	cb := &combatSim{ps: &playSession{mp: &missionPreview{ents: h.ents}}, units: map[int]*cunit{}, items: h.items}
+	cu := &cunit{rec: int(u.Recno), hp: int(u.HP), ep: int(u.Energy), morale: int(u.Morale)}
+	cb.refreshStats(cu)
+	return cb.guarded(cu, t)
 }
 
 // LoadUnit is the load_unit built-in 0x655200: 0 while DAT_00A58F95 is clear
@@ -213,7 +230,7 @@ func (h *unitsHost) LoadUnit(code, nation string) int {
 			u.NationID = int16(nid)
 			h.ents.AddNationMember(int32(nid))
 			if r == rec {
-				refillCarried(u)
+				h.refillCarried(u)
 			}
 			u.SyncToRaw()
 		}
@@ -236,7 +253,7 @@ func (h *unitsHost) restoreOnCreate(u *entities.Unit, code string) bool {
 		return false
 	}
 	u.NationID = nation
-	refillCarried(u)
+	h.refillCarried(u)
 	putU16(u.Raw[:], 0x1B9, 0)
 	putU16(u.Raw[:], 0x1BB, 0)
 	u.SyncFromRaw()

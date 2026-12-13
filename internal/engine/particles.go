@@ -6,6 +6,7 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 
+	"joanofarc/internal/animation"
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
@@ -77,6 +78,9 @@ type fxSystem struct {
 	// draw steps it (0x5AD060 l.140-145) and the clip reset removes it
 	// (0x5AAF10) [C i55 Q7].
 	clipLoop bool
+	// owner is the actor whose clip started the emitter (emitter +0x12), nil
+	// for other emitters.
+	owner *missionActor
 }
 
 // newParticleFX makes the manager; g is the gameplay generator (e.RNG.Sim).
@@ -187,8 +191,11 @@ func (fx *particleFX) tagged(tag string) bool {
 // when it has ended. The walk's gate 0x4AEDE0 is the live-emitter count
 // (count +0xC minus free slots +0x25), so it only skips an empty manager
 // [C i55 Q7]. Emitters with +0x1A == 2 (clipLoop) are neither stepped nor
-// removed here. [PORT] the port does not yet start emitters from clip effect
-// lists (animation.EffectsForClip is only recorded), so none is clipLoop.
+// removed here: the owner's draw 0x5AD060 steps them when the clock moved
+// since its last draw, so the port steps them in the same walk only while
+// the owning actor was drawn (missionActor.drawn, set by the render cull),
+// and never removes them here [S: the draw runs once per rendered frame, the
+// port's step once per world tick].
 func (fx *particleFX) tick(dtMs int) {
 	if fx == nil {
 		return
@@ -197,26 +204,77 @@ func (fx *particleFX) tick(dtMs int) {
 	for c := len(fx.systems) - 1; c >= 0; c-- {
 		s := fx.systems[c]
 		if s.clipLoop {
+			if s.owner != nil && s.owner.drawn {
+				fx.stepAttached(s, dtMs)
+			}
 			continue
 		}
-		if s.attach != nil {
-			if p, ok := s.attach(); ok {
-				s.sys.Pos = p
-			} else {
-				s.attach = nil
-			}
-		}
-		if s.sys.Tick(fx.nowMs, dtMs, fx.inView(s.sys.Pos), fx.g) {
+		if fx.stepAttached(s, dtMs) {
 			continue
 		}
-		for _, m := range s.meshes {
-			if m != 0 {
-				fx.free = append(fx.free, m)
-			}
+		fx.remove(c)
+	}
+}
+
+// stepAttached moves an attached emitter to its owner and steps it once
+// (0x41AB50); false when it has ended.
+func (fx *particleFX) stepAttached(s *fxSystem, dtMs int) bool {
+	if s.attach != nil {
+		if p, ok := s.attach(); ok {
+			s.sys.Pos = p
+		} else {
+			s.attach = nil
 		}
-		copy(fx.systems[c:], fx.systems[c+1:])
-		fx.systems[len(fx.systems)-1] = nil
-		fx.systems = fx.systems[:len(fx.systems)-1]
+	}
+	return s.sys.Tick(fx.nowMs, dtMs, fx.inView(s.sys.Pos), fx.g)
+}
+
+// remove deletes emitter c (0x41BBF0: the later ones shift down) and frees
+// its meshes.
+func (fx *particleFX) remove(c int) {
+	for _, m := range fx.systems[c].meshes {
+		if m != 0 {
+			fx.free = append(fx.free, m)
+		}
+	}
+	copy(fx.systems[c:], fx.systems[c+1:])
+	fx.systems[len(fx.systems)-1] = nil
+	fx.systems = fx.systems[:len(fx.systems)-1]
+}
+
+// clipEffects is the effect half of the clip play 0x5ABE30 for actor a [C
+// i55 Q7, h6 Q3.19]: the actor's emitters of an earlier looping clip go first
+// (0x5AAF10 unowns and removes them on the animation reset), then every
+// scheduled effect starts an emitter on the actor (at its bone, the actor
+// position for a world effect) delayed by the effect time; a looping clip
+// tags them clipLoop (+0x1A = 2, no end time), a one-shot clip gives them the
+// end effect time + 5000 ms. [H] follow byte 0 and yaw 0 for clip effects.
+func (fx *particleFX) clipEffects(a *missionActor, effects []animation.ScheduledEffect, loop bool) {
+	if fx == nil || a == nil {
+		return
+	}
+	for c := len(fx.systems) - 1; c >= 0; c-- {
+		if s := fx.systems[c]; s.owner == a && s.clipLoop {
+			fx.remove(c)
+		}
+	}
+	for _, e := range effects {
+		dur := e.ExpiresMs
+		if loop {
+			dur = 0
+		}
+		s := fx.spawn(e.Script, a.pos, [3]float32{}, 0, e.DelayMs, dur, 0)
+		if s == nil {
+			continue
+		}
+		s.owner, s.clipLoop = a, loop
+		bone := e.Bone
+		s.attach = func() ([3]float32, bool) {
+			if p, ok := boneWorldIndex(a, bone); ok {
+				return p, true
+			}
+			return a.pos, true
+		}
 	}
 }
 
@@ -384,8 +442,9 @@ func (fx *particleFX) systemPlanes(out []rendering.RenderPlane, s *fxSystem, dev
 // with the particle RGBA (0x5E95B0); the actor is drawn by the model path in
 // the transparent pass (key 2) with the system's blend pair. The rotation
 // is fixed at the spawn from the sequence Orientation (smoRotation).
-// [H] lit as the quads are (unlit); the combine word (seq +0x12C | 0x20000 |
-// +0x130) is not mapped. [PORT] the velocity-offset rotation by the actor
+// Unlit as the quads: every material gets RS 0x10000 | src | dst << 4, and
+// RS bit 0x10000 is lighting off (FACTS h7 2, 0x681070) [C]. [PORT] the
+// combine word (seq +0x12C | 0x20000 | +0x130) is not mapped. [PORT] the velocity-offset rotation by the actor
 // yaw (0x662F60 l.74-95) is not applied to the simulated position.
 func (fx *particleFX) modelParticles(out []rendering.RenderPlane, ps *rendering.PSystem) []rendering.RenderPlane {
 	if fx.wo == nil || fx.wo.pv == nil || fx.wo.pv.stage == nil {

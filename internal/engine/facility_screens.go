@@ -23,13 +23,13 @@ import (
 // hero; 0x43C080 does the same for a WORKSHOP (class 0x10, 0x5156D0) and, for
 // fund modes 1 / 2, also needs the hero to be ALENCON within 1024 of the
 // facility. Both openers run unconditionally (0x4343E0 l.148-149), the
-// workshop after the barrack. [H] a workshop request replaces a barrack one
-// of the same frame (one screen at a time).
+// workshop after the barrack, and each opens its own screen, so both can be
+// open at once [S: i56 row 15].
 
-// facilityOpen is the INTERACT request picked up by the HUD.
+// facilityOpen is the INTERACT request picked up by the HUD: the RECRUIT and
+// the WORKSHOP facility recno (0 = none).
 type facilityOpen struct {
-	Fac      int
-	Workshop bool
+	Barrack, Workshop int
 }
 
 // armoryOpen is an armory request: the item type and its level (0x6BBC90).
@@ -148,23 +148,30 @@ func (ps *playSession) facilityScreens(h interactHero) bool {
 		return false
 	}
 	nation := int(u.NationID)
+	req := facilityOpen{}
+	if sc.fac.open != nil {
+		req = *sc.fac.open
+	}
 	opened := false
 	if f := sc.facilityAt(facClassRecruit, h.Pos, nation); f != nil {
-		sc.fac.open = &facilityOpen{Fac: f.Recno}
+		req.Barrack = f.Recno
 		opened = true
 	}
-	f := sc.facilityAt(facClassWorkshop, h.Pos, nation)
-	if f == nil || f.ws == nil {
-		return opened
-	}
-	if f.ws.FundMode != PayNormal {
-		dx, dy, dz := float64(h.Pos[0]-f.X), float64(h.Pos[1]-f.Y), float64(h.Pos[2]-f.Z)
-		if !strings.EqualFold(unitCode(sc, u), "ALENCON") || math.Sqrt(dx*dx+dy*dy+dz*dz) >= workshopAlencon {
-			return opened
+	if f := sc.facilityAt(facClassWorkshop, h.Pos, nation); f != nil && f.ws != nil {
+		ok := true
+		if f.ws.FundMode != PayNormal {
+			dx, dy, dz := float64(h.Pos[0]-f.X), float64(h.Pos[1]-f.Y), float64(h.Pos[2]-f.Z)
+			ok = strings.EqualFold(unitCode(sc, u), "ALENCON") && math.Sqrt(dx*dx+dy*dy+dz*dz) < workshopAlencon
+		}
+		if ok {
+			req.Workshop = f.Recno
+			opened = true
 		}
 	}
-	sc.fac.open = &facilityOpen{Fac: f.Recno, Workshop: true}
-	return true
+	if opened {
+		sc.fac.open = &req
+	}
+	return opened
 }
 
 // GiveItem wraps the equipment store with the armory opener of 0x65C5F0:
@@ -221,13 +228,14 @@ func (m *missionScript) unitRanged(ut entities.UnitType) bool {
 
 // ---- HUD side ------------------------------------------------------------------
 
-// econScreens is the open facility screen or armory of the HUD.
+// econScreens is the open facility screens and armory of the HUD. The barrack
+// and the workshop are separate interface objects, so both may be open.
 type econScreens struct {
-	fac       *liveFacility
-	ws        *ui.WorkshopModel
-	bk        *ui.BarrackModel
-	ar        *ui.ArmoryModel
-	rightDown bool
+	bkFac, wsFac *liveFacility
+	ws           *ui.WorkshopModel
+	bk           *ui.BarrackModel
+	ar           *ui.ArmoryModel
+	rightDown    bool
 	// closed keeps the frame that closed a screen modal, so its Esc does not
 	// also open the ingame menu (cleared by the next econInput).
 	closed bool
@@ -238,7 +246,12 @@ func (e *econScreens) isOpen() bool { return e.ws != nil || e.bk != nil || e.ar 
 // modal is true while a screen is open and on the frame that closed it.
 func (e *econScreens) modal() bool { return e.isOpen() || e.closed }
 
-func (e *econScreens) close() { *e = econScreens{rightDown: e.rightDown, closed: true} }
+// settle marks the frame on which the last screen went away.
+func (e *econScreens) settle() {
+	if !e.isOpen() {
+		*e = econScreens{rightDown: e.rightDown, closed: true}
+	}
+}
 
 // workshopModel is the open 0x6EA020 over the live workshop.
 func (h *hudRuntime) workshopModel(sc *missionScript, f *liveFacility) *ui.WorkshopModel {
@@ -369,9 +382,12 @@ func (h *hudRuntime) armoryModel(sc *missionScript, req *armoryOpen) *ui.ArmoryM
 	return m
 }
 
-// econInput drives an open facility screen or armory and picks up new
+// econInput drives the open facility screens or armory and picks up new
 // requests; true while one is open (the world is paused like by the buy
-// screen: 0x6C0310 / 0x6ED3E0 / 0x6BA4B0 clear DAT_00A500D2).
+// screen: 0x6C0310 / 0x6ED3E0 / 0x6BA4B0 clear DAT_00A500D2). A screen takes
+// input only when its slide has settled (barrack / workshop state 1, armory
+// state 2); Esc, CANCEL, Enter and the confirm buttons start the slide-out,
+// and the screen goes away (the world resumes) when it ends (econAdvance).
 func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missionScript, ps *playSession) bool {
 	e := &h.sc.econ
 	e.closed = false
@@ -379,24 +395,24 @@ func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missio
 	if fr == nil {
 		return false
 	}
+	if fr.armory != nil && e.ar == nil {
+		if e.ar = h.armoryModel(sc, fr.armory); e.ar != nil {
+			e.ar.Slide = ui.NewArmorySlide()
+		}
+	}
+	if o := fr.open; o != nil {
+		if f := fr.get(o.Barrack); f != nil && e.bk == nil {
+			e.bkFac, e.bk = f, h.barrackModel(sc, ps, f)
+			e.bk.Slide = ui.NewFacSlide(ui.BarrackSlots)
+		}
+		if f := fr.get(o.Workshop); f != nil && f.ws != nil && e.ws == nil {
+			e.wsFac, e.ws = f, h.workshopModel(sc, f)
+			e.ws.Slide = ui.NewFacSlide(ui.WorkshopSlots)
+		}
+	}
+	fr.armory, fr.open = nil, nil
 	if !e.isOpen() {
-		switch {
-		case fr.armory != nil:
-			e.ar = h.armoryModel(sc, fr.armory)
-		case fr.open != nil:
-			if f := fr.get(fr.open.Fac); f != nil {
-				e.fac = f
-				if fr.open.Workshop && f.ws != nil {
-					e.ws = h.workshopModel(sc, f)
-				} else if !fr.open.Workshop {
-					e.bk = h.barrackModel(sc, ps, f)
-				}
-			}
-		}
-		fr.armory, fr.open = nil, nil
-		if !e.isOpen() {
-			return false
-		}
+		return false
 	}
 	x, y, ok := h.canvasMouse(in)
 	esc := in.IsKeyPressed(platform.KeyEscape)
@@ -409,71 +425,126 @@ func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missio
 		return id
 	}
 	pressed := in.MouseDown[platform.MouseLeft]
-	switch {
-	case e.ar != nil:
-		id := hit(ui.ArmoryButtons(h.assets, ui.Default))
-		e.ar.Hover = id
-		if esc || (click && id == ui.ArmoryBack) {
-			e.close()
+	hoverRow := func(n int) int {
+		if !ok {
+			return -1
 		}
-	case e.ws != nil:
-		m := e.ws
-		if m.Help != nil { // modal: only CLOSE (flags 4) closes it, Esc / Enter do nothing
+		return ui.FacHoverRow(n, x, y)
+	}
+	if m := e.ar; m != nil {
+		m.Hover = ""
+		if m.Slide.Interactive() {
+			id := hit(ui.ArmoryButtons(h.assets, ui.Default))
+			m.Hover = id
+			if esc || (click && id == ui.ArmoryBack) {
+				m.Slide.Close()
+			}
+		}
+		return true // [H] the armory, drawn on top, takes the input alone while open
+	}
+	// The barrack and the workshop poll their own widgets each frame, so one
+	// key reaches both when both are open [S].
+	if m := e.ws; m != nil {
+		m.HoverRow, m.Hover, m.Pressed = -1, "", pressed
+		switch {
+		case !m.Slide.Interactive():
+		case m.Help != nil: // modal: only CLOSE (flags 4) closes it, Esc / Enter do nothing
 			id := hit(ui.WorkshopButtons(h.assets, ui.Default, m))
 			m.Help.Hover, m.Help.Pressed = id, pressed
 			if click && id == ui.PopupThird {
 				m.Help = nil
 			}
-			return true
-		}
-		m.HoverRow = -1
-		if ok {
-			m.HoverRow = ui.FacHoverRow(len(m.Rows), x, y)
-		}
-		id := hit(ui.WorkshopButtons(h.assets, ui.Default, m))
-		m.Hover, m.Pressed = id, pressed
-		switch {
-		case esc || (click && id == ui.FacCancel):
-			e.close()
-		case enter || (click && id == ui.FacOK):
-			h.workshopConfirm(sc, e.fac, m)
-			e.close()
-		case click && id == ui.FacHelp:
-			m.Help = ui.WorkshopHelpPopup(h.assets, h.desFile(ui.WorkshopHelpFile(m.Mode)))
-		case click:
-			if i, add, ok := ui.FacRowArrow(id); ok {
-				if add {
-					m.Add(i)
-				} else {
-					m.Remove(i)
-				}
+		default:
+			m.HoverRow = hoverRow(len(m.Rows))
+			id := hit(ui.WorkshopButtons(h.assets, ui.Default, m))
+			m.Hover = id
+			switch {
+			case esc || (click && id == ui.FacCancel):
+				m.Slide.Close()
+			case enter || (click && id == ui.FacOK):
+				h.workshopConfirm(sc, e.wsFac, m)
+				m.Slide.Close()
+			case click && id == ui.FacHelp:
+				m.Help = ui.WorkshopHelpPopup(h.assets, h.desFile(ui.WorkshopHelpFile(m.Mode)))
+			case click:
+				facArrowClick(id, m.Add, m.Remove)
 			}
 		}
-	case e.bk != nil:
-		m := e.bk
-		m.HoverRow = -1
-		if ok {
-			m.HoverRow = ui.FacHoverRow(len(m.Rows), x, y)
-		}
-		id := hit(ui.BarrackButtons(h.assets, m))
-		m.Hover, m.Pressed = id, pressed
-		switch {
-		case esc || (click && id == ui.FacCancel):
-			e.close()
-		case enter || (click && id == ui.FacOK):
-			h.barrackConfirmModel(sc, ps, e.fac, m)
-			e.close()
-		case click:
-			if i, add, ok := ui.FacRowArrow(id); ok {
-				if add {
-					m.Add(i)
-				} else {
-					m.Remove(i)
-				}
+		m.Slide.SetHover(m.HoverRow)
+	}
+	if m := e.bk; m != nil {
+		m.HoverRow, m.Hover, m.Pressed = -1, "", pressed
+		if m.Slide.Interactive() {
+			m.HoverRow = hoverRow(len(m.Rows))
+			id := hit(ui.BarrackButtons(h.assets, m))
+			m.Hover = id
+			switch {
+			case esc || (click && id == ui.FacCancel):
+				m.Slide.Close()
+			case enter || (click && id == ui.FacOK):
+				h.barrackConfirmModel(sc, ps, e.bkFac, m)
+				m.Slide.Close()
+			case click:
+				facArrowClick(id, m.Add, m.Remove)
 			}
 		}
+		m.Slide.SetHover(m.HoverRow)
 	}
 	return true
+}
+
+// facArrowClick applies a row arrow click.
+func facArrowClick(id string, add, remove func(int) bool) {
+	if i, isAdd, ok := ui.FacRowArrow(id); ok {
+		if isAdd {
+			add(i)
+		} else {
+			remove(i)
+		}
+	}
+}
+
+// econAdvance steps the screen slides on the real frame time (the world is
+// paused meanwhile) and drops the screens whose slide-out has ended
+// (0x6BB750 -> 0x6BA810, 0x6BFE00 / 0x6ECE80 state 3).
+func (h *hudRuntime) econAdvance(realDtMs int64) {
+	e := &h.sc.econ
+	if !e.isOpen() {
+		return
+	}
+	if e.ar != nil {
+		e.ar.Slide.Advance(realDtMs)
+		if e.ar.Slide.Done() {
+			e.ar = nil
+		}
+	}
+	if e.ws != nil {
+		e.ws.Slide.Advance(realDtMs)
+		if e.ws.Slide.Done() {
+			e.ws, e.wsFac = nil, nil
+		}
+	}
+	if e.bk != nil {
+		e.bk.Slide.Advance(realDtMs)
+		if e.bk.Slide.Done() {
+			e.bk, e.bkFac = nil, nil
+		}
+	}
+	e.settle()
+}
+
+// quitCloses is the interface part of the 0x4E5FC0 quit tail: the armory
+// closes at once (0x6BA890 -> 0x6BA810, no slide) and so does the F1 card
+// window (0x430340 -> 0x6F7E90) [C: i56 row 1].
+func (h *hudRuntime) quitCloses() {
+	e := &h.sc.econ
+	if e.ar != nil {
+		e.ar = nil
+		e.settle()
+	}
+	if h.pages.Current == ui.PageCard {
+		h.pages.Close()
+	}
 }
 
 // workshopConfirm is 0x6EA1A0 on the live queue.
@@ -497,18 +568,21 @@ func (h *hudRuntime) barrackConfirmModel(sc *missionScript, ps *playSession, f *
 	sc.barrackConfirm(f, m.Wanted, group, m.Pending)
 }
 
-// econDraw draws the open screen; false when none is open.
+// econDraw draws the open screens (barrack, then workshop, then the armory
+// on top [S: the interface draw order was not read]); false when none is open.
 func (h *hudRuntime) econDraw() bool {
 	e := &h.sc.econ
-	switch {
-	case e.ar != nil:
-		h.renderer.Draw(ui.BuildArmory(h.assets, ui.Default, e.ar))
-	case e.ws != nil:
-		h.renderer.Draw(ui.BuildWorkshop(h.assets, ui.Default, e.ws))
-	case e.bk != nil:
-		h.renderer.Draw(ui.BuildBarrack(h.assets, ui.Default, e.bk))
-	default:
+	if !e.isOpen() {
 		return false
+	}
+	if e.bk != nil {
+		h.renderer.Draw(ui.BuildBarrack(h.assets, ui.Default, e.bk))
+	}
+	if e.ws != nil {
+		h.renderer.Draw(ui.BuildWorkshop(h.assets, ui.Default, e.ws))
+	}
+	if e.ar != nil {
+		h.renderer.Draw(ui.BuildArmory(h.assets, ui.Default, e.ar))
 	}
 	return true
 }

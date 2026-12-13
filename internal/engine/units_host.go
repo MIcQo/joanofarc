@@ -11,6 +11,7 @@ import (
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/ui"
 	"joanofarc/internal/world"
 )
 
@@ -814,23 +815,25 @@ func (h *unitsHost) ItemTypeInfo(id int) gscript.ItemTypeInfo {
 		return gscript.ItemTypeInfo{}
 	}
 	d := h.items.Items[id-1]
-	return gscript.ItemTypeInfo{Class: itemClassID(d.ItemClass), Code: d.Code, Name: strings.TrimSpace(d.Raw["name"]), MinLevel: d.MinLevel, MaxLevel: d.MaxLevel}
+	return gscript.ItemTypeInfo{Class: itemClassID(d.ItemClass), Code: d.Code, Name: strings.TrimSpace(d.Raw["name"]),
+		MessageName: strings.TrimSpace(d.Raw["messagename"]), MinLevel: d.MinLevel, MaxLevel: d.MaxLevel}
 }
 
-// itemClassID maps the item.res ItemClass to the type record's +0 class tag
-// (1 gate, 4 wall, 7 consumable, 10 box; others unused by the built-ins) [H].
-func itemClassID(s string) int {
-	switch strings.ToUpper(strings.TrimSpace(s)) {
-	case "GATE":
-		return 1
-	case "WALL":
-		return 4
-	case "POTION", "CONSUMABLE":
-		return 7
-	case "BOX", "ITEM_BOX", "TREASURE_BOX":
-		return 10
+// FormatMessage is 0x5A6660 for the script SMS: the UI text formatter with
+// integer arguments (%1d, %1j{..}, %1p{..}).
+func (h *unitsHost) FormatMessage(tmpl string, args ...int) string {
+	a := make([]any, len(args))
+	for i, v := range args {
+		a[i] = v
 	}
-	return 0
+	return ui.Format(tmpl, a...)
+}
+
+// itemClassID maps the item.res ItemClass to the type record's +0 class tag:
+// the STD.SET ITEMCLASS index, compared case-insensitively (0x49EA90,
+// 0x4A0160) [C i53 row 21]; an unknown name is 0.
+func itemClassID(s string) int {
+	return ui.ItemClassID(s)
 }
 
 func (h *unitsHost) NationID(name string) int {

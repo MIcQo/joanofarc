@@ -115,6 +115,7 @@ func (ps *playSession) switchHero(arg int) int {
 	if target == 0 {
 		return 0
 	}
+	ps.bowLeaveFor() // 0x432300 -> 0x42B6E0 (bow_aim.go)
 	ps.SwitchTarget = target
 	if ps.rebind != nil {
 		ps.rebind(target)

@@ -192,8 +192,8 @@ func (ps *playSession) battleNow(battleR int) bool {
 // r/1.2 for r >= 400, and in sight: 0x4E6FE0 calls 0x54B480 directly with
 // nothing on top, so the line-of-sight test is the search's own (0x560D80
 // from the hero's eye, i48 7), run through the same searchLOS stand-in as
-// the AI search. While that stand-in has no obstacle quads (rt.los nil) every
-// ray is clear and the result is unchanged [H]. The candidate filter is the
+// the AI search (the .por anti-portals and closed gate quads, search_los.go).
+// The candidate filter is the
 // search's own searchEFilter (prisoner != 2, TRIGGER_ATTACK, 'F' operator,
 // 0x54B480 l.350-385). Every selection mode of 0x54B480 returns non-zero once a
 // candidate passes, so existence is the director's test.
@@ -332,8 +332,9 @@ func (ps *playSession) heroPlaceAudio() (church, city bool) {
 // intrusion ping tests unit +0xE), so the stage-local hero position is moved
 // by the stage origin [H: the earlier port tested the stage-local position].
 // 0x4E4BB0 l.14-35 counts recno down and writes unit+8 for every territory
-// that contains the hero, so the lowest containing recno wins. [H] the 4000
-// ms throttle of 0x4E4BB0 is not modelled.
+// that contains the hero, so the lowest containing recno wins. The 4000 ms
+// throttle (stamp +0x21) gates only the enter / leave messages 0x4DD720..;
+// unit+8 is written every tick [C i56 row 7].
 func (ps *playSession) heroPlace() (church, city, war bool) {
 	if ps.mp == nil || ps.mp.world == nil || len(ps.mp.world.Territories) == 0 {
 		return false, false, false

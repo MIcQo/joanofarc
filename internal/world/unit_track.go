@@ -195,7 +195,7 @@ func (t *Track) snap(p [3]float32) int {
 // memsets the 0x54-byte node array and writes only recno, type, x, y, z
 // and the adjacency), so every key reduces to f and a new node goes before
 // the first one with an f not smaller.
-// [H] the re-parent propagation 0x4892D0 (closed nodes with children
+// [PORT] the re-parent propagation 0x4892D0 (closed nodes with children
 // +0x36 > 0) is not modelled, and the endpoints and post-processing of the
 // path list (0x66E640, the tail of 0x4D3790) are reduced to "nodes, then the
 // goal point".

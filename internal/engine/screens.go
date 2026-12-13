@@ -926,6 +926,7 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 	case ws.MissionOver && ws.Result == gscript.ResultWon && !s.victoryDismis:
 		if !s.victoryOn {
 			s.victoryOn = true
+			ps.bowLeaveFor() // the victory screen 0x6E7900 leaves the bow aim
 			s.victory = &ui.VictoryModel{Scenario: ps.scenario}
 			s.debriefStats = h.debriefModel(sc, ps)
 		}

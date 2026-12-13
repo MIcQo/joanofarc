@@ -1506,7 +1506,7 @@ func registerWorld(r Registry, p Predicates) {
 		// track must be animated (type 1); start = now + delay, end = start
 		// + ftol(lastKey.time / speed) (fild +0x9E, fdivs +0x46). With loop
 		// (+0x44) the window shifts at its end forever. The shipped call
-		// (S2L1 "joan_cut_scene_1", speed 1.0) runs 52000 ms. [H] a missing
+		// (S2L1 "joan_cut_scene_1", speed 1.0) runs 52000 ms. [PORT] a missing
 		// name reads a garbage record in the original; the port returns 0.
 		w, t := ws(c), now(c)
 		ms, ok := w.CameraTrackMs[strings.ToLower(a.Str(1))]

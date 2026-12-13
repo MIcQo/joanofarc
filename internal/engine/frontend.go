@@ -73,8 +73,14 @@ func (e *Engine) registerFrontEnd() {
 	// WM_CLOSE (0x4D7EF0) only sets sys+0x151; 0x4E5FC0 then runs the quit to
 	// Windows fade (closeGate). No confirm popup exists.
 	e.OnCloseRequest = func() {
-		if m := e.Modes.Current(); m != ModeMainMenu && m != ModeMission {
-			e.QuitRequested = true // [H] modes without the fade (movies, loading, credits) quit at once
+		// The fade start 0x6E4C00(1) has no mode test and the credits (mode
+		// 0xF, 0x6B5900) run inside 0x4E5FC0, so they fade too [C: i56 row 2].
+		// Movies and loading fade only if their loops pump 0x4E5FC0, which
+		// was not read [S]: they still quit at once.
+		switch e.Modes.Current() {
+		case ModeMainMenu, ModeMission, ModeCredits:
+		default:
+			e.QuitRequested = true
 		}
 	}
 	// Mode 13 has no render and no update: its input loads mission+1 and
@@ -424,8 +430,9 @@ func (fe *frontEnd) startQuit(kind int) {
 // frame without a quit fade in progress (0x6E4D30) starts the quit to
 // Windows fade 0x6E4C00(1); the world, the mode UI blocks and the music
 // director stay stopped meanwhile (CloseConfirm) [C: dq 0x4E5FC0 l.101-135].
-// The armory / 0x6F7E90 interface closes of the same tail are not modelled
-// [H].
+// The same tail closes the armory (0x6BA890 -> 0x6BA810, at once) and the F1
+// card window (0x430340 -> 0x6F7E90) [C: i56 row 1]; the mission flow does
+// that through hudRuntime.quitCloses.
 func (fe *frontEnd) closeGate() bool {
 	if !fe.e.CloseConfirm {
 		return false
@@ -744,6 +751,10 @@ func (cm *creditsMode) Input(in platform.InputSnapshot) {
 }
 
 func (cm *creditsMode) Update(dtMS int64, _ platform.InputSnapshot) {
+	if cm.fe.closeGate() {
+		cm.fe.tickQuit(dtMS) // the credits and the music director stop while sys+0x151 is set
+		return
+	}
 	cm.fe.e.Audio.menuTick(int(dtMS)) // mode 15 plays the menu track (0x4E6FE0)
 	if cm.m == nil {
 		return
@@ -761,6 +772,9 @@ func (cm *creditsMode) Render(w platform.Window) {
 		return
 	}
 	fe.cv.draw(ui.BuildCredits(fe.cv.ui(), ui.Default, cm.m))
+	if fe.quit != nil {
+		fe.cv.draw(ui.BuildQuitFade(fe.cv.ui(), ui.Default, fe.quit))
+	}
 	fe.cv.flush(w)
 }
 
@@ -791,7 +805,9 @@ func (f *missionFlow) assets() ui.Assets {
 // animations on the real frame dt.
 func (f *missionFlow) update(dtMS int64) {
 	fe := f.e.fe
-	fe.closeGate()
+	if fe.closeGate() && f.pv.hud != nil {
+		f.pv.hud.quitCloses()
+	}
 	fe.tickQuit(dtMS)
 	fe.tickEnding(dtMS)
 	if f.over != nil {

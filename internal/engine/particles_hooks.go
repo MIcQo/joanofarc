@@ -134,9 +134,10 @@ func (cb *combatSim) hasWeaponModel(cu *cunit) bool {
 // the unit's OWN body (+0x2F5 -> +0x5C, not a mount) [C i52 #1, i55 Q8]:
 // nothing when the body is more than 0.5 m above its floor (+0x218 / 46.1 +
 // 0.5 < +0x1FE) or stands on a polygon with a model reference (+0x20E,
-// polygon +0x24 != 0: a building floor). [H] +0x1FE is the body z in metres
-// (game z / 46.1) and +0x218 the floor height in game units; the port takes
-// the floor from the nav mesh at the unit.
+// polygon +0x24 != 0: a building floor). +0x1FE is the body z in metres:
+// 0x6B18A0 writes +0x1F6..+0x1FE = actor position x 0x3CB1B35E (1/46.1) [C];
+// +0x218 is the floor height in game units (the test divides it by 46.1).
+// [PORT] the port takes the floor from the nav mesh at the unit.
 func (ps *playSession) terrainScript(h *resources.AnimScript, slot, rec int, pos [3]float32) string {
 	fx := ps.fx()
 	if fx == nil || slot >= len(h.Emitters) || ps.mp == nil || ps.pv == nil || ps.pv.stage == nil {

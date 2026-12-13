@@ -212,6 +212,7 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			// camera 0x563A20 only runs while slot 0 is active (0x44C800), so
 			// that slot keeps the pose of the last gameplay frame until the
 			// end glide reads it (0x6CC6A0).
+			ps.bowLeaveFor() // 0x6CB9E0 -> 0x42B6E0: the range mode ends (bow_aim.go)
 			ps.cutSaved, ps.cutSavedOK = ps.cam.Pose, true
 			ps.cam.Mode = input.CameraScript
 			ps.cutCam = nil

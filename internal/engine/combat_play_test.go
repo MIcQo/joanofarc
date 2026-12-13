@@ -368,13 +368,21 @@ func TestHostilityAndTier(t *testing.T) {
 	}
 }
 
-// The unit half of a keg blast runs 0x505650 on every unit in range: +10 to
-// the AI attack chance with no +0x102 gate, none for knock-down actions, a
-// running invincibility timer, out of range or a keg without damage.
+// The unit half of a keg blast runs 0x505650 on every unit in range whose
+// type mask has TRIGGER_EXPLOSIVE_KEG_ATTACK (i56 D12): +10 to the AI attack
+// chance with no +0x102 gate, none for knock-down actions, a running
+// invincibility timer, out of range (planar r and |dz| <= r) or a keg without
+// damage.
 func TestKegBlastBumpsAttackChance(t *testing.T) {
 	cb, a, v := synthetic(t)
 	got := map[int]int{}
 	cb.onBlast = func(u *cunit) { got[u.rec] += 10 }
+	cb.kegUnitBlast([3]float32{60, 0, 0}, 200, 40)
+	if len(got) != 0 {
+		t.Fatalf("no unit has the keg trigger bit: %v", got)
+	}
+	cb.ps.hero.unit.TriggerMask = kegTrigger
+	a.act.unit.TriggerMask, v.act.unit.TriggerMask = kegTrigger|1, kegTrigger
 	cb.kegUnitBlast([3]float32{60, 0, 0}, 200, 40)
 	if got[a.rec] != 10 || got[v.rec] != 10 || got[cb.hero] != 10 {
 		t.Fatalf("all three in range bump: %v", got)
@@ -388,8 +396,17 @@ func TestKegBlastBumpsAttackChance(t *testing.T) {
 	got = map[int]int{}
 	cb.kegUnitBlast([3]float32{1000, 0, 0}, 200, 40)
 	cb.kegUnitBlast([3]float32{60, 0, 0}, 200, 0)
+	cb.kegUnitBlast([3]float32{60, 0, 201}, 200, 40) // |dz| > r
 	if len(got) != 0 {
 		t.Fatalf("out of range / no damage: %v", got)
+	}
+	// The walk is recno high to low (0x4EF090), not map order.
+	a.action, v.invinc = 0, 0
+	var seq []int
+	cb.onBlast = func(u *cunit) { seq = append(seq, u.rec) }
+	cb.kegUnitBlast([3]float32{60, 0, 0}, 200, 40)
+	if len(seq) != 3 || seq[0] != v.rec || seq[1] != a.rec || seq[2] != cb.hero {
+		t.Fatalf("walk order %v", seq)
 	}
 }
 

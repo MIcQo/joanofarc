@@ -317,6 +317,7 @@ func dialogBody(s string) string {
 // typewriter and the message-log feed.
 func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.sms.Advance(int(realDtMs))
+	h.econAdvance(realDtMs) // facility / armory slides run on the real clock (the world is paused)
 	h.critFire(h.ps)
 	h.pickupNotices(h.ps) // food refusal MESSAGE 3 (ground_pickup.go)
 	h.hireNotices(h.ps)   // bribe gold refusal MESSAGE 2 (attention_hooks.go)

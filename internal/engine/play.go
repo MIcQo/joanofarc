@@ -190,6 +190,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
 		anims: map[string]*animation.Action{}, Orders: map[int]int{}, rtsAllow: true,
 	}
+	ps.rts.World = ps // the 0x44AC60 unit kinds (rts_world.go)
 	ps.cutTpl = loadCutTemplate(e.FS)
 	if ps.mp != nil && ps.mp.world != nil && ps.mp.stage != nil { // stage .cm (0x4F2F80 -> 0x428E90)
 		ps.stageCam, _ = resources.LoadCM(e.FS, "map/"+ps.mp.world.MapDir+"/"+ps.mp.stage.Node.Name+".cm")
@@ -459,7 +460,9 @@ func (ps *playSession) tick(dtMs int) {
 			ps.cam.SetMode(input.CameraFollow)
 			// 0x4404C0: a hero picked by its hotkey (ctl+0x1237) takes the
 			// control (0x432300(idx)); 0x451430 then clears it. Indices 5-8
-			// have no port switch target [H].
+			// (ORLEAN, charlie7, arthur_de_richemont, FLAVY) are not in the
+			// static party table 0x9F861C, so 0x42FF90 refuses them and no
+			// switch runs [C i56 row 3].
 			if i := ps.rts.LastHero; i >= 1 && i <= 4 {
 				ps.switchHero(i)
 			}
@@ -652,6 +655,9 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	}
 	if ps.cb.heroLocked() || ps.cb.dead(int(ps.recno)) {
 		return // reacting, down, standing up or dead: no control
+	}
+	if ps.dismountHold() {
+		return // H_DMNT_L / H_DMNT_R plays (mount_play.go)
 	}
 	if rules.IsGuarding(ps.cb.actionOf(int(ps.recno))) {
 		return // guarding: stand and block
@@ -847,11 +853,32 @@ func localStage(s *world.Stage) *world.Stage {
 	return &c
 }
 
-// IssueOrder executes RTS orders (input.OrderSink). Move orders path-find each
-// selected unit to the point; attack orders move to the target (combat is M9).
+// IssueOrder executes RTS orders (input.OrderSink) by task. Move orders (12 /
+// 19) path-find each selected unit to the point [PORT: no task record]. The
+// task orders give each selected unit other than the controlled hero a task
+// record (rts_world.go rtsTask): 13 / 17 attack the target, 10 follows it,
+// 15 crews the engine (rtsCrew). The p1 of 13 / 17 is the target recno, as
+// rtsAttack reads it [S: the 0x440B30 sites of kinds 1 / 2 not read]. [PORT]
+// kind 10 (task 15 on an interactive large weapon item) keeps the walk to
+// the item: its task site was not read. [PORT] the controlled hero, whose controls
+// the port keeps direct, walks to the order point instead.
 func (ps *playSession) IssueOrder(o input.OrderRequest) bool {
 	n := 0
 	for _, rec := range o.Units {
+		task := rec != ps.recno && ps.mp.script != nil && ps.mp.script.unitsHost != nil
+		switch {
+		case !task || o.Task == input.TaskRTSMoveTo || o.Task == input.TaskRTSMoveToCtrl || o.Kind == input.RTSKindWeapon:
+		case o.Task == input.TaskLargeWeaponPush && o.Kind == input.RTSKindCrew:
+			if ps.rtsCrew(rec, o.Target) {
+				n++
+			}
+			continue
+		default:
+			if ps.rtsTask(rec, o.Task, int(o.Target), 0) {
+				n++
+			}
+			continue
+		}
 		if rec == ps.recno {
 			if err := ps.mp.startWalk(ps.hero, ps.hero.unit, [2]float32{o.Point[0], o.Point[1]}, nil); err == nil {
 				ps.mp.walker.ap.chain = nil

@@ -99,8 +99,8 @@ func (rt *aiRuntime) searchInPlace(place int, c *aiEnt) bool {
 	return true
 }
 
-// searchLOS is 0x560D80 behind the +0x339 test. +0x339 is taken as always
-// set and rt.los == nil as a clear ray [H: no obstacle quads modelled].
+// searchLOS is 0x560D80 behind the +0x339 test (searchRay, search_los.go).
+// +0x339 is taken as always set [H]; rt.los == nil (tests) is a clear ray.
 func (rt *aiRuntime) searchLOS(me, c *aiEnt) bool {
 	return rt.los == nil || rt.los(me, c)
 }

@@ -126,6 +126,7 @@ func (ps *playSession) mountInteract() bool {
 		ps.mstats.Refused++
 		return false
 	}
+	ps.bowLeave() // 0x43C7D0 -> 0x42A770: the range mode ends [H: 0x42A770 itself restores no camera slot]
 	ps.linkMount(int(ps.recno), m)
 	side := ps.cb.relAngle(mc, ps.cb.get(int(ps.recno)))
 	ps.pos, ps.heading = ps.cb.pos(mc), ps.cb.heading(mc)
@@ -199,9 +200,10 @@ func (ps *playSession) dismount() bool {
 	ps.linkMount(int(ps.recno), 0)
 	ps.pos = p
 	ps.ride = rideState{}
-	ps.mountClip(act)
-	if cu := ps.cb.get(int(ps.recno)); cu != nil {
-		cu.action = 0 // [H] on foot the clip plays without the action lock
+	if !ps.mountClip(act) {
+		if cu := ps.cb.get(int(ps.recno)); cu != nil {
+			cu.action = 0 // no H_DMNT clip: nothing holds the action
+		}
 	}
 	ps.mstats.Dismounts++
 	ps.placeHeroSafe()
@@ -216,8 +218,10 @@ func (ps *playSession) heroRadius() float32 {
 	return radiusOf(ps.hero.unit)
 }
 
-// mountClip plays a mount / dismount side clip when the table has it.
-func (ps *playSession) mountClip(act int) {
+// mountClip plays a mount / dismount side clip when the table has it and
+// sets the action (0x4FC220 -> 0x501190(0x4F..0x52)) [C i56 row 18]; false
+// when no clip was started.
+func (ps *playSession) mountClip(act int) bool {
 	names := map[int]string{actHMntL: "H_MNT_L", actHMntR: "H_MNT_R", actHDmntL: "H_DMNT_L", actHDmntR: "H_DMNT_R"}
 	if ps.cb != nil {
 		if cu := ps.cb.get(int(ps.recno)); cu != nil {
@@ -225,11 +229,34 @@ func (ps *playSession) mountClip(act int) {
 		}
 	}
 	if ps.actions == nil || ps.hero == nil || ps.hero.anim == nil {
-		return
+		return false
 	}
 	if a, ok := ps.actions.Find(animation.ActionKey{Movement: names[act]}); ok && a.HasClip {
 		ps.setAnim(a, false)
+		return true
 	}
+	return false
+}
+
+// dismountHold is the foot side of the dismount action 0x51 / 0x52: while
+// its clip runs the hero takes no movement; at the clip end 0x7C7AB0 idles
+// the unit (0x508B90(0,1)) [C: dq 0x7C7AB0 case 0x51/0x52]. True while the
+// clip holds. [H] the clip-end step of the same cases (the 30-unit shift
+// along the body's side axis and the heading fix-up) is not modelled: the
+// port places the hero beside the horse when the dismount starts.
+func (ps *playSession) dismountHold() bool {
+	cu := ps.cb.get(int(ps.recno))
+	if cu == nil || cu.action != actHDmntL && cu.action != actHDmntR || ps.mountOf(int(ps.recno)) != 0 {
+		return false
+	}
+	if ps.hero != nil && ps.hero.anim != nil {
+		if _, _, playing := ps.hero.anim.Clip(); playing && !ps.hero.anim.Finished() {
+			return true
+		}
+	}
+	cu.action = 0
+	ps.current = nil
+	return false
 }
 
 // rideClip is the mounted locomotion clip (H_IDLE, H_WALK, H_RUN, H_BACK),

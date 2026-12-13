@@ -52,15 +52,16 @@ type Objective struct {
 
 // BriefModel is the brief page state.
 type BriefModel struct {
-	Debrief    bool // the same shell titled "Mission De-brief" (OBJMENU 14)
-	Shift      int  // 0 or MissionShift (game mode 9 moves every y up 48)
-	Title      string
-	Tab        BriefTab
-	Show2DHelp bool // [H] show 2D VIEW and HELP instead of BACK (page not identified)
-	// HelpOnly is the siege page (9): the widget +0x171 (HELP, OBJMENU 75) moved to
-	// x = 387 replaces BACK; its click opens the siege help popup (0x73A320, ECX
-	// of the poll read with dis.sh) [C]. The 2D VIEW button (+0x20D) of page 5
-	// is [S].
+	Debrief bool // the same shell titled "Mission De-brief" (OBJMENU 14)
+	Shift   int  // 0 or MissionShift (game mode 9 moves every y up 48)
+	Title   string
+	Tab     BriefTab
+	// HelpOnly is the siege page (9): the page switch 0x721A60 slides BACK
+	// (+0x70) to x 387 (dis 0x722382) and fades HELP (+0x171, OBJMENU 75) in
+	// at x 537; a HELP click opens the siege help popup (0x73A320) [C: i56 D38].
+	// The battleground page (5, Tab TabBattleground) slides BACK to 537 and
+	// fades 2D VIEW (+0x20D, OBJMENU 26) in at 387 (dis 0x7220D5) [C]. BACK is
+	// never replaced.
 	HelpOnly   bool
 	Selected   int // selected objective row (Objectives tab)
 	Background string
@@ -98,12 +99,13 @@ const (
 	// Bottom bar (y 664) [C: i38 sec 2.8]: BACK (462) and 2D VIEW (387) / HELP
 	// (537) are 100x30; RESTART MISSION / LOAD GAME / NEXT MISSION (162 / 412 /
 	// 662) are 200x30 and exist only on the debrief page, which never shows
-	// BACK (they would overlap) [C, i26]. 2D VIEW (387) and HELP (537) overlap
-	// BACK too, so they replace it on the pages that show them; which pages
-	// those are was not read [H: BriefModel.Show2DHelp, off by default]. The old Go
-	// tab selector had no original counterpart and is gone; the page is chosen
-	// by the caller (BriefModel.Tab).
+	// BACK (they would overlap) [C, i26]. BACK rests at 462 and moves aside on
+	// page 5 (to 537, 2D VIEW at 387) and page 9 (to 387, HELP at 537) [C: i56
+	// D38]. The old Go tab selector had no original counterpart and is gone;
+	// the page is chosen by the caller (BriefModel.Tab).
 	briefBackX = 462
+	briefLeftX = 387 // 0x183: page 9 BACK, page 5 2D VIEW
+	briefRtX   = 537 // 0x219: page 5 BACK, page 9 HELP
 )
 
 // Button ids of the brief page.
@@ -128,11 +130,14 @@ func BriefButtons(a Assets, m *BriefModel) []Button {
 			{ID: BriefNext, Rect: Rect{662, by, 200, briefTabH}, Label: a.String("OBJMENU", 12)},
 		}
 	} else if m.HelpOnly {
-		bs = []Button{{ID: BriefHelp, Rect: Rect{387, by, 100, briefTabH}, Label: a.String("OBJMENU", 75)}}
-	} else if m.Show2DHelp {
 		bs = []Button{
-			{ID: BriefView2D, Rect: Rect{387, by, 100, briefTabH}, Label: a.String("OBJMENU", 26)},
-			{ID: BriefHelp, Rect: Rect{537, by, 100, briefTabH}, Label: a.String("OBJMENU", 75)},
+			{ID: BriefBack, Rect: Rect{briefLeftX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)},
+			{ID: BriefHelp, Rect: Rect{briefRtX, by, 100, briefTabH}, Label: a.String("OBJMENU", 75)},
+		}
+	} else if m.Tab == TabBattleground {
+		bs = []Button{
+			{ID: BriefView2D, Rect: Rect{briefLeftX, by, 100, briefTabH}, Label: a.String("OBJMENU", 26)},
+			{ID: BriefBack, Rect: Rect{briefRtX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)},
 		}
 	} else {
 		bs = []Button{{ID: BriefBack, Rect: Rect{briefBackX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)}}

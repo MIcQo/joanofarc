@@ -44,9 +44,12 @@ type aiRuntime struct {
 
 	idle2Ch, idle3Ch float32 // GAMEPLAY IDLE2_CH / IDLE3_CH
 
-	// los is the line-of-sight test of the "E" search (0x560D80, body not
-	// decoded); tests may replace it.
+	// los is the line-of-sight test of the searches and the battle music
+	// (0x560D80, searchRay in search_los.go); tests may replace it.
 	los func(a, b *aiEnt) bool
+	// losSet are the stage's obstacle quads, built on first use.
+	losSet   []losQuad
+	losBuilt bool
 
 	// Thinks counts dispatcher runs; Executed counts finished orders by id.
 	Thinks   int
@@ -175,9 +178,9 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		Executed: map[int]int{},
 		names:    e.loadAINames(),
 	}
-	// los stays nil: 0x560D80 only tests the ray against obstacle quads (gates
-	// and walls, 0x530F20), not the nav mesh; the old nav-mesh stand-in hid
-	// most hostiles from search E [H: no obstacle quads modelled yet].
+	// 0x560D80 tests the ray against the .por anti-portals and the gate quads
+	// only (0x530F20), not the nav mesh (search_los.go).
+	rt.los = rt.searchRay
 	rt.RecruitHook = rt.recruitOne
 	rt.mission = e.missionNumber
 	rt.items, _ = resources.LoadItems(e.FS)
@@ -888,6 +891,7 @@ func (rt *aiRuntime) playClip(en *aiEnt, act *animation.Action, loop bool) {
 	rt.ps.mirrorAction(en.rec, act)
 	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, BlendMs: act.BlendMs()})
 	en.Effects = effectsOf(act)
+	rt.ps.fx().clipEffects(en.act, en.Effects, loop) // 0x5ABE30 effect list (particles.go)
 	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)
 }
 

@@ -79,7 +79,7 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 		}
 	}
 	if back != st.back && moving {
-		st.move = physics.HorseMove{} // the walk slot restarts in the new direction [H]
+		st.move = physics.HorseMove{} // the walk slot restarts in the new direction (+0x1F1 cleared) [S i56 row 21]
 	}
 	st.moving, st.back = moving, back
 	var disp [2]float32
@@ -103,7 +103,7 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 			capMS, accel = 0, 0 // no slot push: the horse coasts on friction
 		}
 		if back && ok {
-			capMS, accel = physics.HorseWalkCap, physics.HorseWalkAccel // [H] H_BACK never gallops
+			capMS, accel = physics.HorseWalkCap, physics.HorseWalkAccel // 0x470430(0): H_BACK always walk cap 5 / accel 40 [C i56 row 20]
 		}
 		st.gallop = ok && capMS == physics.HorseGallopCap
 		var d [3]float32

@@ -81,6 +81,8 @@ func facClick(t *testing.T, eng *Engine, h *hudRuntime, ps *playSession, cx, cy 
 	in := keys()
 	in.MouseX, in.MouseY = canvasPoint(t, eng, cx, cy)
 	h.input(in, ps.mp.script, ps)
+	h.econAdvance(1000) // the hover slide settles
+	h.input(in, ps.mp.script, ps)
 	in.MouseDown[platform.MouseLeft] = true
 	h.input(in, ps.mp.script, ps)
 	in.MouseDown[platform.MouseLeft] = false
@@ -91,6 +93,13 @@ func facKey(h *hudRuntime, ps *playSession, k platform.Key) {
 	in := keys()
 	in.KeysPressed[k], in.KeysDown[k] = true, true
 	h.input(in, ps.mp.script, ps)
+}
+
+// econSettle runs the screen slides to their end (open or closed) on the
+// real clock and feeds one idle input frame.
+func econSettle(h *hudRuntime, ps *playSession) {
+	h.econAdvance(2000)
+	h.input(keys(), ps.mp.script, ps)
 }
 
 // TestBarrackScreenLive: on mission 5 the INTERACT fallback inside the
@@ -119,13 +128,19 @@ func TestBarrackScreenLive(t *testing.T) {
 	if m == nil || len(m.Rows) == 0 || !h.modalOpen(sc) {
 		t.Fatal("barrack screen not open")
 	}
+	econSettle(h, ps)
 	facKey(h, ps, platform.KeyEscape)
+	if !h.sc.econ.isOpen() || m.Slide.State != ui.FacClosing || h.pages.Current != ui.PageNone {
+		t.Fatal("Esc starts the slide-out (and opens no menu)")
+	}
+	econSettle(h, ps)
 	if h.sc.econ.isOpen() || len(f.pending) != 0 || sc.State().Gold != 5000 || h.pages.Current != ui.PageNone {
 		t.Fatal("Esc closes without recruiting (and opens no menu)")
 	}
-	sc.fac.open = &facilityOpen{Fac: f.Recno}
+	sc.fac.open = &facilityOpen{Barrack: f.Recno}
 	h.input(keys(), sc, ps)
 	m = h.sc.econ.bk
+	econSettle(h, ps)
 	facClick(t, eng, h, ps, 575, 128) // row 0 hovered: the add arrow sits at (568,124)
 	if m.Count != 1 {
 		t.Fatalf("add arrow: count %d (hover row %d)", m.Count, m.HoverRow)
@@ -139,6 +154,7 @@ func TestBarrackScreenLive(t *testing.T) {
 	if p, ok := sc.ents.Places.Get(int32(f.Place)); ok && rdI32(p.Raw[:], placeOffPool) != pool-1 {
 		t.Fatalf("citizen pool %d -> %d", pool, rdI32(p.Raw[:], placeOffPool))
 	}
+	econSettle(h, ps)
 	if h.sc.econ.isOpen() || len(f.pending) != 1 || sc.State().Gold != 5000-cost || cost <= 0 {
 		t.Fatalf("Enter confirms: pending %+v gold %d cost %d", f.pending, sc.State().Gold, cost)
 	}
@@ -174,6 +190,7 @@ func TestWorkshopScreenLive(t *testing.T) {
 	if m == nil || len(m.Rows) != 4 || m.Budget != 100000 {
 		t.Fatalf("workshop screen: %+v", m)
 	}
+	econSettle(h, ps)
 	facClick(t, eng, h, ps, 40, 710) // HELP
 	if m.Help == nil {
 		t.Fatal("help popup not open")
@@ -193,6 +210,7 @@ func TestWorkshopScreenLive(t *testing.T) {
 	}
 	cost := m.Pending
 	facClick(t, eng, h, ps, 700, 720) // BUILD
+	econSettle(h, ps)
 	if h.sc.econ.isOpen() || len(f.ws.Rows) != 1 || sc.State().Gold != 100000-cost || cost <= 0 {
 		t.Fatalf("BUILD: rows %d gold %d cost %d", len(f.ws.Rows), sc.State().Gold, cost)
 	}
@@ -248,6 +266,12 @@ func TestArmoryLive(t *testing.T) {
 		t.Fatalf("armory not open: %+v", a)
 	}
 	facKey(h, ps, platform.KeyEscape)
+	if !h.sc.econ.isOpen() {
+		t.Fatal("Esc during the slide-in is not polled")
+	}
+	econSettle(h, ps)
+	facKey(h, ps, platform.KeyEscape)
+	econSettle(h, ps)
 	if h.sc.econ.isOpen() || h.pages.Current != ui.PageNone {
 		t.Fatal("Esc closes the armory (and opens no menu)")
 	}
@@ -375,12 +399,14 @@ func TestFacilityOpenersBothRun(t *testing.T) {
 	}
 	rc.Box = ws.Box
 	c := [3]float32{(ws.Box[0] + ws.Box[3]) / 2, (ws.Box[1] + ws.Box[4]) / 2, (ws.Box[2] + ws.Box[5]) / 2}
-	if !ps.facilityScreens(interactHero{Recno: int(ps.recno), Pos: c}) || sc.fac.open == nil || !sc.fac.open.Workshop {
+	// Both openers run and each opens its own screen [i56 row 15].
+	if !ps.facilityScreens(interactHero{Recno: int(ps.recno), Pos: c}) || sc.fac.open == nil ||
+		sc.fac.open.Workshop != ws.Recno || sc.fac.open.Barrack != rc.Recno {
 		t.Fatalf("both boxes: open %+v", sc.fac.open)
 	}
 	sc.fac.open = nil
 	ws.ws = nil // workshop opener finds nothing
-	if !ps.facilityScreens(interactHero{Recno: int(ps.recno), Pos: c}) || sc.fac.open == nil || sc.fac.open.Workshop {
+	if !ps.facilityScreens(interactHero{Recno: int(ps.recno), Pos: c}) || sc.fac.open == nil || sc.fac.open.Workshop != 0 {
 		t.Fatalf("recruit only: open %+v", sc.fac.open)
 	}
 }

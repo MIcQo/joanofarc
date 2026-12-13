@@ -634,6 +634,7 @@ func (h *hudRuntime) comboClick(ps *playSession, u *entities.Unit) {
 	m := h.comboModel(ps, u)
 	act := m.ComboClick(h.card.mx, h.card.my)
 	h.card.learnTop = m.LearnScroll
+	h.card.knownTop = m.KnownScroll // the known-list arrows
 	st, rows := h.skills(ps, u)
 	if st == nil {
 		return

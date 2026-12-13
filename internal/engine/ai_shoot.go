@@ -8,6 +8,7 @@ import (
 	"joanofarc/internal/animation"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 )
 
@@ -38,7 +39,7 @@ import (
 // is not expired) so the think does not start another order over the clips
 // [H]. A missing clip in the chain is skipped to the next step [H]; a unit
 // without a SHTLOAD clip plays SHTOUT directly (the port's old path). The aim
-// test uses the direction from the unit's position, not the hand point [H].
+// test is shotHigh (the hand bone origin and the 0x4945C0 launch solve).
 
 // shotChain is a unit's running 0x7C7AB0 shot actions.
 type shotChain struct {
@@ -144,28 +145,101 @@ func (rt *aiRuntime) shotPlay(en *aiEnt, move string) bool {
 	return true
 }
 
-// shotHigh is the aim test of 0x7C7AB0 case 0x30/0x32: the normalised
-// direction to the target has z >= 0.1.
-func (rt *aiRuntime) shotHigh(en *aiEnt) bool {
-	from := rt.stagePos(en)
-	var to [3]float32
-	switch {
-	case en.shot.unit != 0 && rt.ents[en.shot.unit] != nil:
-		to = rt.stagePos(rt.ents[en.shot.unit])
-	case en.shot.item != 0 && rt.structByID(en.shot.item) != nil:
-		to = rt.structStage(rt.structByID(en.shot.item).Pos)
-	default:
+// shotHigh is the aim test of 0x7C7AB0 [C: dq 0x7C7AB0 l.286-308 and
+// l.448-472; i56 D6, whose "dir = target - origin" is corrected here]. For a
+// non-hero unit with a valid unit target (+0x2DB) the vector is the launch
+// solve 0x4945C0(family) -> 0x496D40 from the hand node to the target's feet
+// (+0xE..+0x16), normalised; z >= 0.1 (0x9D5340) is the high variant:
+//   - SHTLOAD end (case 0x30, fam 1 = the PROJ block of THROWI, floor 0.25):
+//     the node is the ammo type's attach bone (+10, 0x5BA160 -> 0x5CF8F0,
+//     origin through the bone matrix +0x58); no hand-item test;
+//   - SHTLOAD2 end (case 0x32, fam 0 = the ARW block, floor 0): needs the
+//     hand item (+0x1BD); the node is the bolt's bone (+0x9E). The shipped
+//     ARW block has MXD 0 and AV 0, so the solve is 0/0 and the vector NaN;
+//     the x87 test (fcomps; test ah,1) takes the low branch: a crossbow unit
+//     always holds SHTIDLE [C: dis 0x7C92BA].
+//
+// An item target (+0x2DD) or no target leaves the vector zero: SHTIDLE.
+// The node is the rig bone of the drawn actor at the step (pose sampled
+// once, only at the chain transition) [S: bone world origin = node matrix
+// +0x58 translation].
+func (rt *aiRuntime) shotHigh(en *aiEnt, fam int) bool {
+	t := rt.ents[en.shot.unit]
+	if en.shot.unit == 0 || t == nil || rt.cb == nil {
 		return false
 	}
-	dx, dy, dz := float64(to[0]-from[0]), float64(to[1]-from[1]), float64(to[2]-from[2])
-	l := math.Sqrt(dx*dx + dy*dy + dz*dz)
-	return l > 0 && dz/l >= shotIdleAimZ
+	cu := rt.cb.get(en.rec)
+	if cu == nil {
+		return false
+	}
+	ammo, ok := rt.cb.slotItem(rt.cb.equipment(cu), eqAmmo)
+	if fam == physics.FamARW && (!ok || ammo.count <= 0) {
+		return false // case 0x32: no hand item, zero vector
+	}
+	from := rt.stagePos(en)
+	if ok {
+		bone := strings.TrimSpace(ammo.def.AttachBoneName)
+		if fam == physics.FamARW {
+			bone = crossbowBoneTag3
+		}
+		if p, found := boneWorld(en.act, bone); found {
+			from = p
+		}
+	}
+	floor := float32(0)
+	if fam == physics.FamPROJ {
+		floor = physics.ElevationFloor["PROJ"]
+	}
+	return shotAimHigh(rt.cb.projs[physics.FamilyNames[fam]], floor, from, rt.stagePos(t))
+}
+
+// shotAimHigh is the 0x496D40 solve from from to to, normalised: z >= 0.1.
+// A NaN vector (the 0/0 of a block without range or speed) is low.
+func shotAimHigh(p resources.ProjectileParams, floor float32, from, to [3]float32) bool {
+	v := physics.SolveLaunch(p, floor, from, to).Velocity
+	n := float32(math.Sqrt(float64(v[0])*float64(v[0]) + float64(v[1])*float64(v[1]) + float64(v[2])*float64(v[2])))
+	return v[2]/n >= shotIdleAimZ
+}
+
+// boneWorld is the stage position of bone of actor a in its current pose:
+// the actor frame T(pos)·Rz(heading) applied to the bone's model-space
+// origin. ok is false without a rig, pose or such bone.
+func boneWorld(a *missionActor, bone string) ([3]float32, bool) {
+	if a == nil || a.char == nil || a.char.Rig == nil || a.anim == nil {
+		return [3]float32{}, false
+	}
+	m, ok := animation.Attachment(a.char.Rig, a.anim.Pose(), bone)
+	if !ok {
+		return [3]float32{}, false
+	}
+	return actorPoint(a, m), true
+}
+
+// boneWorldIndex is boneWorld for a rig bone index (-1: none).
+func boneWorldIndex(a *missionActor, bone int) ([3]float32, bool) {
+	if a == nil || bone < 0 || a.char == nil || a.char.Rig == nil || a.anim == nil {
+		return [3]float32{}, false
+	}
+	pose := a.anim.Pose()
+	if bone >= len(pose) {
+		return [3]float32{}, false
+	}
+	return actorPoint(a, pose[bone]), true
+}
+
+// actorPoint is the stage position of the model-space origin of m.
+func actorPoint(a *missionActor, m animation.Affine) [3]float32 {
+	r := float64(a.heading) * math.Pi / 180
+	c, s := float32(math.Cos(r)), float32(math.Sin(r))
+	x, y := m[0][3], m[1][3]
+	return [3]float32{a.pos[0] + c*x - s*y, a.pos[1] + s*x + c*y, a.pos[2] + m[2][3]}
 }
 
 // shotIdle plays SHTIDLE / SHTIDLEH, or goes straight to the release step
-// when the unit has neither.
-func (rt *aiRuntime) shotIdle(en *aiEnt) {
-	en.shot.high = rt.shotHigh(en)
+// when the unit has neither; fam is the 0x4945C0 family of the step that
+// ended (PROJ after SHTLOAD, ARW after SHTLOAD2).
+func (rt *aiRuntime) shotIdle(en *aiEnt, fam int) {
+	en.shot.high = rt.shotHigh(en, fam)
 	mv := "SHTIDLE"
 	if en.shot.high {
 		mv = "SHTIDLEH"
@@ -195,7 +269,7 @@ func (rt *aiRuntime) shotFire(en *aiEnt) {
 		rt.cb.shoot(en.rec, en.shot.unit)
 	case en.shot.item != 0:
 		if s := rt.structByID(en.shot.item); s != nil {
-			rt.cb.shootAt(en.rec, rt.structStage(s.Pos))
+			rt.cb.shootItem(en.rec, s)
 		}
 	}
 }
@@ -223,12 +297,12 @@ func (rt *aiRuntime) stepShot(en *aiEnt) {
 	case "SHTLOAD":
 		if left <= 0 {
 			if !en.shot.xbow || !rt.shotPlay(en, "SHTLOAD2") {
-				rt.shotIdle(en)
+				rt.shotIdle(en, physics.FamPROJ)
 			}
 		}
 	case "SHTLOAD2":
 		if left <= 0 {
-			rt.shotIdle(en)
+			rt.shotIdle(en, physics.FamARW)
 		}
 	case "SHTIDLE", "SHTIDLEH":
 		if left <= 0 {
@@ -270,15 +344,16 @@ func (rt *aiRuntime) structStage(p [3]float32) [3]float32 {
 	return p
 }
 
-// shootAt launches s's shot at a stage point (an item target).
-func (cb *combatSim) shootAt(shooter int, to [3]float32) bool {
+// shootItem launches s's shot at an item target (+0x2DD): families 1-5 aim
+// through aimAtItem (0x5133E0), an arrow at the item position.
+func (cb *combatSim) shootItem(shooter int, it *structure.Structure) bool {
 	s := cb.units[shooter]
-	if s == nil || s.ranged == 0 {
+	if s == nil || s.ranged == 0 || it == nil {
 		return false
 	}
 	if fam := cb.shotFamily(s); fam != physics.FamARW {
-		return cb.launchShot(s, fam, to)
+		return cb.launchShot(s, fam, cb.aimAtItem(s, it, fam))
 	}
-	cb.launchArrow(s, to)
+	cb.launchArrow(s, cb.structLocal(it.Pos))
 	return true
 }

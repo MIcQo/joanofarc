@@ -5,9 +5,6 @@ text L3 "Attack:" font=Goudy12 Bold Black @132,152 rgba=32,32,32,255
 text L3 "Defense:" font=Goudy12 Bold Black @236,152 rgba=32,32,32,255
 text L3 "Mobility:" font=Goudy12 Bold Black @340,152 rgba=32,32,32,255
 text L3 "Siege Type:" font=Goudy12 Bold Black @444,152 rgba=32,32,32,255
-sprite L3 BARRACK/ia_ov @472,104
-sprite L3 COMMELE2/aw_r_ot @492,124
-sprite L3 COMMELE2/aw_l_ot @492,156
 sprite L3 BARRACK/i_ov @36,204
 sprite L3 BARRACK/graybar @128,244
 text L3 "Attack:" font=Goudy12 Bold Black @132,252 rgba=32,32,32,255

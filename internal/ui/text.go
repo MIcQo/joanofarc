@@ -238,7 +238,7 @@ func Format(tmpl string, args ...any) string {
 		}
 		valid := n >= 1 && n <= 9
 		if valid && n > len(args) && strings.IndexByte("dzfrsjpq?", code) >= 0 {
-			b.WriteString(tmpl[start:i]) // [H] missing argument: keep the code
+			b.WriteString(tmpl[start:i]) // missing argument: keep the code [C: i52]
 			continue
 		}
 		if !valid {

@@ -475,6 +475,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					pv.flow.update(dtMS)
 				}
 				if pv.play != nil {
+					scenario.stepRealPlay(dtMS) // 0x4E5FC0 l.12-14: before the speed gate
 					if e.CloseConfirm {
 						return // sys+0x151: world, mission UI and music director stop (0x4E5FC0)
 					}

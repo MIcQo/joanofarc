@@ -506,8 +506,8 @@ func (f *liveFacility) barrackRecruit(typ, group, n int) {
 
 // barrackConfirm is 0x6BDC00: every slot with a wanted amount queues its type
 // for the leader's group (recruitUnassign without a leader); the gold and the
-// pool are charged with the screen's pending totals. [H] the barrack screen
-// that fills wanted / cost is not reachable in play yet.
+// pool are charged with the screen's pending totals. [PORT] the barrack
+// screen that fills wanted / cost is not reachable in play yet.
 //
 // group is the leader's +0x31 group, even 0; the caller passes
 // recruitUnassign (9999) only without a valid leader [C: 0x6BDC00 l.13-16,

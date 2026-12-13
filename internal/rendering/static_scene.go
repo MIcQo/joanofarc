@@ -273,12 +273,13 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 					ss.PropsMissing++
 					continue
 				}
-				// [H] the folder (Vegetation\Trees\...) classifies the
-				// alpha-tested props as well as the file name.
+				// [PORT] the folder (Vegetation\Trees\...) classifies the
+				// alpha-tested props as well as the file name (the original
+				// draws stage meshes through the material pass key).
 				pt := classifyPropType(prop.Kind, prop.Path+prop.ObjectFile)
 				planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), pt, resolveTex)
 				if pt == PlaneBillboard {
-					// [H] tree props are 3D meshes in the object frame: keep the
+					// [PORT] tree props are 3D meshes in the object frame: keep the
 					// alpha test and two sides of the billboard class but not
 					// the camera-facing rotation.
 					for i := range planes {

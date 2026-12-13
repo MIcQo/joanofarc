@@ -20,7 +20,8 @@ type StageParticle struct {
 
 // LoadStageParticles returns the CreateParticle blocks of <prefix>.stg in
 // file order. A missing file or a stage without such blocks yields none.
-// [H] the scenarioN.res fallback of LoadSTG is not searched.
+// [PORT] the scenarioN.res fallback of LoadSTG is not searched: every step
+// ships a loose .stg with the same CreateParticle blocks (i56 row 36).
 func LoadStageParticles(fsys *vfs.FS, prefix string) []StageParticle {
 	p := prefix
 	if !strings.EqualFold(path.Ext(p), ".stg") {

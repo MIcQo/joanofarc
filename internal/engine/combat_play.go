@@ -12,6 +12,7 @@ import (
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/savecompat"
 	"joanofarc/internal/world"
@@ -99,7 +100,10 @@ type combatSim struct {
 	// structs are the destructible structures (destructible.go, nil = none);
 	// StructHits counts damaging structure events, BoxDrops opened box
 	// contents and KegBlasts the unit halves of keg explosions.
-	structs                         *structure.Set
+	structs *structure.Set
+	// vf / bounds: the data the item aim reads model bounds from (shot_aim.go).
+	vf                              *vfs.FS
+	bounds                          map[string]float32
 	StructHits, BoxDrops, KegBlasts int
 	// TreasureDrops / BoxContents count items put on the floor
 	// (ground_pickup.go).

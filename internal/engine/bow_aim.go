@@ -183,6 +183,18 @@ func (ps *playSession) bowEnter(cu *cunit) {
 	ps.bowAim(cu)
 }
 
+// bowLeaveFor is 0x42B6E0 as its outside callers use it (cut-scene start
+// 0x6CB9E0 / 0x6CAD50, hero switch 0x432300, victory 0x6E7900, game over
+// 0x6B8AF0, load 0x41EA60): each calls it with 0 and with 1, so it leaves in
+// every scheme except under RTS control (ctl[4] == 4 returns 0) [C: dq
+// 0x42B6E0 l.19-33].
+func (ps *playSession) bowLeaveFor() {
+	if ps.rts.Active {
+		return
+	}
+	ps.bowLeave()
+}
+
 // bowLeave is 0x42B6E0 / the forced exit of 0x42AD50: back to the follow
 // camera with the slot-0 yaw it had, the hero shown and idle.
 func (ps *playSession) bowLeave() {
@@ -413,7 +425,7 @@ func (ps *playSession) placeAimCamera() {
 // table and the forward run go through the movement layer 0x5124B0 and do
 // not turn the hero; no mouse turn. K aims with the arrows and stands
 // (0x4343E0 l.139/289: range mode skips the movement block, only 0x42A810
-// runs). [H] J (0x432D30) not read; taken as K.
+// runs). J does the same: 0x432D30 l.319 runs only 0x42A810 [C i56 row 8].
 func (ps *playSession) bowIntent(in input.Intent) input.Intent {
 	if ps.scheme != input.SchemeFPS {
 		return input.Intent{MoveAngle: -1}
@@ -440,14 +452,26 @@ func (ps *playSession) bowStand() {
 	}
 }
 
-// bowCamera runs after the camera update each tick: slot 1 follows the hero;
-// when RTS, a cut scene or a track took the camera the range mode ends [H].
+// bowCamera runs after the camera update each tick: slot 1 follows the hero.
+// The range mode ends only through the paths of i56 D9 [C]: 0x42B6E0 at the
+// cut-scene start, hero switch, victory, game over, load and the toggle
+// (bowLeaveFor; nothing under RTS control), 0x42A770 at the controller clear
+// and the mount, and per frame 0x42AD50 on +0x371 or the hero's death. A
+// camera track does not end it: while another camera mode runs the aim
+// camera is not placed, and when the follow camera comes back the aim slot
+// is active again [H: the track's end restores the previous slot].
 func (ps *playSession) bowCamera() {
 	if ps.bow.phase == bowOff {
 		return
 	}
-	if cu := ps.heroCU(); ps.cam.Mode != input.CameraAim || cu == nil || !ps.cb.alive(cu) {
+	if cu := ps.heroCU(); cu == nil || !ps.cb.alive(cu) {
 		ps.bowLeave() // 0x42AD50 also leaves when the hero is dead (0x42D0E0)
+		return
+	}
+	if ps.cam.Mode == input.CameraFollow {
+		ps.cam.Mode = input.CameraAim
+	}
+	if ps.cam.Mode != input.CameraAim {
 		return
 	}
 	// A heading change from outside the look (the wall-slide turn, which in

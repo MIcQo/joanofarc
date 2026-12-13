@@ -281,7 +281,7 @@ func (ps *playSession) gameOver() {
 			ps.cb.toIdle(cu)
 		}
 	}
-	ps.bowLeave() // range mode ends: follow camera, hero shown (bow_aim.go)
+	ps.bowLeaveFor() // 0x6B8AF0 -> 0x42B6E0: range mode ends, follow camera, hero shown (bow_aim.go)
 	ps.queued, ps.combo = 0, ""
 	ps.audio.gameOverMusic(ps.scenario)
 	if ps.audio == nil && ps.silent != nil {

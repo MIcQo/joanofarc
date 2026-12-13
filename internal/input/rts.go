@@ -38,6 +38,58 @@ type OrderRequest struct {
 	Dests []UnitDest
 	// Deadline is how long the order lasts: 180 s [C, 0x44cfb0].
 	DeadlineMs int
+	// Kind is the 0x44AC60 classification of the right click (RTSKind*).
+	Kind int
+	// Arg is the task argument a of kind 6 (task 15): 1 when the engine's
+	// crew rows are full (mask-1 test of 0x44F750), filled by the engine.
+	Arg int
+}
+
+// Right-click kinds of 0x44AC60 / 0x440B30 (ctl +0x7D) [C: i56 Q4].
+const (
+	RTSKindGround = 0   // ground / ctl-move (task 12 / 19)
+	RTSKindAttack = 1   // hostile unit (task 13)
+	RTSKindItem   = 2   // attackable item (task 17)
+	RTSKindCrew   = 6   // crew a siege engine (task 15 per light infantry)
+	RTSKindJoin   = 7   // join the target leader's squad (0x44F750 squad branch)
+	RTSKindFollow = 8   // escort / follow (task 10)
+	RTSKindNone   = 9   // no order: cursor CASSTO00 and a refusal voice only
+	RTSKindWeapon = 10  // interactive large weapon (task 15)
+	RTSKindTalk   = 0xB // talk event 0x4EEF00(0x200, radius 100) at the hero
+)
+
+// RTSTalkRange is _DAT_009CF9C4 = 100.0, the kind 0xB reach.
+const RTSTalkRange float32 = 100
+
+// RTSUnitInfo is what the 0x44AC60 classifier reads of a unit. The zero value
+// makes every kind test fail (a dead, unknown unit).
+type RTSUnitInfo struct {
+	Alive         bool  // !0x42D0E0 (HP +0x135 >= 1 or +0x120 != 0)
+	Leader        bool  // 0x44A660 != 0: the unit leads a squad
+	Level         int   // +0x104
+	Side          int   // 0x509400
+	Talk          bool  // +0x2E9 != 0
+	Crew          bool  // +0x38C != 0: a siege engine that takes a crew
+	CrewOpen      bool  // 0x50D550(1) == 0 || 0x50D550(2) == 0 (a crew row not full) [S polarity]
+	LightInfantry bool  // +0x3B is ENGLISH_ / FRENCH_ / MER_LIGHT_INFANTRY (0x5270B0)
+	Class         int   // type +2 (0x42D0A0)
+	Group         int16 // +0x31
+	Pos           [3]float32
+}
+
+// RTSWorld answers the classifier's unit queries; the engine implements it.
+type RTSWorld interface {
+	// RTSUnit reports a unit by recno (false: invalid, 0x428B70 != 0).
+	RTSUnit(recno int32) (RTSUnitInfo, bool)
+	// ControlledHero is ctl[0], the unit under player control.
+	ControlledHero() int32
+}
+
+// RTSActionSink receives the kinds that are not task orders: 0xB (talk), 7
+// (join squad) and 9 (refusal). OrderSink implementations may also implement
+// it; Update never routes these kinds through IssueOrder.
+type RTSActionSink interface {
+	RTSAction(OrderRequest) bool
 }
 
 // OrderDeadlineMs is the order lifetime of a move order (now + 180000).
@@ -145,6 +197,9 @@ type RTS struct {
 	// Lookup resolves a selected unit for formation moves; nil disables
 	// formations (every unit goes to the click point).
 	Lookup func(int32) (UnitInfo, bool)
+	// World feeds the right-click kinds 0xB / 6 / 7 / 8 / 9; nil leaves only
+	// the hostile test, and a friendly unit then falls through to the ground.
+	World RTSWorld
 
 	dragging     bool
 	dragX, dragY float32
@@ -335,13 +390,12 @@ func (r *RTS) HeroHotkey(a Action) (int32, bool) {
 }
 
 // Order turns a right-click into an order request for the selection (h4 sec
-// 3.4): hostile unit -> 13, attackable item -> 17, interactive weapon -> 15,
-// friendly squad leader -> 10 (follow), else ground / friend -> 12 (19 with
-// ctrl) with a formation for several units. ok is false without a selection
-// or a valid target.
-// TODO(ghidra h4 sec 3.4): kinds 6/7/8 (squad reassignment onto a leader) and
-// 9/0xB (controlled hero) are not modelled; a friendly leader gets a follow
-// order and any other friend a move to its feet.
+// 3.4, i56 Q4): a unit under the cursor is classified by unitKind (0xB, 1, 6,
+// 8, 9, 7 in that order); an interactive weapon gives task 15, another item
+// task 17; otherwise (also a unit no kind matched, LAB_0044C25F) the ground
+// under the cursor (the unit's feet when the ray missed [PORT]) gives a move
+// 12 (19 with ctrl) with a formation for several units. ok is false without a
+// selection or a valid target.
 func (r *RTS) Order(p Pick, ctrl bool) (OrderRequest, bool) {
 	sel := r.Selection()
 	if len(sel) == 0 {
@@ -351,21 +405,143 @@ func (r *RTS) Order(p Pick, ctrl bool) (OrderRequest, bool) {
 	if ctrl {
 		move = TaskRTSMoveToCtrl
 	}
+	if p.Unit != nil {
+		if o, ok := r.unitKind(p.Unit, sel); ok {
+			return o, true
+		}
+	}
 	switch {
-	case p.Unit != nil && !p.Unit.Friendly && !p.Unit.Neutral:
-		return OrderRequest{Task: TaskRTSAttackUnit, Units: sel, Point: p.Unit.Pos, Target: p.Unit.Recno}, true
-	case p.Item != nil && p.Item.Interactive:
-		return OrderRequest{Task: TaskLargeWeaponPush, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true
-	case p.Item != nil:
-		return OrderRequest{Task: TaskRTSAttackItem, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true
-	case p.Unit != nil && p.Unit.Leader && !r.Selected[p.Unit.Recno]:
-		return OrderRequest{Task: TaskFollowUnit, Units: sel, Point: p.Unit.Pos, Target: p.Unit.Recno}, true
-	case p.Unit != nil:
-		return r.moveOrder(move, sel, p.Unit.Pos), true
+	case p.Unit == nil && p.Item != nil && p.Item.Interactive:
+		return OrderRequest{Task: TaskLargeWeaponPush, Kind: RTSKindWeapon, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true
+	case p.Unit == nil && p.Item != nil:
+		return OrderRequest{Task: TaskRTSAttackItem, Kind: RTSKindItem, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true
 	case p.OnMap:
 		return r.moveOrder(move, sel, p.Ground), true
+	case p.Unit != nil:
+		// [PORT] the port's ground ray can miss where a unit stands; the
+		// ground under it is its feet.
+		return r.moveOrder(move, sel, p.Unit.Pos), true
 	}
 	return OrderRequest{}, false
+}
+
+// unitKind is the unit branch of 0x44AC60 (scene node type 0xB) [C: i56 Q4,
+// dq 0x44AC60 l.386-512]. The selection is walked in slot order; units the
+// world does not know (0x428B70 != 0) are skipped.
+func (r *RTS) unitKind(t *ScreenUnit, sel []int32) (OrderRequest, bool) {
+	hostile := !t.Friendly && !t.Neutral // 0x5094D0
+	if r.World == nil {
+		if hostile {
+			return OrderRequest{Task: TaskRTSAttackUnit, Kind: RTSKindAttack, Units: sel, Point: t.Pos, Target: t.Recno}, true
+		}
+		return OrderRequest{}, false
+	}
+	w := r.World
+	tgt, ok := w.RTSUnit(t.Recno)
+	if !ok {
+		return OrderRequest{}, false
+	}
+	type selUnit struct {
+		id int32
+		u  RTSUnitInfo
+	}
+	var units []selUnit
+	for _, id := range sel {
+		if u, ok := w.RTSUnit(id); ok {
+			units = append(units, selUnit{id, u})
+		}
+	}
+	// 0xB: exactly one squad leader selected (0x4524C0 == 1), alive and the
+	// controlled hero; the target talks (+0x2E9), lives and is within 100.
+	leaders, leader := 0, selUnit{}
+	for _, s := range units {
+		if s.u.Leader {
+			leaders++
+			leader = s
+		}
+	}
+	if leaders == 1 && leader.u.Alive && leader.id == w.ControlledHero() && tgt.Talk && tgt.Alive &&
+		dist3(tgt.Pos, leader.u.Pos) <= RTSTalkRange {
+		return OrderRequest{Kind: RTSKindTalk, Units: []int32{leader.id}, Point: tgt.Pos, Target: t.Recno}, true
+	}
+	if hostile {
+		return OrderRequest{Task: TaskRTSAttackUnit, Kind: RTSKindAttack, Units: sel, Point: t.Pos, Target: t.Recno}, true
+	}
+	// 6: a siege engine with a free crew row and a selected live non-leader
+	// light infantry. 0x44F750 then orders every selected live light
+	// infantry onto it and drops them from the selection.
+	if tgt.Crew && tgt.CrewOpen {
+		var crew []int32
+		for _, s := range units {
+			if s.u.Alive && !s.u.Leader && s.u.LightInfantry {
+				crew = append(crew, s.id)
+			}
+		}
+		if len(crew) > 0 {
+			for _, id := range crew {
+				delete(r.Selected, id)
+			}
+			return OrderRequest{Task: TaskLargeWeaponPush, Kind: RTSKindCrew, Units: crew, Point: tgt.Pos, Target: t.Recno}, true
+		}
+	}
+	hero, _ := w.RTSUnit(w.ControlledHero())
+	same := tgt.Side == hero.Side // 0x509400(target) == 0x509400(ctl unit)
+	// 8: same side, target level >= 4 and another selected live unit of level
+	// >= 3; every selected live unit above level 2 follows (task 10).
+	if same && tgt.Level > 3 {
+		found := false
+		for _, s := range units {
+			if s.u.Alive && s.u.Level > 2 && s.id != t.Recno {
+				found = true
+				break
+			}
+		}
+		if found {
+			var f []int32
+			for _, s := range units {
+				if s.u.Alive && s.u.Level > 2 && s.id != t.Recno { // [H] the target does not follow itself
+					f = append(f, s.id)
+				}
+			}
+			return OrderRequest{Task: TaskFollowUnit, Kind: RTSKindFollow, Units: f, Point: tgt.Pos, Target: t.Recno}, true
+		}
+	}
+	// 9: another side, or the target leads no squad.
+	if !same || !tgt.Leader {
+		return OrderRequest{Kind: RTSKindNone, Target: t.Recno}, true
+	}
+	// 7: walking the selection, a unit above level 2 refuses; the first live
+	// non-leader other than the target, of class not 8/9 and another group,
+	// accepts. The candidates (0x44F750 count) are every such unit [S].
+	ok7 := false
+	for _, s := range units {
+		if s.u.Level > 2 {
+			break
+		}
+		if joinable(s.id, s.u, t.Recno, tgt) {
+			ok7 = true
+			break
+		}
+	}
+	if ok7 {
+		var c []int32
+		for _, s := range units {
+			if s.u.Level <= 2 && joinable(s.id, s.u, t.Recno, tgt) {
+				c = append(c, s.id)
+			}
+		}
+		return OrderRequest{Kind: RTSKindJoin, Units: c, Point: tgt.Pos, Target: t.Recno}, true
+	}
+	return OrderRequest{}, false
+}
+
+func joinable(id int32, u RTSUnitInfo, tid int32, t RTSUnitInfo) bool {
+	return u.Alive && !u.Leader && id != tid && u.Class != 8 && u.Class != 9 && u.Group != t.Group
+}
+
+func dist3(a, b [3]float32) float32 {
+	dx, dy, dz := float64(a[0]-b[0]), float64(a[1]-b[1]), float64(a[2]-b[2])
+	return float32(math.Sqrt(dx*dx + dy*dy + dz*dz))
 }
 
 func (r *RTS) moveOrder(task int, sel []int32, pt [3]float32) OrderRequest {
@@ -479,6 +655,13 @@ func (r *RTS) Update(f *Frame, mouseDown bool, units []ScreenUnit, pick Pick, si
 	}
 	o, ok := r.Order(pick, f.Ctrl)
 	if !ok {
+		return OrderRequest{}, false
+	}
+	switch o.Kind {
+	case RTSKindTalk, RTSKindJoin, RTSKindNone: // not task orders: never a move
+		if as, ok := sink.(RTSActionSink); ok && as.RTSAction(o) {
+			return o, true
+		}
 		return OrderRequest{}, false
 	}
 	if sink != nil && !sink.IssueOrder(o) {

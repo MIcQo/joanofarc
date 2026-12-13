@@ -332,7 +332,7 @@ func TestComboKnownScrollAt(t *testing.T) {
 	if m.KnownScrollAt(0) != 0 || m.KnownScrollAt(10000) != 15 {
 		t.Fatalf("clamps: %d %d", m.KnownScrollAt(0), m.KnownScrollAt(10000))
 	}
-	if mid := m.KnownScrollAt(105 + 140); mid < 6 || mid > 9 {
+	if mid := m.KnownScrollAt(105 + 140); mid != 13 { // 0x62D2F0 on the 214 px band from y 136
 		t.Fatalf("middle %d", mid)
 	}
 	m.Known = m.Known[:5]

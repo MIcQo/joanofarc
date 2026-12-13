@@ -398,7 +398,7 @@ func boomAdjust(p input.Pose, fwd [3]float32, l float32, n [3]float32, world boo
 // camera near (4.0), far = the active far clip +0x48, which 0x6141A0 copies
 // from +0x4C; the RTS entry 0x43F940 sets the view distance to 8000.0 and the
 // fog clamp off (0x6169D0(0)), so 0x5634E0 sets +0x4C = 8000.
-// [H] The sector-cell pre-cull (0x5EF610 cells against the six planes) is
+// [PORT] The sector-cell pre-cull (0x5EF610 cells against the six planes) is
 // left out: a body is tested by its own sphere only. Only the static stage
 // objects are tested (the port's TranslucentProps); script-created world
 // items with CanTransparent are not.

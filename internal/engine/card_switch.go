@@ -16,7 +16,7 @@ import (
 // left press in the world rect on a unit whose ranking +0x104 is above 3
 // makes the card show that unit; the inventory page is forced (0x6F7F20(1))
 // only when the unit is not a party hero (0x42FF90 == 0, 0x6F7780
-// l.99-106; [H] heroTypeCodes stands in for the run-time table 0x9F861C).
+// l.99-106; heroTypeCodes is the static table 0x9F861C [C i56 row 3]).
 // The unit is picked by 0x6FFD90 (this = 0xA4D618, the HUD), which is not a
 // world pick: it tests the hero-strip portraits (ui.HeroPortraitAt), so only
 // a press on a strip portrait switches the card [C: 0x6FFD90, dis 0x6F7B1A].

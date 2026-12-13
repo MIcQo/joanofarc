@@ -42,6 +42,9 @@ type missionActor struct {
 	// hand is the shot arrow in the hand (slot A during a shot, 0x7C7AB0;
 	// hero_shot_swap.go), nil when none.
 	hand *unitWeapon
+	// drawn: the last render cull kept the actor (its draw 0x5AD060 steps
+	// the looping-clip emitters, particles.go).
+	drawn bool
 }
 
 // unitWeapon is one attached item model (rigid .SMO or skinned .AM1).
@@ -404,10 +407,12 @@ func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.Render
 // culledPlanes is planes without the units cull reports off screen.
 func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCull) []rendering.RenderPlane {
 	for _, a := range mp.actors {
+		a.drawn = false
 		if mp.modelHidden != nil && mp.modelHidden(int(a.recno)) {
 			continue
 		}
-		if !cull.unit(a) {
+		a.drawn = cull.unit(a)
+		if !a.drawn {
 			continue // off screen: not posed (nothing in play reads the pose)
 		}
 		pose := a.anim.Pose() // sampled once per frame for the skin and the weapons
@@ -424,7 +429,8 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 		if mp.corpseAlpha != nil {
 			if al := mp.corpseAlpha(int(a.recno)); al < 255 {
 				// Fading corpse: vertex alpha scales the diffuse; the alpha test
-				// uses the soft reference so the fade is not cut at 0x80 [H].
+				// uses the soft reference so the fade is not cut at 0x80
+				// (material flags |= 0x100 -> ALPHAREF 4) [S i56 row 16].
 				for i := first; i < len(out); i++ {
 					d := out[i].Diffuse
 					if d == ([4]float32{}) {

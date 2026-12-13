@@ -10,6 +10,7 @@ import (
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/rules"
 	"joanofarc/internal/world"
 )
 
@@ -18,7 +19,7 @@ import (
 // structure.Set whose recnos are the item recnos of the mission build (every
 // gameplay object of the stage files in order, stageObjectItems; the fresh
 // save renumbers around the classes it cannot write, so the two differ on
-// maps with walls or kegs [H]). Melee swings and
+// maps with walls or kegs [PORT]). Melee swings and
 // arrows of the combat sim post their events to it; the gate and wall script
 // built-ins read and write the same structures through the script host.
 //
@@ -93,7 +94,7 @@ func (cb *combatSim) attachStructures(vf *vfs.FS) {
 	} else {
 		set = buildStructures(vf, cb.ps.mp.world)
 	}
-	cb.structs = set
+	cb.structs, cb.vf = set, vf
 	cb.ladders = buildLadders(vf, cb.ps.mp.world) // ladder_play.go
 	set.MissionID = cb.ps.scenario
 	set.GatewayBlocked = cb.gatewayBlocked
@@ -118,30 +119,51 @@ func (cb *combatSim) attachStructures(vf *vfs.FS) {
 }
 
 // kegUnitBlast is the unit half of a keg explosion: 0x4EEF00(0x4000, units,
-// source kind 2 = the keg item, radius 200) reaches 0x75D540, whose 0x4000
-// branch runs 0x505650(keg) on each unit [C: dq 0x48FA50, 0x75D540 l.201,
-// 0x505650]. 0x505650 returns 0 for a dead victim, actions 0x2A, 0x1E-0x21,
-// 0x53, 0x29, 0x40-0x42, 0x4E and a running invincibility timer; otherwise
-// a non-zero item damage 0x49D5F0 adds 10 to +0x2DF. Only that bump is
-// modelled: the HP loss of 0x49D5F0, the knock-down / 0x4E reaction and the
-// auto-heal that follow stay with the counted KegBlasts [H]; the area test is
-// a 3D distance <= radius [H] and the damage is non-zero when the keg's item
-// damage (+0x72) is [H: the 0x510F10 factor is taken as non-zero].
+// source kind 2 = the keg item, radius 200) reaches the event walk 0x4EF090,
+// which takes units by recno from the highest down, only those whose type
+// mask +0x11C has 0x4000 (TRIGGER_EXPLOSIVE_KEG_ATTACK), inside planar
+// d^2 <= r^2 and |dz| <= r, and runs 0x75D540's 0x4000 branch 0x505650(keg)
+// on each [C: i56 D12; dq 0x48FA50, 0x75D540 l.201, 0x505650]. 0x505650
+// returns 0 for a dead victim, actions 0x2A, 0x1E-0x21, 0x53, 0x29,
+// 0x40-0x42, 0x4E, a running invincibility timer or a keg item with +0x82
+// == 0; otherwise a non-zero item damage 0x49D5F0 = +0x72 x factor (1.0
+// without equipment, else (100 - 0x497E10(0x16)) x 0.01) adds 10 to +0x2DF.
+// Only that bump is modelled: the HP loss of 0x49D5F0, the knock-down / 0x4E
+// reaction and the auto-heal that follow stay with the counted KegBlasts
+// [PORT]. Not modelled [PORT]: the box test of collision kind 2 types
+// (0x60D6B0, as shotAreaUnits), the walk's stop when 0x75D540 returns 2,
+// and the keg's +0x82 flag (taken as set).
 func (cb *combatSim) kegUnitBlast(pos [3]float32, r float32, dmg int) {
 	if dmg <= 0 || cb.onBlast == nil {
 		return
 	}
-	for _, v := range cb.units {
-		if !cb.alive(v) || v.invinc > 0 || kegImmuneAction(v.action) {
+	for i := len(cb.order) - 1; i >= 0; i-- {
+		v := cb.units[cb.order[i]]
+		if v == nil || !cb.alive(v) || v.invinc > 0 || kegImmuneAction(v.action) || cb.trigMask(v)&kegTrigger == 0 {
 			continue
 		}
 		p := cb.pos(v)
 		dx, dy, dz := p[0]-pos[0], p[1]-pos[1], p[2]-pos[2]
-		if dx*dx+dy*dy+dz*dz > r*r {
+		if dx*dx+dy*dy > r*r || dz > r || dz < -r {
+			continue
+		}
+		if float32(dmg)*cb.kegFactor(v) == 0 {
 			continue
 		}
 		cb.onBlast(v)
 	}
+}
+
+// kegTrigger is TRIGGER_EXPLOSIVE_KEG_ATTACK, the event bit of a keg blast.
+const kegTrigger = 0x4000
+
+// kegFactor is the 0x510F10 factor of 0x49D5F0 for a keg: 1.0 without an
+// equipment object (+0x1C1 == 0), else (100 - DAMAGE_SUSTAIN fold) x 0.01.
+func (cb *combatSim) kegFactor(v *cunit) float32 {
+	if cb.equipment(v) == nil {
+		return 1
+	}
+	return float32(100-cb.guarded(v, rules.EnhDamageSustain)) * 0.01
 }
 
 // kegImmuneAction are the actions 0x505650 answers 0 for.

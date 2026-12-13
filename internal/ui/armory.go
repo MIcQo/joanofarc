@@ -10,9 +10,10 @@ package ui
 // Texts (all black): ARMORY 2 at y 64 (Goudy_bold_18), the item name at y 100
 // (Goudy_bold_48), the ITEM_DES\<DetailDescriptionFileName> text in
 // (52,292)-(459,451) (Goudy_20) and the expanded Description in
-// (52,464)-(459,595) (Goudy_18). [C: 0x6BA4B0, 0x6BB420] the 3-D item preview (viewport
-// (512,192)-(991,671)) and the 3500 px/s slides are not ported; the two
-// centred lines use the canvas width as their box.
+// (52,464)-(459,595) (Goudy_18). The 3500 px/s slides are ArmorySlide
+// (facslide.go). [C: 0x6BA4B0, 0x6BB420] the 3-D item preview (viewport
+// (512,192)-(991,671)) is not ported; the two centred lines use the canvas
+// width as their box.
 
 // Armory table, fonts and button id.
 const (
@@ -32,9 +33,11 @@ type ArmoryModel struct {
 	Desc   string // ITEM_DES\ file text, " " when none
 	Effect string // ItemDescText at the item's level
 	Hover  string
+	// Slide is the open / close animation; nil draws every widget at rest.
+	Slide *ArmorySlide
 }
 
-// ArmoryButtons is the BACK TO MISSION button (Esc closes too).
+// ArmoryButtons is the BACK TO MISSION button (Esc closes too) at rest.
 func ArmoryButtons(a Assets, l Layout) []Button {
 	return []Button{{ID: ArmoryBack, Rect: Rect{(l.W - armoryBtnW) / 2, 712, armoryBtnW, armoryBtnH}, Label: a.String("ARMORY", 3)}}
 }
@@ -42,10 +45,14 @@ func ArmoryButtons(a Assets, l Layout) []Button {
 // BuildArmory draws the screen.
 func BuildArmory(a Assets, l Layout, m *ArmoryModel) *DrawList {
 	out := &DrawList{}
+	left, bottom, alpha := m.Slide.offsets()
 	out.Sprite(3, TableArmory, "bg1", 0, 0)
 	out.Sprite(3, TableArmory, "bg2", 0, 0)
+	s := len(out.Cmds)
 	out.Sprite(3, TableArmory, "frame_bg", 28, 248)
 	out.Sprite(3, TableArmory, "frame", 28, 248)
+	out.adjust(s, len(out.Cmds), left, 0, alpha)
+	s = len(out.Cmds)
 	tw, aw := 396, 68
 	if r, ok := a.Sprite(TableArmory, "title"); ok {
 		tw = r.Width
@@ -64,13 +71,23 @@ func BuildArmory(a Assets, l Layout, m *ArmoryModel) *DrawList {
 	out.Text(3, FontScreenBody, title, x, 11, facBlack)
 	out.Sprite(3, TableArmory, "l_arrow", x-2-aw, 13)
 	out.Sprite(3, TableArmory, "r_arrow", x+2+w, 13)
+	out.adjust(s, len(out.Cmds), 0, 0, alpha)
+	s = len(out.Cmds)
 	out.Sprite(3, TableArmory, "longbar", 0, 712)
+	out.adjust(s, len(out.Cmds), bottom, 0, alpha)
+	s = len(out.Cmds)
 	out.Sprite(3, TableArmory, "fancybar", 156, 236)
 	out.BoxText(3, FontScreenBoldBlack, a.String("ARMORY", 4), 156, 236, 355, 271, facBlack)
+	out.adjust(s, len(out.Cmds), left, 0, alpha)
+	s = len(out.Cmds)
 	out.TextBox(3, FontArmoryHead, a.String("ARMORY", 2), 0, 64, l.W, AlignCenter, facBlack)
 	out.TextBox(3, FontArmoryName, m.Name, 0, 100, l.W, AlignCenter, facBlack)
+	out.adjust(s, len(out.Cmds), 0, 0, alpha)
+	s = len(out.Cmds)
 	out.TextBoxEx(3, FontArmoryDesc, m.Desc, 52, 292, 459-52, AlignLeft, facBlack, 0, 0)
 	out.TextBoxEx(3, FontArmoryEff, m.Effect, 52, 464, 459-52, AlignLeft, facBlack, 0, 0)
+	out.adjust(s, len(out.Cmds), left, 0, alpha)
+	s = len(out.Cmds)
 	for _, b := range ArmoryButtons(a, l) {
 		c := White
 		if b.ID == m.Hover {
@@ -78,5 +95,6 @@ func BuildArmory(a Assets, l Layout, m *ArmoryModel) *DrawList {
 		}
 		out.BoxText(3, FontScreenBody, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, c)
 	}
+	out.adjust(s, len(out.Cmds), bottom, 0, alpha)
 	return out
 }

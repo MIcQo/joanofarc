@@ -141,8 +141,9 @@ func ChooseGait(pathLength float32, wkDist int) Gait {
 
 // PathLength3D is the 0x505DD0 path length +0x40E: the sum of
 // sqrt(dx²+dy²+dz²) over consecutive nodes [C: dis 0x506112-0x5061D8]
-// (float accumulation; the port's node list starts at the unit, [H] whether
-// the original list holds the start point).
+// (float accumulation). The node list starts at the unit, as the original's:
+// accessor 0x66E8D0 index 0 is the stored start +0x1D (0x66E640, the unit
+// position), the nodes follow in reverse storage [S i56 D30].
 func PathLength3D(pts [][3]float32) float32 {
 	var l float32
 	for i := 1; i < len(pts); i++ {

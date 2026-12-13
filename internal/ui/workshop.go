@@ -14,9 +14,10 @@ import (
 // at (36, 104 + 100*i), the detail pane at (635, 91), BUILD (651,702), CANCEL
 // (814,702) and HELP (38,702), all 156 x 44. All sprites are in table
 // BARRACK except the ICON_1 / ICON_2 frames (MESSAGE) and the arrows
-// (COMMELE2). [C: 0x6ECE80 l.53-63, 0x6EC480 l.50-63] the slide animations (rows from y -100 and the pane from
-// x 1024 at 3500 px/s, the hovered row's portrait and arrows by 76 px at
-// 300 px/s) are not played: everything is drawn at its resting position.
+// (COMMELE2). The slides (rows from y -100 and the pane from x 1024 at
+// 3500 px/s, the hovered row's portrait and arrows by 76 px at 300 px/s) are
+// FacSlide (facslide.go) [C: 0x6ECE80 l.53-63, 0x6EC480 l.50-63]; a nil slide
+// draws the settled screen.
 
 // Shared tables and geometry of the barrack and workshop screens.
 const (
@@ -80,13 +81,14 @@ func FacHoverRow(n int, x, y float32) int {
 }
 
 // facRowButtons are the add / remove arrows of n rows (the hovered row's
-// arrows rest at x 568, the others at 492) and the bottom buttons.
-func facRowButtons(n, hoverRow int, okLabel, cancelLabel string) []Button {
+// arrows rest at x 568, the others at 492; with a slide, where the arrow
+// widgets are now) and the bottom buttons.
+func facRowButtons(n, hoverRow int, okLabel, cancelLabel string, sl *FacSlide) []Button {
 	var bs []Button
 	for i := 0; i < n; i++ {
-		x := facArrowX
-		if i == hoverRow {
-			x = facArrowHover
+		_, x, _, _ := sl.hoverWidgets(i, hoverRow)
+		if sl == nil && i != hoverRow {
+			x = facArrowX
 		}
 		y := facRowY0 + facRowPitch*i
 		bs = append(bs,
@@ -99,11 +101,14 @@ func facRowButtons(n, hoverRow int, okLabel, cancelLabel string) []Button {
 }
 
 // facDrawRows draws the row frames (0x6EE210 / 0x6C0C00: I_OT, I_OV when
-// hovered, graybar, the four grey labels at y+48), the portrait slot and the
-// arrows.
-func facDrawRows(out *DrawList, n, hoverRow int, labels [4]string, hover string, pressed bool) {
+// hovered, graybar, the four grey labels at y+48) and the hover widgets
+// (ia_ov frame and arrows, hidden while transparent). The frame follows the
+// slot widget's slide and alpha.
+func facDrawRows(out *DrawList, n, hoverRow int, labels [4]string, hover string, pressed bool, sl *FacSlide) {
 	for i := 0; i < n; i++ {
 		x, y := facRowX, facRowY0+facRowPitch*i
+		dy, ra := sl.rowShift(i)
+		s := len(out.Cmds)
 		spr := "i_ot"
 		if i == hoverRow {
 			spr = "i_ov"
@@ -113,15 +118,49 @@ func facDrawRows(out *DrawList, n, hoverRow int, labels [4]string, hover string,
 		for k, dx := range [4]int{96, 200, 304, 408} {
 			out.Text(3, FontFacLabel, labels[k], x+dx, y+48, facGrey)
 		}
-		px, ax := facPortraitX, facArrowX
-		if i == hoverRow {
-			px, ax = facPortraitHover, facArrowHover
+		out.adjust(s, len(out.Cmds), 0, dy, ra)
+		px, ax, pa, aa := sl.hoverWidgets(i, hoverRow)
+		if pa > 0 {
+			s = len(out.Cmds)
+			out.Sprite(3, TableBarrack, "ia_ov", px, y)
+			out.adjust(s, len(out.Cmds), 0, 0, pa)
 		}
-		out.Sprite(3, TableBarrack, "ia_ov", px, y)
-		add, del := facAdd+strconv.Itoa(i), facDel+strconv.Itoa(i)
-		out.Sprite(3, TableCommon2, "aw_r"+stateOf(add, hover, pressed).suffix(), ax, y+facAddDY)
-		out.Sprite(3, TableCommon2, "aw_l"+stateOf(del, hover, pressed).suffix(), ax, y+facDelDY)
+		if aa > 0 {
+			s = len(out.Cmds)
+			add, del := facAdd+strconv.Itoa(i), facDel+strconv.Itoa(i)
+			out.Sprite(3, TableCommon2, "aw_r"+stateOf(add, hover, pressed).suffix(), ax, y+facAddDY)
+			out.Sprite(3, TableCommon2, "aw_l"+stateOf(del, hover, pressed).suffix(), ax, y+facDelDY)
+			out.adjust(s, len(out.Cmds), 0, 0, aa)
+		}
 	}
+}
+
+// facDrawContent is the content pass (0x6EA310 / 0x6BDEA0): content(i, x, y)
+// draws row i at its resting origin and follows the slot's slide and alpha.
+func facDrawContent(out *DrawList, n int, sl *FacSlide, content func(i, x, y int)) {
+	for i := 0; i < n; i++ {
+		dy, ra := sl.rowShift(i)
+		s := len(out.Cmds)
+		content(i, facRowX, facRowY0+facRowPitch*i)
+		out.adjust(s, len(out.Cmds), 0, dy, ra)
+	}
+}
+
+// facPaneDraw runs draw (the pane and its content at the resting pane origin)
+// and applies the pane's slide and alpha.
+func facPaneDraw(out *DrawList, sl *FacSlide, draw func()) {
+	dx, a := sl.paneShift()
+	s := len(out.Cmds)
+	draw()
+	out.adjust(s, len(out.Cmds), dx, 0, a)
+}
+
+// facFaded runs draw (widgets that only fade with the pane) with the pane alpha.
+func facFaded(out *DrawList, sl *FacSlide, draw func()) {
+	_, a := sl.paneShift()
+	s := len(out.Cmds)
+	draw()
+	out.adjust(s, len(out.Cmds), 0, 0, a)
 }
 
 // facDrawButton is 0x6ED650 / 0x6C0570 (B_OT / B_OV / B_DW, the CHECK icon
@@ -187,6 +226,8 @@ type WorkshopModel struct {
 	Hover                            string
 	HoverRow                         int // -1 none
 	Pressed                          bool
+	// Slide is the open / close animation (nil: drawn settled).
+	Slide *FacSlide
 }
 
 // NewWorkshop is the open 0x6EA020: Total = sum of the built counters, the
@@ -279,7 +320,7 @@ func WorkshopButtons(a Assets, l Layout, m *WorkshopModel) []Button {
 	if m.Help != nil {
 		return PopupButtons(a, l, m.Help)
 	}
-	bs := facRowButtons(len(m.Rows), m.HoverRow, a.String("WORKSHOP", 1), a.String("WORKSHOP", 2))
+	bs := facRowButtons(len(m.Rows), m.HoverRow, a.String("WORKSHOP", 1), a.String("WORKSHOP", 2), m.Slide)
 	return append(bs, Button{ID: FacHelp, Rect: Rect{facHelpX, facBtnY, facBtnW, facBtnH}, Label: a.String("WORKSHOP", 18)})
 }
 
@@ -288,21 +329,9 @@ func BuildWorkshop(a Assets, l Layout, m *WorkshopModel) *DrawList {
 	out := &DrawList{}
 	out.Sprite(3, TableBarrack, "bg", 0, 0)
 	labels := [4]string{a.String("WORKSHOP", 8), a.String("WORKSHOP", 9), a.String("WORKSHOP", 10), a.String("WORKSHOP", 11)}
-	facDrawRows(out, len(m.Rows), m.HoverRow, labels, m.Hover, m.Pressed)
-	workshopPane(out, a, m)
-	for _, b := range WorkshopButtonsNoHelp(a, m) {
-		switch b.ID {
-		case FacOK:
-			facDrawButton(out, b, "b", "check", m.Hover, m.Pressed)
-		case FacCancel:
-			facDrawButton(out, b, "b", "cross", m.Hover, m.Pressed)
-		case FacHelp:
-			facDrawButton(out, b, "h", "", m.Hover, m.Pressed)
-		}
-	}
 	word := WorkshopWord(a, m.Mode)
-	for i, r := range m.Rows {
-		x, y := facRowX, facRowY0+facRowPitch*i
+	content := func(i, x, y int) {
+		r := m.Rows[i]
 		out.Text(3, FontFacRow, r.Name+" ("+strconv.Itoa(m.Cost(i))+" "+word+")", x+96, y+16, White)
 		facIconFrame(out, TableBarrack, workshopIcon("l_", r.Code), x+16, y+16)
 		// Attack pips: Dexterity per 5 (max 5) for melee, per 20 for ranged
@@ -324,43 +353,60 @@ func BuildWorkshop(a Assets, l Layout, m *WorkshopModel) *DrawList {
 		}
 		out.Text(3, FontFacLabel, kind, x+408, y+64, facBlack)
 	}
-	px, py := facPaneX, facPaneY
-	out.TextBoxEx(3, FontFacRow, m.Location, px+22, py+42, 338-22, AlignLeft, White, 2, 0)
-	out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Pending)+" "+word, px+22, py+436, 338-22, AlignLeft, White, 2, 0)
-	heading := a.String("WORKSHOP", 15)
-	if m.Mode == 0 {
-		heading = a.String("WORKSHOP", 3)
-	}
-	out.Text(3, FontFacRow, heading, px+23, py+480, facGrey)
-	icon := workshopFundIcon(m.Mode)
-	out.Sprite(3, TableBarrack, icon, px+256, py+388)
-	out.Sprite(3, TableBarrack, icon, px+256, py+468)
-	out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Budget)+" "+word, px+22, py+516, 338-22, AlignLeft, White, 2, 0)
-	// Slots: built (n_), wanted (r_), then empty frames up to the capacity,
-	// four per line at y +157, +237, +317.
-	slot := 0
-	put := func(icon string) {
-		if slot >= 12 {
-			return
+	facDrawRows(out, len(m.Rows), m.HoverRow, labels, m.Hover, m.Pressed, m.Slide)
+	facPaneDraw(out, m.Slide, func() { workshopPane(out, a, m) })
+	facFaded(out, m.Slide, func() {
+		for _, b := range WorkshopButtonsNoHelp(a, m) {
+			switch b.ID {
+			case FacOK:
+				facDrawButton(out, b, "b", "check", m.Hover, m.Pressed)
+			case FacCancel:
+				facDrawButton(out, b, "b", "cross", m.Hover, m.Pressed)
+			case FacHelp:
+				facDrawButton(out, b, "h", "", m.Hover, m.Pressed)
+			}
 		}
-		sx := px + facSlotX + facSlotPitch*(slot%4)
-		sy := py + 157 + 80*(slot/4)
-		facIconFrame(out, TableBarrack, icon, sx, sy)
-		slot++
-	}
-	for _, r := range m.Rows {
-		for k := 0; k < r.Built; k++ {
-			put(workshopIcon("n_", r.Code))
+	})
+	facDrawContent(out, len(m.Rows), m.Slide, content)
+	facPaneDraw(out, m.Slide, func() {
+		px, py := facPaneX, facPaneY
+		out.TextBoxEx(3, FontFacRow, m.Location, px+22, py+42, 338-22, AlignLeft, White, 2, 0)
+		out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Pending)+" "+word, px+22, py+436, 338-22, AlignLeft, White, 2, 0)
+		heading := a.String("WORKSHOP", 15)
+		if m.Mode == 0 {
+			heading = a.String("WORKSHOP", 3)
 		}
-	}
-	for _, r := range m.Rows {
-		for k := 0; k < r.Wanted; k++ {
-			put(workshopIcon("r_", r.Code))
+		out.Text(3, FontFacRow, heading, px+23, py+480, facGrey)
+		icon := workshopFundIcon(m.Mode)
+		out.Sprite(3, TableBarrack, icon, px+256, py+388)
+		out.Sprite(3, TableBarrack, icon, px+256, py+468)
+		out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Budget)+" "+word, px+22, py+516, 338-22, AlignLeft, White, 2, 0)
+		// Slots: built (n_), wanted (r_), then empty frames up to the capacity,
+		// four per line at y +157, +237, +317.
+		slot := 0
+		put := func(icon string) {
+			if slot >= 12 {
+				return
+			}
+			sx := px + facSlotX + facSlotPitch*(slot%4)
+			sy := py + 157 + 80*(slot/4)
+			facIconFrame(out, TableBarrack, icon, sx, sy)
+			slot++
 		}
-	}
-	for slot < m.Capacity && slot < 12 {
-		put("")
-	}
+		for _, r := range m.Rows {
+			for k := 0; k < r.Built; k++ {
+				put(workshopIcon("n_", r.Code))
+			}
+		}
+		for _, r := range m.Rows {
+			for k := 0; k < r.Wanted; k++ {
+				put(workshopIcon("r_", r.Code))
+			}
+		}
+		for slot < m.Capacity && slot < 12 {
+			put("")
+		}
+	})
 	if m.Help != nil {
 		out.Append(BuildPopup(a, l, m.Help))
 	}
@@ -369,7 +415,7 @@ func BuildWorkshop(a Assets, l Layout, m *WorkshopModel) *DrawList {
 
 // WorkshopButtonsNoHelp is WorkshopButtons ignoring the popup (the screen's own buttons).
 func WorkshopButtonsNoHelp(a Assets, m *WorkshopModel) []Button {
-	return WorkshopButtons(a, Default, &WorkshopModel{Rows: m.Rows, HoverRow: m.HoverRow})
+	return WorkshopButtons(a, Default, &WorkshopModel{Rows: m.Rows, HoverRow: m.HoverRow, Slide: m.Slide})
 }
 
 // workshopPane is 0x6EE790: FRAME, the four title bars with WORKSHOP 12, 13,

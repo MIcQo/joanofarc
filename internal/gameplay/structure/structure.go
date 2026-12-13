@@ -153,6 +153,7 @@ type Proto struct {
 	Levels           []resources.ObjectLevel // entry i = level i+1
 	Model            string
 	Width, Height    int
+	HasBox           bool  // T+0x1C5 HasBoundingBox (gates: a nav box, no sight quads)
 	Damage           int32 // item +0x72 (.pro Damage): the d of a keg blast
 	OpenWithInteract bool  // T+0x25E (BOX)
 	ModifyCamera     bool  // T+0x1E0: blocks the camera boom (0x424010)
@@ -169,7 +170,7 @@ func NewProto(t resources.ObjectType, class int) *Proto {
 	p := &Proto{
 		TypeID: t.ID, Dir: protoDir(t.Code), Class: class, Struction: StructionID(t.Proto.StructionType),
 		HP: int32(t.Proto.HP), NotBlock: t.Proto.NotBlock != 0, NeedKey: t.Proto.NeedKey,
-		Levels: t.Proto.Levels, Model: t.Proto.Model, Width: t.Proto.Width, Height: t.Proto.Height,
+		Levels: t.Proto.Levels, Model: t.Proto.Model, Width: t.Proto.Width, Height: t.Proto.Height, HasBox: t.Proto.HasBoundingBox != 0,
 		Damage: int32(t.Damage), OpenWithInteract: t.OpenWithInteract, ModifyCamera: t.ModifyCamera,
 		Sound: t.Proto.Sound, Sound2: t.Proto.Sound2, Sound3: t.Proto.Sound3,
 	}

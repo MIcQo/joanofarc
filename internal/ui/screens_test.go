@@ -81,10 +81,17 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 	if len(db) != 3 || db[0].Rect != (Rect{162, 664 - 48, 200, 30}) || db[1].Rect.X != 412 || db[2].Rect.X != 662 {
 		t.Fatalf("debrief buttons %+v", db)
 	}
-	// 2D VIEW / HELP [H page]: 387 / 537, 100x30.
-	vh := BriefButtons(a, &BriefModel{Show2DHelp: true})
-	if len(vh) != 2 || vh[0].Rect != (Rect{387, 664, 100, 30}) || vh[1].Rect != (Rect{537, 664, 100, 30}) {
-		t.Fatalf("2D VIEW / HELP %+v", vh)
+	// Page 5 (battleground): 2D VIEW at 387, BACK moved to 537, no HELP; page 9
+	// (siege): BACK moved to 387, HELP at 537 [C: i56 D38]. BACK stays.
+	vh := BriefButtons(a, &BriefModel{Tab: TabBattleground})
+	if len(vh) != 2 || vh[0].ID != BriefView2D || vh[0].Rect != (Rect{387, 664, 100, 30}) ||
+		vh[1].ID != BriefBack || vh[1].Rect != (Rect{537, 664, 100, 30}) {
+		t.Fatalf("page 5 buttons %+v", vh)
+	}
+	sg := BriefButtons(a, &BriefModel{HelpOnly: true})
+	if len(sg) != 2 || sg[0].ID != BriefBack || sg[0].Rect != (Rect{387, 664, 100, 30}) ||
+		sg[1].ID != BriefHelp || sg[1].Rect != (Rect{537, 664, 100, 30}) {
+		t.Fatalf("page 9 buttons %+v", sg)
 	}
 	if id, ok := HitButton(bs, 100, 220-48+40+5); !ok || id != "row1" {
 		t.Fatalf("row hit: %q", id)

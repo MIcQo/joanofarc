@@ -11,7 +11,8 @@ import (
 // those functions]. Up to six rows (the recruit list of the facility) with
 // the workshop geometry (workshop.go), RECRUIT / CANCEL at the bottom, no
 // help. The six French slots are hard-coded: a row's slot is found by its
-// unit type code. [C: 0x6BFE00] the slides are not played (see workshop.go).
+// unit type code. The slides are FacSlide with six slots [C: 0x6BFE00,
+// facslide.go].
 
 // BarrackSlotTypes are the six slots of 0x6BDC00 / 0x6BF630.
 var BarrackSlotTypes = [6]string{"FRENCH_LIGHT_INFANTRY", "FRENCH_HEAVY_INFANTRY", "FRENCH_MACEMAN",
@@ -65,6 +66,8 @@ type BarrackModel struct {
 	Hover      string
 	HoverRow   int
 	Pressed    bool
+	// Slide is the open / close animation (nil: drawn settled).
+	Slide *FacSlide
 }
 
 // NewBarrack is the open 0x6BDA00.
@@ -119,7 +122,7 @@ func (m *BarrackModel) Remove(i int) bool {
 
 // BarrackButtons are the row arrows, RECRUIT and CANCEL.
 func BarrackButtons(a Assets, m *BarrackModel) []Button {
-	return facRowButtons(len(m.Rows), m.HoverRow, a.String("BARRACK", 1), a.String("BARRACK", 2))
+	return facRowButtons(len(m.Rows), m.HoverRow, a.String("BARRACK", 1), a.String("BARRACK", 2), m.Slide)
 }
 
 // BuildBarrack draws the screen.
@@ -127,19 +130,9 @@ func BuildBarrack(a Assets, l Layout, m *BarrackModel) *DrawList {
 	out := &DrawList{}
 	out.Sprite(3, TableBarrack, "bg", 0, 0)
 	labels := [4]string{a.String("BARRACK", 7), a.String("BARRACK", 8), a.String("BARRACK", 9), a.String("BARRACK", 10)}
-	facDrawRows(out, len(m.Rows), m.HoverRow, labels, m.Hover, m.Pressed)
-	barrackPane(out, a, m)
-	for _, b := range BarrackButtons(a, m) {
-		switch b.ID {
-		case FacOK:
-			facDrawButton(out, b, "b", "check", m.Hover, m.Pressed)
-		case FacCancel:
-			facDrawButton(out, b, "b", "cross", m.Hover, m.Pressed)
-		}
-	}
 	gold := a.String("BARRACK", 3)
-	for i, r := range m.Rows {
-		x, y := facRowX, facRowY0+facRowPitch*i
+	content := func(i, x, y int) {
+		r := m.Rows[i]
 		out.Text(3, FontFacRow, r.Name+" ("+strconv.Itoa(r.Gold)+" "+gold+")", x+96, y+16, White)
 		// Pips per 2 points, uncapped: Strength, Defense, Dexterity.
 		facPips(out, "att_r", (r.Strength+1)/2, x+96, y+64)
@@ -156,33 +149,48 @@ func BuildBarrack(a Assets, l Layout, m *BarrackModel) *DrawList {
 		}
 		facIconFrame(out, TableMessage, portrait, x+16, y+16)
 	}
-	px, py := facPaneX, facPaneY
-	out.TextBoxEx(3, FontFacRow, m.Location, px+22, py+42, 338-22, AlignLeft, White, 2, 0)
-	out.TextBoxEx(3, FontFacRow, Format(a.String("BARRACK", 6), m.Population), px+22, py+94, 338-22, AlignLeft, White, 2, 0)
-	out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Pending)+" "+gold, px+22, py+450, 338-22, AlignLeft, White, 2, 0)
-	out.Sprite(3, TableBarrack, "gold", px+256, py+412)
-	out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Gold)+" "+gold, px+22, py+510, 338-22, AlignLeft, White, 2, 0)
-	out.Sprite(3, TableBarrack, "gold", px+256, py+472)
-	// Citizens: Cap icons, ten per line at y +150, +190.
-	for k := 0; k < m.Cap; k++ {
-		out.Sprite(3, TableBarrack, "citizen", px+22+30*(k%10), py+150+40*min(k/10, 1))
-	}
-	// Members (c_) then recruits (n_), ten per line at y +315, +355.
-	n := 0
-	put := func(icon string) {
-		out.Sprite(3, TableBarrack, icon, px+22+30*(n%10), py+315+40*min(n/10, 1))
-		n++
-	}
-	for s := 0; s < 6; s++ {
-		for k := 0; k < m.Have[s]; k++ {
-			put("c_" + barrackIcons[s])
+	facDrawRows(out, len(m.Rows), m.HoverRow, labels, m.Hover, m.Pressed, m.Slide)
+	facPaneDraw(out, m.Slide, func() { barrackPane(out, a, m) })
+	facFaded(out, m.Slide, func() {
+		for _, b := range BarrackButtons(a, m) {
+			switch b.ID {
+			case FacOK:
+				facDrawButton(out, b, "b", "check", m.Hover, m.Pressed)
+			case FacCancel:
+				facDrawButton(out, b, "b", "cross", m.Hover, m.Pressed)
+			}
 		}
-	}
-	for s := 0; s < 6; s++ {
-		for k := 0; k < m.Wanted[s]; k++ {
-			put("n_" + barrackIcons[s])
+	})
+	facDrawContent(out, len(m.Rows), m.Slide, content)
+	facPaneDraw(out, m.Slide, func() {
+		px, py := facPaneX, facPaneY
+		out.TextBoxEx(3, FontFacRow, m.Location, px+22, py+42, 338-22, AlignLeft, White, 2, 0)
+		out.TextBoxEx(3, FontFacRow, Format(a.String("BARRACK", 6), m.Population), px+22, py+94, 338-22, AlignLeft, White, 2, 0)
+		out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Pending)+" "+gold, px+22, py+450, 338-22, AlignLeft, White, 2, 0)
+		out.Sprite(3, TableBarrack, "gold", px+256, py+412)
+		out.TextBoxEx(3, FontFacRow, strconv.Itoa(m.Gold)+" "+gold, px+22, py+510, 338-22, AlignLeft, White, 2, 0)
+		out.Sprite(3, TableBarrack, "gold", px+256, py+472)
+		// Citizens: Cap icons, ten per line at y +150, +190.
+		for k := 0; k < m.Cap; k++ {
+			out.Sprite(3, TableBarrack, "citizen", px+22+30*(k%10), py+150+40*min(k/10, 1))
 		}
-	}
+		// Members (c_) then recruits (n_), ten per line at y +315, +355.
+		n := 0
+		put := func(icon string) {
+			out.Sprite(3, TableBarrack, icon, px+22+30*(n%10), py+315+40*min(n/10, 1))
+			n++
+		}
+		for s := 0; s < 6; s++ {
+			for k := 0; k < m.Have[s]; k++ {
+				put("c_" + barrackIcons[s])
+			}
+		}
+		for s := 0; s < 6; s++ {
+			for k := 0; k < m.Wanted[s]; k++ {
+				put("n_" + barrackIcons[s])
+			}
+		}
+	})
 	return out
 }
 

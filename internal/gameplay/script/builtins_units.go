@@ -62,12 +62,22 @@ type AttachPoint struct {
 // ItemTypeInfo is the part of an item type record (0x425CE0, 0x2BF bytes) the
 // handlers read.
 type ItemTypeInfo struct {
-	Class    int    // +0: 1 gate .. 4 wall, 7 consumable, 10 box
-	Sub      int    // +2
-	Code     string // +0x10 name
-	Name     string // +0x18 display name (item.res Name [H])
-	MinLevel int    // +0x36
-	MaxLevel int    // +0x3A
+	Class int    // +0: STD.SET ITEMCLASS index (1 GATE .. 20 PTERRAIN)
+	Sub   int    // +2
+	Code  string // +0x10 name
+	Name  string // item.res Name (not in the type record's +0x18)
+	// MessageName is +0x18, the item.res MessageName pointer (0x4A0160
+	// l.1040-1045) [C i56 row 28]: the text the give SMS formats with the
+	// quantity (%1j / %1p selectors, 0x5A6660).
+	MessageName string
+	MinLevel    int // +0x36
+	MaxLevel    int // +0x3A
+}
+
+// MessageFormatter is the optional host side of 0x5A6660: tmpl formatted
+// with the integer arguments (the UI text formatter).
+type MessageFormatter interface {
+	FormatMessage(tmpl string, args ...int) string
 }
 
 // ItemSearcher is the optional host side of search_for_item: 0x503680
@@ -1817,11 +1827,18 @@ func itemDefs(ru regFn) {
 				g.GiveItem(u, t, lv, qty, troop)
 			}
 			// SMS 4 "You have been given %1s!" (0x65C770 l.25-33): the
-			// argument is the type's display name (+0x18) through 0x5A6660
-			// with the quantity. [H] the quantity formatting of 0x5A6660 is
-			// not ported (the plain name is shown; the code when it has none).
+			// argument is the type's MessageName (+0x18) formatted with the
+			// quantity by 0x5A6660(+0x18, qty, 0, 0) [C i56 rows 27-28], e.g.
+			// "%1j{a|%1d} arrow%1p{|s}". [PORT] a type without MessageName (a
+			// null +0x18 in the original) shows its Name, else its code.
 			if w := c.Host.World(); w != nil && qty > 0 && u == h.MainUnit() { // only the controlled hero (DAT_00A5B9E8) is told
-				name := info.Name
+				name := info.MessageName
+				if f, ok := h.(MessageFormatter); ok && name != "" {
+					name = f.FormatMessage(name, qty)
+				}
+				if name == "" {
+					name = info.Name
+				}
 				if name == "" {
 					name = a.Str(0)
 				}
