@@ -100,3 +100,49 @@ func TestRemoveItemQuantityBelowOneRemovesAll(t *testing.T) {
 		t.Fatal("2-arg remove left entries")
 	}
 }
+
+// i61: a follower joins every same-group leader of its sector (no break); its
+// +0x37 ends at the last one.
+func TestSeedSectorTeamsJoinsEveryLeader(t *testing.T) {
+	h := newM8b()
+	f := h.unit("F", 1, 1)
+	l1 := h.unit("L1", 1, 1)
+	l2 := h.unit("L2", 1, 1)
+	SeedSectorTeams(h, []SeedTeamUnit{{f, 0, 7}, {l1, 3, 7}, {l2, 3, 7}})
+	if got := unitRec(h, f).i16(uLeader); got != l2 {
+		t.Fatalf("f leader %d want last leader %d", got, l2)
+	}
+	for _, l := range []int{l1, l2} {
+		if n := int(int8(h.Team(l, false)[2])); n != 1 {
+			t.Fatalf("leader %d members %d want 1", l, n)
+		}
+	}
+}
+
+// i61: S2L1 sector 58: Joan (GENERAL, Group 1) leads the 3 Group-1 light
+// infantry placed after her, and Jean (Group 2) keeps his own 3.
+func TestSeedSectorTeamsJoanLeadsThreeLightInfantry(t *testing.T) {
+	h := newM8b()
+	joan := h.unit("JOAN", 1, 1)
+	jean := h.unit("JEAN", 1, 1)
+	var sector []SeedTeamUnit
+	sector = append(sector, SeedTeamUnit{joan, 4, 1}, SeedTeamUnit{jean, 4, 2})
+	var li1, li2 []int
+	for i := 0; i < 3; i++ {
+		a, b := h.unit("A", 1, 1), h.unit("B", 1, 1)
+		li1, li2 = append(li1, a), append(li2, b)
+		sector = append(sector, SeedTeamUnit{a, 0, 1}, SeedTeamUnit{b, 0, 2})
+	}
+	SeedSectorTeams(h, sector)
+	for i := range li1 {
+		if got := unitRec(h, li1[i]).i16(uLeader); got != joan {
+			t.Fatalf("joan LI leader %d want %d", got, joan)
+		}
+		if got := unitRec(h, li2[i]).i16(uLeader); got != jean {
+			t.Fatalf("jean LI leader %d want %d", got, jean)
+		}
+	}
+	if n := int(int8(h.Team(joan, false)[2])); n != 3 {
+		t.Fatalf("joan members %d want 3", n)
+	}
+}

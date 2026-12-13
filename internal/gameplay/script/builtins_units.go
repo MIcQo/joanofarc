@@ -596,8 +596,7 @@ func SeedSectorTeams(h UnitHost, sector []SeedTeamUnit) {
 				continue
 			}
 			if lr := unitRec(h, lu.Recno); lr != nil && lr.isLeader() {
-				joinTeam(h, su.Recno, r, lu.Recno)
-				break
+				joinTeam(h, su.Recno, r, lu.Recno) // no break: 0x558890 joins every same-group leader [C: i61]
 			}
 		}
 		h.Touch(TabUnit, su.Recno)

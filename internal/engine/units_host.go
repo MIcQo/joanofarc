@@ -300,7 +300,7 @@ func (h *unitsHost) SeedMission(w *world.World) {
 		// 0x558A60 sets the type ranking after the spawn (0x5089E0 with type
 		// +0x149); the team objects come from SeedSectorTeams below [C: dq
 		// 0x558A60 l.70].
-		putU32(u.Raw[:], entities.UnitOffTier, uint32(tier))
+		gscript.SeedUnitTeam(h, int(sp.Recno), tier, 0) // 0x5089E0: rank > 2 gets a team object even with Group none [C: i61]
 		h.SetLevel(int(sp.Recno), levelOr1(sp.Placement.UnitLevel))
 		sector = append(sector, gscript.SeedTeamUnit{Recno: int(sp.Recno), Tier: tier, Group: sp.Placement.Group})
 		if t := fscript.TaskID(sp.Placement.Task); t != 0 {
