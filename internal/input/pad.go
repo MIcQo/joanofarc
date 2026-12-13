@@ -104,44 +104,6 @@ func HatAsStick(hat int) (x, y int) {
 	return x, y
 }
 
-// DigitalCode is the 8-way gait/direction code of 0x598040 for digital
-// directions (dx, dy in -1/0/1; y = +1 is back): (-1,-1) 0x0A, (-1,+1) 0x0C,
-// (-1,0) 0x1C, (+1,-1) 0x0B, (+1,+1) 0x0D, (+1,0) 0x22, (0,-1) 0x25,
-// (0,+1) 0x14, (0,0) 0.
-func DigitalCode(dx, dy int) int {
-	switch [2]int{dx, dy} {
-	case [2]int{-1, -1}:
-		return 0x0A
-	case [2]int{-1, 1}:
-		return 0x0C
-	case [2]int{-1, 0}:
-		return 0x1C
-	case [2]int{1, -1}:
-		return 0x0B
-	case [2]int{1, 1}:
-		return 0x0D
-	case [2]int{1, 0}:
-		return 0x22
-	case [2]int{0, -1}:
-		return 0x25
-	case [2]int{0, 1}:
-		return 0x14
-	}
-	return 0
-}
-
-// PadDigitalCode is 0x598040: the digital direction of the stick, falling back
-// to the hat (axes 4/5, itself a +-127 stick) when the stick is inside its
-// dead zone on both axes.
-func PadDigitalCode(x, y int, ax, ay PadAxis, hat int) int {
-	dx, dy := DigitalAxis(x, ax), DigitalAxis(y, ay)
-	if dx == 0 && dy == 0 {
-		hx, hy := HatAsStick(hat)
-		dx, dy = DigitalAxis(hx, PadHatAxis), DigitalAxis(hy, PadHatAxis)
-	}
-	return DigitalCode(dx, dy)
-}
-
 // Flick codes recognised by 0x432D30 (the double-tap dodge/dash).
 const (
 	FlickNone  = 0

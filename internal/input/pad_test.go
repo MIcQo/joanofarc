@@ -46,33 +46,6 @@ func TestDigitalAxisDeadzone(t *testing.T) {
 	}
 }
 
-func TestDigitalCodeTableAndHat(t *testing.T) {
-	want := map[[2]int]int{{-1, -1}: 0x0A, {-1, 1}: 0x0C, {-1, 0}: 0x1C, {1, -1}: 0x0B, {1, 1}: 0x0D, {1, 0}: 0x22, {0, -1}: 0x25, {0, 1}: 0x14, {0, 0}: 0}
-	for k, v := range want {
-		if got := DigitalCode(k[0], k[1]); got != v {
-			t.Errorf("%v = %#x want %#x", k, got, v)
-		}
-	}
-	// Stick centred: the hat acts as a second stick.
-	if got := PadDigitalCode(500, 500, axX, axY, 0); got != 0x25 {
-		t.Errorf("hat up = %#x", got)
-	}
-	if got := PadDigitalCode(500, 500, axX, axY, 13500); got != 0x0D {
-		t.Errorf("hat down-right = %#x", got)
-	}
-	if got := PadDigitalCode(500, 500, axX, axY, -1); got != 0 {
-		t.Errorf("centred = %#x", got)
-	}
-	// The stick wins over the hat.
-	if got := PadDigitalCode(900, 500, axX, axY, 0); got != 0x22 {
-		t.Errorf("stick right = %#x", got)
-	}
-	x, y := HatAsStick(31500)
-	if x != -127 || y != -127 {
-		t.Errorf("hat 315 = %d,%d", x, y)
-	}
-}
-
 func TestFlickCodeWindows(t *testing.T) {
 	cases := []struct {
 		a    float32

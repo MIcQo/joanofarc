@@ -36,10 +36,6 @@ func ScriptCanEnergyAttack(hostileToPlayer bool, ep, hp, costEP, costHP int) boo
 	return hostileToPlayer || (ep >= costEP && hp > 3*costHP)
 }
 
-// EnergyAttackFree reports whether the order-20 executor (0x4BCA60) charges
-// nothing: units hostile to the main character pay no EP/HP.
-func EnergyAttackFree(hostileToPlayer bool) bool { return hostileToPlayer }
-
 // RushCost is the rush (action 0x53, order 21 0x4BCDB0) EP cost: the action
 // row's ENERGY_PT, scaled by epConsume/100 (integer) when the unit has an
 // equipment object [C].
@@ -220,10 +216,6 @@ func ThinkDue(queueCount int, nextThink uint32, intervalMs, clock uint32) bool {
 func StaggeredFirstThink(clock uint32, rng func(n int) int) uint32 {
 	return clock + uint32(rng(500))
 }
-
-// NativeAIType reports whether the dispatcher 0x5467B0 handles the AI type;
-// 16..18 fall back to the script-object virtual call.
-func NativeAIType(t int) bool { return t >= 1 && t <= 15 }
 
 // MaxCom default fallbacks are data driven (MAX_COM=2000 in GAMEPLAY).
 // TODO(ghidra g5 Q4.10): think interval (type +0x121) and AI id (+0x125)

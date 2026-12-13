@@ -22,18 +22,6 @@ func TestCylinders(t *testing.T) {
 	if a.Overlaps(Cylinder{X: 5, Z: 78, Radius: 15, Height: 10}) {
 		t.Fatal("stacked cylinders overlap")
 	}
-	if hits := CylinderHits(a, []Cylinder{b, {X: 100, Radius: 15, Height: 78}}); len(hits) != 1 || hits[0] != 0 {
-		t.Fatalf("hits = %v", hits)
-	}
-	if tt, ok := SegmentHitsCylinder([3]float32{-100, 0, 40}, [3]float32{100, 0, 40}, a); !ok || tt != 85.0/200 {
-		t.Fatalf("segment hit = %v, %v", tt, ok)
-	}
-	if _, ok := SegmentHitsCylinder([3]float32{-100, 0, 100}, [3]float32{100, 0, 100}, a); ok {
-		t.Fatal("segment above the cylinder hit")
-	}
-	if _, ok := SegmentHitsCylinder([3]float32{-100, 50, 40}, [3]float32{100, 50, 40}, a); ok {
-		t.Fatal("segment beside the cylinder hit")
-	}
 }
 
 func TestDayCycleAndWeather(t *testing.T) {

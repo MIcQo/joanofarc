@@ -169,12 +169,3 @@ func (w *workshopQueue) confirm(wanted []int, pendingCost, gold int, clock uint3
 	w.Fund -= pendingCost
 	return gold
 }
-
-// unitCost is the per-unit cost the workshop screen charges: type +0x161 in
-// fund mode 0, +0x165 in modes 1 and 2 (i41 1.2).
-func (w *workshopQueue) unitCost(cost161, cost165 int) int {
-	if w.FundMode == PayNormal {
-		return cost161
-	}
-	return cost165
-}

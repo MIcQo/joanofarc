@@ -17,27 +17,6 @@ var ErrWorldSynthUnavailable = errors.New("section 3 world data unavailable")
 // of docs/ghidra/i12-save-world.md (SynthesizeWorldSection) over the game files.
 type WorldSource func(worldName string) (*WorldArraySnapshot, error)
 
-// WorldTemplate serves section 3 from the shadow of a retail load. It refuses
-// a world other than the one the shadow was read from: a retail load followed
-// by a mission change must not silently write the old map.
-func WorldTemplate(shadow *WorldArraySnapshot) WorldSource {
-	return func(name string) (*WorldArraySnapshot, error) {
-		if shadow == nil {
-			return nil, ErrWorldSynthUnavailable
-		}
-		for i := range shadow.Slots {
-			if sl := &shadow.Slots[i]; sl.Live {
-				have := cstr(sl.Elem[6 : 6+0x20])
-				if !strings.EqualFold(have, name) {
-					return nil, fmt.Errorf("%w: template is world %q, the save is in %q", ErrWorldSynthUnavailable, have, name)
-				}
-				return shadow, nil
-			}
-		}
-		return nil, ErrWorldSynthUnavailable
-	}
-}
-
 // SynthInput is everything a fresh .SAV needs, as typed views plus the entity
 // snapshots the engine exported (sections 7, 8, 9, 10, 13).
 type SynthInput struct {

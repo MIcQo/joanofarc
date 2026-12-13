@@ -13,15 +13,6 @@ const (
 	GroundNormalZ = 1
 )
 
-// GroundNormal returns the normal a body sees: up whenever the computed normal
-// points up (nz > 0), otherwise the computed one.
-func GroundNormal(n [3]float32) [3]float32 {
-	if n[2] > 0 {
-		return [3]float32{0, 0, GroundNormalZ}
-	}
-	return n
-}
-
 // GroundSnap applies the vertical ground rule for a body at height z (m) with
 // ground height gh (m): below ground it hard-snaps up with vz = 0; within
 // GroundEpsilon above it is on the ground; otherwise airborne.

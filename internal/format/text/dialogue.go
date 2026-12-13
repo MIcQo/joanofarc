@@ -1,7 +1,6 @@
 package text
 
 import (
-	"strconv"
 	"strings"
 )
 
@@ -113,60 +112,4 @@ func ParseHelp(b []byte) ([]HelpEntry, error) {
 		return nil, formatErr(dialogueDocSection, cur.Line, "unterminated help entry %q (missing '~')", cur.Code)
 	}
 	return out, nil
-}
-
-// TXREntry is one KEY|length row from a .TXR text table index (doc 04 §4.8).
-type TXREntry struct {
-	Key    string
-	Length int
-	Line   int
-}
-
-// TXRDoc represents a parsed .TXR index (T_BASIC.TXR, T_INTERF.TXR).
-type TXRDoc struct {
-	Count   int
-	Entries []TXREntry
-}
-
-// ParseTXR parses a .TXR text index file (count, count, then KEY|length lines).
-func ParseTXR(b []byte) (*TXRDoc, error) {
-	lines := SplitLines(DecodeWin1252(b))
-	doc := &TXRDoc{}
-	headerNums := 0
-
-	for i, raw := range lines {
-		lineNo := i + 1
-		s := strings.TrimSpace(raw)
-		if s == "" {
-			continue
-		}
-		if headerNums < 2 {
-			n, err := strconv.Atoi(s)
-			if err != nil || n < 0 {
-				return nil, formatErr(txrDocSection, lineNo, "invalid TXR count %q", s)
-			}
-			if headerNums == 0 {
-				doc.Count = n
-			}
-			headerNums++
-			continue
-		}
-		k, lenStr, ok := strings.Cut(s, "|")
-		if !ok {
-			return nil, formatErr(txrDocSection, lineNo, "expected KEY|length, got %q", s)
-		}
-		l, err := strconv.Atoi(strings.TrimSpace(lenStr))
-		if err != nil || l < 0 {
-			return nil, formatErr(txrDocSection, lineNo, "invalid TXR entry length %q", lenStr)
-		}
-		doc.Entries = append(doc.Entries, TXREntry{
-			Key:    strings.TrimSpace(k),
-			Length: l,
-			Line:   lineNo,
-		})
-	}
-	if headerNums < 2 {
-		return nil, formatErr(txrDocSection, 1, "missing TXR count header lines")
-	}
-	return doc, nil
 }

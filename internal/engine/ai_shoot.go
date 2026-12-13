@@ -178,7 +178,7 @@ func (rt *aiRuntime) shotHigh(en *aiEnt, fam int) bool {
 	}
 	from := rt.stagePos(en)
 	if ok {
-		bone := strings.TrimSpace(ammo.def.AttachBoneName)
+		bone, _ := itemAttachBone(ammo.def.AttachBoneName)
 		if fam == physics.FamARW {
 			bone = crossbowBoneTag3
 		}

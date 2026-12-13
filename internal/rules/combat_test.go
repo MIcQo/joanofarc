@@ -114,7 +114,4 @@ func TestHitReactionAndThink(t *testing.T) {
 	if ThinkDue(1, 0, 0, 100) || !ThinkDue(0, 10, 50, 100) || ThinkDue(0, 50, 50, 100) {
 		t.Error("think cadence")
 	}
-	if !NativeAIType(15) || NativeAIType(16) || NativeAIType(0) {
-		t.Error("native types")
-	}
 }

@@ -107,7 +107,7 @@ func TestParseKeyValue(t *testing.T) {
 	}
 }
 
-func TestParseDialogueAndHelpAndTXR(t *testing.T) {
+func TestParseDialogueAndHelp(t *testing.T) {
 	// Dialogue *EX.res with Windows-1252 bytes: 0xE9 = é, 0x92 = ’
 	dlgInput := "[0001N]\r\n" +
 		"For Orl\xe9ans!\r\n" +
@@ -136,15 +136,6 @@ func TestParseDialogueAndHelpAndTXR(t *testing.T) {
 	if len(helps) != 1 || helps[0].Code != "H_COMBAT" || helps[0].Title != "Combat Basics" || helps[0].Text != "Press A to strike." {
 		t.Fatalf("helps = %+v", helps)
 	}
-
-	txrInput := "2\r\n2\r\nOK|2\r\nCANCEL|6\r\n"
-	txr, err := ParseTXR([]byte(txrInput))
-	if err != nil {
-		t.Fatalf("ParseTXR: %v", err)
-	}
-	if txr.Count != 2 || len(txr.Entries) != 2 || txr.Entries[1].Key != "CANCEL" || txr.Entries[1].Length != 6 {
-		t.Fatalf("txr = %+v", txr)
-	}
 }
 
 func FuzzParsers(f *testing.F) {
@@ -159,7 +150,6 @@ func FuzzParsers(f *testing.F) {
 		_, _ = ParseKeyValue(data)
 		_, _ = ParseDialogue(data)
 		_, _ = ParseHelp(data)
-		_, _ = ParseTXR(data)
 		_, _ = ParseParticleSystem(data)
 	})
 }

@@ -20,11 +20,6 @@ func TileWindow(hx, hy, x0, x1, yTop, yBot, tw, th int) Window {
 	return Window{U4: cx - 100, U5: cy - 100, U6: cx + 99, U7: cy + 99}
 }
 
-// Shift moves the window by (dx, dy) tile pixels.
-func (w Window) Shift(dx, dy int) Window {
-	return Window{w.U4 + dx, w.U5 + dy, w.U6 + dx, w.U7 + dy}
-}
-
 // Crop is step 5: the source rectangle inclusive of a tile of size tw x th.
 // ok is false when the window misses the tile.
 func (w Window) Crop(tw, th int) (sx0, sy0, sx1, sy1 int, ok bool) {
@@ -76,17 +71,6 @@ type Neighbour struct{ DCol, DRow int }
 var NeighbourTable = [8]Neighbour{
 	{-1, 0}, {0, -1}, {0, 1}, {1, 0},
 	{-1, -1}, {1, -1}, {-1, 1}, {1, 1},
-}
-
-// Needed reports whether the window leaves the tile on the side(s) of n.
-func (w Window) Needed(n Neighbour, tw, th int) bool {
-	if n.DCol < 0 && w.U4 >= 0 || n.DCol > 0 && w.U6 <= tw-1 {
-		return false
-	}
-	if n.DRow < 0 && w.U5 >= 0 || n.DRow > 0 && w.U7 <= th-1 {
-		return false
-	}
-	return true
 }
 
 // TurnCW is the clockwise quarter-turn count of a sprite draw for the

@@ -32,23 +32,3 @@ func TestLevelUpFullHeal(t *testing.T) {
 		t.Fatalf("no heal without a level-up: hp %d", v.HP)
 	}
 }
-
-// i10 Q3: the potion pick minimises |amount - missing|, ties to the lower index.
-func TestPickRecoveryItem(t *testing.T) {
-	cases := []struct {
-		amounts []int
-		missing int
-		want    int
-	}{
-		{nil, 10, -1},
-		{[]int{50, 200, 100}, 90, 2},
-		{[]int{50, 200, 100}, 1000, 1},
-		{[]int{100, 100}, 100, 0}, // tie -> lower index
-		{[]int{80, 120}, 100, 0},
-	}
-	for _, c := range cases {
-		if got := PickRecoveryItem(c.amounts, c.missing); got != c.want {
-			t.Errorf("PickRecoveryItem(%v, %d) = %d, want %d", c.amounts, c.missing, got, c.want)
-		}
-	}
-}

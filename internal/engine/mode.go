@@ -83,13 +83,6 @@ var immediateEdges = map[Mode][]Mode{
 	ModeMainMenu: {ModeScenarioLoad},   // 0x751750
 }
 
-// Transitions returns the known successors of m via the deferred setter.
-func Transitions(m Mode) []Mode { return append([]Mode(nil), modeEdges[m]...) }
-
-// ImmediateTransitions returns the known successors of m reached through the
-// immediate switch (SwitchNow).
-func ImmediateTransitions(m Mode) []Mode { return append([]Mode(nil), immediateEdges[m]...) }
-
 // String returns a human-readable label for m.
 func (m Mode) String() string {
 	switch m {

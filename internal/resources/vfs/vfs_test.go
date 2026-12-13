@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -166,13 +167,9 @@ func TestDefaultUserDirsXDG(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DefaultUserDirs: %v", err)
 	}
-	if err := dirs.Ensure(); err != nil {
-		t.Fatalf("Ensure: %v", err)
-	}
 	for _, p := range []string{dirs.ConfigDir, dirs.SaveDir, dirs.MediaCacheDir, dirs.CacheDir} {
-		st, err := os.Stat(p)
-		if err != nil || !st.IsDir() {
-			t.Fatalf("expected dir %q to exist (err=%v)", p, err)
+		if !strings.HasPrefix(p, tmp) {
+			t.Fatalf("dir %q is not under the XDG roots", p)
 		}
 	}
 }

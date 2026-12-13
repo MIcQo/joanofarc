@@ -16,13 +16,6 @@ type WorldHost struct {
 	gscript.BaseHost
 }
 
-// NewWorldHost returns a host with an empty world state at battle time 0.
-func NewWorldHost() *WorldHost {
-	h := &WorldHost{}
-	h.World()
-	return h
-}
-
 // State is the script-visible world state, for the subsystems that consume it
 // (dialog UI, camera, audio, HUD, economy).
 func (h *WorldHost) State() *gscript.WorldState { return h.World() }

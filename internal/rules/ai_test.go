@@ -53,18 +53,8 @@ func TestAttackSeed(t *testing.T) {
 	}
 }
 
-func TestHeroActionCost(t *testing.T) {
-	// Joan's B/RUSH rows cost ENERGY_PT 5; epConsume scaling only with equipment
-	if HeroActionCost(5, 50, true) != 2 || HeroActionCost(5, 50, false) != 5 {
-		t.Error("cost")
-	}
-	if !HeroCanPay(5, 5) || HeroCanPay(6, 5) {
-		t.Error("non-strict")
-	}
+func TestRushGate(t *testing.T) {
 	if CanRush(5, 5, 5) { // RUSH start also needs row ENERGY_PT < EP strictly
 		t.Error("strict rush gate")
-	}
-	if !EnergyAttackFree(true) {
-		t.Error("AI hostile to hero pays nothing")
 	}
 }

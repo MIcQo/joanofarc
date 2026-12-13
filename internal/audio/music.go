@@ -144,18 +144,6 @@ func ChooseEnvLoop(rows []resources.MusicRow, minutes float32, raining bool, r *
 	return 0, false
 }
 
-// timeOfDayEType maps a clock minute to the E_TYPE letter (S10: morning
-// 360-790, afternoon 790-1400, night otherwise).
-func timeOfDayEType(minutes float32) string {
-	switch {
-	case minutes >= 360 && minutes < 790:
-		return "M"
-	case minutes >= 790 && minutes < 1400:
-		return "A"
-	}
-	return "N"
-}
-
 // TrackLoader uploads a MUSIC row's audio and returns its clip. An error keeps
 // the director running silently (the ADR-002 conversion may be absent).
 type TrackLoader func(row resources.MusicRow) (platform.ClipID, error)

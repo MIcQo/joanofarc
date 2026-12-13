@@ -127,16 +127,6 @@ func (e *Engine) warmVoices(part, parts int) error {
 	return nil
 }
 
-// loadNow runs every step back to back (tests and the blocking callers).
-func (fe *frontEnd) loadNow() error {
-	for _, s := range fe.loadSteps() {
-		if err := fe.runStep(s); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // runStep runs one step with a debug timing line.
 func (fe *frontEnd) runStep(s loadStep) error {
 	t0 := time.Now()

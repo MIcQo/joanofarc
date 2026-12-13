@@ -33,17 +33,6 @@ func (d *KeyValueDoc) Get(key string) (string, bool) {
 	return "", false
 }
 
-// GetAll returns all values for key (case-insensitive) in order.
-func (d *KeyValueDoc) GetAll(key string) []string {
-	var out []string
-	for _, p := range d.Pairs {
-		if strings.EqualFold(p.Key, key) {
-			out = append(out, p.Value)
-		}
-	}
-	return out
-}
-
 // ParseKeyValue parses a colon-separated Key : value file (doc 04 §4.3).
 func ParseKeyValue(b []byte) (*KeyValueDoc, error) { return parseKeyValue(b, false) }
 

@@ -3,9 +3,7 @@ package resources
 import (
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	imgfmt "joanofarc/internal/format/image"
 	"joanofarc/internal/resources/vfs"
@@ -71,63 +69,6 @@ func TestTextureQualitySearchOrderAndMasks(t *testing.T) {
 	}
 	if p, ok := loader.ResolvePath("EnglishCamp3Wall01.b"); !ok || p != "TEXTURE/EnglishCamp3Wall01.bmp" {
 		t.Errorf("ResolvePath(truncated .b) = (%q, %v)", p, ok)
-	}
-}
-
-func TestCacheAndTwoWorkerStreamer(t *testing.T) {
-	cache := NewCache()
-	streamer := NewStreamer(0, cache)
-	defer streamer.Close()
-
-	if streamer.Workers() != DefaultStreamWorkers {
-		t.Fatalf("Workers() = %d, want %d", streamer.Workers(), DefaultStreamWorkers)
-	}
-
-	var calls atomic.Int32
-	ch1, err := streamer.Submit("asset:a", func() (any, error) {
-		calls.Add(1)
-		time.Sleep(10 * time.Millisecond)
-		return "A", nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ch2, err := streamer.Submit("asset:b", func() (any, error) {
-		calls.Add(1)
-		return "B", nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	r1 := <-ch1
-	r2 := <-ch2
-	if r1.Err != nil || r1.Value != "A" || r2.Err != nil || r2.Value != "B" {
-		t.Fatalf("unexpected stream results: %+v, %+v", r1, r2)
-	}
-
-	// Tick-boundary PollReady drains both completed items.
-	ready := streamer.PollReady()
-	if len(ready) != 2 {
-		t.Fatalf("PollReady() len = %d, want 2", len(ready))
-	}
-
-	// Subsequent submit for cached key hits cache without re-running loader.
-	ch3, err := streamer.Submit("asset:a", func() (any, error) {
-		calls.Add(1)
-		return "SHOULD_NOT_RUN", nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r3 := <-ch3
-	if r3.Value != "A" || calls.Load() != 2 {
-		t.Fatalf("cache hit failed: r3=%+v calls=%d", r3, calls.Load())
-	}
-
-	streamer.Close()
-	if _, err := streamer.Submit("after-close", func() (any, error) { return nil, nil }); err != ErrStreamerClosed {
-		t.Fatalf("Submit after Close err = %v, want ErrStreamerClosed", err)
 	}
 }
 

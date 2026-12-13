@@ -175,14 +175,6 @@ func siegeItemHP(w World, i int) int {
 
 func shootableItem(c int) bool { return c == 10 || c == 1 || c == 4 }
 
-// roundAway is 0x590A20: round half away from zero.
-func roundAway(v float64) int {
-	if v < 0 {
-		return -int(math.Floor(-v + 0.5))
-	}
-	return int(math.Floor(v + 0.5))
-}
-
 // cannonRTSItem is task 17 0x544690.
 func cannonRTSItem(w World, u int) int {
 	i := w.TaskPara(u, 1)

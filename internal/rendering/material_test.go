@@ -189,10 +189,7 @@ func TestPassMaterialTables(t *testing.T) {
 }
 
 func TestFogDistance(t *testing.T) {
-	if ViewDistanceOption(0) != 1025 || ViewDistanceOption(20) != 16385 {
-		t.Fatal("view distance")
-	}
-	f := NewFogDistance(ViewDistanceOption(20))
+	f := NewFogDistance(20*768 + 1025)
 	for i := 0; i < 400; i++ {
 		f.Update(3000, 720, false, 33)
 	}

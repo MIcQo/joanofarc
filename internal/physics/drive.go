@@ -34,20 +34,6 @@ type DriveResult struct {
 	SlideHeading float32
 }
 
-// Drive moves a directly controlled unit one tick [C: speeds are the unit.res
-// m/s fields × 1.3 × 46.1 per second, see Speed; H: the direct-control
-// function 0x43DAB0 and the ground-snap (0x6ADFD0/0x6AE2A0) are not ported]:
-// turn first, then move along the heading (forward: RunSpeed, or
-// WalkSpeed with Walk; back: ShiftBackSpeed) or sideways (ShiftLeft/
-// RightSpeed); diagonals use the forward speed. The unit stays on walkable
-// polygons of w: a move that leaves them slides along the blocking edge, then
-// tries the 0.2 rad fan (wallSlide), else is dropped. A unit already off the mesh
-// moves freely over the terrain until it is back on it. Overlapping cylinders in
-// others push the unit out. ground snaps the height.
-func Drive(w *world.World, def resources.UnitDef, pos [3]float32, heading float32, in DriveInput, self world.Cylinder, others []world.Cylinder) DriveResult {
-	return DriveDT(w, def, pos, heading, in, self, others, DefaultTickMs)
-}
-
 // DriveDT is Drive for a step of dtMs game milliseconds: the distance moved is
 // the per-second speed times dtMs (Drive is DriveDT at the nominal 33 ms).
 func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading float32, in DriveInput, self world.Cylinder, others []world.Cylinder, dtMs int) DriveResult {

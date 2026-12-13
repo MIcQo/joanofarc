@@ -39,14 +39,3 @@ func (h *hudRuntime) foodPickupRefused(itemName string, foodCanBePicked bool) bo
 	h.attentionMessage(3, "")
 	return true
 }
-
-// swordSocketed is the tail of the socket UI 0x6DE590: after a successful
-// socket into the weapon named Saint-Catherine-de-Fierbois (case-insensitive)
-// MESSAGE 4 names the socketed item.
-func (h *hudRuntime) swordSocketed(weaponName, itemName string) bool {
-	if !strings.EqualFold(weaponName, "Saint-Catherine-de-Fierbois") {
-		return false
-	}
-	h.attentionMessage(4, itemName)
-	return true
-}

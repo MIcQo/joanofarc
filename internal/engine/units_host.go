@@ -186,19 +186,6 @@ func storeUnitSkills(u *entities.Unit, t *entities.SkillTable) {
 	}
 }
 
-// skillsOf returns a copy of unit u's skill table (empty for an unknown unit).
-func (h *unitsHost) skillsOf(u int) *entities.SkillTable {
-	up, _ := h.ents.Units.Get(int32(u))
-	return unitSkills(up)
-}
-
-// putSkills stores t as unit u's skill table.
-func (h *unitsHost) putSkills(u int, t *entities.SkillTable) {
-	if up, ok := h.ents.Units.Get(int32(u)); ok {
-		storeUnitSkills(up, t)
-	}
-}
-
 // levelTable is the LEVEL table (nil without game data: XP then never levels).
 func (h *unitsHost) levelTable() *entities.LevelTable {
 	if h.Levels != nil {

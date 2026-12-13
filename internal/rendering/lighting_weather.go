@@ -60,16 +60,6 @@ type weatherBlend struct {
 	wRate  float32 // +0x4BC (kept after the 60 minutes until the weather end)
 }
 
-func wrapMinute(m float32) float32 {
-	for m >= 1440 {
-		m -= 1440
-	}
-	for m < 0 {
-		m += 1440
-	}
-	return m
-}
-
 // lightFloats lists every blendable float of st.
 func lightFloats(st *ActiveLightState) []*float32 {
 	var out []*float32

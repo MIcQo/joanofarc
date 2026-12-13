@@ -26,9 +26,6 @@ func TestAttentionHooks(t *testing.T) {
 	if h.foodPickupRefused("S7_food_apple", true) || h.foodPickupRefused("sword", false) || !h.foodPickupRefused("S7_food_apple", false) {
 		t.Fatal("food gate")
 	}
-	if h.swordSocketed("Other", "Ruby") || !h.swordSocketed("saint-catherine-de-fierbois", "Ruby") {
-		t.Fatal("socket gate")
-	}
 }
 
 // A bribe refused for gold reaches the HUD as MESSAGE 2, once.

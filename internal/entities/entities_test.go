@@ -194,39 +194,6 @@ func TestHeroEquipmentContainerDimensions(t *testing.T) {
 	}
 }
 
-func TestEnhancerCombineRulesS06(t *testing.T) {
-	if got := EnhancerValue(20, 10, 3, 1); got != 40 {
-		t.Fatalf("EnhancerValue = %d, want 40", got)
-	}
-	totals := CombineEnhancerBonuses([]EnhancerBonus{
-		{Effect: EffectStrength, Value: 10},
-		{Effect: EffectStrength, Value: 5},           // add: 15
-		{Effect: EffectWeaponDamage, Value: 20},      // compound: 20
-		{Effect: EffectWeaponDamage, Value: 10},      // compound: 20 + 120*10/100 = 32
-		{Effect: EffectReduceMeleeDamage, Value: 20}, // diminishing: 20
-		{Effect: EffectReduceMeleeDamage, Value: 25}, // diminishing: 20 + 80*25/100 = 40
-		{Effect: EffectMoraleBase, Value: 25},        // max: 25
-		{Effect: EffectMoraleBase, Value: 15},        // max: 25
-		{Effect: EffectEPConsume, Value: 50},         // multiply: 100*50/100 = 50
-		{Effect: EffectEPConsume, Value: 80},         // multiply: 50*80/100 = 40
-	})
-	if totals[EffectStrength] != 15 {
-		t.Errorf("Strength = %d, want 15", totals[EffectStrength])
-	}
-	if totals[EffectWeaponDamage] != 32 {
-		t.Errorf("WeaponDamage = %d, want 32", totals[EffectWeaponDamage])
-	}
-	if totals[EffectReduceMeleeDamage] != 40 {
-		t.Errorf("ReduceMeleeDamage = %d, want 40", totals[EffectReduceMeleeDamage])
-	}
-	if totals[EffectMoraleBase] != 25 {
-		t.Errorf("MoraleBase = %d, want 25", totals[EffectMoraleBase])
-	}
-	if totals[EffectEPConsume] != 40 {
-		t.Errorf("EPConsume = %d, want 40", totals[EffectEPConsume])
-	}
-}
-
 func TestBuildUnitTypeTable(t *testing.T) {
 	unitsCat := &resources.UnitCatalogue{
 		Units: []resources.UnitDef{

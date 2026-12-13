@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"strings"
 	"testing"
 
 	"joanofarc/internal/rendering"
@@ -34,94 +33,7 @@ func TestLayoutWindowToCanvas(t *testing.T) {
 	}
 }
 
-func TestTreeHitFocusModal(t *testing.T) {
-	tr := NewTree(Default)
-	var clicks []string
-	mk := func(id string, r Rect) *Element {
-		e := NewElement(id, r)
-		e.OnClick = func() { clicks = append(clicks, id) }
-		e.Focusable = true
-		return e
-	}
-	a, b := mk("a", Rect{0, 0, 100, 100}), mk("b", Rect{50, 50, 100, 100}) // b overlaps a, drawn later = on top
-	tr.Root.Add(a, b)
-	if h := tr.HitTest(60, 60); h != b {
-		t.Fatalf("overlap should hit the later sibling, got %v", h)
-	}
-	if h := tr.HitTest(10, 10); h != a {
-		t.Fatal("a not hit")
-	}
-	if tr.HitTest(500, 500) != nil {
-		t.Fatal("empty space hit")
-	}
-	// Click = press and release on the same element.
-	tr.MouseButton(10, 10, true)
-	tr.MouseButton(60, 60, false)
-	tr.MouseButton(10, 10, true)
-	tr.MouseButton(10, 10, false)
-	if strings.Join(clicks, ",") != "a" || tr.Focus != a {
-		t.Fatalf("clicks=%v focus=%v", clicks, tr.Focus)
-	}
-	b.Enabled = false
-	if h := tr.HitTest(60, 60); h != a {
-		t.Fatalf("disabled element must fall through, got %v", h)
-	}
-	b.Enabled = true
-
-	// Tab order and Enter.
-	tr.Focus = nil
-	if tr.FocusNext(false) != a || tr.FocusNext(false) != b || tr.FocusNext(false) != a || tr.FocusNext(true) != b {
-		t.Fatal("focus cycling wrong")
-	}
-	clicks = nil
-	if !tr.KeyDown(KeyEnter, false) || strings.Join(clicks, ",") != "b" {
-		t.Fatalf("enter clicks = %v", clicks)
-	}
-	// OnKey on an ancestor sees keys of a focused child.
-	got := Key(0)
-	a.OnKey = func(k Key) bool { got = k; return k == KeyEscape }
-	a.Add(NewElement("child", Rect{0, 0, 10, 10}))
-	child := a.Find("child")
-	child.Focusable = true
-	tr.Focus = child
-	if !tr.KeyDown(KeyEscape, false) || got != KeyEscape {
-		t.Fatal("ancestor did not receive the key")
-	}
-
-	// Modal capture: everything outside the modal is unreachable.
-	m := NewElement("modal", Rect{400, 300, 200, 200})
-	m.Modal = true
-	btn := mk("ok", Rect{410, 310, 50, 20})
-	m.Add(btn)
-	tr.Root.Add(m)
-	if tr.HitTest(10, 10) != nil || tr.HitTest(420, 315) != btn {
-		t.Fatal("modal must capture hits")
-	}
-	if tr.FocusNext(false) != btn {
-		t.Fatal("focus must stay inside the modal")
-	}
-	m.Visible = false
-	if tr.HitTest(10, 10) != a {
-		t.Fatal("hidden modal must release input")
-	}
-
-	hover := 0
-	a.OnHover = func(in bool) {
-		if in {
-			hover++
-		} else {
-			hover += 10
-		}
-	}
-	tr.MouseMove(30, 30)
-	tr.MouseMove(31, 31)
-	tr.MouseMove(900, 700)
-	if hover != 11 {
-		t.Fatalf("hover transitions = %d", hover)
-	}
-}
-
-func TestPagesAndPause(t *testing.T) {
+func TestPages(t *testing.T) {
 	var p Pages
 	if p.Press(PageNone) != PageIgnored {
 		t.Fatal("none")
@@ -141,25 +53,8 @@ func TestPagesAndPause(t *testing.T) {
 	if !p.FromMenu || p.Current != PageLoad {
 		t.Fatal("opened from the ingame menu must set FromMenu")
 	}
-	if PageFromAction(0x22, 0x29, 0x25) != PageLog || PageFromAction(0x24) != PageCard || PageFromAction(0x30) != PageNone {
-		t.Fatal("highest action id must win")
-	}
 	if PageKey(KeyF12) != PageBrief || PageKey(KeyM) != PageLog {
 		t.Fatal("page keys")
-	}
-
-	var ps Pause
-	if sp := ps.Open(1.75); sp != 0 || !ps.Paused() {
-		t.Fatal("open")
-	}
-	if sp := ps.Open(0); sp != 0 { // idempotent: the saved speed is not overwritten with 0
-		t.Fatal("reopen")
-	}
-	if sp := ps.Close(0); sp != 1 { // saved speed is truncated to int (__ftol)
-		t.Fatalf("restored speed = %v, want 1", sp)
-	}
-	if sp := ps.Close(2); sp != 2 || ps.Paused() {
-		t.Fatal("close without pause must keep the speed")
 	}
 }
 

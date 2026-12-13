@@ -17,6 +17,7 @@ import (
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/ui"
+	"joanofarc/internal/ui/minimap"
 )
 
 // hudRuntime is the in-mission UI (S11 §7): the HUD, the F1 character card, the
@@ -202,13 +203,7 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 			sl.Alert, sl.AlertIcon = n, icon // hud_alert.go
 		}
 	}
-	h.phase = (h.phase + dtMs*512/1000) % 512
-	alpha := uint8(0)
-	if h.phase <= 256 {
-		alpha = uint8(min(h.phase, 255))
-	} else {
-		alpha = uint8(-h.phase)
-	}
+	alpha := minimap.PulseAlpha(&h.phase, dtMs) // flag-0 marker pulse
 	wx, wy := h.worldW, h.worldH
 	if wx == 0 || wy == 0 { // no .wor grid: fall back to the stage size
 		wx, wy = ps.mp.stage.Size[0], ps.mp.stage.Size[1]
@@ -404,8 +399,9 @@ func (h *hudRuntime) Notice(text string, kind, flag int) { h.sms.Push(text, kind
 // attentionMessage posts t_interf MESSAGE row n as an attention pop-up that is
 // also logged (kind 1), the producer path of 0x4AD710 for the engine refusals:
 // 1 bribe gold, 2 gold from enemy locations, 3 produce for villagers, 4 sword
-// socketed (%1s = arg). The conditions live in attention_hooks.go; the recruit,
-// food-pickup and socket flows have no Go call site yet.
+// socketed (%1s = arg). The conditions live in attention_hooks.go; the socket
+// message is posted by cardHost.Socketed (the inventory UI tests the Fierbois
+// sword).
 func (h *hudRuntime) attentionMessage(n int, arg string) {
 	text := h.assets.String("MESSAGE", n)
 	if arg != "" {

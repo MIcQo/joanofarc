@@ -76,7 +76,8 @@ func TestSlotShapes(t *testing.T) {
 }
 
 func TestRTSModelHidden(t *testing.T) {
-	f := minimap.NewFog(minimap.View{X0: 0, YTop: 2000, Ex: 2000, Ey: 2000}, 2000, 2000, 200, 200)
+	f := &minimap.Fog{}
+	f.Reset(minimap.View{X0: 0, YTop: 2000, Ex: 2000, Ey: 2000}, 2000, 2000, 200, 200)
 	f.RevealUnit(1000, 1000, 200)
 	cases := []struct {
 		rts, hostile, cheat bool

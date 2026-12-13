@@ -347,11 +347,6 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 	}
 }
 
-// addToHero is 0x495F40 on the hero's equipment.
-func (ps *playSession) addToHero(id, level, count int) int {
-	return ps.addToUnit(int(ps.recno), id, level, count)
-}
-
 // addToUnit is 0x495F40 on unit rec's equipment.
 func (ps *playSession) addToUnit(rec, id, level, count int) int {
 	sc := ps.mp.script

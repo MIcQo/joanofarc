@@ -116,7 +116,4 @@ func TestConfigOptionDefaults(t *testing.T) {
 	if c.MouseSensitivity() != 1 {
 		t.Fatal("clamp")
 	}
-	if SliderToGamma(100) != 6.0 || SliderToDrawDistance(20) != 0x4001 {
-		t.Fatal("sliders")
-	}
 }

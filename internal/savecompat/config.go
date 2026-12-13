@@ -360,28 +360,6 @@ func (c *ConfigDat) RidingCameraAngle() float32 {
 // TODO(ghidra h5 Q1.17): reader polarity unverified.
 func (c *ConfigDat) MeleeAutoTarget() bool { return c.Raw[ConfigOffMeleeAuto] == 0 }
 
-// SliderToBrightness etc. map the 0..100 options sliders to stored values.
-func SliderToBrightness(s int) float32 { return float32(s-50) * 0.02 }
-func SliderToContrast(s int) float32 {
-	if s <= 50 {
-		return float32(s)*0.01 + 0.5
-	}
-	return float32(s-50)*0.04 + 1.0
-}
-func SliderToGamma(s int) float32 {
-	switch {
-	case s <= 50:
-		return float32(s)*0.01 + 0.5
-	case s <= 75:
-		return float32(s-50)*0.08 + 1.0
-	default:
-		return float32(s-75)*0.12 + 3.0
-	}
-}
-
-// SliderToDrawDistance maps the 0..20 slider to the stored view distance.
-func SliderToDrawDistance(s int) int32 { return int32(s)*0x3C00/20 + 0x401 }
-
 // Tooltip modes of +0x37 (readers 0x488C00, 0x489400).
 const (
 	TooltipOff    = 0 // no tooltips

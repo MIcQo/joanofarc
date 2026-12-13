@@ -42,39 +42,6 @@ func (h *HorseMove) Step(moving bool, dtMs int) (capMS, accel float32, ok bool) 
 	return HorseWalkCap, HorseWalkAccel, true
 }
 
-// Air is hero/unit +0x213, the action-table state column 0: 0 on the ground,
-// 1 exactly while in a jump.
-type Air int16
-
-const (
-	AirGround Air = 0
-	AirJump   Air = 1
-)
-
-// Action ids that write +0x213 in 0x501190.
-const (
-	actionDown = 0x18 // landing
-	actionUp   = 0x1A // jump start
-)
-
-// OnRequest applies the 0x501190 writes for a requested action: UP with
-// +0x213 == 0 sets 1; DOWN with +0x213 in {0,1} sets 0; every hit, knock or
-// die request (0x23-0x2A, 0x3D, 0x40-0x42, 0x4A-0x4D) resets to 0.
-func (a *Air) OnRequest(action int) {
-	switch {
-	case action == actionUp && *a == AirGround:
-		*a = AirJump
-	case action == actionDown && (*a == AirGround || *a == AirJump):
-		*a = AirGround
-	case action >= 0x23 && action <= 0x2A, action == 0x3D, action >= 0x40 && action <= 0x42, action >= 0x4A && action <= 0x4D:
-		*a = AirGround
-	}
-}
-
-// InJump reports +0x213 == 1: the hero cannot start moves, attacks, dodges,
-// interact, mount or climb, and mouse look is off.
-func (a Air) InJump() bool { return a == AirJump }
-
 // AirSteerMaxDeg is _DAT_009CFC04: the heading change per steer call.
 const AirSteerMaxDeg float32 = 30
 

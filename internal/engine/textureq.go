@@ -15,15 +15,6 @@ func (e *Engine) textureQuality() resources.TextureQuality {
 	return resources.TextureQuality(e.configDat().TextureDetail())
 }
 
-// sfxEnabled is the SFX master switch (+0x40): off stops every SFX play call
-// (0x59EBD0, 0x59E400, 0x59E460).
-func (e *Engine) sfxEnabled() bool {
-	if e == nil || e.fe == nil {
-		return true
-	}
-	return e.configDat().SFXEnabled()
-}
-
 // applyAudioConfig re-reads the options page values (volumes and the SFX
 // master switch) into the running sound system.
 func (e *Engine) applyAudioConfig() {

@@ -33,13 +33,13 @@ func TestMinimapFogOverlay(t *testing.T) {
 		t.Fatalf("no fog mask: %d overlay rects", n)
 	}
 	m.FogShapes = []minimap.Shape{{Kind: 0, P: [8]int{0, 0, 2000, 2000}}}
-	m.Fog = MinimapFog(a, m)
+	m.Fog = MinimapFogInto(a, m, nil)
 	if n := countRects(BuildMinimap(a, Default, m), isFog); n != 0 {
 		t.Fatalf("all visible: %d overlay rects", n)
 	}
 	m.FogShapes = nil
 	m.FogUnits = []MinimapRevealer{{X: 1000, Y: 1000, R: 300}}
-	m.Fog = MinimapFog(a, m)
+	m.Fog = MinimapFogInto(a, m, nil)
 	l := BuildMinimap(a, Default, m)
 	// Rows 70..130 hold the circle: each has a hidden run left and right of
 	// it; the other 139 panel rows are one full-width run. Row 199 is not on
@@ -63,7 +63,7 @@ func TestMinimapFogOverlay(t *testing.T) {
 func TestMinimapGoldGate(t *testing.T) {
 	a, m := fogModel()
 	m.FogUnits = []MinimapRevealer{{X: 1000, Y: 1000, R: 300}}
-	m.Fog = MinimapFog(a, m)
+	m.Fog = MinimapFogInto(a, m, nil)
 	m.Gold = []MinimapPoint{{X: 1100, Y: 1000}, {X: 1600, Y: 1000}}
 	l := BuildMinimap(a, Default, m)
 	if n := countRects(l, isGold); n != 1 {
@@ -111,7 +111,7 @@ func TestMinimapUnitMarkers(t *testing.T) {
 		t.Fatalf("red markers = %d (the far unit is outside the window)", n)
 	}
 	m.FogShapes = nil
-	m.Fog = MinimapFog(a, m)
+	m.Fog = MinimapFogInto(a, m, nil)
 	if n := countRects(BuildMinimap(a, Default, m), func(c Cmd) bool { return c.Color == minimapRedTint }); n != 0 {
 		t.Fatalf("hidden fog cell must gate the marker, got %d", n)
 	}

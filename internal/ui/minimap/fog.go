@@ -26,14 +26,6 @@ type Fog struct {
 	Kx, Ky   float32
 }
 
-// NewFog starts a cleared mask for the window v (ex, ey the integer zoom
-// extents) with a panelW x panelH minimap sprite.
-func NewFog(v View, ex, ey, panelW, panelH int) *Fog {
-	f := &Fog{}
-	f.Reset(v, ex, ey, panelW, panelH)
-	return f
-}
-
 // Reset turns f into NewFog(v, ex, ey, panelW, panelH) in place (the rebuild
 // every game tick reuses the 40000-cell mask instead of allocating one).
 func (f *Fog) Reset(v View, ex, ey, panelW, panelH int) {

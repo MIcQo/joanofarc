@@ -146,10 +146,6 @@ func gridOf(zone int) invGrid {
 	return gridBag
 }
 
-func (g invGrid) contains(x, y int) bool {
-	return x >= g.X0 && y >= g.Y0 && x <= g.X0+40*g.Cols && y <= g.Y0+40*g.Rows
-}
-
 // Hit rectangles, inclusive (0x5940F0 / 0x594900 / 0x593980 rects).
 type irect struct{ x1, y1, x2, y2 int }
 

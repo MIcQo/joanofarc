@@ -67,22 +67,3 @@ func DefaultUserDirs() (UserDirs, error) {
 		CacheDir:      filepath.Join(cacheBase, "joa"),
 	}, nil
 }
-
-// Ensure creates all user directories if they do not exist.
-func (d UserDirs) Ensure() error {
-	for _, dir := range []string{d.ConfigDir, d.SaveDir, d.MediaCacheDir, d.CacheDir} {
-		if dir == "" {
-			continue
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// InterchangeSaveDir returns the original install's SAVE directory when the
-// user explicitly opts into retail save interchange (doc 07 §6).
-func InterchangeSaveDir(installDir string) string {
-	return filepath.Join(installDir, "SAVE")
-}

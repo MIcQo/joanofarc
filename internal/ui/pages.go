@@ -15,21 +15,6 @@ const (
 	PageLog     Page = 7 // M, 0x29
 )
 
-// PageFromAction maps DEFAULTK action ids 0x22..0x29 to pages; ids are tested
-// in order and later ones overwrite, so the highest pressed id wins.
-func PageFromAction(ids ...int) Page {
-	table := [...]Page{0x22: PageMenu, 0x23: PageCard, 0x24: PageCard, 0x25: PageSave, 0x26: PageLoad, 0x27: PageOptions, 0x28: PageBrief, 0x29: PageLog}
-	p := PageNone
-	for id := 0x22; id <= 0x29; id++ {
-		for _, got := range ids {
-			if got == id {
-				p = table[id]
-			}
-		}
-	}
-	return p
-}
-
 // PageKey maps a hotkey to its page for the keyboard shortcut path.
 func PageKey(k Key) Page {
 	switch k {
@@ -98,24 +83,3 @@ type Pause struct {
 	paused bool
 	saved  int
 }
-
-// Open pauses (idempotent) and returns the new game speed (0).
-func (p *Pause) Open(speed float32) float32 {
-	if !p.paused {
-		p.paused, p.saved = true, int(speed)
-	}
-	return 0
-}
-
-// Close resumes (idempotent) and returns the speed to restore, or the current
-// speed unchanged when nothing was paused.
-func (p *Pause) Close(speed float32) float32 {
-	if p.paused {
-		p.paused = false
-		return float32(p.saved)
-	}
-	return speed
-}
-
-// Paused reports whether a modal holds the pause (DAT_00A500D2 == 0).
-func (p *Pause) Paused() bool { return p.paused }

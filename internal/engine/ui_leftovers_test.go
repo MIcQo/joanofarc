@@ -186,11 +186,11 @@ func TestTextureQualityAndSFXFromConfig(t *testing.T) {
 		}
 	}
 	c.Raw[savecompat.ConfigOffSFXMaster] = 0
-	if eng.sfxEnabled() {
+	if c.SFXEnabled() || !audioOptionsFrom(c).SFXOff {
 		t.Error("SFX master 0 disables sound effects")
 	}
 	c.Raw[savecompat.ConfigOffSFXMaster] = 1
-	if !eng.sfxEnabled() {
+	if !c.SFXEnabled() || audioOptionsFrom(c).SFXOff {
 		t.Error("SFX master 1")
 	}
 }

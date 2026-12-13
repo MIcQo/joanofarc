@@ -69,15 +69,6 @@ func BehindPoint(x, y float32, h float64, n int) (float32, float32) {
 	return LutCos(a)*b + x, LutSin(a)*b + y
 }
 
-// FollowRadius is 0x6592C0: 200 for a target that is not a leader, else
-// bucket + 200 (300/400/500/600/700 for team sizes 1/2-4/5-9/10-16/17-25).
-func FollowRadius(isLeader bool, n int) int {
-	if !isLeader {
-		return 200
-	}
-	return formationBucket(n) + 300 // bucket*100+200, bucket 1..5 [C i16 Q3.6]
-}
-
 // FormationSlot is one slot of the grid: the world offset from the anchor and
 // the raw (forward, lateral) pair kept on the member for stickiness.
 type FormationSlot struct {

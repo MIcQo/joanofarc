@@ -67,7 +67,7 @@ func runScript(t *testing.T, root, name string, ticks int) (digest string, disti
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	h := &stubUnits{WorldHost: NewWorldHost(), codes: map[string]int{}}
+	h := &stubUnits{WorldHost: &WorldHost{}, codes: map[string]int{}}
 	called := map[string]bool{}
 	hash := sha256.New()
 	vm := gscript.New(sc, gscript.Config{Host: h, Seed: 1, Trace: func(n string, a []gscript.Value) {

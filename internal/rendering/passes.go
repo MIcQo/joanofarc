@@ -183,18 +183,6 @@ const (
 	FogFarMargin     float32 = 200
 )
 
-// ViewDistanceOption converts the view-distance slider (0..20) to the
-// option value D = slider*768 + 1025 (1025..16385).
-func ViewDistanceOption(slider int) float32 {
-	if slider < 0 {
-		slider = 0
-	}
-	if slider > 20 {
-		slider = 20
-	}
-	return float32(slider*768 + 1025)
-}
-
 // FogDistance is the per-frame fog state machine of FUN_005634E0.
 type FogDistance struct {
 	ViewDist float32 // D: view-distance option

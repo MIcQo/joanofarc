@@ -134,28 +134,3 @@ func (u *Unit) refill() {
 	binary.LittleEndian.PutUint32(u.Raw[UnitOffMaxHP:], uint32(u.MaxHP))
 	binary.LittleEndian.PutUint32(u.Raw[UnitOffEnergy:], uint32(u.Energy))
 }
-
-// Recovery item types of the potion quick-use keys (item type +2): Red = HP
-// (F3, action 0x13), Blue = EP (F4, action 0x14) [C i10 Q3].
-const (
-	ItemTypeHPPotion = 0x15
-	ItemTypeEPPotion = 0x17
-)
-
-// PickRecoveryItem is the selection of 0x43B490 / 0x43B990: among candidates
-// (the amount each potion restores, in list order) it returns the index whose
-// |amount - missing| is smallest, scanning the list downward with <= so a tie
-// goes to the lower index. It returns -1 for an empty list.
-func PickRecoveryItem(amounts []int, missing int) int {
-	best, bestScore := -1, 0
-	for i := len(amounts) - 1; i >= 0; i-- {
-		score := amounts[i] - missing
-		if score < 0 {
-			score = -score
-		}
-		if best < 0 || score <= bestScore {
-			best, bestScore = i, score
-		}
-	}
-	return best
-}

@@ -644,9 +644,6 @@ func (w *WorldState) startCut(now int64, move, wipe bool) bool {
 	return true
 }
 
-// endCut is 0x6CC6A0 without the camera flag.
-func (w *WorldState) endCut(now int64, wipe bool) bool { return w.endCutCam(now, false, wipe) }
-
 // endCutCam is 0x6CC6A0: needs a running cut scene (+4; false otherwise). A
 // second call while ending is ignored (returns true) unless the state is 2
 // (+0x40). With the camera flag the cut_scene_play track back to the saved

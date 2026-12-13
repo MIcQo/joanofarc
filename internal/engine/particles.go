@@ -159,19 +159,6 @@ func rotOffset(base, off [3]float32, yawDeg float32) [3]float32 {
 	}
 }
 
-// byTag returns the running emitter with tag, nil when none.
-func (fx *particleFX) byTag(tag string) *fxSystem {
-	if fx == nil {
-		return nil
-	}
-	for _, s := range fx.systems {
-		if s.tag == tag {
-			return s
-		}
-	}
-	return nil
-}
-
 // tagged reports whether an emitter with tag runs.
 func (fx *particleFX) tagged(tag string) bool {
 	if fx == nil {

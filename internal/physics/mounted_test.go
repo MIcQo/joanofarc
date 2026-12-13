@@ -37,32 +37,6 @@ func TestHorseGallopBoundary(t *testing.T) {
 	}
 }
 
-func TestAirPhase(t *testing.T) {
-	var a Air
-	a.OnRequest(0x1A)
-	if !a.InJump() {
-		t.Fatal("UP sets 1")
-	}
-	a.OnRequest(0x1A)
-	if !a.InJump() {
-		t.Fatal("UP while 1 stays 1")
-	}
-	a.OnRequest(0x18)
-	if a != AirGround {
-		t.Fatal("DOWN clears")
-	}
-	a.OnRequest(0x1A)
-	a.OnRequest(0x40)
-	if a != AirGround {
-		t.Fatal("knock clears")
-	}
-	a.OnRequest(0x1A)
-	a.OnRequest(0x2A)
-	if a != AirGround {
-		t.Fatal("die clears")
-	}
-}
-
 func TestAirSteer(t *testing.T) {
 	st := false
 	if h := AirSteer(0, 90, 1, &st); h != 0 || st {

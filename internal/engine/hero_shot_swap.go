@@ -63,8 +63,8 @@ func itemLevelModel(it resources.ItemDef, level int) string {
 // nock (level 1 on the item's attach bone) or the crossbow load (level 3 on
 // bone tag 3). ok is false for an item without an attach bone or model.
 func shotHandModel(it resources.ItemDef, loaded bool) (model, bone string, ok bool) {
-	bone = strings.TrimSpace(it.AttachBoneName)
-	if bone == "" || strings.EqualFold(bone, "none") {
+	bone, ok = itemAttachBone(it.AttachBoneName)
+	if !ok {
 		return "", "", false
 	}
 	level := shotLevelNock

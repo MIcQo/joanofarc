@@ -30,26 +30,12 @@ const (
 	PayWood                  // the facility resource counter +0x2F0A [S: meaning]
 )
 
-// recruitRow is one recruit row: the type id (+0xA4), two shorts (+0xAC =
-// typeRecord+0x161 Gold, +0xB4 = the list row's int column; dis 0x46A6F0
-// stack order) and +0xBC = ftol(row float * 1000.0) (dis 0x46B7AB: the
-// build time in ms of a workshop row).
-type recruitRow struct {
-	Type, A, B int
-	Count      int
-}
-
 // recruitFacility is the per-facility recruit state.
 type recruitFacility struct {
 	Pool, PoolMax int
 	TimerMs       uint32 // +0x5A, unsigned compare (59999 < timer)
-	PayKind       PayKind
-	ListID        int // +0xEC
-	Rows          []recruitRow
 	// Slots are the assigned units (+0x192 + 4*i, i = 1..+0xC2); 0 = free.
 	Slots []int
-	// Resource is +0x2F0A, the budget of the IRON / WOOD pay kinds.
-	Resource int
 }
 
 // recruitTickHost answers the unit questions of the slot release pass.
@@ -109,28 +95,6 @@ func parsePayKind(tok string) (PayKind, bool) {
 	return 0, false
 }
 
-// applyRecruitDef is 0x46B840 on a CreateFacility block whose RECRUIT_LIST
-// is set: the value (trailing ';' stripped) is the recruit code, looked up
-// with 0x4CAD00 (one based, 0 = unknown) and applied with setList; the value
-// of the next line (WORKSHOP_TYPE in every shipped .pla) is the pay kind and
-// the value two lines on (WORKSHOP_RESOURCE) is atoi'd into +0x2F0A [S: the
-// original reads "the next item" positionally, not by key; every shipped
-// facility orders the three lines this way].
-func (f *recruitFacility) applyRecruitDef(recruitList, payTok, resource string,
-	lookup func(code string) int, entries func(listID int) []recruitRow) {
-	if recruitList == "" {
-		return
-	}
-	code := strings.TrimSuffix(strings.TrimSpace(recruitList), ";")
-	if id := lookup(code); id != 0 {
-		f.setList(id, entries(id))
-	}
-	if k, ok := parsePayKind(strings.TrimSuffix(strings.TrimSpace(payTok), ";")); ok {
-		f.PayKind = k
-	}
-	f.Resource = atoiC(strings.TrimSuffix(strings.TrimSpace(resource), ";"))
-}
-
 // atoiC is C atoi: optional sign, leading digits, 0 when none.
 func atoiC(s string) int {
 	n, i, neg := 0, 0, false
@@ -145,44 +109,4 @@ func atoiC(s string) int {
 		return -n
 	}
 	return n
-}
-
-// setList is 0x46B730: an empty list record changes nothing; else the list
-// id is stored, the rows are cleared and every entry is added with addRow.
-// The entry's Count is passed through (the caller supplies ftol(F * 1000)).
-func (f *recruitFacility) setList(listID int, entries []recruitRow) {
-	if len(entries) == 0 {
-		return
-	}
-	f.ListID = listID
-	f.Rows = f.Rows[:0]
-	for _, e := range entries {
-		f.addRow(e.Type, e.A, e.B, e.Count)
-	}
-}
-
-// addRow is 0x46A6F0: four rows refuse any call (even an overwrite) and type
-// 0 is refused; an already listed type has its row overwritten, otherwise the
-// row is appended.
-func (f *recruitFacility) addRow(typ, a, b, n int) bool {
-	if len(f.Rows) >= recruitMaxRows || typ == 0 {
-		return false
-	}
-	for i := range f.Rows {
-		if f.Rows[i].Type == typ {
-			f.Rows[i] = recruitRow{Type: typ, A: a, B: b, Count: n}
-			return true
-		}
-	}
-	f.Rows = append(f.Rows, recruitRow{Type: typ, A: a, B: b, Count: n})
-	return true
-}
-
-// budget is the recruit screen budget of 0x6EA020: the player's gold for
-// PayNormal, the facility resource counter (+0x2F0A) otherwise.
-func (f *recruitFacility) budget(gold int) int {
-	if f.PayKind == PayNormal {
-		return gold
-	}
-	return f.Resource
 }

@@ -167,7 +167,6 @@ func (s *SideState) Append(key, v string) {
 
 type rec []byte
 
-func (r rec) i8(o int) int   { return int(int8(r[o])) }
 func (r rec) u8(o int) int   { return int(r[o]) }
 func (r rec) i16(o int) int  { return int(int16(binary.LittleEndian.Uint16(r[o:]))) }
 func (r rec) i32(o int) int  { return int(int32(binary.LittleEndian.Uint32(r[o:]))) }

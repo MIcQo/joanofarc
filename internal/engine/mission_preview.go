@@ -406,11 +406,6 @@ func (mp *missionPreview) advance(dtMs int) {
 	wk.ap.groundZ = p[2]
 }
 
-// planes returns the draw planes of every populated unit.
-func (mp *missionPreview) planes(out []rendering.RenderPlane) []rendering.RenderPlane {
-	return mp.culledPlanes(out, nil)
-}
-
 // culledPlanes is planes without the units cull reports off screen.
 func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCull) []rendering.RenderPlane {
 	for _, a := range mp.actors {

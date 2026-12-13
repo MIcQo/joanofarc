@@ -56,26 +56,6 @@ func StructionID(name string) int {
 	return 0
 }
 
-// ClassID maps a .pro ItemClass name to the classes this package runs (0 = not
-// a structure).
-func ClassID(name string) int {
-	switch strings.ToUpper(strings.TrimSpace(name)) {
-	case "GATE":
-		return ClassGate
-	case "OBSTACLE":
-		return ClassObstacle
-	case "HOUSE":
-		return ClassHouse
-	case "WALL":
-		return ClassWall
-	case "BOX":
-		return ClassBox
-	case "KEG":
-		return ClassKeg
-	}
-	return 0
-}
-
 // Event kinds (event record [0], 0x485F20).
 const (
 	EvMelee     = 1

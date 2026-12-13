@@ -1459,20 +1459,6 @@ func (rt *aiRuntime) stopWalk(en *aiEnt) {
 	}
 }
 
-// syncRecords copies the drawn units' positions into the entity records.
-func (rt *aiRuntime) syncRecords() {
-	org := rt.ps.mp.stage.Origin
-	for _, en := range rt.ents {
-		a := en.act
-		if a == nil {
-			continue
-		}
-		if u, ok := rt.ps.mp.ents.Units.Get(int32(en.rec)); ok {
-			u.X, u.Y, u.Z, u.Heading = org[0]+a.pos[0], org[1]+a.pos[1], a.pos[2], a.heading
-		}
-	}
-}
-
 // Describe summarises the AI state for logs.
 func (rt *aiRuntime) Describe() string {
 	return fmt.Sprintf("ai units=%d thinks=%d executed=%v", len(rt.order), rt.Thinks, rt.Executed)

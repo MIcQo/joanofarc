@@ -81,16 +81,6 @@ func Speed(def resources.UnitDef, g Gait) float32 {
 	return UnitsPerTick(SpeedMS(def, g, 1, 1), DefaultTickMs)
 }
 
-// ArrivalSpeed is the one-tick arrival clamp [C: 0x52DAA0 step 5]: when the
-// distance to the next waypoint (world units) can be covered within one tick
-// at speed ms (m/s), the speed drops so the unit lands exactly on it.
-func ArrivalSpeed(ms, distUnits, tickMs float32) float32 {
-	if need := distUnits / UnitsPerMetre * 1000 / tickMs; need <= ms {
-		return need
-	}
-	return ms
-}
-
 // ReachDT is GAMEPLAY.RES REACH_DT (DAT_00A3CC28 = 15 shipped): the unit of
 // the waypoint arrival radii.
 const ReachDT = 15
@@ -211,19 +201,8 @@ func SnapTurn(cur, target float32) (heading float32, snapped bool) {
 	return cur, false
 }
 
-// HeroCameraTurn steps a hero heading toward target by at most
-// HeroCameraTurnDeg the shortest way (snapping when within it) [C: 0x4352F0].
-func HeroCameraTurn(cur, target float32) float32 {
-	return TurnToward(cur, target, HeroCameraTurnDeg)
-}
-
 // GroundFunc returns the ground height at (x, y) for something at height z.
 type GroundFunc func(x, y, z float32) (float32, bool)
-
-// WorldGround adapts a world for movers.
-func WorldGround(w *world.World) GroundFunc {
-	return func(x, y, z float32) (float32, bool) { return w.GroundHeight(x, y, z) }
-}
 
 // Mover walks a unit along a route, turning toward each waypoint and
 // following the ground height. The original sets a velocity servo, so there is

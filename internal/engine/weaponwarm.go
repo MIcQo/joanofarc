@@ -119,8 +119,8 @@ func (c *weaponCache) load(name string) *weaponModel {
 // attachedModel reports the attach bone and model name of an item, false if it
 // is not drawn on a bone.
 func attachedModel(it resources.ItemDef) (bone, model string, ok bool) {
-	b := strings.TrimSpace(it.AttachBoneName)
-	if b == "" || strings.EqualFold(b, "none") {
+	b, ok := itemAttachBone(it.AttachBoneName)
+	if !ok {
 		return "", "", false
 	}
 	name := strings.TrimSpace(it.Raw["modelname"])
@@ -130,7 +130,15 @@ func attachedModel(it resources.ItemDef) (bone, model string, ok bool) {
 	if name == "" || strings.EqualFold(name, "none") {
 		return "", "", false
 	}
-	return it.AttachBoneName, name, true
+	return b, name, true
+}
+
+// itemAttachBone resolves an item's AttachBoneName through the 10-entry bone
+// table 0x9F7488 the item record stores the id of (0x5BA570, g7 Q2.17): a
+// case-insensitive match, first entry wins; a name outside the table (NONE,
+// "box04") is id 0 and never attached. The draw uses the table name of the id.
+func itemAttachBone(name string) (string, bool) {
+	return animation.AttachBoneNameByID(animation.AttachBoneID(name))
 }
 
 // prewarmWeaponModels uploads the weapon and shield models of every unit the

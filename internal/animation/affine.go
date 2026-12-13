@@ -68,15 +68,6 @@ func (m *Affine) Mat4() [16]float32 {
 	}
 }
 
-// AffineFromMat4 converts a column-major 4×4 matrix with an affine last row.
-func AffineFromMat4(c [16]float32) Affine {
-	return Affine{
-		{c[0], c[4], c[8], c[12]},
-		{c[1], c[5], c[9], c[13]},
-		{c[2], c[6], c[10], c[14]},
-	}
-}
-
 // LerpAffine interpolates the twelve components linearly: a + (b−a)·f. S05
 // §3c: the original interpolates the affine keys component-wise [S]; keys may
 // carry scale and shear (0.8% of shipped keys), which this preserves.

@@ -107,13 +107,3 @@ func KnockdownAtkSeed(seed int) int { return seed << 1 }
 
 // ForcedAtkSeed is the value the generals' "enemy winding up" branch writes.
 const ForcedAtkSeed = 200
-
-// HeroActionCost is the EP charged by the player controllers for heavy "B"
-// attacks and RUSH: ENERGY_PT scaled by epConsume/100 (integer) when the unit
-// has an equipment object [C h3 §4]. AI units hostile to the hero pay nothing.
-func HeroActionCost(energyPt, epConsume int, hasEquip bool) int {
-	return RushCost(energyPt, epConsume, hasEquip)
-}
-
-// HeroCanPay is the non-strict affordability check (cost <= EP).
-func HeroCanPay(cost, ep int) bool { return cost <= ep }

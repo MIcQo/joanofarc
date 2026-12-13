@@ -185,21 +185,8 @@ func oneStage() *world.World {
 	return &world.World{Stages: []*world.Stage{st}}
 }
 
-func TestKnockBackStopsAtWalls(t *testing.T) {
+func TestMoverFollowsWorldRoutes(t *testing.T) {
 	w := oneStage()
-	got := KnockBack(w, [3]float32{1100, 100, 7}, [3]float32{1000, 100, 7}, 150)
-	if got != [3]float32{1250, 100, 7} {
-		t.Fatalf("free knock-back = %v", got)
-	}
-	// 400 units towards +x would leave the strip at x = 1400: stop on the last walkable sample.
-	got = KnockBack(w, [3]float32{1300, 100, 7}, [3]float32{1200, 100, 7}, 400)
-	if got[0] > 1400 || got[0] < 1350 {
-		t.Fatalf("wall knock-back = %v", got)
-	}
-	if got := KnockBack(w, [3]float32{1100, 100, 7}, [3]float32{1100, 100, 7}, 50); got != [3]float32{1100, 100, 7} {
-		t.Fatal("coincident source must not move")
-	}
-
 	// Movers follow world routes and the world's ground.
 	r, err := w.FindPath([3]float32{1050, 100, 7}, [3]float32{1350, 150, 7}, world.DefaultSearch)
 	if err != nil || !r.Reached {
@@ -258,43 +245,43 @@ func TestDriveSlidesAndCollides(t *testing.T) {
 	w := oneStage() // walkable x 1000…1400, y 0…200, ground 7
 	def := resources.UnitDef{WalkSpeed: 3, RunSpeed: 5, ShiftBackSpeed: 1, ShiftLeftSpeed: 1, ShiftRightSpeed: 2}
 	self := world.Cylinder{Radius: 15, Height: 78}
-	r := Drive(w, def, [3]float32{1100, 100, 0}, 0, DriveInput{Forward: 1}, self, nil)
+	r := DriveDT(w, def, [3]float32{1100, 100, 0}, 0, DriveInput{Forward: 1}, self, nil, DefaultTickMs)
 	run, walk, back := float64(Speed(def, Run)), float64(Speed(def, Walk)), float64(Speed(def, ShiftBack))
 	if !near(float64(r.Pos[0]), 1100+run, 1e-3) || r.Pos[1] != 100 || r.Pos[2] != 7 || r.Gait != Run || !r.Moving {
 		t.Fatalf("run = %+v", r)
 	}
-	r = Drive(w, def, r.Pos, 0, DriveInput{Forward: 1, Walk: true}, self, nil)
+	r = DriveDT(w, def, r.Pos, 0, DriveInput{Forward: 1, Walk: true}, self, nil, DefaultTickMs)
 	if !near(float64(r.Pos[0]), 1100+run+walk, 1e-3) || r.Gait != Walk {
 		t.Fatalf("walk = %+v", r)
 	}
-	r = Drive(w, def, r.Pos, 0, DriveInput{Forward: -1}, self, nil)
+	r = DriveDT(w, def, r.Pos, 0, DriveInput{Forward: -1}, self, nil, DefaultTickMs)
 	if !near(float64(r.Pos[0]), 1100+run+walk-back, 1e-3) || r.Gait != ShiftBack {
 		t.Fatalf("back = %+v", r)
 	}
 	// Heading 0 (+X): strafe right is −Y.
-	r = Drive(w, def, r.Pos, 0, DriveInput{Strafe: 1}, self, nil)
+	r = DriveDT(w, def, r.Pos, 0, DriveInput{Strafe: 1}, self, nil, DefaultTickMs)
 	if !near(float64(r.Pos[1]), 100-float64(Speed(def, ShiftRight)), 1e-3) || r.Gait != ShiftRight {
 		t.Fatalf("strafe = %+v", r)
 	}
-	r = Drive(w, def, r.Pos, 0, DriveInput{TurnDeg: -10}, self, nil)
+	r = DriveDT(w, def, r.Pos, 0, DriveInput{TurnDeg: -10}, self, nil, DefaultTickMs)
 	if r.Heading != 350 || r.Moving {
 		t.Fatalf("turn = %+v", r)
 	}
 	// Running diagonally into the y = 200 wall slides along the edge at
 	// speed*|cos 45| and turns the unit (|cos| > 0.707) [C: 0x6A9570 step 3].
-	r = Drive(w, def, [3]float32{1100, 198, 7}, 45, DriveInput{Forward: 1}, self, nil)
+	r = DriveDT(w, def, [3]float32{1100, 198, 7}, 45, DriveInput{Forward: 1}, self, nil, DefaultTickMs)
 	if !r.Blocked || r.Pos[1] != 198 || !near(float64(r.Pos[0]), 1100+run*math.Sqrt(0.5), 1e-3) || !r.SlideTurn || r.SlideHeading != 0 {
 		t.Fatalf("slide = %+v", r)
 	}
 	// Straight into the x = 1400 end: |cos| = 0, so the fan (0.2 rad steps up
 	// to 90 degrees) finds +1.41 rad, mostly along the wall [C: step 4].
-	r = Drive(w, def, [3]float32{1398, 100, 7}, 0, DriveInput{Forward: 1}, self, nil)
+	r = DriveDT(w, def, [3]float32{1398, 100, 7}, 0, DriveInput{Forward: 1}, self, nil, DefaultTickMs)
 	if !r.Blocked || r.SlideTurn || r.Pos[0] > 1400 || !near(float64(r.Pos[1]), 100+run*math.Sin(1.41), 1e-3) {
 		t.Fatalf("wall = %+v", r)
 	}
 	// Another unit right ahead pushes back out of its cylinder.
 	other := world.Cylinder{X: 1130, Y: 100, Z: 7, Radius: 15, Height: 78}
-	r = Drive(w, def, [3]float32{1100, 100, 7}, 0, DriveInput{Forward: 1}, self, []world.Cylinder{other})
+	r = DriveDT(w, def, [3]float32{1100, 100, 7}, 0, DriveInput{Forward: 1}, self, []world.Cylinder{other}, DefaultTickMs)
 	if r.Pos[0] != 1100 {
 		t.Fatalf("collision push = %+v", r)
 	}
@@ -320,14 +307,6 @@ func TestDexFactorAndAIMove(t *testing.T) {
 }
 
 func TestArrivalClamp(t *testing.T) {
-	// 3.9 m/s over a 33 ms tick covers 0.1287 m = 5.93 u. A waypoint 4 u away
-	// is reached in one tick at a lowered speed; 50 u away keeps full speed.
-	if got := ArrivalSpeed(3.9, 4, 33); !near(float64(got), 4/46.1*1000/33, 1e-5) {
-		t.Fatalf("clamped = %v", got)
-	}
-	if got := ArrivalSpeed(3.9, 50, 33); got != 3.9 {
-		t.Fatalf("unclamped = %v", got)
-	}
 	// Mover: lands exactly on a waypoint within one tick and does not chain.
 	m := &Mover{Speed: 6}
 	m.Follow([][3]float32{{0, 0, 0}, {4, 0, 0}, {4, 100, 0}})
@@ -357,24 +336,11 @@ func TestElevationFloorsAndTimers(t *testing.T) {
 	if ClbIdleReady(119, 100, 20) || !ClbIdleReady(120, 100, 20) || ClbIdleExpired(120, 100, 20) || !ClbIdleExpired(121, 100, 20) {
 		t.Fatal("CLB_IDLE window")
 	}
-	// LD_FM_DT 160000 is squared: 400 units apart is the boundary.
-	if !WithinFormation(300, 100, 160000) || WithinFormation(400, 0, 160000) {
-		t.Fatal("LD_FM_DT squared")
-	}
-	if FellTimerMs(2500, func(int) int { return 0 }) != 500 || FellTimerMs(2500, func(n int) int { return n - 1 }) != 2999 {
-		t.Fatal("FELL_DUR/5 + rand(FELL_DUR)")
-	}
 }
 
 func TestGroundAndKnockSlot(t *testing.T) {
 	if GroundEpsilon != 0.0015 || GravityAccel != -9.81 {
 		t.Fatal("constants")
-	}
-	if n := GroundNormal([3]float32{0.7, 0, 0.7}); n != [3]float32{0, 0, 1} {
-		t.Fatalf("normal %v", n)
-	}
-	if n := GroundNormal([3]float32{0, 0, -1}); n != [3]float32{0, 0, -1} {
-		t.Fatalf("down normal %v", n)
 	}
 	z, vz, on := GroundSnap(1, -5, 2)
 	if z != 2 || vz != 0 || !on {

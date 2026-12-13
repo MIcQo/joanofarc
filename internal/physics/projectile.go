@@ -37,16 +37,6 @@ const (
 // FamilyNames lists the family prefixes by index.
 var FamilyNames = [6]string{"ARW", "PROJ", "EXPL", "STM", "STC", "CAN"}
 
-// FamilyIndex returns the index of a family prefix or -1.
-func FamilyIndex(fam string) int {
-	for i, n := range FamilyNames {
-		if n == fam {
-			return i
-		}
-	}
-	return -1
-}
-
 // ElevationFloor is the per-family minimum normalised vertical launch
 // component used beyond 800 units [C: live launcher 0x5133E0 passes 0.25 for
 // families 1-2 and 0.1 (0x3dcccccd) for families 3-5; the arrow (0) never
@@ -125,12 +115,6 @@ func CanHitUnit(isShooter, alive bool, bodyType, action int, projZ, unitZ, unitH
 		return false
 	}
 	return projZ < unitZ+unitHeight
-}
-
-// UnitHitFirst reports whether the unit hit takes precedence over the wall
-// hit along the segment: unit != nil && (no wall || tUnit < tWall).
-func UnitHitFirst(unitHit bool, tUnit float32, wallHit bool, tWall float32) bool {
-	return unitHit && (!wallHit || tUnit < tWall)
 }
 
 // BodyType is the physics body type per family index [C: 0x507FC0]; the step

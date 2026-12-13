@@ -117,13 +117,6 @@ func minimapWindow(a Assets, m *MinimapModel) (view minimap.View, ex, ey int, ok
 	return minimap.NewView(m.HeroX, m.HeroY, float32(ex), float32(ey)), ex, ey, true
 }
 
-// MinimapFog is the rebuild of 0x70EC50 for the model's window: cleared, then
-// every revealer circle, then every shape (owned territories, then the ten
-// reveal slots, in the caller's order). nil when the minimap has no window.
-func MinimapFog(a Assets, m *MinimapModel) *minimap.Fog {
-	return MinimapFogInto(a, m, nil)
-}
-
 // MinimapFogInto is MinimapFog rebuilt into f (nil allocates a new mask).
 func MinimapFogInto(a Assets, m *MinimapModel, f *minimap.Fog) *minimap.Fog {
 	view, ex, ey, ok := minimapWindow(a, m)

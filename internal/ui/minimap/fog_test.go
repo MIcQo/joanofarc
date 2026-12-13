@@ -4,7 +4,9 @@ import "testing"
 
 // A 2000x2000 window at (0, 2000) on a 200-pixel panel: one cell = 10 units.
 func testFog() *Fog {
-	return NewFog(View{X0: 0, YTop: 2000, Ex: 2000, Ey: 2000}, 2000, 2000, 200, 200)
+	f := &Fog{}
+	f.Reset(View{X0: 0, YTop: 2000, Ex: 2000, Ey: 2000}, 2000, 2000, 200, 200)
+	return f
 }
 
 func TestFogUnitCircle(t *testing.T) {

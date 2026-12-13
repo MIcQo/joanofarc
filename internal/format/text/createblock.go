@@ -37,17 +37,6 @@ func (b *CreateBlock) Get(key string) (string, bool) {
 	return "", false
 }
 
-// GetAll returns all values for key inside b in appearance order.
-func (b *CreateBlock) GetAll(key string) []string {
-	var out []string
-	for _, it := range b.Items {
-		if !it.Marker && it.Key == key {
-			out = append(out, it.Value)
-		}
-	}
-	return out
-}
-
 // ParseCreateBlocks parses a Create*{} exporter file (doc 04 §4.2):
 // .stg, .uni, .pla, .ter, .wor, .cm, .trk, .pth, .wav (map), .bm, and
 // scenarioN.res payloads.

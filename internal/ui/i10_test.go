@@ -229,13 +229,6 @@ func TestMinimapTileTransform(t *testing.T) {
 	if minimap.TurnCW(0) != 0 || minimap.TurnCW(1) != 3 || minimap.TurnCW(2) != 2 || minimap.TurnCW(3) != 1 || minimap.TurnCW(-1) != 1 {
 		t.Fatal("r counter-clockwise quarter turns = (4-r)%4 clockwise")
 	}
-	// Neighbours are needed only on the sides the window leaves.
-	w = minimap.Window{U4: -80, U5: 10, U6: 119, U7: 209}
-	need := func(n minimap.Neighbour) bool { return w.Needed(n, 200, 200) }
-	if !need(minimap.Neighbour{DCol: -1}) || need(minimap.Neighbour{DCol: 1}) || need(minimap.Neighbour{DRow: -1}) ||
-		!need(minimap.Neighbour{DRow: 1}) || !need(minimap.Neighbour{DCol: -1, DRow: 1}) || need(minimap.Neighbour{DCol: 1, DRow: 1}) {
-		t.Fatal("neighbour selection")
-	}
 }
 
 // A rotated tile keeps its source crop and swaps the destination size.
