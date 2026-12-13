@@ -73,6 +73,7 @@ type World interface {
 	AimError(u, e int) float32               // 0x652F80 (degrees)
 
 	PlaceReached(place, u int) bool   // 0x653F30 (RETREAT arrival)
+	SetUnitDead(u int)                // 0x656410 (RETREAT end)
 	TargetGone(t int, item bool) bool // 0x428B70 / 0x65C8D0 (RTS attack targets)
 	BigReach(u int) bool              // 0x430190 hero/mounted, or unit +0x22 > 1 (RTS_MOVE_TO x5 radius)
 

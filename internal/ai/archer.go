@@ -86,7 +86,7 @@ func archerTask(w World, aiID, u, task int, addr uint32) int {
 // bodies: e at range2, nr at range1 (both with filter f and place p), the
 // structure search when the unit type has one (range sr), the nr approach,
 // the ATTACK / ACTIVE modes and the attack arm. placeAttack marks the
-// DEFEND_PLACE call 0x6547E0(p, 0) before the shots (not modelled [S]).
+// DEFEND_PLACE call 0x6547E0(p, 0) before the shots (no-op, no gameplay reader [C i59 Q1]).
 // Returns done when the handler returned.
 func archerHead(w World, aiID, u int, f string, p int, ss bool, sr int, captain bool) (done bool) {
 	r1, r2 := w.Range(u, 1), w.Range(u, 2)
@@ -191,7 +191,7 @@ func archerDefendPlace(w World, aiID, u int) int {
 		}
 	}
 	// On ATTACK the original writes place +0x1D2 = 0.0 (0x6547E0(p, 0)) before
-	// the shots; places are not modelled here [S].
+	// the shots; no gameplay reader of that field, so a no-op [C i59 Q1].
 	if archerHead(w, aiID, u, "EP", p, true, w.Range(u, 2), false) {
 		return 1
 	}

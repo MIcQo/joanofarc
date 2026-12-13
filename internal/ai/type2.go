@@ -14,7 +14,7 @@ func type2Task(w World, u, task int) int {
 	case TaskAttackPlace:
 		return t2Body(w, u, t2Cfg{filter: FilterEnemy, block2: true, e2FromLeader: 1, tail: t2TailPlace}) // 0x536A40
 	case TaskDefendPlace: // 0x5370D0
-		// 0x6547A0(place) is called first; its result is unused here [S].
+		// 0x6547A0(place) is called first; its result is unused (no-op) [C i59 Q1].
 		return t2Body(w, u, t2Cfg{filter: "EP", place: w.TaskPara(u, 1), turnPrio: 4, block2: true,
 			e2FromLeader: 1, e2Team: true, gateT: true, tail: t2TailPlace})
 	case TaskFollowUnit, TaskDefendUnit:
@@ -148,7 +148,7 @@ func t2Body(w World, u int, c t2Cfg) int {
 	}
 	t, e := t2Head(w, u, c)
 	if isAttack(w, u) {
-		// task 6 calls 0x6547E0(place, 0) here [S: place helper, not modelled].
+		// task 6 calls 0x6547E0(place, 0) here: no-op, the only reader of place +0x1D2 is the discarded 0x6547A0 [C i59 Q1].
 		if e == 0 {
 			return 1
 		}

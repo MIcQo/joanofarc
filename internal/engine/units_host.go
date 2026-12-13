@@ -52,6 +52,9 @@ type unitsHost struct {
 	// TargetHook runs after set_unit_target_unit_recno stored +0x2D7, so the
 	// AI runtime's target follows the script write.
 	TargetHook func(u, t int)
+	// DeadHook runs set_unit_dead 0x656410 in the combat sim (fade, collision,
+	// shadow, HP); it reports whether it handled the unit.
+	DeadHook func(u int) bool
 	// UniqueGot is the unique item registry B+0x71C (list A, unique_drop.go).
 	UniqueGot []uint16
 	// Carry is the campaign profile (carry_over.go): load_unit and the

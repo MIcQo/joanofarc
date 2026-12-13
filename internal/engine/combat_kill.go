@@ -465,6 +465,41 @@ func (cb *combatSim) moraleRipple(v, k *cunit, vr, kr *entities.Unit) {
 	}
 }
 
+// setUnitDead is 0x656410 (set_unit_dead, builtin 121) [C i59 Q2]: the fade
+// and cleanup half of the death routine plus HP 0, with no death clip, kill
+// XP, counters, drop or death script event. Collision and shadow go off (the
+// hero too); a non-hero restarts the corpse fade (diedAt = clock) and, when HP
+// really reaches 0 (0x4FE510: an extra life is spent and HP refilled), is
+// marked dead so reapCorpses removes it after corpseLifeMs. The weapon/shield
+// item models fade with the body in the original; the port has no separate
+// item-model fade [H]. False when the unit is unknown.
+func (cb *combatSim) setUnitDead(rec int) bool {
+	cu := cb.units[rec]
+	if cu == nil {
+		return false
+	}
+	cu.noColl, cu.noShadow = true, true
+	if !cu.hero {
+		cu.diedAt = cb.clock
+	}
+	if r := cb.record(cu); r != nil {
+		cu.flag = int32(binary.LittleEndian.Uint32(r.Raw[entities.UnitOffStateFlag:]))
+		cu.hp = 0
+		if cu.flag != 0 {
+			cu.flag--
+			cu.hp = cb.effMaxH(cu)
+			binary.LittleEndian.PutUint32(r.Raw[entities.UnitOffStateFlag:], uint32(cu.flag))
+		}
+	} else {
+		cu.hp = 0
+	}
+	if !cb.alive(cu) {
+		cu.died = true
+	}
+	cb.syncRecord(cu)
+	return true
+}
+
 // corpseProtected: heroes (the controlled slot has +0x102 == 0) and units with
 // +0x114 == -2 are never removed.
 func (cb *combatSim) corpseProtected(cu *cunit) bool {

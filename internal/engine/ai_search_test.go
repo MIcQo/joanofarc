@@ -357,3 +357,25 @@ func TestSearchDeadHeroSkipped(t *testing.T) {
 		t.Fatalf("dead main character picked: %d", got)
 	}
 }
+
+// PlaceReached is is_unit_inside_place (0x653F30): valid place, inclusive box [C i59].
+func TestPlaceReachedI59(t *testing.T) {
+	w, me := newPolicyWorld(t, []int{50}, []float32{300})
+	ents := w.rt.ps.mp.ents
+	pid := ents.Places.Add(entities.Place{})
+	p, ok := ents.Places.Get(pid)
+	if !ok {
+		t.Skip("no place record")
+	}
+	putPlaceBox(p.Raw[:], [3]float32{-90000, -90000, -90000}, [3]float32{-89000, -89000, -89000})
+	if w.rt.PlaceReached(int(pid), me.rec) {
+		t.Fatal("outside the box")
+	}
+	putPlaceBox(p.Raw[:], [3]float32{-1000, -1000, -1000}, [3]float32{1000, 1000, 1000})
+	if !w.rt.PlaceReached(int(pid), me.rec) {
+		t.Fatal("inside the box")
+	}
+	if w.rt.PlaceReached(int(pid)+50, me.rec) {
+		t.Fatal("invalid place")
+	}
+}

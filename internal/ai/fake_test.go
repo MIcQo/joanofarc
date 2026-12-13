@@ -46,6 +46,7 @@ type fakeWorld struct {
 	aim        float32
 	itemClass  int
 	reached    bool
+	dead       []int
 	gone       bool
 	big        bool
 	dist       float32
@@ -188,6 +189,7 @@ func (w *fakeWorld) ScenarioIndex() int                    { return w.scenario }
 func (w *fakeWorld) NearestHostileProjectile(u, r int) int { return w.projectile }
 func (w *fakeWorld) AimError(u, e int) float32             { return w.aim }
 func (w *fakeWorld) PlaceReached(p, u int) bool            { return w.reached }
+func (w *fakeWorld) SetUnitDead(u int)                     { w.dead = append(w.dead, u) }
 func (w *fakeWorld) TargetGone(t int, item bool) bool      { return w.gone }
 func (w *fakeWorld) BigReach(u int) bool                   { return w.big }
 func (w *fakeWorld) CutSceneActive() bool                  { return w.cut }

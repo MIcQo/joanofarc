@@ -187,6 +187,11 @@ type cunit struct {
 	exp    int
 	died   bool
 	diedAt uint32
+	// noColl, noShadow: collision kind none (+0xB8 = 0) and the stencil shadow
+	// caster flag cleared (+0xFD = 0) by set_unit_dead 0x656410 [C i59 Q2].
+	// [H] no reader yet: dead units are already skipped by every overlap test
+	// and the port draws no per-actor stencil shadow.
+	noColl, noShadow bool
 	// shape is the type's CollisionType block (shot_hits.go), read once.
 	shape *unitShape
 	// ghost is the translucent mode of a mount after H_DROP (+0x1EC), until

@@ -556,6 +556,9 @@ func TestSharedHandlers(t *testing.T) {
 	if len(w.ended) != 1 || len(w.stopped) != 1 || u.q.Len() != 0 {
 		t.Errorf("arrived: stop + end task, queue dropped: ended %v stopped %v queue %d", w.ended, w.stopped, u.q.Len())
 	}
+	if len(w.dead) != 1 || w.dead[0] != 1 {
+		t.Errorf("arrived: set_unit_dead(u) first: %v", w.dead)
+	}
 	if len(w.given) != 1 || w.given[0] != [7]int{1, TaskRetreat, 99, 0, 0, 0, 0} || u.task != TaskRetreat {
 		t.Errorf("arrived: RETREAT re-given with prio 99 and zero params: %v task %d", w.given, u.task)
 	}

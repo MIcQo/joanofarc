@@ -644,7 +644,18 @@ func TestM8bPlaceQueries(t *testing.T) {
 	_ = pl
 	unitRec2(h, TabPlace, 1).sf32(pView, 2.9)
 	vm = run(t, h, `INT va`, `va = FUNC("get_place_unit_view_angle", 1)`)
-	ints(t, vm, map[string]int{"va": 2})
+	ints(t, vm, map[string]int{"va": 166}) // 2.9 / 0.017453292 truncated: degrees [C i59]
+}
+
+// TestViewAngleRoundTripI59: set stores float32(deg * float32 0.017453292), get
+// divides back and truncates, so many degrees come back one lower (i59 Q1).
+func TestViewAngleRoundTripI59(t *testing.T) {
+	h := newM8b()
+	h.place("Camp", 1, [6]float32{0, 0, -10, 100, 100, 10})
+	for _, c := range [][2]int{{0, 0}, {4, 4}, {5, 4}, {10, 9}, {13, 12}, {180, 180}, {360, 360}} {
+		vm := run(t, h, `INT va`, fmt.Sprintf(`FUNC("set_place_unit_view_angle", 1, %d) va = FUNC("get_place_unit_view_angle", 1)`, c[0]))
+		ints(t, vm, map[string]int{"va": c[1]})
+	}
 }
 
 func TestM8bBribeFlagAndFacility(t *testing.T) {

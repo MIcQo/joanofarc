@@ -86,6 +86,14 @@ type ItemSearcher interface {
 	SearchItem(u int, filter string, r, flag int) int
 }
 
+// UnitKiller is the optional host side of set_unit_dead (0x656410).
+type UnitKiller interface {
+	SetUnitDead(u int) bool // false: not handled, the built-in falls back to HP 0
+}
+
+// viewAngleK is the float32 constant 0x9CF884 (0x3C8EFA35) of 0x6547A0/0x6547E0.
+const viewAngleK = float32(0.017453292)
+
 // UnitHost is the world the unit built-ins act on. The engine implements it
 // over entities.WorldEntities; MemUnits is a plain in-memory implementation.
 // Hosts that do not implement it make these built-ins "unimplemented".
@@ -241,7 +249,8 @@ const (
 	pSpawn   = 0x1CA
 	pCapture = 0x1CE
 	pView    = 0x1D2 // f32 radians
-	pActive  = 0x1DE // u32 (unit grid; searches need it)
+
+	pActive = 0x1DE // u32 (unit grid; searches need it)
 )
 
 // Item record offsets (0xBE bytes).
@@ -787,8 +796,13 @@ func unitsDefs(ru regFn) {
 	})
 	// 0x655420
 	ru("del_unit", func(h UnitHost, c *Ctx, a Args) (Value, error) { return Int(deleteUnit(h, s16(a.Int(0)))), nil })
-	// 0x656410: HP to 0 (a unit with state-flag lives is revived by 0x4FE510).
+	// 0x656410: fade, collision and shadow off, then HP to 0 (a unit with
+	// state-flag lives is revived by 0x4FE510) [C i59 Q2]. A host with the
+	// combat sim (UnitKiller) does all of it; otherwise HP only.
 	withUnit(ru, "set_unit_dead", 0, func(h UnitHost, r rec, u int, a Args) int {
+		if k, ok := h.(UnitKiller); ok && k.SetUnitDead(u) {
+			return 1
+		}
 		setHP(r, 0)
 		return 1
 	})
@@ -1398,7 +1412,7 @@ func placeDefs(ru regFn) {
 	})
 	ru("set_place_unit_view_angle", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6547E0
 		if p := tabRec(h, TabPlace, a.Int(0)); p != nil {
-			p.sf32(pView, float32(float64(a.Int(1))*degToRad))
+			p.sf32(pView, float32(float64(a.Int(1))*float64(viewAngleK)))
 			h.Touch(TabPlace, a.Int(0))
 		}
 		return Int(1), nil

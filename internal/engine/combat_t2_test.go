@@ -286,3 +286,39 @@ func TestSkipRuleGameType2(t *testing.T) {
 		t.Fatal("skip rule ignored")
 	}
 }
+
+// TestSetUnitDeadI59: set_unit_dead (0x656410) kills without the death
+// routine, restarts the fade, drops collision and shadow, and the corpse is
+// removed after corpseLifeMs regardless of the frame length.
+func TestSetUnitDeadI59(t *testing.T) {
+	for _, dt := range []int{2, 33} {
+		cb, _, v, _, vr := t2Sim(t)
+		cb.ps.mp.actors = append(cb.ps.mp.actors, v.act)
+		xp := 0
+		cb.grantXP = func(int, int) { xp++ }
+		if !cb.setUnitDead(v.rec) || cb.alive(v) || !v.died || !v.noColl || !v.noShadow || vr.HP != 0 {
+			t.Fatalf("dt %d: not dead: hp %d died %v", dt, v.hp, v.died)
+		}
+		if xp != 0 || v.action == 0x2A {
+			t.Fatalf("dt %d: death routine ran", dt)
+		}
+		elapsed := 0
+		for cb.units[v.rec] != nil && elapsed < 20000 {
+			cb.tick(dt)
+			elapsed += dt
+		}
+		if elapsed <= corpseLifeMs || elapsed > corpseLifeMs+dt {
+			t.Fatalf("dt %d: removed after %d ms", dt, elapsed)
+		}
+	}
+	// An extra life is spent and HP refilled; the unit stays alive.
+	cb, _, v, _, vr := t2Sim(t)
+	binary.LittleEndian.PutUint32(vr.Raw[entities.UnitOffStateFlag:], 1)
+	cb.setUnitDead(v.rec)
+	if !cb.alive(v) || v.died || v.flag != 0 || !v.noColl {
+		t.Fatalf("extra life: hp %d flag %d died %v", v.hp, v.flag, v.died)
+	}
+	if cb.setUnitDead(9999) {
+		t.Fatal("unknown unit")
+	}
+}

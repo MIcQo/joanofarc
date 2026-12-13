@@ -58,6 +58,9 @@ func (h *unitsHost) WorldUnitDanger(u int) bool {
 	return ai.InDanger(int(up.HP), int(up.BaseMaxHP), inDangerDefault)
 }
 
+// SetUnitDead implements gscript.UnitKiller (set_unit_dead, 0x656410).
+func (h *unitsHost) SetUnitDead(u int) bool { return h.DeadHook != nil && h.DeadHook(u) }
+
 // WorldSetIdle is 0x508B90(0, 1); the play session hooks IdleHook.
 func (h *unitsHost) WorldSetIdle(u int) {
 	if h.IdleHook != nil {

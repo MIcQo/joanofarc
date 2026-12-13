@@ -1095,9 +1095,9 @@ func registerM8b(r Registry) {
 		}
 		return Bool(pr.i32(pActive) == r.i32(uRegion) && inBox(pr, pBox, r, uPos)), nil
 	})
-	ru("get_place_unit_view_angle", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6547A0 (place): ftol of the place's view angle (+0x1D2, radians)
+	ru("get_place_unit_view_angle", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6547A0 (place): truncated degrees: +0x1D2 (float32 radians) / float32 0.017453292 [C i59 Q1]
 		if pr := tabRec(h, TabPlace, s16(a.Int(0))); pr != nil {
-			return Int(ftol(float64(pr.f32(pView)))), nil
+			return Int(ftol(float64(pr.f32(pView)) / float64(viewAngleK))), nil
 		}
 		return Int(0), nil
 	})

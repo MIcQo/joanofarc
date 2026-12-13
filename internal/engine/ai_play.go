@@ -204,6 +204,9 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		sc.unitsHost.Orders = orderHooks{Give: rt.scriptGiveOrder, StopAll: rt.stopAllOrder, Pending: rt.orderPending}
 		sc.unitsHost.ItemHook = rt.SearchItemEx
 		sc.unitsHost.SearchHook = rt.scriptSearch
+		if ps.cb != nil {
+			sc.unitsHost.DeadHook = ps.cb.setUnitDead
+		}
 		sc.unitsHost.TargetHook = func(u, t int) {
 			if en := rt.ents[u]; en != nil {
 				en.target = t
@@ -676,8 +679,26 @@ func (rt *aiRuntime) RefillEnergy(u int) {
 }
 func (rt *aiRuntime) NearestHostileProjectile(u, r int) int { return 0 }
 func (rt *aiRuntime) AimError(u, e int) float32             { return 0 }
-func (rt *aiRuntime) PlaceReached(place, u int) bool        { return false }
-func (rt *aiRuntime) BigReach(u int) bool                   { return false }
+
+// PlaceReached is is_unit_inside_place 0x653F30 [C i59 Q1]: valid place, valid
+// unit (dead ones still in the table count), position inside the inclusive
+// 3-D box of place +0x3A.
+func (rt *aiRuntime) PlaceReached(place, u int) bool {
+	return rt.searchPlaceValid(place) && rt.searchInPlace(place, rt.get(u))
+}
+
+// SetUnitDead is 0x656410 (set_unit_dead) [C i59 Q2]: see combatSim.setUnitDead.
+func (rt *aiRuntime) SetUnitDead(u int) {
+	if rt.cb == nil || !rt.cb.setUnitDead(u) {
+		return
+	}
+	if en := rt.ents[u]; en != nil && rt.cb.dead(u) {
+		rt.stopWalk(en)
+		en.walking = false
+		en.dead = true
+	}
+}
+func (rt *aiRuntime) BigReach(u int) bool { return false }
 
 // CutSceneActive is 0x4301C0: the cut-scene control byte ctl+0x744
 // (WorldState.Cut.Active, set_cut_scene_flag / start_cut_scene) [C: h3 Type
