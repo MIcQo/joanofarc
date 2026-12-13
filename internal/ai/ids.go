@@ -92,7 +92,7 @@ const (
 	FilterTarget    = "T"
 	FilterLeader    = "L"
 	FilterEnemyGate = "EGC"
-	// TODO(ghidra h3 8.4): semantics of 'K' (class 0x12 only vs everything but) unverified.
+	// 'K' is class 0x12 (i51).
 	FilterEnemyStruct      = "EK"
 	FilterSiege            = "S"
 	FilterEnemySiegeTarget = "EC"

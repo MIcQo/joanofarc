@@ -21,12 +21,17 @@ func rootMotionAction(id int) bool {
 // through the wall / slide / push-out rules of walking (physics.Displace with
 // the unit cylinder), as playSession.attackMotion does for the hero. The sum
 // telescopes, so the lunge is the same at any frame length. The dodges are
-// not started pinned (the SHIFT executor moves the unit itself). [H] the
-// 0x52C490 gate that skips the branch while an AI unit is still turning and
-// the seated / detour-wait gates (i58 Q7) are not modelled.
+// not started pinned (the SHIFT executor moves the unit itself). Gates (i58
+// Q7): skipped while the AI unit is still turning (0x52C490, FACTS 156),
+// while seated in an engine (+0x1C2 >= 1), on action 0x2A or dead unless
+// action 0x3B, and while the detour wait counts down (+0x3FA > +0x3F6 and the
+// countdown has not ended; the port's beforeStep owns that decrement).
 func (rt *aiRuntime) aiRootMotion(en *aiEnt) {
 	a := en.act
 	if a == nil || a.anim == nil || !a.anim.Pinned() || rt.cb == nil || !rootMotionAction(rt.cb.actionOf(en.rec)) {
+		return
+	}
+	if rt.rootMotionGated(en) {
 		return
 	}
 	now := a.anim.ElapsedMs()
@@ -76,4 +81,32 @@ func (rt *aiRuntime) cylindersNear(en *aiEnt) []world.Cylinder {
 		out = append(out, world.Cylinder{X: rt.ps.pos[0], Y: rt.ps.pos[1], Z: rt.ps.pos[2], Radius: radiusOf(rt.ps.hero.unit), Height: 78})
 	}
 	return out
+}
+
+// rootMotionGated is the enclosing gate of the root-motion branch (0x52DAA0
+// l.136-141) plus the 0x52C490 turning gate.
+func (rt *aiRuntime) rootMotionGated(en *aiEnt) bool {
+	a := en.act
+	if a.mover != nil && a.mover.Turning {
+		return true
+	}
+	if cu := rt.cb.get(en.rec); cu != nil {
+		// seated in an engine (+0x1C2 >= 1): the port's crew link is +0x384
+		// [PORT, combat_kill.go releaseCrewSlot].
+		if r := rt.cb.record(cu); r != nil && rdI32(r.Raw[:], unitOffAttEngine) != 0 {
+			return true
+		}
+		act := rt.cb.actionOf(en.rec)
+		if (act == 0x2A || rt.cb.dead(en.rec)) && act != 0x3B {
+			return true
+		}
+	}
+	if a.mover != nil {
+		// [H] only a unit with a mover counts down (beforeStep); an attack
+		// that pinned the unit has dropped the mover, so the wait is idle.
+		if st := rt.pathOf(a); st.d.Waiting() {
+			return true
+		}
+	}
+	return false
 }

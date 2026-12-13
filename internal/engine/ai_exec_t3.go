@@ -655,7 +655,7 @@ func (rt *aiRuntime) gateState(id int) int {
 
 // gateOpen: p1 = gate item, p2 = 0 open / 1 close. Always ends at once; posts
 // the toggle event 0x20 when the gate is not yet in the wanted state. The gate
-// animation consuming the event is not modelled; the events are recorded.
+// animation consuming the event is facility_play.go:579; the events are recorded.
 func (rt *aiRuntime) gateOpen(en *aiEnt, o *ai.Order) {
 	st := rt.gateState(o.P[0])
 	if (o.P[1] == 0 && st == 1) || (o.P[1] != 0 && st == 0) {

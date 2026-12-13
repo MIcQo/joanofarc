@@ -256,6 +256,9 @@ type Mover struct {
 	ReachMid, ReachLast float32
 	// Stalled is true when the last Step was spent snapping or turning.
 	Stalled bool
+	// Turning is true when the last Step's body turner reported turning
+	// (0x52C490 does not run 0x52DAA0 for such an AI unit).
+	Turning bool
 	// Move, when set, performs the planar displacement of a path step (the
 	// physics body move of 0x52DAA0: walls, other units, blockers) instead of
 	// the free move; nil keeps the free move. Blocked is the contact flag of
@@ -331,11 +334,12 @@ func (m *Mover) StepDT(ground GroundFunc, dtMs int) bool {
 	}
 	k := float64(TickScale(dtMs))
 	speed := float64(m.Speed) * k
-	m.Stalled, m.Blocked = false, false
+	m.Stalled, m.Blocked, m.Turning = false, false, false
 	turning := false
 	if m.ShapeRate > 0 {
 		m.Heading, turning = BodyTurn(m.Heading, m.Desired, dtMs, m.ShapeRate, m.TurnCapDeg)
 	}
+	m.Turning = turning && m.StallWhileTurning
 	if turning && m.StallWhileTurning {
 		m.Stalled = true
 	} else if !m.Arrived() {

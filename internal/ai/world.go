@@ -56,7 +56,7 @@ type World interface {
 	AtkChance(u int) int // ftol(+0x2DF * difficulty)
 	AtkSeed(u int) int
 	SetAtkSeed(u, v int)
-	// TODO(ghidra h3 0x512070): defence-chance body not dumped; engine supplies it.
+	// 0x512070: BLOCKPER * difficulty factor (i38); the engine supplies it (combat_play.go).
 	DefChance(u int) int
 	EnemyAttackingMe(u, e int) bool          // 0x651430
 	TerrainBlocked(u, t int) bool            // 0x5130A0

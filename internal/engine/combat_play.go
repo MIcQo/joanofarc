@@ -169,6 +169,7 @@ type cunit struct {
 
 	knock    physics.KnockSlot
 	knockDir [2]float32
+	knockF   [3]float32 // the force vector of the active knock (0x6B11A0 slot +0x21C)
 	// hop is the actor's vertical knock arc (metres above the ground);
 	// hopZ the stage units currently added to the position.
 	hop     physics.Body
@@ -854,8 +855,15 @@ func (cb *combatSim) knockBackDir(v *cunit, dirDeg, f, vf float32, scale float32
 		return
 	}
 	b := knockByteAngle(dirDeg)
-	v.knockDir = [2]float32{byteCos(b), byteSin(b)}
-	vel := physics.ForceVelocity([3]float32{f * scale, 0, vf * scale}, rules.KnockMass, rules.KnockMs)
+	cb.applyKnock(v, [2]float32{byteCos(b), byteSin(b)}, f*scale, vf*scale)
+}
+
+// applyKnock fills the force slot of v: horizontal force f along dir, vertical
+// vf, held 100 ms.
+func (cb *combatSim) applyKnock(v *cunit, dir [2]float32, f, vf float32) {
+	v.knockDir = dir
+	v.knockF = [3]float32{f, 0, vf}
+	vel := physics.ForceVelocity([3]float32{f, 0, vf}, rules.KnockMass, rules.KnockMs)
 	v.knock = physics.NewKnockSlot([2]float32{vel[0], 0}, rules.KnockMs)
 	cb.launchVertical(v, vel[2])
 }
@@ -1453,8 +1461,8 @@ func (cb *combatSim) stepKnock(dt int) {
 		// original sets an AI body's knock position directly, without nav or
 		// wall checks (0x6A45A0 l.1063/1137, i58 Q10 [S]); the port keeps the
 		// check because its actors take their z from the nav polygon and
-		// would otherwise be knocked off the map. Other units do not push
-		// the knocked unit.
+		// would otherwise be knocked off the map. Other units do not block
+		// the knocked unit but receive its force (knockChain).
 		step := [2]float32{u.knockDir[0] * dist, u.knockDir[1] * dist}
 		np := physics.Displace(cb.local, g, step, world.Cylinder{Radius: cb.radius(u), Height: 78}, nil).Pos
 		if u.hero {
@@ -1463,6 +1471,44 @@ func (cb *combatSim) stepKnock(dt int) {
 			np[2] += u.hopZ
 		}
 		cb.setPos(u, np)
+		cb.knockChain(u, np)
+	}
+}
+
+// knockChain is 0x6A45A0 l.773-793: a knocked unit whose displacement hits
+// another live unit's body re-applies its force to that unit. The victim
+// flinches (0x23) when |F| > 3000 and takes the 0x509000 knock-down when
+// |F| >= 6000 or F.z >= 3000; heroes and mounted units (0x430190) are
+// skipped. [H] the body contact is the horizontal cylinder overlap at the new
+// position within a 78 unit height; a victim already knocked is not hit again
+// until its slot ends (the original hits once per contact event).
+func (cb *combatSim) knockChain(u *cunit, np [3]float32) {
+	f := u.knockF
+	mag := float32(math.Sqrt(float64(f[0]*f[0] + f[2]*f[2])))
+	if mag <= 0 {
+		return
+	}
+	ru := cb.radius(u)
+	for _, rec := range cb.order {
+		w := cb.units[rec]
+		if w == u || w.hero || !cb.alive(w) || w.knock.Active() || cb.mounted(w) || strings.EqualFold(w.code, "AUTOBOW") {
+			continue
+		}
+		q := cb.pos(w)
+		dx, dy := q[0]-np[0], q[1]-np[1]
+		r := ru + cb.radius(w)
+		if dx*dx+dy*dy >= r*r || math.Abs(float64(q[2]-np[2])) >= 78 {
+			continue
+		}
+		cb.applyKnock(w, u.knockDir, f[0], f[2])
+		switch {
+		case mag >= 6000 || f[2] >= 3000:
+			cb.knockDown(w, np, mag)
+		case mag > 3000:
+			if _, ok := cb.requestAllowed(w, 0x23); ok && !rules.InDownState(w.action) {
+				cb.react(w, 0x23)
+			}
+		}
 	}
 }
 

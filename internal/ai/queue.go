@@ -18,8 +18,7 @@ type Order struct {
 }
 
 // OrderQueue is the per-unit queue (unit +0x2A1). Higher priority sorts first,
-// FIFO among equals. TODO(ghidra g5): sort direction of 0x4BAE70 inferred from
-// "head is promoted / higher priority pre-empts".
+// FIFO among equals (0x4BAE70 inserts sorted by priority, FACTS).
 type OrderQueue struct {
 	items []Order
 	// Cur is the unit's running order (unit +0x1D record), nil when none.

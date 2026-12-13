@@ -137,8 +137,9 @@ func meleeFamily(w World, aiID, u int) int {
 			return sgFollow(w, u) // 0x5392D0 [C]
 		}
 	}
-	// TODO(ghidra h3 2.3): task 6/10/18/19 bodies are "type 1's with the circling
-	// block removed"; routed to the engage handler of the family.
+	// Tasks 6/10/18/19 of the special general (type 3) are type-1 bodies
+	// without circling (h3 2.3 / i40): engage routes AISpecialGeneral to
+	// idleSG, which never circles; other families keep their circling roll.
 	return engage(w, aiID, u, task)
 }
 
