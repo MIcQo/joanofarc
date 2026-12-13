@@ -2,6 +2,7 @@ package engine
 
 import (
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/ui"
 )
 
 // WorldHost is the engine side of the scenario/world script built-ins
@@ -14,6 +15,16 @@ import (
 // implement override the BaseHost defaults it provides.
 type WorldHost struct {
 	gscript.BaseHost
+}
+
+// World is the BaseHost state with the UI formatter attached: the script
+// format_string calls the same 0x5A31E0 as the UI (0x65E060, i65 9 [C]).
+func (h *WorldHost) World() *gscript.WorldState {
+	w := h.BaseHost.World()
+	if w.Format == nil {
+		w.Format = ui.Format
+	}
+	return w
 }
 
 // State is the script-visible world state, for the subsystems that consume it

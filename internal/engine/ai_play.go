@@ -121,6 +121,7 @@ type aiEnt struct {
 	cur       *ai.Order
 	started   bool
 	goal      [3]float32 // stage-local goal of the current walk
+	shareGoal [3]float32 // last share-mode goal of 0x505DD0 (path_share.go)
 	replanAt  uint32     // game clock (ms) of the next allowed replan (walkTo)
 	slot      [3]float32 // APPROACH_ENEMY ring slot, unit +0x3D9/+0x3DD/+0x3E1
 	attacking bool
@@ -229,6 +230,7 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 		}
 	}
 	ps.mp.onAction = func(a *missionActor, act *animation.Action) { ps.mirrorAction(int(a.recno), act) }
+	ps.mp.simRand, ps.mp.isMain = rt.Rand, ps.isMain
 	rt.handModel = func(name string) *weaponModel { // shot arrow models (hero_shot_swap.go)
 		if ps.pv == nil || ps.pv.stage == nil {
 			return nil
@@ -905,7 +907,7 @@ func (rt *aiRuntime) playIdle(en *aiEnt) {
 		}
 	}
 	id, _ := animation.ActionID(act.Row.Movement)
-	a.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: animation.LoopForAction(id), BlendMs: act.BlendMs()})
+	a.anim.Play(act.Library, act.Clip, clipStart(a.anim, act, animation.LoopForAction(id), false, rt.Rand, rt.ps.isMain(a.recno)))
 	rt.ps.mirrorAction(en.rec, act)
 }
 
@@ -940,7 +942,7 @@ func (ps *playSession) mirrorAction(rec int, act *animation.Action) {
 	}
 	name := map[int]string{0x68: "CA_IDLE", 0x69: "CA_RUN", 0x6A: "CA_WALK"}[mirrored]
 	if v := clipFor(la, animation.ActionKey{Movement: name}); v != nil && la.anim != nil {
-		la.anim.Play(v.Library, v.Clip, animation.PlayOptions{Loop: animation.LoopForAction(mirrored), BlendMs: v.BlendMs()})
+		la.anim.Play(v.Library, v.Clip, clipStart(la.anim, v, animation.LoopForAction(mirrored), false, ps.simRand(), ps.isMain(la.recno)))
 	}
 }
 
@@ -979,7 +981,7 @@ func (rt *aiRuntime) playClipOpts(en *aiEnt, act *animation.Action, loop, pin bo
 	// 0x501190 begins with 0x459970: the new action id is mirrored onto the
 	// linked unit (mirrorAction).
 	rt.ps.mirrorAction(en.rec, act)
-	en.act.anim.Play(act.Library, act.Clip, animation.PlayOptions{Loop: loop, PinRoot: pin, BlendMs: act.BlendMs()})
+	en.act.anim.Play(act.Library, act.Clip, clipStart(en.act.anim, act, loop, pin, rt.Rand, rt.ps.isMain(en.act.recno)))
 	en.Effects = effectsOf(act)
 	rt.ps.fx().clipEffects(en.act, en.Effects, loop) // 0x5ABE30 effect list (particles.go)
 	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)
@@ -1353,14 +1355,20 @@ func (rt *aiRuntime) walk(en *aiEnt, o *ai.Order) {
 		return
 	}
 	// The goals of these orders do not move: the path is rebuilt only when
-	// none runs (0x505DD0 rebuilds an empty path list) [C: i53].
-	if !en.started || a.mover == nil {
+	// none runs (0x505DD0 rebuilds an empty path list) [C: i53]. A team copy
+	// asks for share mode; the flag is kept by the strict rule of 0x4BFA10
+	// (7/8) and 0x4BDBC0 (13) [C i65 1].
+	replan := !en.started || a.mover == nil
+	if replan {
 		en.started = true
 		en.goal = goal
-		if !rt.moveTo(a, goal) {
-			rt.pop(en) // unreachable or already there
-		}
 	}
+	st := rt.pathRequest(en, o, goal, replan)
+	if st == ai.PathNoRoute {
+		rt.pop(en) // unreachable or already there
+		return
+	}
+	rt.keepShare(en, o, st)
 }
 
 // approachEnemy is APPROACH_ENEMY 0x4BD420 [C: i53; dis 0x4BD5D2-0x4BD6A6].
@@ -1421,14 +1429,17 @@ func (rt *aiRuntime) approachEnemy(en *aiEnt, o *ai.Order) {
 		rt.stopWalk(en) // 0x422F10
 		o.P[3] = 0
 	}
-	if a.mover == nil {
+	replan := a.mover == nil
+	if replan {
 		en.started = true
 		en.goal = slot
-		if !rt.moveTo(a, slot) {
-			rt.pop(en) // unreachable [H: the original keeps the order until its deadline]
-			return
-		}
 	}
+	st := rt.pathRequest(en, o, slot, replan) // share mode for a team copy [C i65 1]
+	if st == ai.PathNoRoute {
+		rt.pop(en) // unreachable [H: the original keeps the order until its deadline]
+		return
+	}
+	rt.keepShare(en, o, st) // 0x4BD420: strict rule
 	if a.mover != nil {
 		gx, gy := u[0]-en.goal[0], u[1]-en.goal[1]
 		if gx*gx+gy*gy <= reach*reach {

@@ -258,6 +258,14 @@ func (a *MorphAnim) Apply(m *Morph, t float32, loop bool, now uint32) {
 // the pct still counts in the sum) and dereferences null for a '[' with no
 // ']' (the port treats the rest of the token as the number). No shipped
 // speech script uses it (i49).
+//
+// Reach [C i65 2]: 0x4D1BE0 runs per frame from the dialog tick 0x63B5E0
+// (world update 0x4E5FC0 -> 0x63C650) only for a dialog whose speech flag
+// +0x336 is 1, i.e. a dialogue entry flagged 'M' that carries a speech-script
+// block (text.DialogueEntry.Speech). All 1158 shipped headers are 'N', so it
+// stays unwired: a port would bind a speech player to the speaker's morph
+// (unit +0x2F5, 0x4D1AF0) and tick it while the panel is opaque, and such a
+// dialog completes on the speech object state +0x130 == 4, not the voice.
 func SpeechWeights(field string, names []string) []float32 {
 	w := make([]float32, len(names))
 	var sum float32

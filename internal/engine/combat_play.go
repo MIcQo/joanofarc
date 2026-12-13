@@ -502,7 +502,7 @@ func (cb *combatSim) play(cu *cunit, movement string, loop bool) *animation.Acti
 	if a == nil {
 		return nil
 	}
-	cu.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, BlendMs: a.BlendMs()})
+	cu.anim.Play(a.Library, a.Clip, clipStart(cu.anim, a, loop, false, cb.ps.simRand(), cu.hero))
 	cb.ps.audio.actionSounds(cu.rec, cb.pos(cu), a, false) // SOUND columns at action start
 	if cu.hero {
 		cb.ps.current, cb.ps.oneShot = nil, false
@@ -525,7 +525,7 @@ func (cb *combatSim) toIdle(cu *cunit) {
 		return
 	}
 	if a := cu.act; a != nil && a.idle != nil {
-		a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+		a.anim.Play(a.idle.Library, a.idle.Clip, clipStart(a.anim, a.idle, true, false, cb.ps.simRand(), cb.ps.isMain(a.recno)))
 	}
 }
 

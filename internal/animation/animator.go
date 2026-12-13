@@ -15,6 +15,17 @@ type PlayOptions struct {
 	// BlendMs is the cross-fade into the new clip (the action table's
 	// BLEND_TIME). 0 switches immediately.
 	BlendMs int
+	// StartOffsetMs puts the clip start this many ms after the Play (the
+	// clip starter 0x4FF9F0 plays the looping idles 1/4/7 at clock +
+	// rand(5)*200, IdleStartOffsetMs) [C i65 8]. Until the start the clip
+	// holds its first frame [H: the original's elapsed time is unsigned and
+	// the phase of a start in the future is not settled]; the blend runs
+	// from the Play.
+	StartOffsetMs int
+	// Action is the action id of the clip (unit +0x215), kept so the next
+	// start can read it as the previous action +0x219 (Animator.Action);
+	// -1 when the row has no known id.
+	Action int
 }
 
 // Animator plays one clip at a time on a rig, in integer milliseconds driven
@@ -33,7 +44,9 @@ type Animator struct {
 	loop    bool
 	pinRoot bool
 	playing bool
-	elapsed int // ms since Play (not wrapped)
+	elapsed int // ms since the clip start (not wrapped)
+	delay   int // ms left before the clip starts (PlayOptions.StartOffsetMs)
+	action  int // PlayOptions.Action of the last Play (-1 before any)
 
 	from         []Affine // pose captured at the last Play with BlendMs > 0
 	blendMs      int
@@ -51,7 +64,7 @@ type Animator struct {
 // Identity for every bone.
 func NewAnimator(rig *Rig) *Animator {
 	n := rig.Bones()
-	a := &Animator{rig: rig, from: make([]Affine, n), pose: make([]Affine, n), scratch: make([]Affine, n), fromScale: 1, fromReachOK: true}
+	a := &Animator{rig: rig, from: make([]Affine, n), pose: make([]Affine, n), scratch: make([]Affine, n), fromScale: 1, fromReachOK: true, action: -1}
 	for i := range a.pose {
 		a.pose[i] = Identity
 	}
@@ -72,7 +85,13 @@ func (a *Animator) Play(lib *Library, clip Clip, opts PlayOptions) {
 		a.blendMs, a.blendElapsed = 0, 0
 	}
 	a.lib, a.clip, a.loop, a.pinRoot, a.playing, a.elapsed = lib, clip, opts.Loop, opts.PinRoot, true, 0
+	a.delay, a.action = max(opts.StartOffsetMs, 0), opts.Action
 }
+
+// Action is the PlayOptions.Action of the last Play: the unit's current
+// action id, which a new start reads as its previous action (+0x219); -1
+// before the first Play.
+func (a *Animator) Action() int { return a.action }
 
 // Clip returns the playing clip and its library.
 func (a *Animator) Clip() (*Library, Clip, bool) { return a.lib, a.clip, a.playing }
@@ -108,10 +127,16 @@ func (s Step) Spans() [][2]float32 {
 func (a *Animator) Advance(dtMs int) Step {
 	st := Step{FromMs: a.elapsed, DurationMs: a.clip.DurationMs(), Loop: a.loop}
 	if dtMs > 0 && a.playing {
-		a.elapsed += dtMs
 		if a.blendMs > 0 {
 			a.blendElapsed = min(a.blendElapsed+dtMs, a.blendMs)
 		}
+		d := dtMs
+		if a.delay > 0 { // a start in the future: the clip waits first
+			w := min(a.delay, d)
+			a.delay -= w
+			d -= w
+		}
+		a.elapsed += d
 	}
 	st.ToMs = a.elapsed
 	return st

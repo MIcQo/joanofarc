@@ -47,6 +47,10 @@ type workshopQueue struct {
 	// N column) it no longer meets) [C i63 Q3.1]; it is not funds (corrects
 	// i30a / FACTS "funds +0xF0"). FundMode is +0x79 (0 gold, 1 iron, 2 wood)
 	// and Fund the workshop fund +0x2F0A.
+	// In the original nothing ever writes +0xF0: 0x46A8A0 / 0x46A980 are
+	// dead (thunks 0x401E38 / 0x401104 have no call or pointer), so it stays
+	// 0, and every shipped workshop recruit row has N = 0, so the gate never
+	// refuses. Workers stays 0 here too; the gate is kept [C i65 10].
 	Workers  int
 	FundMode PayKind
 	Fund     int

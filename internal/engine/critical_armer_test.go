@@ -8,11 +8,11 @@ import (
 	"joanofarc/internal/resources"
 )
 
-func critRow(anim, mov, combo, avail string) *animation.Action {
-	return &animation.Action{Row: resources.ActionRow{AnimCode: anim, Movement: mov, Combo: combo, ComboAvail: avail}}
+func critRow(pos, mov, combo, avail string) *animation.Action {
+	return &animation.Action{Row: resources.ActionRow{Position: pos, Movement: mov, Combo: combo, ComboAvail: avail}}
 }
 
-// 0x45F860(0): DEFAULT / ATTACK rows with a combo of length != 1 and no C/D.
+// 0x45F860(0): POSITION id 0 (not JUMP) / ATTACK rows with a combo of length != 1 and no C/D.
 func TestCritEligibleRows(t *testing.T) {
 	for _, c := range []struct {
 		a    *animation.Action
@@ -25,7 +25,9 @@ func TestCritEligibleRows(t *testing.T) {
 		{critRow("DEFAULT", "ATTACK", "AC", "Y"), false},
 		{critRow("DEFAULT", "ATTACK", "BD", "Y"), false},
 		{critRow("DEFAULT", "IDLE", "AB", "Y"), false},
-		{critRow("SPECIAL", "ATTACK", "AB", "Y"), false},
+		{critRow("JUMP", "ATTACK", "AB", "Y"), false},
+		{critRow("STAND", "ATTACK", "AB", "Y"), true},
+		{critRow("jump", "ATTACK", "AB", "Y"), true}, // 0x4157C0 is a case-sensitive strcmp
 	} {
 		if got := critEligible(c.a); got != c.want {
 			t.Errorf("%+v: %v", c.a.Row, got)

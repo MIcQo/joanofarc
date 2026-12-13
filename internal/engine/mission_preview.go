@@ -45,6 +45,28 @@ type missionActor struct {
 	// drawn: the last render cull kept the actor (its draw 0x5AD060 steps
 	// the looping-clip emitters, particles.go).
 	drawn bool
+	// cartDriven / cartFreed: a CART had a driver (+0x1F9) and lost it, so
+	// its body is type 6 from then on (0x51A8A0, body_radius.go).
+	cartDriven, cartFreed bool
+	// mats is the per-frame material colour scratch (MaterialColours).
+	mats []animation.MaterialColour
+}
+
+// applyMaterialColours writes the evaluated material colours onto the body
+// planes, material i onto object i [H: the AM1 object to material record
+// mapping, model +0x6C + i*0x54, is taken as one to one]. An alpha track
+// switches the plane to alpha blending (mat +0x40 = 2) [C i65 3].
+func applyMaterialColours(planes []rendering.RenderPlane, mats []animation.MaterialColour) {
+	for i := range planes {
+		if i >= len(mats) {
+			return
+		}
+		m := mats[i]
+		planes[i].Diffuse = [4]float32{float32(m.R) / 255, float32(m.G) / 255, float32(m.B) / 255, float32(m.A) / 255}
+		if m.Blend {
+			planes[i].Transparent = true
+		}
+	}
 }
 
 // unitWeapon is one attached item model (rigid .SMO or skinned .AM1).
@@ -116,6 +138,10 @@ type missionPreview struct {
 	// onAction runs when a mover starts (RUN) or ends (IDLE) a unit's clip:
 	// the set-action hook 0x459970 (ai_play.go mirrorAction); nil = none.
 	onAction func(a *missionActor, act *animation.Action)
+	// simRand / isMain feed the clip starter 0x4FF9F0 (clipStart): the
+	// gameplay generator and the main-character test; nil = no draw.
+	simRand func(int) int
+	isMain  func(rec int32) bool
 	// walkGait is the 0x52DAA0 gait choice for a fresh path of length
 	// pathLen: true requests WALK (0x0A), false RUN (0x0B); nil always runs.
 	walkGait func(a *missionActor, pathLen float32) bool
@@ -422,6 +448,8 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 		first := len(out)
 		out = a.mesh.AppendPlanes(out, "unit", a.model, a.palette)
 		body := len(out) - first
+		a.mats = a.anim.MaterialColours(a.mats) // 0x5B5E40 material tracks [C i65 3]
+		applyMaterialColours(out[first:first+body], a.mats)
 		out = a.appendWeapons(out, pose)
 		if mp.ghost != nil {
 			if on, ghosted := mp.ghost(int(a.recno)); ghosted {
@@ -493,7 +521,7 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		}
 		if a.mover.StepDT(ground, dtMs) {
 			a.mover = nil
-			a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+			a.anim.Play(a.idle.Library, a.idle.Clip, clipStart(a.anim, a.idle, true, false, mp.simRand, mp.main(a.recno)))
 			if mp.onAction != nil {
 				mp.onAction(a, a.idle)
 			}
@@ -548,7 +576,7 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 		return false
 	}
 	if clip != nil {
-		a.anim.Play(clip.Library, clip.Clip, animation.PlayOptions{Loop: true, BlendMs: clip.BlendMs()})
+		a.anim.Play(clip.Library, clip.Clip, clipStart(a.anim, clip, true, false, mp.simRand, mp.main(a.recno)))
 		if mp.onAction != nil {
 			mp.onAction(a, clip)
 		}

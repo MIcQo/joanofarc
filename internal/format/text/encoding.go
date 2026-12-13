@@ -1,6 +1,6 @@
 // Package text implements parsers for the game's line-oriented text formats
 // documented in docs/04-file-formats.md §4 (GAMEPLAY.RES sections, Create*{}
-// exporter blocks, Key : value files, dialogue *EX.res / help.res, and .TXR).
+// exporter blocks, Key : value files, dialogue *EX.res, and .TXR).
 //
 // All inputs are decoded from Windows-1252 to UTF-8 at parse time (doc 02 §9.2).
 // Particle-system scripts (pscript) are added in M7 per docs/08-development-roadmap.md.

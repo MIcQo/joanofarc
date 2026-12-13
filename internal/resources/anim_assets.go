@@ -21,6 +21,8 @@ type (
 	AM2Key       = meshfmt.AM2Key
 	AM2Effect    = meshfmt.AM2Effect
 	AM2Material  = meshfmt.AM2Material
+	AM2ColourKey = meshfmt.AM2ColourKey
+	AM2AlphaKey  = meshfmt.AM2AlphaKey
 	AM3          = meshfmt.AM3
 	AM3Bone      = meshfmt.AM3Bone
 )

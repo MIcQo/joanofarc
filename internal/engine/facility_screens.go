@@ -324,9 +324,10 @@ func (h *hudRuntime) barrackModel(sc *missionScript, ps *playSession, f *liveFac
 				Defense: unitRawInt(ut, "Defense")})
 		}
 	}
-	pool := 0
+	pool, avail := 0, 0
 	if p, ok := sc.ents.Places.Get(int32(f.Place)); ok && f.Place != 0 {
 		pool = rdI32(p.Raw[:], placeOffPool)
+		avail = recruitAvailable(pool, rdI32(p.Raw[:], placeOffPoolMax))
 	}
 	u, leader := sc.ents.Units.Get(ps.recno)
 	var have [6]int
@@ -342,7 +343,17 @@ func (h *hudRuntime) barrackModel(sc *missionScript, ps *playSession, f *liveFac
 			teamMax = ps.cb.troopCapacity(cu, n)
 		}
 	}
-	return ui.NewBarrack(loc, pool, sc.State().Gold, rows, leader, name, have, teamMax)
+	m := ui.NewBarrack(loc, pool, sc.State().Gold, rows, leader, name, have, teamMax)
+	m.Cap = max(0, min(avail, 20)) // 0x6BDA00 +0x72 [C i65 9, dis 0x6BDA93..0x6BDAEE]
+	return m
+}
+
+// recruitAvailable is the RECRUIT figure trunc(pool - Population * 0.95)
+// (place +0x52, +0x56) that the save writes at +0x93 and the barrack screen
+// 0x6BDA00 clamps to 0..20 as its slot count +0x72 [C i65 9; S: the recruits
+// available now].
+func recruitAvailable(pool, population int) int {
+	return int(int32(math.Trunc(float64(pool) - float64(population)*0.95)))
 }
 
 // barrackSlotOfClass maps a unit class (type +2) to the slot of 0x6BD4B0.

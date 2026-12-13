@@ -26,13 +26,14 @@ import (
 // was].
 const critMaxRedraws = 4096
 
-// critEligible is the 0x45F860(0) row filter: ANIM_CODE id 0 (DEFAULT),
-// action id 0x1C (MOVEMENT ATTACK), a non-empty combo with no 'C' / 'D'
-// letter whose length (letters before the first NUL or blank, at most 6) is
-// not 1 [S: +0 / +4 of the 0x99-byte row are the ANIM_CODE and MOVEMENT ids
-// of the 0x415820 name table].
+// critEligible is the 0x45F860(0) row filter: row +0 == 0, action id 0x1C
+// (MOVEMENT ATTACK), a non-empty combo with no 'C' / 'D' letter whose length
+// (letters before the first NUL or blank, at most 6) is not 1. Row +0 is the
+// POSITION id, not ANIM_CODE (record +0x20 -> 0x4157C0: strcmp "STAND" -> 0,
+// "JUMP" -> 1, anything else 0), and +4 is MOVEMENT; ANIM_CODE is not stored
+// in the row [C i65 8 side finding, 0x414A30].
 func critEligible(a *animation.Action) bool {
-	if a == nil || !strings.EqualFold(strings.TrimSpace(a.Row.AnimCode), "DEFAULT") ||
+	if a == nil || strings.TrimSpace(a.Row.Position) == "JUMP" ||
 		!strings.EqualFold(strings.TrimSpace(a.Row.Movement), "ATTACK") {
 		return false
 	}

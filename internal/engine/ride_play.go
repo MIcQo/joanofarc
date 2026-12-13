@@ -91,7 +91,8 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 		// turner 0x4F2190 follows at the rider's rate [H: the horse turns at
 		// the default shape rate, 20 deg per 33 ms].
 		if in.Strafe != 0 {
-			ps.heading, _ = physics.BodyTurn(ps.heading, ps.heading-float32(in.Strafe)*90, rideSubMs, physics.TurnRateForShape(0), physics.TurnCap(0))
+			h, _ := physics.BodyTurn(ps.heading, ps.heading-float32(in.Strafe)*90, rideSubMs, physics.TurnRateForShape(0), physics.TurnCap(0))
+			ps.setBodyHeading(int(ps.recno), h, func(d float32) { ps.heading = d })
 		}
 		rad := float64(ps.heading) * math.Pi / 180
 		dir := [2]float32{float32(math.Cos(rad)), float32(math.Sin(rad))}
@@ -133,6 +134,36 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 		ps.setAnim(ps.rideClip("H_WALK", "WALK"), true)
 	}
 	return true
+}
+
+// setBodyHeading is the body-heading setter 0x4FF870 [S i65 7] for unit rec:
+// a mounted unit whose action is not 0x4F..0x52 rotates its mount first and
+// only then itself (physics.SetRiderHeading); setSelf writes the unit's own
+// heading. It reports whether the heading changed. The port's bodies never
+// refuse a rotation [H], so the refusal branch does not occur; the per-tick
+// followRider stays in the horse tick. The mounted hero's strafe turn and the
+// AI heading snap (aiRuntime.SetHeading) go through here; the other heading
+// writes of the port are not routed (the script set_unit_dir, the mover's
+// path heading of an AI rider, spawn placement) [H].
+func (ps *playSession) setBodyHeading(rec int, deg float32, setSelf func(float32)) bool {
+	self := func(d float32) bool { setSelf(d); return true }
+	horse := ps.mountOf(rec)
+	if horse == 0 || ps.mp == nil {
+		return self(deg)
+	}
+	act := 0
+	if ps.cb != nil {
+		act = ps.cb.actionOf(rec)
+	}
+	var mount func(float32) bool
+	if ha := ps.mp.actorByRecno(int32(horse)); ha != nil {
+		mount = func(d float32) bool {
+			ha.heading = d
+			ha.place()
+			return true
+		}
+	}
+	return physics.SetRiderHeading(deg, act, mount, self)
 }
 
 // followRider is the horse tick 0x5174E0: the ridden horse takes the rider's

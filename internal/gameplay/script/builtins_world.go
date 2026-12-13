@@ -27,7 +27,7 @@ const (
 	// Resource/cutscene.cm runs 15 keys over 0..5200 ms [C i9 Q6]. The engine
 	// overrides it with the value read from the file (WorldState.CutMoveMs).
 	DefaultCutMoveMs = 5200
-	// DialogMsPerChar is the typewriter rate of unvoiced dialogs: the dialog
+	// DialogMsPerChar is the typewriter rate of every shipped dialog: the dialog
 	// manager (ctor 0x63C000, +2) holds 40.0 chars/s and the entry finishes
 	// when ftol(progress) reaches strlen(text) (0x63B830) [C i9 Q5]. The script
 	// clock steps the wait; the UI reveals the text on the frame clock.
@@ -91,12 +91,18 @@ type EndOp struct {
 
 // Dialog is one entry of the dialog manager (0x63CDC0).
 type Dialog struct {
-	ID      int
-	Unit    int
-	Text    string
-	Voice   string
-	Start   int64
-	Done    bool // +0x334: text fully shown / voice finished (FinishDialog)
+	ID   int
+	Unit int
+	Text string
+	// Voice is the voice SOUND (+0x340, i7). It plays alongside the text and
+	// does not end the dialog [C i65 2].
+	Voice string
+	Start int64
+	// Done is +0x334: the typewriter progress (+0x330) reached the text
+	// length (FinishDialog). Only a speech-script dialog (+0x336 == 1, an 'M'
+	// dialogue entry; none ship) completes on its speech object instead
+	// [C i65 2, corrects i8 Q3 "voiced"].
+	Done    bool
 	Choices []string
 	// ChoiceFlags are the per-choice flag arguments (0x65FD70: the value after
 	// each choice text, stored as entry+0x335 = flag != 0 by 0x63D250).
@@ -338,6 +344,12 @@ type WorldState struct {
 	Events     []UIEvent
 	KeyNames   map[string]string // get_key_string overrides (action name -> key label)
 	Texts      map[string]string // localised text by raw string (text-id prelude), nil = raw
+	// Format is the UI string formatter 0x5A31E0 (ui.Format): format_string
+	// (0x649920 case 0x16B -> 0x65E060) calls the same function the UI uses,
+	// so it supports every UI code [C i65 9]. The engine host sets it (the
+	// gameplay layer may not import ui); nil falls back to formatString,
+	// which only substitutes %N as text (headless tests).
+	Format func(tmpl string, args ...any) string
 
 	Cut  CutScene
 	Misc MiscState // part C built-ins (builtins_m8b.go)
@@ -445,14 +457,13 @@ func (w *WorldState) ChooseDialog(id, choice int) {
 	}
 }
 
-// dialogFinished is +0x334. A voiced dialog under a UI ends with its voice
-// (FinishDialog); otherwise the text reveals at DialogMsPerChar from Start.
+// dialogFinished is +0x334: the text reveals at DialogMsPerChar from Start.
+// A voice does not hold the dialog: +0x336 is the speech-script flag, not
+// "voiced", and shipped dialogs always complete on the typewriter (voice and
+// typewriter run together) [C i65 2, corrects i8 Q3].
 func (w *WorldState) dialogFinished(d *Dialog, now int64) bool {
 	if d.Done || w.DialogClickMode {
 		return d.Done
-	}
-	if d.Voice != "" && w.ManualClose {
-		return false
 	}
 	return now-d.Start >= int64(DialogMsPerChar*len(d.Text))
 }
@@ -736,7 +747,26 @@ type WorldUnitInfo interface {
 
 func (w *WorldState) unit(u int) UnitFlags { return w.Units[u] }
 
-// formatString is the 0x5A31E0 positional format: %N<conv> (N 1..9, optional
+// formatArgs passes each script argument as its node value (0x649920 pushes
+// the 4-byte value: int, float bits or string pointer) [C i65 9]: ints as int,
+// strings as string. Floats go as float64 [H: the original's %Nf reads 8 bytes
+// from the 4-byte slot and prints garbage; no shipped script formats a float].
+func formatArgs(vs []Value) []any {
+	out := make([]any, len(vs))
+	for i, v := range vs {
+		switch v.T {
+		case fscript.Int:
+			out[i] = v.I
+		case fscript.Float:
+			out[i] = v.F
+		default:
+			out[i] = v.S
+		}
+	}
+	return out
+}
+
+// formatString is the headless fallback of the 0x5A31E0 positional format: %N<conv> (N 1..9, optional
 // ",width"), %% for a percent sign.
 func formatString(f string, args []Value) string {
 	var b strings.Builder
@@ -1080,6 +1110,9 @@ func registerWorld(r Registry, p Predicates) {
 		var rest []Value
 		if len(a) > 1 {
 			rest = a[1:]
+		}
+		if fm := ws(c).Format; fm != nil {
+			return Str(fm(f, formatArgs(rest)...)), nil
 		}
 		return Str(formatString(f, rest)), nil
 	})

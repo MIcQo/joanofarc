@@ -381,7 +381,7 @@ func TestModalsClosedByPlayer(t *testing.T) {
 	}
 }
 
-func TestDialogsNeverTimeOutWithAUI(t *testing.T) {
+func TestVoicedDialogCompletesOnTypewriter(t *testing.T) {
 	src := `{ INT after FUNC("set_cut_scene_flag", 1) WAIT { DIALOG("add_dialog", 5, "hello") } after = 1 }`
 	h := &fakeHost{}
 	h.World().ManualClose = true
@@ -390,17 +390,18 @@ func TestDialogsNeverTimeOutWithAUI(t *testing.T) {
 	if len(h.World().Dialogs) != 1 {
 		t.Fatal("dialog not opened")
 	}
-	// A voiced dialog under a UI waits for its voice; an unvoiced one for the typewriter.
+	// A dialog with a voice still completes on the typewriter: +0x336 is the
+	// speech-script flag, not "voiced" (i65 2, corrects i8 Q3).
 	h.World().Dialogs[0].Voice = "v.wav"
-	h.Now += 600000
+	h.Now += int64(DialogMsPerChar*len("hello")) - 1
 	vm.Tick()
 	if v, _ := vm.Var("after"); v.I != 0 {
-		t.Fatal("voiced dialog must wait for FinishDialog")
+		t.Fatal("dialog released before the typewriter finished")
 	}
-	h.World().FinishDialog(1)
+	h.Now++
 	vm.Tick()
 	if v, _ := vm.Var("after"); v.I != 1 {
-		t.Fatal("finished dialog must release")
+		t.Fatal("voiced dialog must release when the typewriter finishes")
 	}
 }
 

@@ -69,7 +69,7 @@ func (ps *playSession) swapControlled(target int32) bool {
 	// attack or a hit reaction is the running clip with time left].
 	busy := ps.oneShot || (ps.cb != nil && ps.cb.heroLocked())
 	if !busy && oa.idle != nil {
-		oa.anim.Play(oa.idle.Library, oa.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: oa.idle.BlendMs()})
+		oa.anim.Play(oa.idle.Library, oa.idle.Clip, clipStart(oa.anim, oa.idle, true, false, ps.simRand(), ps.isMain(oa.recno)))
 	}
 
 	// The new hero: its actor leaves the AI-driven set.

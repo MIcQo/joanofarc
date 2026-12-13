@@ -107,7 +107,7 @@ func TestParseKeyValue(t *testing.T) {
 	}
 }
 
-func TestParseDialogueAndHelp(t *testing.T) {
+func TestParseDialogue(t *testing.T) {
 	// Dialogue *EX.res with Windows-1252 bytes: 0xE9 = é, 0x92 = ’
 	dlgInput := "[0001N]\r\n" +
 		"For Orl\xe9ans!\r\n" +
@@ -125,16 +125,13 @@ func TestParseDialogueAndHelp(t *testing.T) {
 		t.Fatalf("Text = %q, want %q", entries[0].Text, wantText)
 	}
 
-	helpInput := "H_COMBAT\r\n" +
-		"Combat Basics\r\n" +
-		"Press A to strike.\r\n" +
-		"~\r\n"
-	helps, err := ParseHelp([]byte(helpInput))
+	// An 'M' header carries a second '~' block, the speech script (0x6381A0).
+	m, err := ParseDialogue([]byte("[0002M]\r\nHello\r\n~\r\nmouth,1\r\n~\r\n[0003N]\r\nBye\r\n~\r\n"))
 	if err != nil {
-		t.Fatalf("ParseHelp: %v", err)
+		t.Fatalf("ParseDialogue M: %v", err)
 	}
-	if len(helps) != 1 || helps[0].Code != "H_COMBAT" || helps[0].Title != "Combat Basics" || helps[0].Text != "Press A to strike." {
-		t.Fatalf("helps = %+v", helps)
+	if len(m) != 2 || m[0].Text != "Hello" || m[0].Speech != "mouth,1" || !m[0].HasSpeech() || m[1].Text != "Bye" || m[1].HasSpeech() {
+		t.Fatalf("M entries = %+v", m)
 	}
 }
 
@@ -149,7 +146,6 @@ func FuzzParsers(f *testing.F) {
 		_, _ = ParseCreateBlocks(data)
 		_, _ = ParseKeyValue(data)
 		_, _ = ParseDialogue(data)
-		_, _ = ParseHelp(data)
 		_, _ = ParseParticleSystem(data)
 	})
 }

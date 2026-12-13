@@ -100,9 +100,10 @@ type Library struct {
 	TotalMs  float32
 	// Effects are the decoded effect-trailer records (particle scripts; Q3.3).
 	Effects []resources.AM2Effect
-	// Materials are the per-material colour/alpha key tracks (Q3.3); playback
-	// is only needed for watersplash and Joan_AAAA.
-	// TODO(ghidra g9 Q3.3): consumer of the effect list and alpha scaling unresolved.
+	// Materials are the per-material colour/alpha key tracks (Q3.3), played
+	// by the skinned pose evaluator 0x5B5E40 (MaterialColours, i65 3). Only
+	// watersplash and Joan_AAAA carry them; the port does not animate those
+	// item models yet, so the unit draw is the only consumer.
 	Materials []resources.AM2Material
 	byClip    map[string]int
 	// local are the parent-space runtime keys (rebase.go); nil while the

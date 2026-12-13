@@ -53,7 +53,8 @@ func (rt *aiRuntime) aiRootMotion(en *aiEnt) {
 	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
 		w = &world.World{Stages: []*world.Stage{localStage(rt.ps.mp.stage)}}
 	}
-	r := physics.Displace(w, g, step, world.Cylinder{Radius: radiusOf(a.unit), Height: 78}, rt.cylindersNear(en))
+	self := world.Cylinder{Radius: radiusOf(a.unit), Height: 78, WallRadius: rt.ps.bodyWallRadius(a)} // [C i65 6]
+	r := physics.Displace(w, g, step, self, rt.cylindersNear(en))
 	r.Pos[2] += hop
 	a.pos = r.Pos
 	a.place()

@@ -124,27 +124,38 @@ const (
 	walkFailed
 )
 
-// walkTo drives the path-follow primitive 0x505DD0: arrive when within reach
+// walkToOrder drives the path-follow primitive 0x505DD0: arrive when within reach
 // of the stage-local goal, else (re)plan a route when none runs or when the
 // goal moved by more than 150 units and the budget (ms of game time) allows.
-func (rt *aiRuntime) walkTo(en *aiEnt, goal [3]float32, reach float32, budgetMs uint32) walkResult {
+// The budget is kept as a replan interval: i65 1 reads the 100 / 500 / 1000
+// argument as the planner's iteration cap [S, not confirmed by a read of the
+// 0x66CE30 loop bound, so the port does not change it].
+//
+// For the executor of order o a team copy requests share mode (pathRequest),
+// and the 0x505DD0 status is returned for the executor's keep rule. An
+// arrival makes no request (status 0, unused).
+func (rt *aiRuntime) walkToOrder(en *aiEnt, o *ai.Order, goal [3]float32, reach float32, budgetMs uint32) (walkResult, ai.PathStatus) {
 	a := en.act
 	if float32(math.Hypot(float64(goal[0]-a.pos[0]), float64(goal[1]-a.pos[1]))) <= reach {
 		rt.stopWalk(en)
-		return walkArrived
+		return walkArrived, ai.PathPending
 	}
 	moved := math.Hypot(float64(goal[0]-en.goal[0]), float64(goal[1]-en.goal[1])) > 150
-	if !en.walking || a.mover == nil || (moved && rt.clock >= en.replanAt) {
+	replan := !en.walking || a.mover == nil || (moved && rt.clock >= en.replanAt)
+	if replan {
 		en.walking = true
 		en.goal, en.replanAt = goal, rt.clock+budgetMs
-		if !rt.moveTo(a, goal) {
-			return walkFailed
-		}
+	}
+	st := rt.pathRequest(en, o, goal, replan)
+	switch st {
+	case ai.PathNoRoute:
+		return walkFailed, st
+	case ai.PathReady:
 		if a.mover != nil && rt.moveFn == nil {
 			a.mover.ReachLast = reach // the executor's own last radius (task 15: 15)
 		}
 	}
-	return walkMoving
+	return walkMoving, st
 }
 
 // slide moves the actor along heading deg by spd units, staying on the
@@ -188,7 +199,7 @@ func (rt *aiRuntime) expired(en *aiEnt, id int) {
 		rt.stopWalk(en)
 		en.walking = false
 		if a := en.act; a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
-			a.anim.Play(a.idle.Library, a.idle.Clip, animation.PlayOptions{Loop: true, BlendMs: a.idle.BlendMs()})
+			a.anim.Play(a.idle.Library, a.idle.Clip, clipStart(a.anim, a.idle, true, false, rt.Rand, rt.ps.isMain(a.recno)))
 		}
 		en.action = aiActionIdle
 	}
@@ -331,8 +342,12 @@ func (rt *aiRuntime) moveOnTrack(en *aiEnt, o *ai.Order) {
 	if en.ranking > 2 && d2 >= 2250000 {
 		budget = 1000
 	}
-	if rt.walkTo(en, goal, reach, budget) == walkFailed {
+	res, st := rt.walkToOrder(en, o, goal, reach, budget)
+	if res == walkFailed {
 		en.walking = false // no route this time: try again after the budget
+	}
+	if res != walkArrived {
+		rt.keepShare(en, o, st) // 0x4BFD70: strict rule [C i65 1]
 	}
 	en.started = true
 }
@@ -448,7 +463,11 @@ func (rt *aiRuntime) approachPlace(en *aiEnt, o *ai.Order) {
 	if inside && team {
 		reach = min(reach, float32(reachDT)) // stop inside the slot radius above
 	}
-	if rt.walkTo(en, rt.local(en.placeGoal), reach, budget) == walkFailed {
+	res, st := rt.walkToOrder(en, o, rt.local(en.placeGoal), reach, budget)
+	if res != walkArrived {
+		rt.keepShare(en, o, st) // 0x4BDF90: strict rule [C i65 1]
+	}
+	if res == walkFailed {
 		rt.endOrder(en)
 	}
 	// An arrival does not end the order: the next run is inside the place
@@ -576,14 +595,37 @@ func (rt *aiRuntime) followFormation(en *aiEnt, o *ai.Order) {
 			return
 		}
 	}
+	if o.Team && !rt.formationIssuerOK(o.Issuer, a.pos) {
+		rt.clearShare(en, o) // 0x4BE770 clears +0x32 before the request [C i65 1]
+	}
 	budget := uint32(500)
 	if d2 >= 2250000 {
 		budget = 1000
 	}
-	if rt.walkTo(en, target, reach, budget) == walkFailed {
+	res, st := rt.walkToOrder(en, o, target, reach, budget)
+	if res != walkArrived {
+		rt.keepShare(en, o, st) // KeepShare: 0 or 3 keep the flag
+	}
+	if res == walkFailed {
 		rt.endOrder(en)
 	}
 	en.started = true
+}
+
+// formationIssuerOK is the pre-request issuer test of 0x4BE770 [C i65 1]:
+// the issuer is valid and alive, its queue holds the order (current or
+// pending, 0x4BB8D0 with id 15), and its planar squared distance to the unit
+// (p, stage-local) is below LD_FM_DT (0xA3CC74, 160000).
+func (rt *aiRuntime) formationIssuerOK(issuer int, p [3]float32) bool {
+	g, ok := rt.ents[issuer]
+	if !ok || g.dead {
+		return false
+	}
+	if (g.cur == nil || g.cur.ID != ai.OrderFollowFormation) && !g.queue.Has(ai.OrderFollowFormation) {
+		return false
+	}
+	gp := rt.stagePos(g)
+	return sqDist2(p[0], p[1], gp[0], gp[1]) < ai.LDFmDT
 }
 
 // ---- FOLLOW_UNIT 16 (0x4BED40) -------------------------------------------------------
@@ -634,7 +676,9 @@ func (rt *aiRuntime) followUnit(en *aiEnt, o *ai.Order) {
 		budget = 1000
 	}
 	// A failed move keeps the order (it ends at its 5000 ms deadline, i60 Q2 2).
-	rt.walkTo(en, goal, reach, budget)
+	if res, st := rt.walkToOrder(en, o, goal, reach, budget); res != walkArrived {
+		rt.keepShare(en, o, st) // 0x4BED40: KeepShare [C i65 1]
+	}
 	en.started = true
 }
 

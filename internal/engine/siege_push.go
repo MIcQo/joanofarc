@@ -242,8 +242,14 @@ func (rt *aiRuntime) Heading(u int) float32 { return rt.heading(rt.get(u)) }
 // SetHeading turns an actor at once (the attach heading snap, 0x50ABD0).
 func (rt *aiRuntime) SetHeading(u int, deg float32) {
 	if en := rt.get(u); en.act != nil {
-		en.act.heading = float32(math.Mod(float64(deg)+720, 360))
-		en.act.place()
+		a := en.act
+		set := func(d float32) { a.heading = d; a.place() }
+		d := float32(math.Mod(float64(deg)+720, 360))
+		if rt.ps != nil {
+			rt.ps.setBodyHeading(u, d, set) // 0x4FF870: a mount turns first [S i65 7]
+		} else {
+			set(d)
+		}
 	}
 }
 

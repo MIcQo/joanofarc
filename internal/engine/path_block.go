@@ -1,9 +1,12 @@
 package engine
 
 import (
+	"strings"
+
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/rules"
 	"joanofarc/internal/world"
 )
 
@@ -28,6 +31,7 @@ import (
 // aiPaths is the per-unit blocked-path state of the AI runtime.
 type aiPaths struct {
 	initWC, maxWC int
+	bodyR         int // GAMEPLAY BODY_R (DAT_A3CC9C), the detour search radius
 	units         map[int32]*pathState
 	nav           *world.World // the stage in stage-local coordinates
 	// Holds / Steps count mover steps spent waiting / following (tests).
@@ -48,13 +52,17 @@ type pathState struct {
 const (
 	defaultInitWC = 5
 	defaultMaxWC  = 30
+	defaultBodyR  = 32 // BODY_R as shipped
 )
 
 // attachPaths wires the path rules into the mission's mover loop.
 func (rt *aiRuntime) attachPaths(gp *resources.GameplayConfig) {
-	p := &aiPaths{initWC: defaultInitWC, maxWC: defaultMaxWC, units: map[int32]*pathState{}}
+	p := &aiPaths{initWC: defaultInitWC, maxWC: defaultMaxWC, bodyR: defaultBodyR, units: map[int32]*pathState{}}
 	if gp != nil && gp.InitWC > 0 && gp.MaxWC > 0 {
 		p.initWC, p.maxWC = gp.InitWC, gp.MaxWC
+	}
+	if gp != nil && gp.BodyR > 0 {
+		p.bodyR = gp.BodyR
 	}
 	rt.paths = p
 	if rt.ps != nil && rt.ps.mp != nil {
@@ -178,7 +186,7 @@ func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	if start == nil {
 		return
 	}
-	r := nav.FindPath(start, last[0], last[1], last[2], to[0], to[1], to[2], world.DefaultSearch)
+	r := nav.FindPath(start, last[0], last[1], last[2], to[0], to[1], to[2], rt.secondLegSearch(a))
 	if !r.Reached {
 		return
 	}
@@ -186,6 +194,33 @@ func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	if pts := r.Walk(); len(pts) > 1 {
 		a.mover.Append(pts[1:])
 	}
+}
+
+// secondLegSearch is the 0x66CB40 search of the detour's second leg (0x4F7BF0)
+// [C i65 7]: maxIter 100 [S: the argument is the 0x66CE30 iteration cap], radius
+// BODY_R, or 3 * the type extent for a UnitClass 8 engine that is not a
+// BATTERING_RAM (+0x118 0xB). The search drops radii below 200 (0x66CE30), so
+// only engines with 3 * extent >= 200 search with a radius. The trailing
+// factor (-1.0 / 0.5, smoothing 0x66ECE0 x 2.5) is not mapped: the smoothing
+// keeps 2 * CylinderRadius [H].
+func (rt *aiRuntime) secondLegSearch(a *missionActor) world.SearchOptions {
+	bodyR := defaultBodyR
+	if rt.paths != nil && rt.paths.bodyR > 0 {
+		bodyR = rt.paths.bodyR
+	}
+	engine := unitClassID(a.unit.Raw["unitclass"]) == rules.ClassSiege &&
+		!strings.EqualFold(strings.TrimSpace(a.unit.Raw["special"]), "BATTERING_RAM")
+	r, _ := physics.SecondLegRadius(bodyR, engine, typeExtent(a.unit))
+	return world.SearchOptions{Radius: r, MaxIterations: 100, Lane: -1}
+}
+
+// typeExtent is the type's bounding extent of 0x4F7BF0 by CollisionType
+// (+0x1C3): Sphere -> SphereRadius (+0x1D3); Box3d -> max |inf x|, |sup x|,
+// |inf y|, |sup y| (+0x1D7, +0x1E3, +0x1DB, +0x1E7); Cylinder ->
+// CylinderRadius (+0x1FB); else 0 (SecondLegRadius then uses 2 * BODY_R).
+func typeExtent(def resources.UnitDef) float32 {
+	ex, ey := bodyExtents(def) // sphere / cylinder give ex == ey
+	return max(ex, ey)
 }
 
 // moveFor is the Mover.Move callback of AI actor a.
@@ -220,7 +255,11 @@ func (ps *playSession) blockedMove(a *missionActor, from [3]float32, step [2]flo
 	} else {
 		w = ps.navWorld()
 	}
-	d := physics.Displace(w, from, step, world.Cylinder{Radius: radius, Height: 78}, others)
+	self := world.Cylinder{Radius: radius, Height: 78}
+	if a != nil {
+		self.WallRadius = ps.bodyWallRadius(a) // body type by unit kind [C i65 6]
+	}
+	d := physics.Displace(w, from, step, self, others)
 	res := physics.MoveResult{Pos: d.Pos, Blocked: d.Blocked, SlideTurn: d.SlideTurn, SlideHeading: d.SlideHeading}
 	tgt := world.Cylinder{X: from[0] + step[0], Y: from[1] + step[1], Z: from[2], Radius: radius, Height: 78}
 	for _, o := range others {

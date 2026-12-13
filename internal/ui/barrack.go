@@ -52,7 +52,7 @@ type BarrackModel struct {
 	Population int    // the owner place's pool (BARRACK 6 "POPULATION %1d")
 	Rows       []BarrackRow
 	Gold       int    // +0x3E
-	Cap        int    // +0x72: available citizens, clamp(pool, 0, 20)
+	Cap        int    // +0x72: available citizens; the engine sets clamp(trunc(pool - Population*0.95), 0, 20) [C i65 9]
 	Count      int    // +0x76: recruits selected
 	Total      int    // +0x7A: team members + selected
 	Pending    int    // +0x7E: cost of the selection

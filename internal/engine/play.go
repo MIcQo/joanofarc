@@ -434,7 +434,7 @@ func (ps *playSession) setAnim(a *animation.Action, loop bool) {
 	}
 	ps.current = a
 	ps.ClipEffects = effectsOf(a)
-	ps.hero.anim.Play(a.Library, a.Clip, animation.PlayOptions{Loop: loop, PinRoot: ps.rootClip, BlendMs: a.BlendMs()})
+	ps.hero.anim.Play(a.Library, a.Clip, clipStart(ps.hero.anim, a, loop, ps.rootClip, ps.simRand(), true))
 	ps.audio.actionSounds(int(ps.recno), ps.pos, a, false) // action change only (0x5124B0)
 	ps.mirrorAction(int(ps.recno), a)                      // 0x501190 -> 0x459970 (ai_play.go)
 }

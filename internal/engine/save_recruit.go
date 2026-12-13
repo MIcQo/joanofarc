@@ -55,7 +55,7 @@ func (m *missionScript) mirrorRecruitFacilities(snap *savecompat.FacilityArraySn
 		le.PutUint16(ex[0x18:], uint16(f.link))
 		if p, ok := m.ents.Places.Get(int32(f.Place)); ok && f.Place != 0 {
 			pool, mx := rdI32(p.Raw[:], placeOffPool), rdI32(p.Raw[:], placeOffPoolMax)
-			le.PutUint32(ex[0x1A:], uint32(int32(math.Trunc(float64(pool)-float64(mx)*0.95))))
+			le.PutUint32(ex[0x1A:], uint32(int32(recruitAvailable(pool, mx))))
 		}
 		le.PutUint32(ex[0x10:], 1)
 		lists[2] = lists[2][:0]

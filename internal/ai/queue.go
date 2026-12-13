@@ -118,6 +118,12 @@ func (q *OrderQueue) SetParam(id, i, v int) {
 	}
 }
 
+// ClearTeam clears the path-share flag (+0x32) of the queued order with the
+// given id for the rest of that order [C i65 1].
+func (q *OrderQueue) ClearTeam(id int) {
+	q.update(id, func(o *Order) { o.Team = false })
+}
+
 // Remove drops the order with the given id (an executor finished it).
 func (q *OrderQueue) Remove(id int) {
 	out := q.items[:0]

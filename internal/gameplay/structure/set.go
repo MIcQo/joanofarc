@@ -811,8 +811,17 @@ func (st *Set) gateTick(s *Structure) {
 func (st *Set) Order(s *Structure) Result { return st.Post(s, Event{Kind: EvGateOrder}) }
 
 // PostLoad applies the save loader's gate fix-up (0x481540): closing loads
-// closed and opening loads open; the wall ghost and add-model are dropped
-// (0x481B40).
+// closed and opening loads open (state 4, close pending, is kept); the wall
+// ghost and add-model are dropped (0x481B40).
+//
+// Call site [C i65 5]: the gate reader 0x4814D0 (vtable 0x9D388C +0x74) calls
+// the fix-up (+0x78) on the same object right after the 0x19-byte tail at
+// +0xC2, inside the save section 10 reader 0x4820D0, so per gate before
+// sections 11+ and the first tick. The port restores no section 10 structure
+// tail yet (engine/destructible.go), so nothing calls PostLoad; wire it with
+// that restore. 0x481540 itself only clears the blocker cache (+0xD3 / +0xD7)
+// and maps the state: the clip and blocker refresh here are the show / tick
+// path's work and the ghost reset is the wall fix-up 0x481B40's [H i65 5].
 func PostLoad(s *Structure) {
 	switch s.State {
 	case GateClosing:

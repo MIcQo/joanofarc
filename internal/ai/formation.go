@@ -220,6 +220,18 @@ func PlanStatus(nodes int) PathStatus {
 	return PathNoRoute
 }
 
-// KeepShare is the FOLLOW_FORMATION (0x4BE770) rule: the path-share flag +0x32
-// survives only a status of 3 or 0; anything else clears it.
+// KeepShare is the FOLLOW_FORMATION (0x4BE770) / FOLLOW_UNIT (0x4BED40) rule:
+// the path-share flag +0x32 survives only a status of 3 or 0; anything else
+// clears it [C i65 1].
 func (s PathStatus) KeepShare() bool { return s == PathFollowing || s == PathPending }
+
+// KeepShareStrict is the rule of orders 7/8 (0x4BFA10), 9 (0x4BFD70), 12
+// (0x4BD420), 13 (0x4BDBC0) and 14 (0x4BDF90): the flag survives only a
+// status of 3, and only while issuerOK (the issuer +0x36 is valid, alive
+// (0x42D0E0), and has no queue or its current order, queue +0x1D, is 15)
+// [C i65 1].
+func (s PathStatus) KeepShareStrict(issuerOK bool) bool { return s == PathFollowing && issuerOK }
+
+// ShareGuideRange2 is the share-mode distance gate of 0x505DD0: beyond
+// 102400.0 (320^2, 0x9D7510) from the guide the request is a normal one.
+const ShareGuideRange2 = 102400
