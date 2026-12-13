@@ -19,7 +19,8 @@ import (
 // EXPLOSIVE_ARROW_ATTACK, EXPLOSIVE_KEG_ATTACK). It is drawn when the actor
 // is visible, no cut scene runs, the bar flag is on, the unit is not the
 // controlled one (unless RTS), and outside RTS mode within 1000 units of the
-// camera. The quad is a camera-facing 16 x 2 billboard (RS 6) at the feet plus
+// camera. The quad is a camera-facing billboard of constant screen size
+// (overheadSize, RS 6) at the feet plus
 // a BodyShape height (+30 mounted): frame texture LifeBarre, fill bar_english
 // (hostile to the hero) or bar_french, coloured by hostility and rank with
 // alpha 0x80 and drawn twice like the original's two fill quads.
@@ -51,8 +52,26 @@ func (f *overheadFlags) barsOn() bool { return !f.set || f.bars }
 // overheadTriggerMask is the creation filter of 0x520270 (type +0x11C).
 const overheadTriggerMask = 0x6443
 
-// overheadBarSize is the 0x635260 billboard scale (16.0, 2.0) [S].
+// overheadBarSize is the creation size of the 0x635260 billboard (16.0, 2.0,
+// full extents). 0x4FB320 overwrites it every frame with overheadSize, so it
+// only serves as the culling radius here [C i59].
 var overheadBarSize = [2]float32{16, 2}
+
+// Per-frame bar size of 0x4FB320 [C i59: doubles at 0x9D0A60 / 0x9D0A70]:
+// width 0.24 * k and height 0.06 * k world units with k = view depth / near
+// plane (4.0 in missions), so the bar keeps its size on screen (4:1, like
+// LifeBarre).
+const (
+	overheadWidthK  = 0.24
+	overheadHeightK = 0.06
+	overheadNear    = 4.0
+)
+
+// overheadSize is the bar's full width and height at view depth.
+func overheadSize(depth float32) (w, h float32) {
+	k := depth / overheadNear
+	return overheadWidthK * k, overheadHeightK * k
+}
 
 const (
 	overheadMaxDist  = 1000 // hidden beyond this camera distance outside RTS
@@ -155,6 +174,7 @@ func (wo *worldObjects) overheadBarPlanes(out []rendering.RenderPlane) []renderi
 	rts := ps.rts != nil && ps.rts.Active
 	cam := pv.cull.camera(pv)
 	eye := cam.EyePosition()
+	fwd := mgl32.Vec3(cam.Forward())
 	heroU := ps.cb.get(ps.cb.hero)
 	var art *overheadArt
 	for _, rec := range ps.cb.order {
@@ -190,7 +210,11 @@ func (wo *worldObjects) overheadBarPlanes(out []rendering.RenderPlane) []renderi
 		hostile := heroU != nil && ps.cb.hostile(cu, heroU)
 		frac := float32(min(max(cu.hp, 0), cu.maxH)) / float32(cu.maxH)
 		k := int(frac*overheadFillStep + 0.5)
-		model := mgl32.Translate3D(anchor[0], anchor[1], anchor[2]).Mul4(mgl32.Scale3D(overheadBarSize[0], overheadBarSize[1], 1))
+		bw, bh := overheadSize(mgl32.Vec3(anchor).Sub(eye).Dot(fwd))
+		if bw <= 0 {
+			continue // behind the eye
+		}
+		model := mgl32.Translate3D(anchor[0], anchor[1], anchor[2]).Mul4(mgl32.Scale3D(bw, bh, 1))
 		base := rendering.RenderPlane{
 			Name: "lifebar", Type: rendering.PlaneParticles, Billboard: true, Model: model,
 			Transparent: true, Unlit: true, AlphaTest: true, Fog: rendering.FogNone,
