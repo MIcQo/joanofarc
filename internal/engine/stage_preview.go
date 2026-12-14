@@ -63,6 +63,9 @@ func (pv *stagePreview) refreshActorsFor(cam rendering.Camera, winW, winH int) {
 func (pv *stagePreview) buildActors() {
 	// The list is rebuilt every frame into last frame's backing array: the
 	// scene reads it only while drawing that frame.
+	if pv.play != nil {
+		pv.play.nodeScenes.sync() // node_scene.go: the loaded neighbour nodes
+	}
 	planes := pv.stage.Scene.Actors[:0]
 	if pv.mission != nil {
 		pv.mission.fx = &pv.fx

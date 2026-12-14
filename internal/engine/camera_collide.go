@@ -51,6 +51,10 @@ type boomMesh struct {
 	// the radius trunc(model +0x40 * scale) (__ftol at 0x453254).
 	hc [3]float32
 	hr float32
+	// ar is the actor bounding radius 0x5ACC80 gives the sun sight test
+	// 0x4D30F0: the model sphere radius (0x5C51B0 over the model's
+	// vertices) times the object scale.
+	ar float32
 }
 
 // cameraWorld is the CPU-side collision geometry of the shown stage.
@@ -85,11 +89,7 @@ func (ps *playSession) installCameraLimits(e *Engine) {
 }
 
 func (cw *cameraWorld) ground(x, y float32) (float32, bool) {
-	nav := cw.ps.mp.playNav()
-	if nav == nil || nav.Grid == nil {
-		return 0, false
-	}
-	return nav.GridHeight(x, y), true
+	return cw.ps.mp.gridHeightAt(x, y)
 }
 
 // vegetationProp reports props that do not block the camera [H: the original
@@ -122,6 +122,7 @@ func (cw *cameraWorld) build(e *Engine) {
 	type smoTris struct {
 		v      [][3]float32
 		sphere [4]float32
+		rad    float32 // rigidSphereRadius
 	}
 	cache := map[string]*smoTris{}
 	for pi, prop := range pv.stage.Stage.Props {
@@ -151,6 +152,7 @@ func (cw *cameraWorld) build(e *Engine) {
 			st = &smoTris{}
 			if smo, _, err := resources.LoadSMO(e.FS, file, dirs...); err == nil {
 				st.sphere = smo.Sphere
+				st.rad = rigidSphereRadius(smo)
 				for _, o := range smo.Objects {
 					for i := 0; i+2 < len(o.Triangles); i += 3 {
 						for _, ix := range o.Triangles[i : i+3] {
@@ -190,6 +192,7 @@ func (cw *cameraWorld) build(e *Engine) {
 		}
 		bm.hc = [3]float32{prop.X + st.sphere[0], prop.Y + st.sphere[1], prop.Z + st.sphere[2]}
 		bm.hr = float32(int32(st.sphere[3] * sc))
+		bm.ar = st.rad * sc
 		bm.r = float32(math.Sqrt(float64(sq(hi[0]-lo[0])+sq(hi[1]-lo[1])+sq(hi[2]-lo[2])))) / 2
 		for i := 0; i+2 < len(w); i += 3 {
 			e1, e2 := sub3f(w[i+1], w[i]), sub3f(w[i+2], w[i])
@@ -202,6 +205,43 @@ func (cw *cameraWorld) build(e *Engine) {
 			cw.meshes = append(cw.meshes, bm)
 		}
 	}
+}
+
+// rigidSphereRadius is the radius 0x5C51B0 gives a rigid model (the model
+// loader 0x5C0EF0 with no skin): the centre of the box of all its vertices
+// (0x60D430 / 0x60D490 / 0x60D3A0), then the square root of the largest
+// squared distance from it, in float.
+func rigidSphereRadius(smo *resources.SMO) float32 {
+	var lo, hi [3]float32
+	first := true
+	for oi := range smo.Objects {
+		for _, v := range smo.Objects[oi].Vertices {
+			for k := 0; k < 3; k++ {
+				if first || v.Position[k] < lo[k] {
+					lo[k] = v.Position[k]
+				}
+				if first || v.Position[k] > hi[k] {
+					hi[k] = v.Position[k]
+				}
+			}
+			first = false
+		}
+	}
+	if first {
+		return 0
+	}
+	c := [3]float32{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2}
+	var m float32
+	for oi := range smo.Objects {
+		for _, v := range smo.Objects[oi].Vertices {
+			p := v.Position
+			d := (p[2]-c[2])*(p[2]-c[2]) + (p[1]-c[1])*(p[1]-c[1]) + (p[0]-c[0])*(p[0]-c[0])
+			if m < d {
+				m = d
+			}
+		}
+	}
+	return float32(math.Sqrt(float64(m)))
 }
 
 func sq(f float32) float32 { return f * f }

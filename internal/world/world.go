@@ -20,6 +20,34 @@ type Stage struct {
 	Units  []resources.UnitPlacement
 	Places []resources.PlaceDef
 	Day    *resources.DaySchedule // per-stage .day, nil if none
+	// Sectors are the member boxes +0x20 of the stage's .stg
+	// CreateSceneSector blocks in file order, in world coordinates: 0x551440
+	// reads X1, Y1, Z1, X2, Y2, Z2 with atoi and adds the stage origin on x
+	// and y. The unit -> node lookup 0x54A2C0 tests them (0x60D5F0).
+	Sectors []SectorBox
+	// AntiPortals are the stage's .por quads in stage-local coordinates
+	// (the node's sight obstacles with its gate quads, 0x560D80).
+	AntiPortals []resources.AntiPortal
+}
+
+// SectorBox is a scene sector member box (min X1, Y1, Z1; max X2, Y2, Z2).
+type SectorBox struct{ Min, Max [3]float32 }
+
+// sectorBoxes are the member boxes of stg's scene sectors for a stage at
+// origin o (0x551440: atoi, plus the origin on x and y).
+func sectorBoxes(stg *resources.Stage, o [2]float32) []SectorBox {
+	if stg == nil {
+		return nil
+	}
+	out := make([]SectorBox, 0, len(stg.Sectors))
+	for _, s := range stg.Sectors {
+		atoi := func(v float32) float32 { return float32(int32(v)) }
+		out = append(out, SectorBox{
+			Min: [3]float32{atoi(s.X1) + o[0], atoi(s.Y1) + o[1], atoi(s.Z1)},
+			Max: [3]float32{atoi(s.X2) + o[0], atoi(s.Y2) + o[1], atoi(s.Z2)},
+		})
+	}
+	return out
 }
 
 // Contains reports whether world point (x, y) lies on this stage.
@@ -43,7 +71,12 @@ type World struct {
 	Def         *resources.WorldDef
 	Stages      []*Stage
 	Territories []resources.TerritoryDef
-	// MapNav is the world-map navigation file (…w.pfd, 2-unit cells), if any.
+	// MapNav is the world's coarse planning mesh (world element +0x6A, read
+	// by the world loader 0x442D30 from MAP\<world>.PFD with 0x670980, i.e.
+	// …w.pfd), if any. Its coordinates are world units / 32: the coarse
+	// branch of the path request 0x505DD0 plans on it from (x/32, y/32, 0)
+	// to (gx/32, gy/32, 0) and scales the nodes back by 32 to the cell
+	// centre (engine/path_coarse.go).
 	MapNav *NavMesh
 	Day    *resources.DaySchedule // …w.day
 }
@@ -95,6 +128,14 @@ func LoadWorld(fsys *vfs.FS, name string) (*World, error) {
 		}
 		if st.Places, err = resources.LoadPlaces(fsys, w.MapDir, node.Name); err != nil {
 			return nil, fmt.Errorf("world: %s.pla: %w", node.Name, err)
+		}
+		if fsys.Exists(base + ".por") {
+			if st.AntiPortals, err = resources.LoadPOR(fsys, base+".por"); err != nil {
+				return nil, fmt.Errorf("world: %s.por: %w", node.Name, err)
+			}
+		}
+		if stg, err := resources.LoadSTG(fsys, base); err == nil {
+			st.Sectors = sectorBoxes(stg, st.Origin)
 		}
 		if fsys.Exists(base + ".day") {
 			if st.Day, err = resources.LoadDay(fsys, base+".day"); err != nil {

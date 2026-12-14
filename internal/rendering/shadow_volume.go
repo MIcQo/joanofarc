@@ -21,11 +21,9 @@ const (
 	// ShadowSphereScale widens the caster's bounding sphere for the frustum
 	// test of 0x5F1CC0 (0x9CF798).
 	ShadowSphereScale float32 = 3
-	// ShadowExtrude is the extrusion length of the silhouette edges
-	// (0x9D7280, 0x5E32C6). [PORT] 0x5F1CC0 passes an extra length (+0x40
-	// plus +0x3C of the object at model +0xC, read as the model sphere's
-	// radius and centre z) that 0x5E3040 adds to it; that object is not
-	// identified (FACTS i70 impl), so the port extrudes this length alone.
+	// ShadowExtrude is the base extrusion length of the silhouette edges
+	// (0x9D7280); 0x5E3040 adds the caster's ShadowCaster.Extra to it
+	// (fld 0x9D7280; fadds 0x28(%ebp) at 0x5E32C6).
 	ShadowExtrude float32 = 300
 	// shadowFaceEps is the light-facing threshold of 0x5E3040 (double
 	// 0x9D9748): a triangle with N . dir below it faces the light.
@@ -58,6 +56,20 @@ type ShadowCaster struct {
 	// HeightGate is the 0x5F1CC0 height limit (ShadowHeightGate, or
 	// ShadowHeightGateOpen / 0 from the body's walk polygon).
 	HeightGate float32
+	// Extra is the extrusion length 0x5F1CC0 adds to ShadowExtrude
+	// (0x5F1F94..0x5F1FBF): radius (+0x40) plus centre z (+0x3C) of the
+	// bounding sphere of the actor model's mesh object (model +0xC), 0 when
+	// the model has no object (ShadowSphereExtra).
+	Extra float32
+}
+
+// ShadowSphereExtra is Extra for a skinned (.AM1) actor model: the model
+// loader 0x5C0EF0 copies the sphere of the AM1 skeleton object (0x5C53B0)
+// that the version 500 reader 0x5DC420 reads from the file header (the
+// 16 bytes after the counts, the radius halved: fdivs 2.0), so the term is
+// sphere z + sphere radius / 2, summed in float.
+func ShadowSphereExtra(sphere [4]float32) float32 {
+	return sphere[3]/2 + sphere[2]
 }
 
 // ShadowFrame is the per-frame caster state the engine hands to the scene.

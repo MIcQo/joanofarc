@@ -105,7 +105,9 @@ func (rt *aiRuntime) toNode(n *world.Stage, p [3]float32) [3]float32 {
 // coarsePlan is the coarse branch (steps 1-7 above) for en toward the
 // stage-local goal. It replaces the unit's path and returns PathReady with
 // nodes, PathNoRoute without.
-func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32) ai.PathStatus {
+//
+// share selects the fine-leg radius of share step 7 (fineLegRadius).
+func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32, share bool) ai.PathStatus {
 	a := en.act
 	n := rt.sectorOf(en)
 	rt.stopWalk(en)
@@ -116,7 +118,8 @@ func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32) ai.PathStatus {
 	}
 	bodyR := float32(rt.bodyR())
 	mp := rt.ps.mp
-	list := coarseList(mesh, mp.worldPoint(a.pos), mp.worldPoint(goal), bodyR)
+	offset, width := rt.slotShape(a)
+	list := coarseList(mesh, mp.worldPoint(a.pos), mp.worldPoint(goal), bodyR, offset, width)
 	if len(list) <= 1 {
 		return ai.PathNoRoute // step 3: no coarse nodes
 	}
@@ -140,8 +143,8 @@ func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32) ai.PathStatus {
 		if nav == nil {
 			return ai.PathNoRoute // every shipped node has a .pfd (i67 Q1); test stages only
 		}
-		r := rt.fineLegRadius(en)
-		fine := planNodes(nav, rt.toNode(n, list[c0]), rt.toNode(n, list[c4]), r, 2*a.unit.CylinderRadius)
+		r := rt.fineLegRadius(a, share)
+		fine := planNodes(nav, rt.toNode(n, list[c0]), rt.toNode(n, list[c4]), r, offset, width)
 		if len(fine) == 0 {
 			// [PORT] the original reads the fine list's last node through a
 			// null pointer here (0x66E940 on an empty list); the port leaves
@@ -179,14 +182,15 @@ func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32) ai.PathStatus {
 // the world point u to g, scaled back to world units (index 0 = the header,
 // 1..count the nodes in walk order). nil when the mesh is missing or empty
 // (0x66CB40 returns with the list cleared when the mesh has no polygons) or
-// no start polygon is found.
-func coarseList(mesh *world.NavMesh, u, g [3]float32, bodyR float32) [][3]float32 {
+// no start polygon is found. Radius, offset and width are BODY_R and the
+// unit's +0x426 / +0x41E, each / 32 (dis 0x5075B5..0x507649).
+func coarseList(mesh *world.NavMesh, u, g [3]float32, bodyR, offset, width float32) [][3]float32 {
 	if mesh == nil || len(mesh.Polys) == 0 {
 		return nil
 	}
 	s := [3]float32{u[0] / coarseCell, u[1] / coarseCell, 0}
 	t := [3]float32{g[0] / coarseCell, g[1] / coarseCell, 0}
-	nodes := planNodes(mesh, s, t, bodyR/coarseCell, bodyR/coarseCell)
+	nodes := planNodes(mesh, s, t, bodyR/coarseCell, offset/coarseCell, width/coarseCell)
 	if nodes == nil {
 		return nil
 	}
@@ -201,10 +205,10 @@ func coarseList(mesh *world.NavMesh, u, g [3]float32, bodyR float32) [][3]float3
 // planNodes is 0x66CB40 on nav from s to g with the search radius r: the
 // start polygon is looked up with 0x66C020 (FindPolygon, radius r), else
 // 0x66C710 (NearestPolygon); the route is smoothed (0x66ECE0, Route.Smooth
-// with width) and returned as the list nodes 1..count in walk order (the
-// header, index 0, is the truncated start and is not part of the result).
-// nil without a start polygon.
-func planNodes(nav *world.NavMesh, s, g [3]float32, r, width float32) [][3]float32 {
+// with r, offset and width) and returned as the list nodes 1..count in walk
+// order (the header, index 0, is the truncated start and is not part of the
+// result). nil without a start polygon.
+func planNodes(nav *world.NavMesh, s, g [3]float32, r, offset, width float32) [][3]float32 {
 	start := nav.FindPolygon(s[0], s[1], s[2], r)
 	if start == nil {
 		start = nav.NearestPolygon(s[0], s[1])
@@ -213,7 +217,7 @@ func planNodes(nav *world.NavMesh, s, g [3]float32, r, width float32) [][3]float
 		return nil
 	}
 	route := nav.FindPath(start, s[0], s[1], s[2], g[0], g[1], g[2], world.SearchOptions{Radius: r, Lane: -1})
-	route.Smooth(width)
+	route.Smooth(r, offset, width)
 	pts := route.Points // goal first; a reached route ends with the start
 	if route.Reached && len(pts) > 0 {
 		pts = pts[:len(pts)-1]
@@ -238,17 +242,23 @@ func (rt *aiRuntime) bodyR() int {
 	return defaultBodyR
 }
 
-// fineLegRadius is the search radius of the fine leg (dis 0x507888..0x507B96):
-// 10 * the type's bounding extent (+0x1C3: sphere +0x1D3, box max |+0x1D7|,
+// fineLegRadius is the search radius of a fine plan on the node mesh: 10 *
+// the type's bounding extent (+0x1C3: sphere +0x1D3, box max |+0x1D7|,
 // |+0x1E3|, |+0x1DB|, |+0x1E7|, cylinder +0x1FB, else 2 * BODY_R) for a
 // UnitClass 8 type, a HORSE type (+0x118 == 2) or a unit that rides
-// (0x430190), else 2 * BODY_R. The search drops radii below MinSearchRadius
-// (0x66CE30).
-func (rt *aiRuntime) fineLegRadius(en *aiEnt) float32 {
+// (0x430190), else 2 * BODY_R. The normal branch (the node plan
+// 0x505DD0 l.313-360 and the coarse fine leg, dis 0x507888..0x507B96) tests
+// all three; the coarse fine leg of share step 7 (dis 0x5064C5..0x5064BF,
+// l.525) tests only UnitClass 8 and riding (share). The search drops radii
+// below MinSearchRadius (0x66CE30).
+func (rt *aiRuntime) fineLegRadius(a *missionActor, share bool) float32 {
 	bodyR := float32(rt.bodyR())
-	def := en.act.unit
-	if unitClassID(def.Raw["unitclass"]) != rules.ClassSiege && specialKind(def.Raw["special"]) != 2 &&
-		rt.ps.mountOf(en.rec) == 0 {
+	def := a.unit
+	big := unitClassID(def.Raw["unitclass"]) == rules.ClassSiege || rt.ps.mountOf(int(a.recno)) != 0
+	if !share && specialKind(def.Raw["special"]) == 2 {
+		big = true
+	}
+	if !big {
 		return 2 * bodyR
 	}
 	e := typeExtent(def)
@@ -256,4 +266,23 @@ func (rt *aiRuntime) fineLegRadius(en *aiEnt) float32 {
 		e = 2 * bodyR
 	}
 	return 10 * e
+}
+
+// slotShape is the smoothing pair 0x505DD0 passes to 0x66CB40 (arguments 11
+// and 12, read by 0x66ECE0): the unit's formation lateral offset +0x426 and
+// grid depth +0x41E (written by the team slot update, ai_teams.go); 0, 0
+// without a unit record.
+func (rt *aiRuntime) slotShape(a *missionActor) (offset, width float32) {
+	r := rt.rec(int(a.recno))
+	if r == nil {
+		return 0, 0
+	}
+	return rdF32(r.Raw[:], unitOffSlotLat), rdF32(r.Raw[:], unitOffSlotDepth)
+}
+
+// planShape is the search radius and smoothing pair of the node plan of
+// 0x505DD0 (l.313-373) for a (mp.orderMove).
+func (rt *aiRuntime) planShape(a *missionActor) (radius, offset, width float32) {
+	offset, width = rt.slotShape(a)
+	return rt.fineLegRadius(a, false), offset, width
 }

@@ -11,6 +11,7 @@ import (
 	"joanofarc/internal/entities"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
@@ -76,7 +77,6 @@ type combatSim struct {
 	// DAT_00A500BA (sys+0x32, seeded with timeGetTime, never 0 [C 0x499960])
 	// that the launch 0x5133E0 stamps into record +0x14.
 	sysClock *Clock
-	local    *world.World // stage-local physics world for knock-back
 
 	// T2 kill handler: constants, game type (DAT_00A58FA7, 2 = skip rule),
 	// the hero hit-combo counter (DAT_00A5BA62) and the hooks below.
@@ -256,6 +256,10 @@ type shot struct {
 	// dir is the launch velocity: families 0, 3, 4, 5 keep this orientation
 	// (i58 Q4), families 1 and 2 follow the velocity.
 	dir [3]float32
+	// trail is the shot's slash trail (shot_draw.go shotTrail), nil for none;
+	// trailTex its blur texture name.
+	trail    *rendering.SlashTrail
+	trailTex string
 }
 
 // Fallen-action helpers.
@@ -285,7 +289,6 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	items, _ := resources.LoadItems(e.FS)
 	cb := &combatSim{
 		ps: ps, rng: e.RNG.Sim, units: map[int]*cunit{}, hero: int(ps.recno), AIDifficul: 1, diffD: 1, sysClock: e.Clock,
-		local: &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}},
 	}
 	cb.dc = rules.DamageConsts{
 		StrDam: gp.StrDam, DexDam: gp.DexDam, DefRat: gp.DefRat, WpDamg: gp.WpDamg, AmrDef: gp.AmrDef,
@@ -381,7 +384,8 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	cb.addUnit(int(ps.recno), nil, ps.hero.unit, true, ps.heroNation())
 	sortInts(cb.order)
 	ps.mp.corpseAlpha = func(rec int) int { return cb.corpseAlpha(cb.units[rec]) }
-	ps.mp.ghost = cb.ghostState // unit_ghost.go
+	ps.mp.ghost = cb.ghostState      // unit_ghost.go
+	ps.mp.shadowHero = cb.shadowHero // render_actor_fx.go
 	return cb, nil
 }
 
@@ -1238,6 +1242,7 @@ func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 	pr := physics.NewProjectile("ARW", prm, from, l)
 	sh := &shot{pr: pr, shooter: s.rec, origin: cb.pos(s), model: cb.shotModelName(s), dir: pr.Velocity}
 	cb.addShot(sh)
+	cb.shotTrail(s, sh)
 	cb.Shots++
 	if s.hero {
 		cb.useAmmo(s) // 0x497490(1): only the controlled hero's shots use up the ammo
@@ -1246,15 +1251,9 @@ func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 }
 
 func (cb *combatSim) stepShots(dt int) {
-	var nav *world.NavMesh
-	if st := cb.ps.mp.stage; st != nil {
-		nav = st.Nav
-	}
+	gf := cb.ps.mp.groundFunc() // the mesh of the loaded node under each point
 	ground := func(x, y float32) (float32, bool) {
-		if nav == nil {
-			return 0, false
-		}
-		return nav.GroundHeight(x, y, 1e4), true
+		return gf(x, y, 1e4)
 	}
 	// The sweep 0x4913C0 runs in the world update after the unit loop
 	// 0x51E280 (AI think and launches) and before the physics step 0x6AD660
@@ -1555,7 +1554,7 @@ func (cb *combatSim) stepKnock(dt int) {
 		// would otherwise be knocked off the map. Other units do not block
 		// the knocked unit but receive its force (knockChain).
 		step := [2]float32{u.knockDir[0] * dist, u.knockDir[1] * dist}
-		np := physics.Displace(cb.local, g, step, world.Cylinder{Radius: cb.radius(u), Height: 78}, nil).Pos
+		np := physics.Displace(cb.ps.mp.playWorld(), g, step, world.Cylinder{Radius: cb.radius(u), Height: 78}, nil).Pos
 		if u.hero {
 			np[2] = p[2] // the hero's z rides the physics body: keep the vertical hop [C i23 5.2]
 		} else {

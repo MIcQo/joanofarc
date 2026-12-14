@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"joanofarc/internal/platform"
+	"joanofarc/internal/resources"
 )
 
 // FogMode selects the fog equation matching SHADER/fog.nvo (doc 06 §4).
@@ -50,6 +51,106 @@ type ShaderKey struct {
 	// TexMatrix applies the stage-0 texture matrix of a texture-effect
 	// layer (0x5FA360, TTFLAGS COUNT2): uv * uTexMat.xy + uTexMat.zw.
 	TexMatrix bool
+	// TexOps is the stage-0 state of a texture-effect material (texteff.res,
+	// set by 0x5FA360 for combine 0x01xxxxxx): COLOROP, COLORARG1,
+	// COLORARG2, ALPHAOP, ALPHAARG1, ALPHAARG2 (D3DTOP / D3DTA codes);
+	// all zero for any other plane (ColorOp / AlphaOp apply then).
+	TexOps [6]uint8
+}
+
+// texEffOps is the TexOps key of a texture-effect layer (zero for nil or a
+// layer with an op or argument code outside a byte).
+func texEffOps(l *resources.TexEffectLayer) (k [6]uint8) {
+	if l == nil {
+		return k
+	}
+	v := [6]uint32{l.ColorOp, l.ColorArg1, l.ColorArg2, l.AlphaOp, l.AlphaArg1, l.AlphaArg2}
+	for i, x := range v {
+		if x > 0xFF {
+			return [6]uint8{}
+		}
+		k[i] = uint8(x)
+	}
+	if k[0] == 0 || k[3] == 0 {
+		return [6]uint8{}
+	}
+	return k
+}
+
+// glslTexArg is one D3DTA argument of stage 0 as a vec4: DIFFUSE (0) and
+// CURRENT (1, the diffuse at stage 0) the lit diffuse, TEXTURE (2) the
+// sample, TFACTOR (3) uTFactor, SPECULAR (4) and TEMP (5) zero; modifier
+// 0x20 replicates the alpha, 0x10 complements.
+func glslTexArg(a uint8) string {
+	var b string
+	switch a & 0x0F {
+	case 0, 1:
+		b = "diff4"
+	case 2:
+		b = "tex"
+	case 3:
+		b = "uTFactor"
+	default:
+		b = "vec4(0.0)"
+	}
+	if a&0x20 != 0 {
+		b = "vec4(" + b + ".a)"
+	}
+	if a&0x10 != 0 {
+		b = "(vec4(1.0) - " + b + ")"
+	}
+	return b
+}
+
+// glslTexOp is one D3DTOP of stage 0 on arguments x and y (vec4
+// expressions); ok is false for an op the port does not evaluate.
+func glslTexOp(op uint8, x, y string) (string, bool) {
+	switch op {
+	case 1: // DISABLE: stage 0 passes the diffuse
+		return "diff4", true
+	case 2:
+		return x, true
+	case 3:
+		return y, true
+	case 4:
+		return "(" + x + " * " + y + ")", true
+	case 5:
+		return "clamp(2.0 * " + x + " * " + y + ", 0.0, 1.0)", true
+	case 6:
+		return "clamp(4.0 * " + x + " * " + y + ", 0.0, 1.0)", true
+	case 7:
+		return "clamp(" + x + " + " + y + ", 0.0, 1.0)", true
+	case 8:
+		return "clamp(" + x + " + " + y + " - vec4(0.5), 0.0, 1.0)", true
+	case 9:
+		return "clamp(2.0 * (" + x + " + " + y + " - vec4(0.5)), 0.0, 1.0)", true
+	case 10:
+		return "clamp(" + x + " - " + y + ", 0.0, 1.0)", true
+	case 11:
+		return "clamp(" + x + " + " + y + " - " + x + " * " + y + ", 0.0, 1.0)", true
+	case 12:
+		return "mix(" + y + ", " + x + ", diff4.a)", true
+	case 13:
+		return "mix(" + y + ", " + x + ", tex.a)", true
+	case 14:
+		return "mix(" + y + ", " + x + ", uTFactor.a)", true
+	case 15:
+		return "clamp(" + x + " + " + y + " * (1.0 - tex.a), 0.0, 1.0)", true
+	case 16:
+		return "mix(" + y + ", " + x + ", diff4.a)", true
+	}
+	return "", false
+}
+
+// glslTexEffStage is the stage-0 colour and alpha of a TexOps key; ok is
+// false when an op is not evaluated (the plane keeps MOD / MOD then).
+func glslTexEffStage(k [6]uint8) (rgb, alpha string, ok bool) {
+	c, ok1 := glslTexOp(k[0], glslTexArg(k[1]), glslTexArg(k[2]))
+	a, ok2 := glslTexOp(k[3], glslTexArg(k[4]), glslTexArg(k[5]))
+	if !ok1 || !ok2 {
+		return "", "", false
+	}
+	return c + ".rgb", a + ".a", true
 }
 
 // combineKey returns the shader operation codes of a plane's combine word;
@@ -294,6 +395,7 @@ in float vClipDist;
 
 uniform sampler2D uTex0;
 uniform vec4 uMatDiffuse;
+uniform vec4 uTFactor;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
 uniform vec3 uAmbientColor;
@@ -320,7 +422,8 @@ out vec4 FragColor;
 		fb.WriteString("    if (vClipDist < 0.0) discard;\n")
 	}
 	fb.WriteString("    vec4 tex = texture(uTex0, vUV0);\n")
-	if key.AlphaTest {
+	_, _, texEff := glslTexEffStage(key.TexOps)
+	if key.AlphaTest && !texEff {
 		fb.WriteString("    if (tex.a < uAlphaRef) discard;\n")
 	}
 	fb.WriteString(`
@@ -339,8 +442,18 @@ out vec4 FragColor;
 	fb.WriteString(`
     vec3 diffRGB = matCol.rgb * lit;
 `)
-	fb.WriteString("    vec3 rgb = " + glslStageOp(key.ColorOp, "tex.rgb", "diffRGB") + ";\n")
-	fb.WriteString("    float alpha = " + glslStageOp(key.AlphaOp, "tex.a", "matCol.a") + ";\n")
+	if rgbX, alphaX, ok := glslTexEffStage(key.TexOps); ok {
+		fb.WriteString("    vec4 diff4 = vec4(diffRGB, matCol.a);\n")
+		fb.WriteString("    vec3 rgb = " + rgbX + ";\n")
+		fb.WriteString("    float alpha = " + alphaX + ";\n")
+		if key.AlphaTest {
+			// D3D tests the stage output alpha (ALPHAREF 4 of flags 0x100).
+			fb.WriteString("    if (alpha < uAlphaRef) discard;\n")
+		}
+	} else {
+		fb.WriteString("    vec3 rgb = " + glslStageOp(key.ColorOp, "tex.rgb", "diffRGB") + ";\n")
+		fb.WriteString("    float alpha = " + glslStageOp(key.AlphaOp, "tex.a", "matCol.a") + ";\n")
+	}
 	fb.WriteString(`    rgb = applyScattering(rgb, vWorldPos, uEyePos);
     float eyeDist = length(vWorldPos - uEyePos);
     float fog = calcFogFactor(vWorldPos, eyeDist);

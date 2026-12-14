@@ -21,19 +21,27 @@ import (
 // gates, obstacles and walls take their polygons). The occupied test of both
 // writers is navOccupied.
 func (cb *combatSim) attachStructNav(set *structure.Set) {
+	// The writers take world coordinates and every mesh tests its own
+	// footprint record (world.NavMesh.SetBoxState / SetPointState); the
+	// records are those of the loaded nodes (an unloaded node's record is
+	// removed, 0x6AD450). [PORT] A box is written into the first loaded mesh
+	// that has polygons under it (or refuses it): the structure keeps one
+	// mesh's polygon ids, and no shipped structure straddles two nodes.
 	set.NavBox = func(b world.NavBox, layer int, blocked, allVerts bool) (bool, []int32) {
-		nav := cb.stageNav()
-		if nav == nil {
-			return true, nil // no footprint record: nothing found, the write "succeeds"
+		for _, nav := range cb.loadedMeshes() {
+			if ok, ids := nav.SetBoxState(b, layer, blocked, allVerts, cb.navOccupied); !ok || len(ids) > 0 {
+				return ok, ids
+			}
 		}
-		return nav.SetBoxState(b, layer, blocked, allVerts, cb.navOccupied)
+		return true, nil // no footprint record: nothing found, the write "succeeds"
 	}
 	set.NavPoint = func(pos [3]float32, layer int, blocked bool) int32 {
-		nav := cb.stageNav()
-		if nav == nil {
-			return 0
+		for _, nav := range cb.loadedMeshes() {
+			if id := nav.SetPointState(pos[0], pos[1], pos[2], layer, blocked, cb.navOccupied); id != 0 {
+				return id
+			}
 		}
-		return nav.SetPointState(pos[0], pos[1], pos[2], layer, blocked, cb.navOccupied)
+		return 0
 	}
 	cb.itemBodies = stageItemBodies(cb.vf, cb.ps.mp.world)
 	cb.syncStructNav()
@@ -146,12 +154,46 @@ func itemTypeRow(std *resources.STDSet, ty resources.ObjectType) int {
 	return 0
 }
 
-// stageNav is the walk mesh of the stage in play (nil without one).
-func (cb *combatSim) stageNav() *world.NavMesh {
-	if cb.ps == nil {
+// meshOf is the loaded mesh that owns polygon p (nil when none does).
+func (cb *combatSim) meshOf(p *world.NavPoly) *world.NavMesh {
+	if p == nil {
 		return nil
 	}
-	return cb.ps.mp.playNav() // nil while the node is unloaded (node_stream.go)
+	for _, nav := range cb.loadedMeshes() {
+		if nav.Poly(p.ID) == p {
+			return nav
+		}
+	}
+	return nil
+}
+
+// navAt is the walk mesh under the play-frame point p and its node frame
+// (missionPreview.navAt): nil while that node is unloaded.
+func (cb *combatSim) navAt(p [3]float32) (*world.NavMesh, *world.Stage) {
+	if cb.ps == nil || cb.ps.mp == nil {
+		return nil, nil
+	}
+	return cb.ps.mp.navAt(p)
+}
+
+// loadedMeshes are the walk meshes of the loaded world nodes in node order
+// (the mesh records of the physics world); the stage in play alone without
+// a node stream.
+func (cb *combatSim) loadedMeshes() []*world.NavMesh {
+	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.stage == nil {
+		return nil
+	}
+	w := cb.ps.mp.playWorld()
+	if w == nil {
+		return nil
+	}
+	var out []*world.NavMesh
+	for _, st := range w.Stages {
+		if st.Nav != nil {
+			out = append(out, st.Nav)
+		}
+	}
+	return out
 }
 
 // clearBodiesOn is 0x6AD450 for the mesh nav on the combat units (the main
@@ -197,10 +239,6 @@ const unitOffBodyOff = 0x3B8
 // port does not route through the position set 0x6AEE40 (which relocates
 // in the original).
 func (cb *combatSim) stepBodies() {
-	nav := cb.stageNav()
-	if nav == nil {
-		return
-	}
 	for _, rec := range cb.order {
 		u := cb.units[rec]
 		if u == nil {
@@ -216,14 +254,19 @@ func (cb *combatSim) stepBodies() {
 			rdI32(raw, unitOffLadder) != 0 || rdI32(raw, unitOffBodyOff) != 0 {
 			continue
 		}
+		at := cb.pos(u)
+		nav, st := cb.navAt(at) // the mesh under the body (a node change places it again)
+		if nav == nil {
+			continue
+		}
 		if u.act != nil && !u.hero {
 			cb.ps.mp.relocateBody(u.act)
 		} else {
 			if u.bodyNav != nav || u.bodyEpoch != cb.bodyEpoch() {
 				u.bodyPoly = nil
 			}
-			at := cb.pos(u)
-			u.bodyPoly, u.bodyFloor = nav.Relocate(u.bodyPoly, at[0], at[1], at[2])
+			lx, ly := st.ToLocal(at[0], at[1])
+			u.bodyPoly, u.bodyFloor = nav.Relocate(u.bodyPoly, lx, ly, at[2])
 		}
 		u.bodyPlaced, u.bodyNav, u.bodyEpoch = true, nav, cb.bodyEpoch()
 	}
@@ -255,7 +298,7 @@ func (cb *combatSim) bodyFloorOf(rec int32) (float32, bool) {
 	if u == nil || (u.act != nil && !u.hero) {
 		return cb.ps.mp.bodyFloorOf(rec)
 	}
-	if cb.bodyPolygon(u, cb.stageNav()) == nil {
+	if nav, _ := cb.navAt(cb.pos(u)); cb.bodyPolygon(u, nav) == nil {
 		return 0, false
 	}
 	return u.bodyFloor, true
@@ -271,7 +314,8 @@ func (ps *playSession) heroBody() *physics.BodyPoly {
 	if cb == nil {
 		return nil
 	}
-	u, nav := cb.units[cb.hero], cb.stageNav()
+	nav, st := cb.navAt(ps.pos)
+	u := cb.units[cb.hero]
 	if u == nil || nav == nil {
 		return nil
 	}
@@ -286,8 +330,9 @@ func (ps *playSession) heroBody() *physics.BodyPoly {
 		if ps.body.OnGround {
 			z = ps.pos[2]
 		}
-		if !nav.Contains(b.Poly, ps.pos[0], ps.pos[1], 0, false) {
-			b.Poly, b.Floor = nav.Relocate(b.Poly, ps.pos[0], ps.pos[1], z)
+		lx, ly := st.ToLocal(ps.pos[0], ps.pos[1])
+		if !nav.Contains(b.Poly, lx, ly, 0, false) {
+			b.Poly, b.Floor = nav.Relocate(b.Poly, lx, ly, z)
 		}
 	}
 	return b
@@ -295,12 +340,16 @@ func (ps *playSession) heroBody() *physics.BodyPoly {
 
 // storeHeroBody writes the polygon and floor the substep check left in b
 // back to the hero's combat unit (b from heroBody; nil is ignored).
-func (ps *playSession) storeHeroBody(b *physics.BodyPoly) {
+//
+// at is the position the move left the hero at: the polygon is on the mesh
+// under it.
+func (ps *playSession) storeHeroBody(b *physics.BodyPoly, at [3]float32) {
 	cb := ps.cb
 	if b == nil || cb == nil {
 		return
 	}
-	u, nav := cb.units[cb.hero], cb.stageNav()
+	nav, _ := cb.navAt(at)
+	u := cb.units[cb.hero]
 	if u == nil || nav == nil {
 		return
 	}
@@ -333,7 +382,7 @@ func (ps *playSession) heroBodyPoly() (poly *world.NavPoly, floor float32) {
 // stepBodies placed it, so the blockers written by the show path of a
 // freshly loaded stage are not refused by the units standing there.
 func (cb *combatSim) navOccupied(p *world.NavPoly, layer int) bool {
-	nav := cb.stageNav()
+	nav := cb.meshOf(p)
 	if nav == nil {
 		return false
 	}
@@ -436,7 +485,7 @@ func (cb *combatSim) bodiesOverlap(v *cunit, self physics.Solid, skip func(o *cu
 // integers (three __ftol) goes through the global polygon search 0x6AAE70;
 // no polygon (or no footprint record, so no stage mesh) fails the probe.
 func (cb *combatSim) groundUnder(v *cunit) bool {
-	nav := cb.stageNav()
+	nav, _ := cb.navAt(cb.pos(v))
 	if nav == nil {
 		return false
 	}

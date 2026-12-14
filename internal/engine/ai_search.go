@@ -661,23 +661,45 @@ func (rt *aiRuntime) searchRoomExempt(me *aiEnt) bool {
 // scan l.318-340) [C i55 Q1]: an AI searcher (+0x102 != 0: not the directly
 // played hero) that is not exempt rejects a candidate whose walk-mesh
 // polygon lies in another connected component (+0x70, NavMesh Room) of the
-// same mesh. Off-mesh bodies (polygon 0) skip the rule. The polygons are the
-// stored body polygons +0x20E (bodyPoly) [C i69 Q2]; one stage mesh is
-// loaded, so +0x212 always matches.
+// same mesh. The polygons are the stored body polygons +0x20E (bodyPoly)
+// [C i69 Q2]; the rule applies only when both bodies have a mesh +0x212 and
+// a polygon and the meshes are the same one (bodies on two nodes skip it).
 func (rt *aiRuntime) searchRoomSplit(me, c *aiEnt) bool {
 	if me == nil || c == nil || rt.ps == nil || me.rec == int(rt.ps.recno) || rt.ps.mp == nil || rt.ps.mp.stage == nil {
 		return false // the directly controlled unit has +0x102 == 0
 	}
-	nav := rt.ps.mp.playNav()
-	if nav == nil || rt.searchRoomExempt(me) {
+	if rt.searchRoomExempt(me) {
 		return false
 	}
-	pa := rt.bodyPoly(me)
-	if pa == nil {
+	pa, na := rt.bodyPolyNav(me)
+	if pa == nil || na == nil {
 		return false
 	}
-	pb := rt.bodyPoly(c)
-	return pb != nil && pa.Room != pb.Room
+	pb, nb := rt.bodyPolyNav(c)
+	return pb != nil && nb == na && pa.Room != pb.Room
+}
+
+// bodyPolyNav is bodyPoly with the body's mesh +0x212.
+func (rt *aiRuntime) bodyPolyNav(en *aiEnt) (*world.NavPoly, *world.NavMesh) {
+	if en.act != nil {
+		if p := rt.ps.mp.bodyPolygon(en.act); p != nil {
+			return p, en.act.bodyNav
+		}
+		return nil, nil
+	}
+	cb := rt.ps.cb
+	if cb == nil {
+		return nil, nil
+	}
+	u := cb.units[en.rec]
+	if u == nil {
+		return nil, nil
+	}
+	nav, _ := cb.navAt(cb.pos(u))
+	if p := cb.bodyPolygon(u, nav); p != nil {
+		return p, nav
+	}
+	return nil, nil
 }
 
 // bodyPoly is the body polygon +0x20E of en: the stored one of a mission
@@ -695,5 +717,6 @@ func (rt *aiRuntime) bodyPoly(en *aiEnt) *world.NavPoly {
 	if u == nil {
 		return nil
 	}
-	return cb.bodyPolygon(u, cb.stageNav())
+	nav, _ := cb.navAt(cb.pos(u))
+	return cb.bodyPolygon(u, nav)
 }

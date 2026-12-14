@@ -95,7 +95,7 @@ func TestFindPathAroundHole(t *testing.T) {
 	}
 
 	// Smoothing keeps the end points and moves portal points along their portals.
-	r.Smooth(30)
+	r.Smooth(15, 0, 0)
 	if r.Points[0].Pos != [3]float32{500, 300, 0} || r.Points[len(r.Points)-1].Pos != [3]float32{100, 300, 0} {
 		t.Fatalf("smoothed ends = %+v", r.Points)
 	}

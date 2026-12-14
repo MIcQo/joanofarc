@@ -567,7 +567,8 @@ func uploadSMOPlanes(
 // first LayerTextureName (+0x3C1 + 0x84*block, the same name for every
 // layer), flags |= 0x100 (alpha reference 4) and combine = id | 0x01000000
 // | block << 16. Stage 0 of the block then drives the plane's texture
-// matrix (0x5FA360). planes are uploadSMOPlanes' planes of smo.
+// matrix, its colour / alpha operations and the TEXTUREFACTOR alpha
+// (0x5FA360). planes are uploadSMOPlanes' planes of smo.
 func applyTexEffect(planes []RenderPlane, smo *resources.SMO, te *resources.TexEffects, file string,
 	resolveTex func(name string, extraDirs ...string) platform.TextureID) {
 	base := path.Base(strings.ReplaceAll(file, "\\", "/"))
@@ -598,6 +599,7 @@ func applyTexEffect(planes []RenderPlane, smo *resources.SMO, te *resources.TexE
 		p.AlphaRef = AlphaRef(FlagSoftAlpha)
 		p.Combine = CombineTexEffectBase | uint32(id) | uint32(j)<<16
 		p.TexLayer = &blk.Layers[0]
+		p.TexFactor = float32(uint8(blk.AlphaValue)) / 255
 	}
 }
 

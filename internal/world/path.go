@@ -45,6 +45,9 @@ type Route struct {
 	Expanded int
 	// Polys lists the polygon ids from the goal side to the start side.
 	Polys []int32
+	// header is the list header +0x1D (0x66E640): the truncated start. A
+	// reached route also carries it as its last point.
+	header RoutePoint
 }
 
 // Walk returns the points in travel order (start first).
@@ -166,6 +169,7 @@ func (m *NavMesh) FindPath(startPoly *NavPoly, sx, sy, sz, gx, gy, gz float32, o
 
 	goalX, goalY, goalZ := int32(gx), int32(gy), int32(gz)
 	startX, startY, startZ := int32(sx), int32(sy), int32(sz)
+	route.header = RoutePoint{Pos: [3]float32{float32(startX), float32(startY), float32(startZ)}}
 	route.Points = append(route.Points, RoutePoint{Pos: [3]float32{float32(goalX), float32(goalY), float32(goalZ)}})
 
 	found, best := m.search(startPoly, startX, startY, gx, gy, goalX, goalY, stamp, o, route)
@@ -400,51 +404,240 @@ func mulDiv(v int32, num, den int64) int32 {
 	return int32(int64(v) * num / den)
 }
 
-// Smooth straightens a route in place [H: approximation of 0x66ECE0, a funnel
-// pass over the portal segments whose helpers were not decoded]. Walking from
-// the start, each portal point slides along its portal (kept width/2 away from
-// the portal ends) to where the line from the previous point to the next
-// point crosses it. Points closer than 0.5 units in x and y to their
-// predecessor are dropped, as in the original.
-func (r *Route) Smooth(width float32) {
-	n := len(r.Points)
-	for i := n - 2; i >= 1; i-- { // travel order: index n−1 is the start
-		p := &r.Points[i]
-		if !p.Portal {
+// Smooth is the funnel pass 0x66ECE0 over the route (dis 0x66ECE0..0x66F5D3),
+// called by 0x66CB40 after the search with its radius argument and its
+// arguments 11 and 12 (offset and width; argument 13 is not read: the pass
+// returns with ret 0x10). The callers pass: the path request 0x505DD0 the
+// unit's formation lateral offset +0x426 and grid depth +0x41E (both / 32 on
+// the coarse mesh), the detour 0x4F7BF0 0 and 0. The x87 runs at 24-bit
+// precision (FACTS i52), so every step is a float32 operation.
+//
+// Elements are those of the route list: 0 is the header (the truncated
+// start), 1..count the nodes in walk order, count the goal (element k is
+// Points[count-k]). Each node keeps its position and its portal ends A, B
+// (a non-portal node has A = B = its integer position, 0x66E720).
+//
+// For each node i = 1..count-1, with the previous node P (already smoothed)
+// as the origin:
+//   - the node's portal L..R (A - P, B - P) is shrunk by radius at each end
+//     (0x66F820); a portal not longer than 2 * radius leaves the node alone;
+//   - the next nodes j = i+1 .. min(i+8, count) narrow the window: each
+//     portal (shrunk, or collapsed to its midpoint when too short) that lies
+//     wholly on one side of the window ends the scan with t = 0 (right of L)
+//     or t = 1 (left of R); otherwise L and R move onto the portal (to where
+//     the ray through them meets it, or to its end), and with width != 0 a
+//     window narrower than width / 2 ends the scan early (except at the goal);
+//   - t (0.5 when the scan ran out) picks the point L + (R - L) * t; with
+//     width != 0 the offset shifts it: width x 2.5 and offset x 2.5, then
+//     f = clamp(0.5 - offset / width) and, when the window is at least width
+//     wide, t = f * width / |R - L| from L (t was 0), 0.5 + clamp(-offset /
+//     width, -0.5, 0.5) * width / |R - L| (t was 0.5) or 1 - (1 - f) * width /
+//     |R - L| (t was 1); a window narrower than width takes t = f;
+//   - the node moves to where the line P..point meets its unshrunk portal
+//     (0x66F910), unless that line is parallel or does not reach it.
+//
+// Then, for i = count-1 down to 1, node i is removed (0x584A10) when it lies
+// within 0.5 in x and y of node i-1, or, for i = count-1 only, of the goal.
+func (r *Route) Smooth(radius, offset, width float32) {
+	offset = offset * 2.5
+	width = width * 2.5
+	count := r.listCount()
+	for i := 1; i < count; i++ {
+		prev := r.listElem(i - 1).Pos
+		cur := r.listElem(i)
+		ca, cb := cur.ends()
+		a0x, a0y := float32(ca[0])-prev[0], float32(ca[1])-prev[1]
+		b0x, b0y := float32(cb[0])-prev[0], float32(cb[1])-prev[1]
+		lx, ly, rx, ry := a0x, a0y, b0x, b0y
+		if !shrinkPortal(&lx, &ly, &rx, &ry, radius) {
 			continue
 		}
-		prev := r.Points[i+1].Pos
-		next := r.Points[i-1].Pos
-		p.Pos = portalCrossing(prev, next, p.A, p.B, width/2)
-	}
-	out := r.Points[:0]
-	for i, p := range r.Points {
-		if i > 0 {
-			q := out[len(out)-1].Pos
-			if math.Abs(float64(p.Pos[0]-q[0])) < 0.5 && math.Abs(float64(p.Pos[1]-q[1])) < 0.5 {
-				continue
+		t := r.funnel(i, count, prev, radius, width, &lx, &ly, &rx, &ry)
+		if width != 0 {
+			d := float32(math.Sqrt(float64(float32(float32(ly-ry)*float32(ly-ry)) + float32(float32(lx-rx)*float32(lx-rx)))))
+			if d != 0 {
+				t = offsetT(t, offset, width, d)
 			}
 		}
-		out = append(out, p)
+		fx := float32((rx-lx)*t) + lx
+		fy := float32((ry-ly)*t) + ly
+		den, _, ub := lineCross(0, 0, fx, fy, a0x, a0y, b0x, b0y)
+		if den != 0 && ub < den {
+			cur.Pos[0] = float32(float32(float32(cb[0]-ca[0])*ub)/den) + float32(ca[0])
+			cur.Pos[1] = float32(float32(float32(cb[1]-ca[1])*ub)/den) + float32(ca[1])
+			cur.Pos[2] = float32(float32(float32(cb[2]-ca[2])*ub)/den) + float32(ca[2])
+		}
 	}
-	r.Points = out
+	for i := r.listCount() - 1; i > 0; i-- {
+		b := r.listElem(i).Pos
+		a := r.listElem(i - 1).Pos
+		if near05(a[0]-b[0]) && near05(a[1]-b[1]) {
+			r.listRemove(i)
+			continue
+		}
+		if i == r.listCount()-1 {
+			if c := r.listElem(i + 1); c != nil && near05(c.Pos[0]-b[0]) && near05(c.Pos[1]-b[1]) {
+				r.listRemove(i)
+			}
+		}
+	}
 }
 
-// portalCrossing returns the point on segment a–b (shrunk by margin at each
-// end) closest to where the line from→to crosses it.
-func portalCrossing(from, to [3]float32, a, b [3]int32, margin float32) [3]float32 {
-	ax, ay, az := float64(a[0]), float64(a[1]), float64(a[2])
-	dx, dy, dz := float64(b[0])-ax, float64(b[1])-ay, float64(b[2])-az
-	l := math.Hypot(dx, dy)
-	lo, hi := 0.5, 0.5
-	if l > 0 && l > 2*float64(margin) {
-		lo, hi = float64(margin)/l, 1-float64(margin)/l
+// funnel is the window scan of 0x66ECE0 for node i (dis 0x66EDC9..0x66F1DC):
+// it narrows L..R (relative to prev) over the next nodes and returns t (0.5
+// when the scan ran out or stopped on width, 0 or 1 when a portal fell wholly
+// outside the window).
+func (r *Route) funnel(i, count int, prev [3]float32, radius, width float32, lx, ly, rx, ry *float32) float32 {
+	for j := i + 1; j <= i+8 && j < count+1; j++ {
+		ea, eb := r.listElem(j).ends()
+		px, py := float32(ea[0])-prev[0], float32(ea[1])-prev[1]
+		qx, qy := float32(eb[0])-prev[0], float32(eb[1])-prev[1]
+		if !shrinkPortal(&px, &py, &qx, &qy, radius) {
+			px = (px + qx) / 2
+			py = (py + qy) / 2
+			qx, qy = px, py
+		}
+		if float32(qx**ly)-float32(qy**lx) < 0 {
+			return 0
+		}
+		if 0 < float32(px**ry)-float32(py**rx) {
+			return 1
+		}
+		if float32(px**ly)-float32(py**lx) <= 0 {
+			if den, _, ub := lineCross(0, 0, *lx, *ly, px, py, qx, qy); den != 0 {
+				*lx = float32(float32((qx-px)*ub)/den) + px
+				*ly = float32(float32((qy-py)*ub)/den) + py
+			}
+		} else {
+			if j != count && width != 0 && windowNarrow(py-*ry, px-*rx, width) {
+				return 0.5
+			}
+			*lx, *ly = px, py
+		}
+		if 0 <= float32(qx**ry)-float32(qy**rx) {
+			if den, _, ub := lineCross(0, 0, *rx, *ry, px, py, qx, qy); den != 0 {
+				*rx = float32(float32((qx-px)*ub)/den) + px
+				*ry = float32(float32((qy-py)*ub)/den) + py
+			}
+		} else {
+			if j != count && width != 0 && windowNarrow(*ly-qy, *lx-qx, width) {
+				return 0.5
+			}
+			*rx, *ry = qx, qy
+		}
 	}
-	t := 0.5
-	ex, ey := float64(to[0]-from[0]), float64(to[1]-from[1])
-	if den := ex*dy - ey*dx; den != 0 {
-		t = (ex*(float64(from[1])-ay) - ey*(float64(from[0])-ax)) / den
+	return 0.5
+}
+
+// windowNarrow is the early stop of the scan: sqrt(dy^2 + dx^2) < width / 2.
+func windowNarrow(dy, dx, width float32) bool {
+	d := float32(math.Sqrt(float64(float32(float32(dy*dy) + float32(dx*dx)))))
+	return d < width/2
+}
+
+// offsetT is the lane offset of 0x66ECE0 (dis 0x66F1E1..0x66F376) for the
+// window width d (non-zero) and the scan result t; offset and width are
+// already scaled by 2.5 and width is non-zero. The clamp is 0x590B00 on
+// doubles (x < lo gives lo, NaN included).
+func offsetT(t, offset, width, d float32) float32 {
+	f := clampD(float64(-offset/width+0.5), 0, 1)
+	if d < width {
+		return float32(f)
 	}
-	t = math.Max(lo, math.Min(hi, t))
-	return [3]float32{float32(ax + t*dx), float32(ay + t*dy), float32(az + t*dz)}
+	switch t {
+	case 0:
+		return float32(float32(float32(f)*width) / d)
+	case 0.5:
+		g := clampD(float64(-offset/width), -0.5, 0.5)
+		return float32(float32(float32(g)*width)/d) + 0.5
+	case 1:
+		return 1 - float32(float32(float32(1-f)*width)/d)
+	}
+	return t
+}
+
+// clampD is 0x590B00: lo when !(lo <= x), else min(x, hi).
+func clampD(x, lo, hi float64) float64 {
+	if !(lo <= x) {
+		return lo
+	}
+	if x <= hi {
+		return x
+	}
+	return hi
+}
+
+// shrinkPortal is 0x66F820: when |B - A|^2 > 4 r^2 both ends move r towards
+// each other and it reports true; else nothing changes.
+func shrinkPortal(ax, ay, bx, by *float32, r float32) bool {
+	dx, dy := *bx-*ax, *by-*ay
+	l2 := float32(dy*dy) + float32(dx*dx)
+	if !(float32(float32(r*r)*4) < l2) {
+		return false
+	}
+	d := float32(math.Sqrt(float64(l2)))
+	sx := float32(r*dx) / d
+	sy := float32(r*dy) / d
+	*ax = sx + *ax
+	*bx = *bx - sx
+	*ay = sy + *ay
+	*by = *by - sy
+	return true
+}
+
+// lineCross is 0x66F910 for P1->P2 and P3->P4: den = (x4-x3)(y2-y1) -
+// (y4-y3)(x2-x1), ua and ub the numerators along P1->P2 and P3->P4, all
+// negated when den < 0.
+func lineCross(x1, y1, x2, y2, x3, y3, x4, y4 float32) (den, ua, ub float32) {
+	den = float32((x4-x3)*(y2-y1)) - float32((y4-y3)*(x2-x1))
+	ua = float32((x4-x3)*(y3-y1)) - float32((y4-y3)*(x3-x1))
+	ub = float32((y3-y1)*(x2-x1)) - float32((x3-x1)*(y2-y1))
+	if den < 0 {
+		den, ua, ub = -den, -ua, -ub
+	}
+	return den, ua, ub
+}
+
+// near05 is fabs(d) < 0.5 (0x7B1F6B against the double 0.5 at 0x9D3E18).
+func near05(d float32) bool { return math.Abs(float64(d)) < 0.5 }
+
+// ends are the portal ends of a list element: A and B for a portal node,
+// else its integer position twice (0x66E720).
+func (p *RoutePoint) ends() (a, b [3]int32) {
+	if p.Portal {
+		return p.A, p.B
+	}
+	q := [3]int32{int32(p.Pos[0]), int32(p.Pos[1]), int32(p.Pos[2])}
+	return q, q
+}
+
+// listCount is the element count of the route list (0x66E8A0): the header is
+// not counted. A reached route stores the header as its last point.
+func (r *Route) listCount() int {
+	if r.Reached && len(r.Points) > 0 {
+		return len(r.Points) - 1
+	}
+	return len(r.Points)
+}
+
+// listElem is 0x66E8D0: element 0 is the header, 1..count Points[count-k];
+// nil out of range.
+func (r *Route) listElem(k int) *RoutePoint {
+	n := r.listCount()
+	switch {
+	case k == 0:
+		if r.Reached && len(r.Points) > 0 {
+			return &r.Points[len(r.Points)-1]
+		}
+		return &r.header
+	case k > 0 && k <= n:
+		return &r.Points[n-k]
+	}
+	return nil
+}
+
+// listRemove is 0x584A10 for element k (1..count).
+func (r *Route) listRemove(k int) {
+	idx := r.listCount() - k
+	r.Points = append(r.Points[:idx], r.Points[idx+1:]...)
 }

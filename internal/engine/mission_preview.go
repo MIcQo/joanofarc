@@ -89,33 +89,127 @@ type missionActor struct {
 // while it moves, only by 0x6ADFD0 at the end of the physics frame [C i69
 // Q1], so mid-frame readers see the stored polygon like the original's
 // readers of +0x20E.
+//
+// The mesh is the one under the body (navAt): a body that crossed into
+// another loaded node is placed again on that node's mesh.
 func (mp *missionPreview) bodyPolygon(a *missionActor) *world.NavPoly {
-	nav := mp.playNav()
+	nav, st := mp.navAt(a.pos)
 	if nav == nil {
 		return nil
 	}
 	if !a.bodySeeded || a.bodyNav != nav {
 		a.bodyPoly, a.bodyFloor = nil, 0
-		if p := nav.GlobalPolygon(a.pos[0], a.pos[1], a.pos[2]); p != nil {
-			a.bodyPoly, a.bodyFloor = p, nav.PolyHeight(p, a.pos[0], a.pos[1])
+		lx, ly := st.ToLocal(a.pos[0], a.pos[1])
+		if p := nav.GlobalPolygon(lx, ly, a.pos[2]); p != nil {
+			a.bodyPoly, a.bodyFloor = p, nav.PolyHeight(p, lx, ly)
 		}
 		a.bodySeeded, a.bodyNav, a.bodyAt = true, nav, a.pos
 	}
 	return a.bodyPoly
 }
 
-// playNav is the walk mesh of the stage in play while its world node is
-// loaded (+0x43 != 0): an unloaded node's mesh record is removed (0x6AD450)
-// and the global search 0x6AAE70 no longer finds it. nil without a stage or
-// mesh.
-func (mp *missionPreview) playNav() *world.NavMesh {
+// navAt is the walk mesh under the play-frame point p with its node: the
+// global polygon search 0x6AAE70 spans the mesh records of the loaded world
+// nodes, and an unloaded node's record is removed (0x42AC40 -> 0x449780 ->
+// 0x6AD450), so the mesh is the one of the node whose box holds p (first in
+// node order) while that node is loaded (+0x43 != 0). The node comes as a
+// stage whose origin is relative to the play frame: st.ToLocal(x, y) gives
+// the mesh frame, st.Origin added back gives the play frame. nil, nil when p
+// lies on no loaded node. Without a node stream (previews, tests) the stage
+// in play, at origin 0, for every point.
+func (mp *missionPreview) navAt(p [3]float32) (*world.NavMesh, *world.Stage) {
 	if mp == nil || mp.stage == nil {
-		return nil
+		return nil, nil
 	}
-	if mp.stream != nil && !mp.stream.loaded(mp.stage) {
-		return nil
+	var st *world.Stage
+	if mp.stream == nil {
+		st = mp.localStage()
+	} else if n := mp.stream.holding(mp.worldPoint(p)); n != nil && n.state != nodeUnloaded {
+		st = mp.stream.relOf(n, mp.stage.Origin)
 	}
-	return mp.stage.Nav
+	if st == nil || st.Nav == nil {
+		return nil, nil
+	}
+	return st.Nav, st
+}
+
+// unitNav is the mesh of the unit's world node (+0x339, the node mesh
+// 0x5600C0 the planners use) with the node as a play-frame-relative stage:
+// the node the unit is linked to (nodeStream.nodeAt, no relink) while it is
+// loaded. nil, nil on an unloaded node or without one. Without a node
+// stream the stage in play.
+func (mp *missionPreview) unitNav(recno int32, pos [3]float32) (*world.NavMesh, *world.Stage) {
+	if mp == nil || mp.stage == nil {
+		return nil, nil
+	}
+	var st *world.Stage
+	if mp.stream == nil {
+		st = mp.localStage()
+	} else if n := mp.stream.nodeAt(recno, mp.worldPoint(pos)); n != nil && n.state != nodeUnloaded {
+		st = mp.stream.relOf(n, mp.stage.Origin)
+	}
+	if st == nil || st.Nav == nil {
+		return nil, nil
+	}
+	return st.Nav, st
+}
+
+// groundFunc is the ground height under a play-frame point on the mesh of
+// the loaded node there (navAt); ok false where no loaded node is.
+func (mp *missionPreview) groundFunc() physics.GroundFunc {
+	return func(x, y, z float32) (float32, bool) {
+		nav, st := mp.navAt([3]float32{x, y, z})
+		if nav == nil {
+			return 0, false
+		}
+		lx, ly := st.ToLocal(x, y)
+		return nav.GroundHeight(lx, ly, z), true
+	}
+}
+
+// gridHeightAt is the node height grid under a play-frame point (the
+// terrain height of the loaded node there); 0, false without one.
+func (mp *missionPreview) gridHeightAt(x, y float32) (float32, bool) {
+	nav, st := mp.navAt([3]float32{x, y, 0})
+	if nav == nil || nav.Grid == nil {
+		return 0, false
+	}
+	lx, ly := st.ToLocal(x, y)
+	return nav.GridHeight(lx, ly), true
+}
+
+// localStage is the stage in play at origin 0 (the play frame), built once.
+func (mp *missionPreview) localStage() *world.Stage {
+	if mp.local == nil || mp.local.Nav != mp.stage.Nav {
+		mp.local = localStage(mp.stage)
+	}
+	return mp.local
+}
+
+// playWorld is the world of the loaded nodes in the play frame (each node at
+// its relative origin, node order) for the physics drive, which looks the
+// mesh up per point (StageAt); empty while no node is loaded. Without a node
+// stream the stage in play alone.
+func (mp *missionPreview) playWorld() *world.World {
+	if mp == nil || mp.stage == nil {
+		return nil // no stage: physics.Displace moves freely
+	}
+	w := &world.World{}
+	if mp.stream == nil {
+		w.Stages = append(w.Stages, mp.localStage())
+	} else {
+		for _, n := range mp.stream.nodes {
+			if n.state != nodeUnloaded {
+				w.Stages = append(w.Stages, mp.stream.relOf(n, mp.stage.Origin))
+			}
+		}
+	}
+	for _, st := range w.Stages {
+		if st.Nav != nil {
+			return w
+		}
+	}
+	return nil // no walk mesh: physics.Displace moves freely
 }
 
 // worldPoint converts a point of the stage in play to world coordinates.
@@ -153,22 +247,32 @@ func (mp *missionPreview) clearBodiesOn(nav *world.NavMesh) {
 // ported and passes. Units without an actor (not on the stage) and the
 // played hero (its polygon lives in its combat unit, playSession.heroBody)
 // are not gated.
+//
+// The target's mesh is the one under it (navAt); when that is another
+// loaded node's mesh the stored polygon is of no use there and the
+// relocation starts from the global search of that mesh (the original's
+// global step 0x6AAE70 finds it in the other record).
 func (mp *missionPreview) setPosGate(recno int32, x, y, z float32) bool {
-	if mp.playNav() == nil {
+	px, py := mp.stage.ToLocal(x, y) // play frame
+	nav, st := mp.navAt([3]float32{px, py, z})
+	if nav == nil {
 		return true
 	}
 	a := mp.actorByRecno(recno)
 	if a == nil || a.mover == nil {
 		return true
 	}
-	mp.bodyPolygon(a) // seed
-	lx, ly := mp.stage.ToLocal(x, y)
-	p, floor := mp.stage.Nav.Relocate(a.bodyPoly, lx, ly, z)
+	from := mp.bodyPolygon(a) // seed
+	if a.bodyNav != nav {
+		from = nil
+	}
+	lx, ly := st.ToLocal(px, py)
+	p, floor := nav.Relocate(from, lx, ly, z)
 	if p == nil {
 		a.bodyPoly = nil // the floor is left unchanged
 		return false
 	}
-	a.bodyPoly, a.bodyFloor, a.bodyAt = p, floor, [3]float32{lx, ly, z}
+	a.bodyPoly, a.bodyNav, a.bodyFloor, a.bodyAt = p, nav, floor, [3]float32{px, py, z}
 	return true
 }
 
@@ -183,14 +287,15 @@ func (mp *missionPreview) setPosGate(recno int32, x, y, z float32) bool {
 // vehicle bodies (types 6/7, 9-0x11, 0x13), which the original checks every
 // substep, take the same frame-end cadence here.
 func (mp *missionPreview) relocateBody(a *missionActor) {
-	nav := mp.playNav()
+	nav, st := mp.navAt(a.pos)
 	if nav == nil {
 		return
 	}
-	mp.bodyPolygon(a) // seed
+	mp.bodyPolygon(a) // seed (again on a node change)
 	moved := int32(a.pos[0]) != int32(a.bodyAt[0]) || int32(a.pos[1]) != int32(a.bodyAt[1]) || int32(a.pos[2]) != int32(a.bodyAt[2])
 	if moved || a.bodyPoly == nil {
-		a.bodyPoly, a.bodyFloor = nav.Relocate(a.bodyPoly, a.pos[0], a.pos[1], a.pos[2])
+		lx, ly := st.ToLocal(a.pos[0], a.pos[1])
+		a.bodyPoly, a.bodyFloor = nav.Relocate(a.bodyPoly, lx, ly, a.pos[2])
 	}
 	a.bodyAt = a.pos
 }
@@ -271,6 +376,8 @@ type missionPreview struct {
 	// without a play session, where the stage in play counts as the only
 	// loaded node.
 	stream *nodeStream
+	// local is the stage in play at origin 0 (navAt without a stream).
+	local  *world.Stage
 	ents   *entities.WorldEntities
 	actors []*missionActor
 	env    *world.Environment
@@ -278,6 +385,10 @@ type missionPreview struct {
 	walker   *walker
 	script   *missionScript
 	newActor func(recno int32, code string) *missionActor
+	// nodeActor builds the actor of unit recno when its node loads
+	// (showByNode, node_stream.go): the script's unit code, or the
+	// placement's unit file of a script-less population; nil when none.
+	nodeActor func(recno int32) *missionActor
 	// unitAssets loads (once per code) a unit type's character and mesh; the
 	// objective menu's siege preview shares the cache with newActor.
 	unitAssets func(code string) *unitAssets
@@ -286,6 +397,9 @@ type missionPreview struct {
 	corpseAlpha func(rec int) int
 	// ghost is the combat sim's translucent mode of a unit (unit_ghost.go).
 	ghost func(rec int) (on, ghosted bool)
+	// shadowHero is the level-2 shadow caster test of 0x5F1CC0 for a unit
+	// (render_actor_fx.go); nil: no unit is the hero.
+	shadowHero func(rec int32) bool
 	// modelHidden is the RTS fog gate 0x7190B0 (minimap_play.go); nil hides
 	// nothing.
 	modelHidden func(rec int) bool
@@ -313,6 +427,9 @@ type missionPreview struct {
 type pathHooks interface {
 	beforeStep(a *missionActor, dtMs int) (hold bool)
 	afterStep(a *missionActor, dtMs int)
+	// planShape is the search radius and the smoothing pair (offset,
+	// width) of the node plan of 0x505DD0 for a (path_coarse.go).
+	planShape(a *missionActor) (radius, offset, width float32)
 }
 
 // walker moves the -actor along a route.
@@ -441,7 +558,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 				} else {
 					ua.mesh = rendering.UploadSkinnedModel(ss.Scene.State.Device(), ss.Scene, ua.char.Model, ss.ResolveTexture)
 					ua.weapons = loadUnitWeapons(e, ss, items, def)
-					ua.shadow = e.weaponsFor(ss).shadow(ua.char.Model.Path)
+					ua.shadow = e.weaponsFor(ss).shadow(ua.char.Model)
 				}
 			}
 		}
@@ -493,13 +610,29 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 			}
 		})
 		clear(scenario.changes)
+		mp.nodeActor = func(recno int32) *missionActor {
+			u, ok := mp.ents.Units.Get(recno)
+			if !ok || mp.newActor == nil {
+				return nil
+			}
+			return mp.newActor(recno, unitCode(scenario, u))
+		}
 	} else {
+		codes := map[int32]string{}
 		for _, sp := range w.Populate(mp.ents, entities.BuildUnitTypeTable(units, std)) {
+			codes[sp.Recno] = sp.Placement.UnitFile
 			if sp.Stage == st && len(mp.actors) < maxMissionActors {
 				if a := mp.newActor(sp.Recno, sp.Placement.UnitFile); a != nil {
 					mp.actors = append(mp.actors, a)
 				}
 			}
+		}
+		build := mp.newActor
+		mp.nodeActor = func(recno int32) *missionActor {
+			if code, ok := codes[recno]; ok {
+				return build(recno, code)
+			}
+			return nil
 		}
 		mp.newActor = nil
 	}
@@ -551,7 +684,7 @@ func (mp *missionPreview) startWalk(ap *actorPreview, unit resources.UnitDef, go
 	}
 	gz := nav.GroundHeight(goal[0], goal[1], from[2])
 	r := nav.FindPath(start, from[0], from[1], from[2], goal[0], goal[1], gz, world.DefaultSearch)
-	r.Smooth(2 * unit.CylinderRadius)
+	r.Smooth(0, 0, 0) // the -walk-to preview: no unit record, search radius 0
 	run, okRun := ap.char.Actions.Find(animation.ActionKey{Position: "STAND", Movement: "RUN"})
 	idle, okIdle := ap.char.Actions.Find(animation.ActionKey{Position: "STAND", Movement: "IDLE"})
 	if !okRun || !okIdle || !run.HasClip || !idle.HasClip {
@@ -620,7 +753,8 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 		applyMaterialColours(out[first:first+body], a.mats)
 		if a.shadow != nil && body > 0 {
 			if rad, ok := a.actorRadius(); ok {
-				out[first].Shadow = a.shadow.fill(&a.caster, a.model, rad, false, shadowGate(mp.bodyPolygon(a)))
+				hero := mp.shadowHero != nil && mp.shadowHero(a.recno)
+				out[first].Shadow = a.shadow.fill(&a.caster, a.model, rad, hero, shadowGate(mp.bodyPolygon(a)))
 			}
 		}
 		out = a.appendWeapons(out, pose, ownHandAHidden(mp.ents, a.recno), mp.fx)
@@ -688,8 +822,7 @@ func (mp *missionPreview) advanceUnits(dtMs int) {
 func (mp *missionPreview) stepOrders(dtMs int) {
 	var ground physics.GroundFunc
 	if mp.stage != nil && mp.stage.Nav != nil {
-		nav := mp.stage.Nav
-		ground = func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }
+		ground = mp.groundFunc() // the mesh of the loaded node under each step
 	}
 	for _, a := range mp.actors {
 		if a.mover == nil {
@@ -753,21 +886,46 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 			pts = p
 		}
 	}
+	var nd *world.Stage // the unit's node, play-frame relative
 	if pts == nil {
-		nav := mp.stage.Nav
-		// 0x505DD0 l.302-312 passes the stored body polygon +0x20E (the body's
-		// mesh is the node mesh: one stage); 0x66CB40 falls back to 0x66C020
-		// (FindPolygon) and then 0x66C710 (NearestPolygon) [C i69 Q2].
-		start := mp.bodyPolygon(a)
-		if start == nil {
-			start = nav.FindPolygon(a.pos[0], a.pos[1], a.pos[2], 0)
+		// The plan runs on the mesh of the unit's node (+0x339, 0x5600C0) in
+		// the node frame: start and goal minus the node origin +0x44 / +0x48,
+		// the nodes shifted back after (0x66FA00) [C i68 Q1].
+		var nav *world.NavMesh
+		nav, nd = mp.unitNav(a.recno, a.pos)
+		if nav == nil {
+			return false // the node is not loaded: no mesh
+		}
+		sx, sy := nd.ToLocal(a.pos[0], a.pos[1])
+		gx, gy := nd.ToLocal(goal[0], goal[1])
+		// 0x505DD0 l.302-312 passes the stored body polygon +0x20E when the
+		// body's mesh +0x212 is the node mesh; 0x66CB40 falls back to
+		// 0x66C020 (FindPolygon) and then 0x66C710 (NearestPolygon) [C i69 Q2].
+		var start *world.NavPoly
+		if p := mp.bodyPolygon(a); p != nil && a.bodyNav == nav {
+			start = p
 		}
 		if start == nil {
-			start = nav.NearestPolygon(a.pos[0], a.pos[1])
+			start = nav.FindPolygon(sx, sy, a.pos[2], 0)
 		}
-		r := nav.FindPath(start, a.pos[0], a.pos[1], a.pos[2], goal[0], goal[1], goal[2], world.DefaultSearch)
-		r.Smooth(2 * a.unit.CylinderRadius)
+		if start == nil {
+			start = nav.NearestPolygon(sx, sy)
+		}
+		// 0x505DD0 l.313-373: radius 10 * extent or 2 * BODY_R, the unit's
+		// +0x426 / +0x41E smoothing pair (0x66ECE0); none without the AI
+		// path rules (previews).
+		opt := world.DefaultSearch
+		var radius, offset, width float32
+		if mp.paths != nil {
+			radius, offset, width = mp.paths.planShape(a)
+			opt.Radius = radius
+		}
+		r := nav.FindPath(start, sx, sy, a.pos[2], gx, gy, goal[2], opt)
+		r.Smooth(radius, offset, width)
 		pts = r.Walk()
+		for i := range pts {
+			pts[i] = nodeFrame(nd, pts[i], 1)
+		}
 	}
 	start := a.pos
 	if !mp.orderPath(a, pts) {
@@ -776,8 +934,15 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 	// The planner (0x66CB40) and the track router (0x4D3790) write the list
 	// start through 0x66E640 with int arguments: the plan-time position
 	// truncated in the node frame, trunc(x - origin) + origin [C i68 Q1].
-	// Port positions are stage-local, so the shift is 0 [S].
-	a.mover.SetPlanStart([3]float32{float32(int32(start[0])), float32(int32(start[1])), float32(int32(start[2]))})
+	// The origin is the unit node's, relative to the play frame (0 on the
+	// stage in play).
+	var o [2]float32
+	if nd != nil {
+		o = nd.Origin
+	} else if _, un := mp.unitNav(a.recno, a.pos); un != nil {
+		o = un.Origin
+	}
+	a.mover.SetPlanStart([3]float32{float32(int32(start[0]-o[0])) + o[0], float32(int32(start[1]-o[1])) + o[1], float32(int32(start[2]))})
 	return true
 }
 

@@ -179,7 +179,7 @@ func TestNodeStreamUnloadClearsBodies(t *testing.T) {
 	}
 	mp.stream = s
 	s.seed([3]float32{100, 100, 0})
-	if mp.playNav() != nav {
+	if got, _ := mp.navAt([3]float32{100, 100, 0}); got != nav {
 		t.Fatal("loaded stage has no mesh")
 	}
 	s.apply([3]float32{60000, 100, 0})
@@ -189,7 +189,7 @@ func TestNodeStreamUnloadClearsBodies(t *testing.T) {
 	if u := cb.units[1]; u.bodyPoly != nil || u.bodyNav != nil || u.bodyPlaced {
 		t.Fatal("combat body kept its polygon")
 	}
-	if mp.playNav() != nil {
+	if got, _ := mp.navAt([3]float32{100, 100, 0}); got != nil {
 		t.Fatal("unloaded stage still has a mesh")
 	}
 }
@@ -262,7 +262,7 @@ func TestStreamScenario1SingleNodeUnchanged(t *testing.T) {
 	if s == nil || len(s.nodes) != 1 || s.nodes[0].stage != ps.mp.stage {
 		t.Fatal("scenario 1 stream is not its single node")
 	}
-	if !s.loaded(ps.mp.stage) || ps.mp.playNav() != ps.mp.stage.Nav {
+	if got, _ := ps.mp.navAt(ps.pos); !s.loaded(ps.mp.stage) || got != ps.mp.stage.Nav {
 		t.Fatal("scenario 1 node not loaded at start")
 	}
 	runTicks(ps, 90)

@@ -29,8 +29,14 @@ type playSession struct {
 	// devHand is the JOA_HAND developer override (particles_dev.go).
 	devHand *devHandArrow
 
-	pv     *stagePreview
-	mp     *missionPreview
+	pv *stagePreview
+	mp *missionPreview
+	// nodeScenes are the loaded neighbour nodes drawn with the stage in
+	// play (node_scene.go); nil without a node stream.
+	nodeScenes *nodeScenes
+	// parked are the hidden units' simulation states by recno
+	// (node_stream.go parkActor / unpark).
+	parked map[int32]*parkedUnit
 	hero   *actorPreview
 	recno  int32
 	scheme input.Scheme
@@ -293,6 +299,9 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	}
 	ps.cb = cb
 	ps.startStream() // 0x41C810: the mission-start node stream (node_stream.go)
+	if ps.nodeScenes != nil && ps.mp.world != nil && e.Window != nil {
+		ps.nodeScenes.load = e.nodeStageLoader(opts, ps.mp.world) // node_scene.go
+	}
 	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
 		b, c, g := e.configDat().Gamma()
 		ps.lightning = newLightningRT(gp, b, c, g) // render_lightning.go
@@ -849,14 +858,8 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	}
 	if wk := ps.mp.walker; wk != nil && wk.moving {
 		if in.Forward == 0 && in.Strafe == 0 && in.TurnDeg == 0 {
-			nav := ps.mp.playNav()
 			bodyLess := ps.heroBodyOffWalk(wk, dtMs) // +0x3B8: the body-less walk to +0x3CD (body_off.go)
-			ground := func(x, y, z float32) (float32, bool) {
-				if nav == nil {
-					return 0, false // unloaded node: no mesh, the height stays
-				}
-				return nav.GroundHeight(x, y, z), true
-			}
+			ground := ps.mp.groundFunc()             // an unloaded node has no mesh: the height stays
 			if !bodyLess && wk.mover.StepDT(ground, dtMs) {
 				wk.moving = false
 			}
@@ -897,9 +900,10 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	others := ps.nearbyCylinders()
 	// An unloaded node has no mesh record (0x6AD450 cleared the body's mesh):
 	// the move runs without a world, not against the stale stage mesh.
+	// The mesh records are those of the loaded nodes (playWorld).
 	var w *world.World
-	if ps.mp.playNav() != nil {
-		w = &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+	if nav, _ := ps.mp.navAt(ps.pos); nav != nil {
+		w = ps.mp.playWorld()
 	}
 	body := ps.heroBody() // type 0: relocated on every substep (0x6AE610)
 	var saved physics.BodyPoly
@@ -915,7 +919,7 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	if body != nil && !r.Moving {
 		*body = saved // a refused move restores the saved polygon
 	}
-	ps.storeHeroBody(body)
+	ps.storeHeroBody(body, r.Pos)
 	ps.pos, ps.heading = r.Pos, r.Heading
 	ps.navZ = r.Pos[2]
 	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, dtMs)
@@ -1027,10 +1031,10 @@ func (ps *playSession) attackMotion(in input.Intent, prevMs, nowMs int) {
 	rad := float64(ps.heading) * math.Pi / 180
 	c, sn := float32(math.Cos(rad)), float32(math.Sin(rad))
 	step := [2]float32{dx*c - dy*sn, dx*sn + dy*c}
-	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+	w := ps.mp.playWorld()
 	body := ps.heroBody()
 	r := physics.DisplaceBody(w, ps.navPos(), step, world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, ps.nearbyCylinders(), body)
-	ps.storeHeroBody(body)
+	ps.storeHeroBody(body, r.Pos)
 	ps.pos = r.Pos
 	ps.navZ = r.Pos[2]
 	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, nowMs-prevMs)
@@ -1152,8 +1156,7 @@ func project(vp mgl32.Mat4, p mgl32.Vec3, w, h int) (float32, float32, bool) {
 
 // groundUnder marches the cursor ray against the stage's ground height.
 func (ps *playSession) groundUnder(cam rendering.Camera, x, y float32, w, h int) ([3]float32, bool) {
-	nav := ps.mp.playNav()
-	if nav == nil {
+	if nav, _ := ps.mp.navAt(ps.pos); nav == nil {
 		return [3]float32{}, false
 	}
 	inv := cam.ViewProj().Inv()
@@ -1173,7 +1176,8 @@ func (ps *playSession) groundUnder(cam rendering.Camera, x, y float32, w, h int)
 	dir = dir.Mul(1 / length)
 	above := func(t float32) bool {
 		p := a.Add(dir.Mul(t))
-		return p[2] > nav.GridHeight(p[0], p[1])
+		h, _ := ps.mp.gridHeightAt(p[0], p[1])
+		return p[2] > h
 	}
 	const step = 16
 	prev := float32(0)
@@ -1189,7 +1193,11 @@ func (ps *playSession) groundUnder(cam rendering.Camera, x, y float32, w, h int)
 				}
 			}
 			p := a.Add(dir.Mul(hi))
-			return [3]float32{p[0], p[1], nav.GroundHeight(p[0], p[1], p[2])}, true
+			g, ok := ps.mp.groundFunc()(p[0], p[1], p[2])
+			if !ok {
+				return [3]float32{}, false
+			}
+			return [3]float32{p[0], p[1], g}, true
 		}
 		prev = t
 	}

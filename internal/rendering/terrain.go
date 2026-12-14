@@ -85,6 +85,11 @@ type TerrainBatch struct {
 	Mesh       platform.MeshID
 	IndexCount int
 	Min, Max   [3]float32
+	// Offset moves the batch on x and y (a neighbour node's terrain drawn in
+	// the scene's frame, node_offset.go); Sector, when set, is the batch's
+	// scene sector (else SectorName names it).
+	Offset [2]float32
+	Sector *Sector
 }
 
 // Terrain holds all GPU terrain batches built from a .gri file.

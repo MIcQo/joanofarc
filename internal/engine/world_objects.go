@@ -93,6 +93,9 @@ func (wo *worldObjects) framePalette(pal [][16]float32) [][16]float32 {
 type structDraw struct {
 	s    *structure.Structure
 	prop resources.StageProp
+	// cell is the structure's scene sector link (index + 1, 0 = none,
+	// render_actor_fx.go objectSector).
+	cell int
 }
 
 // newWorldObjects makes the drawer of a mission preview.
@@ -107,6 +110,7 @@ func (e *Engine) newWorldObjects(pv *stagePreview) *worldObjects {
 	wo.stageFX() // stage CreateParticle emitters (particles_hooks.go)
 	if pv != nil {
 		wo.loadLightGroups()  // CreateLight groups (render_flicker.go)
+		wo.loadItemLights()   // HasLight object types (render_flicker.go)
 		wo.setupDecorMorphs() // .MDA / .MA decorations (render_morph.go)
 	}
 	wo.initGrass()
@@ -391,7 +395,9 @@ func (wo *worldObjects) structurePlanes(out []rendering.RenderPlane) []rendering
 	cull := &wo.pv.cull
 	for _, d := range wo.structs {
 		wo.views = d.s.Views(set.Clock, wo.views[:0])
-		mat := structMatrix(cb.structLocal(d.s.Pos), d)
+		local := cb.structLocal(d.s.Pos)
+		mat := structMatrix(local, d)
+		sec := wo.pv.play.objectSector(&d.cell, local)
 		for _, v := range wo.views {
 			m := wo.model(v.Model, d.s.Proto.Dir)
 			if m == nil {
@@ -411,6 +417,7 @@ func (wo *worldObjects) structurePlanes(out []rendering.RenderPlane) []rendering
 				out = m.appendPlanes(out, "structure", mat)
 			}
 			fadePlanes(out[first:], v.Alpha)
+			setPlaneSector(out[first:], sec)
 		}
 	}
 	return out

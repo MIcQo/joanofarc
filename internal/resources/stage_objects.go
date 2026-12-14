@@ -120,6 +120,102 @@ type ObjectType struct {
 	MiscAnim string
 	// Light2d is the HasLight2d block (0x4A0160, type +0x1B1..+0x1C1).
 	Light2d Light2d
+	// Light is the HasLight block (0x4A0160, type +0x186..+0x1AD).
+	Light ItemLight
+}
+
+// ItemLight is the dynamic light of an item type (0x4A0160 HasLight branch,
+// type +0x186..+0x1AD), created for each item actor by 0x49B7A0. The
+// reader takes the values after HasLight by position, skipping each label
+// token: light_type (+0x187, atoi), Red, Green, Blue, Alpha (+0x189..
+// +0x18C bytes, the light colour dword +0x34), HD (+0x199; degrees when its
+// label is "HD", else radians), V (+0x19D; degrees when its label is "VD"),
+// X, Y, Z (+0x18D..+0x195), ATT0..ATT2 (+0x1A1..+0x1A9), Radius (+0x1AD)
+// and the rest of the ModifyEffect line minus its last character
+// (0x589F10, then 0x4B03E0: "NONE" 0, "RANDOM_ATTENUATION" 1, any other 0,
+// case-insensitive) as the light group mode (+0x188).
+type ItemLight struct {
+	Has     bool // +0x186
+	Type    int  // +0x187: 0 ambient, 1 directional, 2 spot, 3 point
+	Colour  [4]uint8
+	H, V    float32
+	X, Y, Z float32
+	Att     [3]float32
+	Radius  float32
+	Mode    int // +0x188
+}
+
+// cAtofPrefix is C atof: the longest leading decimal number of s ("0.003;"
+// reads 0.003), 0 when there is none.
+func cAtofPrefix(s string) float64 {
+	s = strings.TrimSpace(s)
+	end := 0
+	seenDigit, seenDot, seenExp := false, false, false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= '0' && c <= '9':
+			seenDigit = true
+		case (c == '+' || c == '-') && (i == 0 || s[i-1] == 'e' || s[i-1] == 'E'):
+		case c == '.' && !seenDot && !seenExp:
+			seenDot = true
+		case (c == 'e' || c == 'E') && seenDigit && !seenExp:
+			seenExp = true
+		default:
+			i = len(s)
+			continue
+		}
+		end = i + 1
+	}
+	for end > 0 {
+		if v, err := strconv.ParseFloat(s[:end], 64); err == nil {
+			return v
+		}
+		end--
+	}
+	return 0
+}
+
+// parseItemLight reads the HasLight block of a .pro document.
+func parseItemLight(doc *text.KeyValueDoc) ItemLight {
+	for i, p := range doc.Pairs {
+		if !strings.EqualFold(p.Key, "HasLight") {
+			continue
+		}
+		pair := func(k int) text.KeyValuePair {
+			if i+k < len(doc.Pairs) {
+				return doc.Pairs[i+k]
+			}
+			return text.KeyValuePair{}
+		}
+		f := func(k int) float32 { return float32(cAtofPrefix(pair(k).Value)) }
+		l := ItemLight{Has: byte(cAtoi(p.Value)) != 0, Type: int(byte(cAtoi(pair(1).Value)))}
+		for c := 0; c < 4; c++ {
+			l.Colour[c] = byte(cAtoi(pair(2 + c).Value))
+		}
+		// local_514 / local_518 = 1.0, or 0.017453292 for the degree label;
+		// stored float(atof * k).
+		ang := func(k int, deg string) float32 {
+			m := 1.0
+			if strings.EqualFold(pair(k).Key, deg) {
+				m = float64(float32(0.017453292))
+			}
+			return float32(cAtofPrefix(pair(k).Value) * m)
+		}
+		l.H, l.V = ang(6, "HD"), ang(7, "VD")
+		l.X, l.Y, l.Z = f(8), f(9), f(10)
+		l.Att = [3]float32{f(11), f(12), f(13)}
+		l.Radius = f(14)
+		eff := pair(15).Value
+		if eff != "" {
+			eff = eff[:len(eff)-1]
+		}
+		if strings.EqualFold(eff, "RANDOM_ATTENUATION") {
+			l.Mode = 1
+		}
+		return l
+	}
+	return ItemLight{}
 }
 
 // Light2d is the static glow of an object type (0x4A0160): HasLight2d
@@ -242,6 +338,7 @@ func LoadObjectTypes(fsys *vfs.FS) (*ObjectTypes, error) {
 		t.Proto = ParseObjectProto(doc, t.ItemClass)
 		t.MiscAnim = parseMiscAnim(doc, t.ItemType)
 		t.Light2d = parseLight2d(doc)
+		t.Light = parseItemLight(doc)
 		ot.byCode[t.Code] = len(ot.Types)
 		ot.Types = append(ot.Types, t)
 	}

@@ -16,7 +16,7 @@ func TestHeroUniqueDropFloor(t *testing.T) {
 	if u == nil || !u.hero {
 		t.Fatal("no hero unit")
 	}
-	nav := cb.stageNav()
+	nav, _ := cb.navAt(cb.pos(u))
 	p := cb.bodyPolygon(u, nav)
 	if p == nil {
 		t.Fatal("hero body has no stored polygon")

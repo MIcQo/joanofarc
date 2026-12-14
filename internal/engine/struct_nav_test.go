@@ -458,7 +458,7 @@ func TestBodyPlacementLive(t *testing.T) {
 	raw := func(cb *combatSim, u *cunit) []byte { return cb.record(u).Raw[:] }
 
 	near := mk([3]float32{450, 250, 0}, nil)
-	if near.g.State != structure.GateClosePending || !near.a.bodyPlaced || near.cb.bodyPolygon(near.a, near.cb.stageNav()) != near.poly {
+	if near.g.State != structure.GateClosePending || !near.a.bodyPlaced || near.cb.bodyPolygon(near.a, func() *world.NavMesh { n, _ := near.cb.navAt(near.cb.pos(near.a)); return n }()) != near.poly {
 		t.Fatalf("awake body on the polygon: gate state %d, placed %v", near.g.State, near.a.bodyPlaced)
 	}
 	// 2500 units from the main character: distance class 2, the body sleeps.

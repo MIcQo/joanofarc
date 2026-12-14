@@ -171,11 +171,12 @@ func (rt *aiRuntime) afterStep(a *missionActor, dtMs int) {
 func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	plan := st.d.Plan(rt.Rand, a.pos, st.travel, a.heading)
 	mp := rt.ps.mp
-	nav := mp.playNav()
+	nav, nd := mp.unitNav(a.recno, a.pos) // the unit's node mesh, node frame (0x4F7BF0 subtracts +0x44 / +0x48)
 	if nav == nil {
 		return
 	}
-	if nav.FindPolygon(plan.Target[0], plan.Target[1], plan.Target[2], 0) == nil {
+	tx, ty := nd.ToLocal(plan.Target[0], plan.Target[1])
+	if nav.FindPolygon(tx, ty, plan.Target[2], 0) == nil {
 		return
 	}
 	old := a.mover
@@ -193,19 +194,26 @@ func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	to := physics.SecondLeg(rt.Rand, last, st.travel)
 	// 0x4F7BF0 passes start polygon 0, so 0x66CB40 looks it up with 0x66C020
 	// (FindPolygon) and falls back to 0x66C710 (NearestPolygon) [C i69 Q2].
-	start := nav.FindPolygon(last[0], last[1], last[2], 0)
+	lx, ly := nd.ToLocal(last[0], last[1])
+	gx, gy := nd.ToLocal(to[0], to[1])
+	start := nav.FindPolygon(lx, ly, last[2], 0)
 	if start == nil {
-		start = nav.NearestPolygon(last[0], last[1])
+		start = nav.NearestPolygon(lx, ly)
 	}
 	if start == nil {
 		return
 	}
-	r := nav.FindPath(start, last[0], last[1], last[2], to[0], to[1], to[2], rt.secondLegSearch(a))
+	opt := rt.secondLegSearch(a)
+	r := nav.FindPath(start, lx, ly, last[2], gx, gy, to[2], opt)
 	if !r.Reached {
 		return
 	}
-	r.Smooth(2 * a.unit.CylinderRadius)
+	r.Smooth(opt.Radius, 0, 0) // 0x4F7BF0 passes offset 0, width 0 (dis 0x4F8091..0x4F8093)
 	if pts := r.Walk(); len(pts) > 1 {
+		for i := range pts { // back from the node frame (0x66FA00 with +0x44 / +0x48)
+			pts[i][0] += nd.Origin[0]
+			pts[i][1] += nd.Origin[1]
+		}
 		a.mover.Append(pts[1:])
 	}
 }
@@ -214,9 +222,8 @@ func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 // [C i65 7]: maxIter 100 [S: the argument is the 0x66CE30 iteration cap], radius
 // BODY_R, or 3 * the type extent for a UnitClass 8 engine that is not a
 // BATTERING_RAM (+0x118 0xB). The search drops radii below 200 (0x66CE30), so
-// only engines with 3 * extent >= 200 search with a radius. The trailing
-// factor (-1.0 / 0.5, smoothing 0x66ECE0 x 2.5) is not mapped: the smoothing
-// keeps 2 * CylinderRadius [H].
+// only engines with 3 * extent >= 200 search with a radius. The smoothing
+// 0x66ECE0 gets the same radius with offset and width 0 (detour).
 func (rt *aiRuntime) secondLegSearch(a *missionActor) world.SearchOptions {
 	bodyR := defaultBodyR
 	if rt.paths != nil && rt.paths.bodyR > 0 {
@@ -244,12 +251,13 @@ func (rt *aiRuntime) moveFor(a *missionActor) func(from [3]float32, step [2]floa
 	}
 }
 
-// navWorld is the stage in stage-local coordinates for physics.Displace.
+// navWorld is the walk world of physics.Displace in the play frame: the
+// loaded nodes' meshes (missionPreview.playWorld).
 func (ps *playSession) navWorld() *world.World {
 	if ps.mp == nil || ps.mp.stage == nil {
 		return nil
 	}
-	return &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+	return ps.mp.playWorld()
 }
 
 // blockedMove moves actor a (nil = the hero) from by step with the wall
@@ -298,9 +306,17 @@ func (ps *playSession) structBlocks(p [3]float32, r float32) bool {
 	if cb == nil || cb.structs == nil {
 		return false
 	}
-	nav := cb.stageNav()
+	nav, st := cb.navAt(p) // the mesh under p, in its node frame
+	lp := p
+	if st != nil {
+		lp[0], lp[1] = st.ToLocal(p[0], p[1])
+	}
 	for _, s := range cb.structs.All() {
-		if structure.BlocksMoveAt(s, nav, p, r) {
+		// The structure's polygon ids belong to the mesh of its node.
+		if sn, _ := cb.navAt(cb.structLocal(s.Pos)); sn != nav {
+			continue
+		}
+		if structure.BlocksMoveAt(s, nav, lp, r) {
 			return true
 		}
 	}

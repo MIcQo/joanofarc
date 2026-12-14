@@ -51,7 +51,7 @@ func (rt *aiRuntime) aiRootMotion(en *aiEnt) {
 	g[2] -= hop
 	var w *world.World
 	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
-		w = &world.World{Stages: []*world.Stage{localStage(rt.ps.mp.stage)}}
+		w = rt.ps.mp.playWorld() // the loaded nodes' meshes, play frame
 	}
 	self := world.Cylinder{Radius: radiusOf(a.unit), Height: 78, WallRadius: rt.ps.bodyWallRadius(a)} // [C i65 6]
 	r := physics.Displace(w, g, step, self, rt.cylindersNear(en))

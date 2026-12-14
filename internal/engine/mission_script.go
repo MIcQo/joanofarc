@@ -247,7 +247,10 @@ func (ps *playSession) runMissionScript(m *missionScript, dtMs int) error {
 			continue
 		}
 		a := ps.mp.actorByRecno(recno)
-		visible := live && stage.Contains(u.X, u.Y)
+		if !live || m.changes[recno] {
+			delete(ps.parked, recno) // a deleted or rebuilt unit has no hidden state
+		}
+		visible := live && ps.shownAt(recno, u)
 		if a != nil && (m.changes[recno] || !visible) {
 			ps.removeMissionActor(a)
 			a = nil
@@ -261,7 +264,12 @@ func (ps *playSession) runMissionScript(m *missionScript, dtMs int) error {
 			a.mover = nil
 			a.place()
 		} else if len(ps.mp.actors) < maxMissionActors {
-			if a := ps.mp.newActor(recno, unitCode(m, u)); a != nil {
+			if a := ps.unpark(recno); a != nil { // shown again by the move: same state, new place
+				x, y := stage.ToLocal(u.X, u.Y)
+				a.pos, a.heading = [3]float32{x, y, u.Z}, u.Heading
+				a.mover = nil
+				a.place()
+			} else if a := ps.mp.newActor(recno, unitCode(m, u)); a != nil {
 				ps.mp.actors = append(ps.mp.actors, a)
 				ps.cb.addUnit(int(recno), a, a.unit, false, a.nation)
 				if ps.ai != nil {
@@ -307,6 +315,7 @@ func (ps *playSession) dropAllActors() {
 	for _, a := range slices.Clone(ps.mp.actors) {
 		ps.removeMissionActor(a)
 	}
+	clear(ps.parked) // the hidden units' state goes with the table
 }
 
 // afterLoad re-binds the play session to the loaded main character.

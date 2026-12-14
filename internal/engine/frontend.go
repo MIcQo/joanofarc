@@ -339,6 +339,9 @@ func (e *Engine) closePreview() {
 	}
 	pv.hud.close()
 	pv.objs.close()
+	if pv.play != nil {
+		pv.play.nodeScenes.close() // node_scene.go: before the scene goes
+	}
 	if pv.stage != nil {
 		pv.stage.Close()
 	}

@@ -32,6 +32,9 @@ type cutCamera struct {
 	delayMs int
 	speed   float32
 	hold    bool
+	// node is the world node whose camera set runs the stage track (the
+	// unit argument's +0x339, 0x6537A0); its 0x425FC0 step only plays it.
+	node *streamNode
 }
 
 // advance moves the track clock by dtMs.
@@ -101,6 +104,9 @@ func (ps *playSession) startStageCamera(cmd gscript.CameraCmd) {
 		ps.cam.Mode = input.CameraScript
 	}
 	ps.cutCam = &cutCamera{tp: input.NewTrackPlayer(t), stage: true, delayMs: delay, speed: float32(speed), hold: hold}
+	if rec, err := strconv.Atoi(cmd.Args[0]); err == nil && ps.mp.stream != nil {
+		ps.cutCam.node = ps.mp.stream.links[int32(rec)]
+	}
 	if delay <= 0 {
 		ps.cam.Pose = ps.cutCam.tp.Pose()
 	}
@@ -205,12 +211,10 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 		if !cmd.HasPose || stage == nil {
 			continue
 		}
+		// The pose is a world point; the play frame is the stage in play's
+		// (a pose over a neighbour node streams it in: the cut-scene branch of
+		// 0x44C800 applies at once, node_stream.go).
 		wx, wy := float32(cmd.Pose[0]), float32(cmd.Pose[1])
-		// [PORT] only one stage is loaded: a camera aimed at another stage keeps
-		// the current view instead of showing an empty scene.
-		if !stage.Contains(wx, wy) {
-			continue
-		}
 		lx, ly := stage.ToLocal(wx, wy)
 		to := input.Pose{X: lx, Y: ly, Z: float32(cmd.Pose[2]), Dist: float32(cmd.Pose[3]),
 			HDir: float32(cmd.Pose[4]), VDir: float32(cmd.Pose[5])}

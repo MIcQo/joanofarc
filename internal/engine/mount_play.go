@@ -219,11 +219,12 @@ func (ps *playSession) dismountSpotAt(pos [3]float32, heading, sgn, w, r float32
 	if ps.mp == nil {
 		return true
 	}
-	if nav := ps.mp.playNav(); nav != nil {
-		if nav.FindPolygon(p[0], p[1], p[2], 0) == nil {
+	if nav, st := ps.mp.navAt(p); nav != nil {
+		lx, ly := st.ToLocal(p[0], p[1])
+		if nav.FindPolygon(lx, ly, p[2], 0) == nil {
 			return false
 		}
-		p[2] = nav.GroundHeight(p[0], p[1], p[2])
+		p[2] = nav.GroundHeight(lx, ly, p[2])
 	}
 	return !ps.structBlocks(p, r)
 }
@@ -235,9 +236,10 @@ func (ps *playSession) dismountSpotAt(pos [3]float32, heading, sgn, w, r float32
 // port's placement [PORT].
 func (ps *playSession) dismountEnd(act int) {
 	ps.pos, ps.heading = dismountShift(act, ps.pos, ps.heading)
-	if nav := ps.mp.playNav(); nav != nil {
-		if nav.FindPolygon(ps.pos[0], ps.pos[1], ps.pos[2], 0) != nil {
-			ps.pos[2] = nav.GroundHeight(ps.pos[0], ps.pos[1], ps.pos[2])
+	if nav, st := ps.mp.navAt(ps.pos); nav != nil {
+		lx, ly := st.ToLocal(ps.pos[0], ps.pos[1])
+		if nav.FindPolygon(lx, ly, ps.pos[2], 0) != nil {
+			ps.pos[2] = nav.GroundHeight(lx, ly, ps.pos[2])
 		}
 	}
 	ps.placeHeroSafe()

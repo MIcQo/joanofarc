@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"joanofarc/internal/world"
 	"log/slog"
 	"math"
 	"slices"
@@ -54,6 +55,10 @@ type aiRuntime struct {
 	// losSet are the stage's obstacle quads, built on first use.
 	losSet   []losQuad
 	losBuilt bool
+	// losNode is the node losSet was built for; losByNode keeps every
+	// node's quads (search_los.go), dropped when the stream changes.
+	losNode   *world.Stage
+	losByNode map[*world.Stage][]losQuad
 
 	// Thinks counts dispatcher runs; Executed counts finished orders by id.
 	Thinks   int
@@ -1300,8 +1305,9 @@ func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 	// is knocked back, and the executor 0x4BF780 has no mesh test [C i69 Q1];
 	// its polygon is re-derived at frame end (relocateBody).
 	rt.ShiftSteps++
-	if nav := rt.ps.mp.playNav(); nav != nil {
-		np[2] = nav.GroundHeight(np[0], np[1], np[2])
+	if nav, st := rt.ps.mp.navAt(np); nav != nil {
+		lx, ly := st.ToLocal(np[0], np[1])
+		np[2] = nav.GroundHeight(lx, ly, np[2])
 	}
 	a.pos = np
 	a.place()

@@ -380,8 +380,8 @@ func (ps *playSession) stepBodyAlone(dtMs int) {
 	}
 	q := ps.navPos() // ground-referenced, see navPos
 	gh := q[2]
-	if st := ps.mp.stage; st != nil && st.Nav != nil {
-		gh = st.Nav.GroundHeight(q[0], q[1], q[2])
+	if g, ok := ps.mp.groundFunc()(q[0], q[1], q[2]); ok {
+		gh = g
 	}
 	ps.navZ = gh
 	ps.stepBody(gh/physics.UnitsPerMetre, dtMs)

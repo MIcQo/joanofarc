@@ -138,6 +138,10 @@ type RenderPlane struct {
 	// plane's material (combine 0x01000000 | id | block << 16, set by the
 	// model loader 0x4B0F40); its texture matrix scrolls with Scene.ClockMs.
 	TexLayer *resources.TexEffectLayer
+	// TexFactor is the TEXTUREFACTOR alpha 0x5FA360 sets for a
+	// texture-effect material: the low byte of the block's AlphaValue
+	// (record +0x3D + 2 * block) / 255, colour white.
+	TexFactor float32
 	// Shadow is the stencil shadow caster of an actor (#S / #V), set on
 	// the actor's first plane only; static sector planes never cast.
 	Shadow *ShadowCaster
@@ -246,11 +250,11 @@ func BMPointLight(pos [3]float32, red, green, blue uint8, intensity float32, att
 	}
 }
 
-// MaxPointLights is the point light slots of one draw: the scene's global
-// lights first, then the lights of the sector being drawn. [PORT] the
-// original enables every light of the sector (0x5F07F0 -> 0x5C6110, device
-// slots up to its MaxActiveLights); shipped stages list at most 7 lights in
-// one sector, so 8 slots keep all of them.
+// MaxPointLights is the point light slots of one draw (SelectPointLights).
+// [PORT] the original's limit is the device's MaxActiveLights (D3DCAPS8,
+// read at run time: LightEnable fails past it and 0x5C6110 leaves the light
+// off); 8 is the uniform array size, and shipped stages list at most 7
+// lights in one sector.
 const MaxPointLights = 8
 
 // SectorLight is one stage CreateLight of a scene sector (0x49B970 ->
@@ -320,6 +324,9 @@ type Scene struct {
 	AntiPortals []resources.AntiPortal
 	Ordered     []RenderPlane
 	PointLights []PointLight
+	// WorldOrigin is the stage origin (world = scene + origin on x and y):
+	// the skinned light pick of 0x61C390 measures from the world origin.
+	WorldOrigin [2]float32
 	// SubViews are the extra menu cameras of the frame (subview.go), drawn
 	// after the world and before the 2D UI. The caller replaces the slice.
 	SubViews []SubView
@@ -345,7 +352,11 @@ type Scene struct {
 	shadowDyn      []platform.MeshID // pooled dynamic #S volume meshes
 	// litSector is the sector whose point lights the current draw adds
 	// (nil: global lights only).
-	litSector      *Sector
+	litSector *Sector
+	// litSkinned: the current draw is a skinned mesh (shader key type 7),
+	// which takes one point light only (0x61C390).
+	litSkinned     bool
+	pointScratch   []PointLight
 	sectorIdx      map[string]*Sector
 	shadowVerts    []float32
 	waterReflRT    platform.RenderTarget
@@ -898,6 +909,7 @@ func (s *Scene) renderTerrain(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightSt
 	dev.SetUniformInt(prog, "uTex2", 2)
 
 	frustum := ExtractFrustum(vp)
+	shifted := false // uModel holds a batch offset
 	for _, b := range s.Terrain.Batches {
 		if !frustum.IntersectsAABB(b.Min, b.Max) {
 			continue
@@ -917,9 +929,16 @@ func (s *Scene) renderTerrain(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightSt
 		}
 
 		// 0x5F07F0: the sector's point lights light its terrain mesh.
-		var sec *Sector
-		if b.SectorName != "" {
+		sec := b.Sector
+		if sec == nil && b.SectorName != "" {
 			sec = s.SectorByName(b.SectorName)
+		}
+		if b.Offset != ([2]float32{}) {
+			dev.SetUniformMat4(prog, "uModel", mgl32.Translate3D(b.Offset[0], b.Offset[1], 0))
+			shifted = true
+		} else if shifted {
+			dev.SetUniformMat4(prog, "uModel", mgl32.Ident4())
+			shifted = false
 		}
 		s.uploadPointLights(prog, sec)
 
@@ -954,6 +973,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 		Unlit:       p.Unlit,
 	}
 	key.ColorOp, key.AlphaOp = combineKey(p.Combine)
+	key.TexOps = texEffOps(p.TexLayer)
 	texMat, hasTexMat := resources.TexEffectUV(p.TexLayer, s.ClockMs)
 	key.TexMatrix = hasTexMat
 	prog, err := s.Shaders.Get(key)
@@ -995,6 +1015,9 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 		diff = [4]float32{1, 1, 1, 1}
 	}
 	dev.SetUniformVec4(prog, "uMatDiffuse", diff)
+	if key.TexOps != ([6]uint8{}) {
+		dev.SetUniformVec4(prog, "uTFactor", [4]float32{1, 1, 1, p.TexFactor})
+	}
 	alphaRef := p.AlphaRef
 	if alphaRef <= 0 {
 		alphaRef = AlphaRef(0) // ALPHAFUNC >= 0x80 (4 for soft alpha, flags 0x100)
@@ -1004,8 +1027,9 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 		s.bindBones(prog, p.Bones)
 	}
 	s.litSector = p.Sector
+	s.litSkinned = len(p.Bones) > 0
 	s.uploadLightUniforms(prog, eye, light)
-	s.litSector = nil
+	s.litSector, s.litSkinned = nil, false
 	dev.SetUniformInt(prog, "uTex0", 0)
 	tex := p.Tex0
 	if tex == 0 {
@@ -1267,7 +1291,7 @@ func (s *Scene) renderStencilShadows(casters []RenderPlane, cam Camera, vp mgl32
 		case shadowDynamic:
 			sm := c.Silhouette
 			pos := sm.skin(p.Bones)
-			BuildShadowVolume(pos, sm.tris, lightDirLocal(p.Model, dir), ShadowExtrude, &sm.vol)
+			BuildShadowVolume(pos, sm.tris, lightDirLocal(p.Model, dir), ShadowExtrude+c.Extra, &sm.vol)
 			if len(sm.vol.Indices) == 0 {
 				continue
 			}
@@ -1352,32 +1376,69 @@ var pointUniformNames = func() (n [MaxPointLights][4]string) {
 	return n
 }()
 
-// uploadPointLights sets the point light slots of prog: the scene's global
-// PointLights, then the lights of sector sec (0x5F07F0 enables them for the
-// sector's draw only), up to MaxPointLights.
+// uploadPointLights sets the point light slots of prog from SelectPointLights
+// over the scene's global PointLights and the lights of sector sec.
 func (s *Scene) uploadPointLights(prog platform.ProgramID, sec *Sector) {
 	dev := s.State.Device()
-	n := 0
-	put := func(pl PointLight) {
-		if n >= MaxPointLights {
-			return
-		}
+	var secLights []SectorLight
+	if sec != nil {
+		secLights = sec.Lights
+	}
+	var at *[3]float32
+	if s.litSkinned {
+		// 0x61C390 measures from the translation of the identity matrix it
+		// loads as the skinned world (0x61C432..0x61C4D0): the world origin,
+		// which sits at -WorldOrigin in the stage-local scene.
+		o := [3]float32{-s.WorldOrigin[0], -s.WorldOrigin[1], 0}
+		at = &o
+	}
+	sel := SelectPointLights(s.pointScratch[:0], s.PointLights, secLights, at)
+	s.pointScratch = sel
+	for n, pl := range sel {
 		nm := &pointUniformNames[n]
 		dev.SetUniformVec3(prog, nm[0], pl.Position)
 		dev.SetUniformVec3(prog, nm[1], pl.Color)
 		dev.SetUniformVec3(prog, nm[2], pl.Att)
 		dev.SetUniformFloat(prog, nm[3], pl.Range)
-		n++
 	}
-	for _, pl := range s.PointLights {
-		put(pl)
+	dev.SetUniformInt(prog, "uPointCount", int32(len(sel)))
+}
+
+// SelectPointLights is the point light set of one draw, appended to dst.
+// The device slots are handed out lowest free first (0x5F8030): the global
+// lights enabled for the whole view (0x5EEBC0 -> 0x5C6110, scene list
+// order) take the first slots, the drawn sector's lights (0x5F07F0, sector
+// list order) the next; the shader upload walks the slots in order
+// (0x61AE30), so the first MaxPointLights of globals then sector lights
+// are used. A skinned mesh (shader key type 7, 0x61A8C0 -> 0x61C390) takes
+// one point light only: the enabled one whose squared distance to the point
+// at is strictly the smallest (the first on a tie).
+func SelectPointLights(dst []PointLight, globals []PointLight, sector []SectorLight, at *[3]float32) []PointLight {
+	for _, pl := range globals {
+		if len(dst) == MaxPointLights {
+			break
+		}
+		dst = append(dst, pl)
 	}
-	if sec != nil {
-		for i := range sec.Lights {
-			put(sec.Lights[i].PointLight)
+	for i := range sector {
+		if len(dst) == MaxPointLights {
+			break
+		}
+		dst = append(dst, sector[i].PointLight)
+	}
+	if at == nil || len(dst) <= 1 {
+		return dst
+	}
+	best, bestD := 0, float32(0)
+	for i, pl := range dst {
+		dx, dy, dz := at[0]-pl.Position[0], at[1]-pl.Position[1], at[2]-pl.Position[2]
+		d := dz*dz + dy*dy + dx*dx
+		if i == 0 || d < bestD {
+			best, bestD = i, d
 		}
 	}
-	dev.SetUniformInt(prog, "uPointCount", int32(n))
+	dst[0] = dst[best]
+	return dst[:1]
 }
 
 // SectorByName returns the scene sector called name (case-insensitive), nil

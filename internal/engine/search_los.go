@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"joanofarc/internal/world"
 	"math"
 
 	"joanofarc/internal/gameplay/structure"
@@ -74,56 +75,95 @@ func (q *losQuad) hits(from, to [3]float32) bool {
 	return true
 }
 
-// losQuads builds the stage's quads once: the anti-portals, then the gate
-// quads in structure order.
-func (rt *aiRuntime) losQuads() []losQuad {
-	if rt.losBuilt {
-		return rt.losSet
-	}
-	rt.losBuilt = true
-	ps := rt.ps
-	if ps == nil {
+// losQuads are the sight obstacles of node st (the list +0x74 / +0x78 of
+// the searcher's +0x339, 0x560D80), built once per node in the play frame:
+// the node's anti-portals (.por), then the quads of the gates on its mesh in
+// structure order.
+func (rt *aiRuntime) losQuads(st *world.Stage) []losQuad {
+	if st == nil {
 		return nil
 	}
-	if ps.pv != nil && ps.pv.stage != nil && ps.pv.stage.Scene != nil {
-		for _, ap := range ps.pv.stage.Scene.AntiPortals {
-			t := ap.Corners
-			rt.losSet = append(rt.losSet, newLOSQuad([4][3]float32{t[0], t[1], t[3], t[2]}, nil))
-		}
-	}
-	nav := ps.mp.playNav()
-	if rt.cb == nil || rt.cb.structs == nil || nav == nil {
+	if rt.losBuilt && rt.losNode == st {
 		return rt.losSet
 	}
-	for _, s := range rt.cb.structs.All() {
-		if s.Proto == nil || s.Proto.Class != structure.ClassGate || s.Proto.NotBlock || s.Proto.HasBox {
-			continue
+	if qs, ok := rt.losByNode[st]; ok {
+		rt.losBuilt, rt.losNode, rt.losSet = true, st, qs
+		return qs
+	}
+	ps := rt.ps
+	if ps == nil || ps.mp == nil || ps.mp.stage == nil {
+		return nil
+	}
+	var set []losQuad
+	o := ps.mp.stage.Origin
+	dx, dy := st.Origin[0]-o[0], st.Origin[1]-o[1] // node frame -> play frame
+	for _, ap := range st.AntiPortals {
+		t := ap.Corners
+		q := [4][3]float32{t[0], t[1], t[3], t[2]}
+		for k := range q {
+			q[k][0] += dx
+			q[k][1] += dy
 		}
-		g := rt.cb.structLocal(s.Pos)
-		poly := nav.FindPolygon(g[0], g[1], g[2], 0)
-		if poly == nil {
-			continue
-		}
-		top := float32(losGateBand + s.Proto.Height)
-		n := len(poly.Verts)
-		for i := 0; i < n; i++ {
-			a, b := nav.Points[poly.Verts[i]], nav.Points[poly.Verts[(i+1)%n]]
-			ax, ay, az := float32(a[0]), float32(a[1]), float32(a[2])
-			bx, by, bz := float32(b[0]), float32(b[1]), float32(b[2])
-			rt.losSet = append(rt.losSet, newLOSQuad([4][3]float32{
-				{ax, ay, az - losGateBand}, {bx, by, bz - losGateBand},
-				{bx, by, bz + top}, {ax, ay, az + top},
-			}, s))
+		set = append(set, newLOSQuad(q, nil))
+	}
+	if rt.cb != nil && rt.cb.structs != nil {
+		for _, s := range rt.cb.structs.All() {
+			if s.Proto == nil || s.Proto.Class != structure.ClassGate || s.Proto.NotBlock || s.Proto.HasBox {
+				continue
+			}
+			g := rt.cb.structLocal(s.Pos)
+			nav, nd := ps.mp.navAt(g) // the mesh of the gate's loaded node, its frame
+			if nav == nil || nav != st.Nav {
+				continue
+			}
+			lx, ly := nd.ToLocal(g[0], g[1])
+			poly := nav.FindPolygon(lx, ly, g[2], 0)
+			if poly == nil {
+				continue
+			}
+			top := float32(losGateBand + s.Proto.Height)
+			n := len(poly.Verts)
+			ox, oy := nd.Origin[0], nd.Origin[1] // back to the play frame
+			for i := 0; i < n; i++ {
+				a, b := nav.Points[poly.Verts[i]], nav.Points[poly.Verts[(i+1)%n]]
+				ax, ay, az := float32(a[0])+ox, float32(a[1])+oy, float32(a[2])
+				bx, by, bz := float32(b[0])+ox, float32(b[1])+oy, float32(b[2])
+				set = append(set, newLOSQuad([4][3]float32{
+					{ax, ay, az - losGateBand}, {bx, by, bz - losGateBand},
+					{bx, by, bz + top}, {ax, ay, az + top},
+				}, s))
+			}
 		}
 	}
-	return rt.losSet
+	if rt.losByNode == nil {
+		rt.losByNode = map[*world.Stage][]losQuad{}
+	}
+	rt.losByNode[st] = set
+	rt.losBuilt, rt.losNode, rt.losSet = true, st, set
+	return set
+}
+
+// losNodeOf is the searcher's node +0x339 (a read: no relink); the stage in
+// play without a node stream.
+func (rt *aiRuntime) losNodeOf(me *aiEnt) *world.Stage {
+	mp := rt.ps.mp
+	if mp == nil || mp.stage == nil {
+		return nil
+	}
+	if mp.stream == nil {
+		return mp.stage
+	}
+	if n := mp.stream.nodeAt(int32(me.rec), mp.worldPoint(rt.stagePos(me))); n != nil {
+		return n.stage
+	}
+	return nil
 }
 
 // searchRay is 0x560D80 for searcher me and candidate c: true when the
 // sight is clear. The eye raise is ftol(type +0x109 x 0.8) (fild, fmuls
 // 0x9D727C, dis 0x54B91A-0x54B936), added as a float (fild).
 func (rt *aiRuntime) searchRay(me, c *aiEnt) bool {
-	qs := rt.losQuads()
+	qs := rt.losQuads(rt.losNodeOf(me))
 	if len(qs) == 0 {
 		return true
 	}

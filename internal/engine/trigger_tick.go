@@ -212,10 +212,13 @@ func (cb *combatSim) unitActionID(u *cunit) (int, bool) {
 // then plays clip id 0 (0x5B4A60 finds nothing), whose record 0x5B5DD0 reads
 // one slot before the clip table, which is not defined data.
 func (cb *combatSim) tickTriggers() {
+	// The sector links follow every position commit (0x4FEE60 -> 0x54A2C0),
+	// with or without trigger records: the drawn units' point lights read
+	// them too (unitSector).
+	cb.linkSceneCells()
 	if len(cb.animTrigs) == 0 {
 		return
 	}
-	cb.linkSceneCells()
 	for _, t := range cb.animTrigs {
 		it := t.item
 		if it.anim == "" || !it.hasClip || !it.loop && it.remaining(cb.clock) != 0 {

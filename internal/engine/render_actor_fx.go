@@ -28,14 +28,18 @@ import (
 type shadowAssets struct {
 	sil *rendering.SilhouetteMesh
 	vol []platform.MeshID
+	// extra is the 0x5F1CC0 extrusion term of the unit model
+	// (rendering.ShadowSphereExtra of its AM1 header sphere).
+	extra float32
 }
 
 // shadow loads (once per model path) the #S.AM1 and #V.SMO of the unit model
-// at modelPath; nil when the model has neither.
-func (c *weaponCache) shadow(modelPath string) *shadowAssets {
-	if c == nil || modelPath == "" || c.e == nil || c.e.FS == nil {
+// mdl; nil when the model has neither.
+func (c *weaponCache) shadow(mdl *resources.SkinnedModel) *shadowAssets {
+	if c == nil || mdl == nil || mdl.Path == "" || c.e == nil || c.e.FS == nil {
 		return nil
 	}
+	modelPath := mdl.Path
 	key := strings.ToLower(modelPath)
 	if c.sh == nil {
 		c.sh = map[string]*shadowAssets{}
@@ -46,6 +50,9 @@ func (c *weaponCache) shadow(modelPath string) *shadowAssets {
 	dir := path.Dir(modelPath)
 	base := strings.TrimSuffix(path.Base(modelPath), path.Ext(modelPath))
 	sa := &shadowAssets{}
+	if mdl.Mesh != nil {
+		sa.extra = rendering.ShadowSphereExtra(mdl.Mesh.Sphere)
+	}
 	if m, err := resources.LoadSkinnedModel(c.e.FS, base+"#S", dir); err == nil {
 		sa.sil = rendering.NewSilhouetteMesh(m.Mesh)
 	}
@@ -80,9 +87,30 @@ func (sa *shadowAssets) fill(dst *rendering.ShadowCaster, model mgl32.Mat4, r fl
 	*dst = rendering.ShadowCaster{
 		Silhouette: sa.sil, Volume: sa.vol,
 		Sphere: [4]float32{p[0], p[1], p[2], r},
-		Hero:   hero, HeightGate: gate,
+		Hero:   hero, HeightGate: gate, Extra: sa.extra,
 	}
 	return dst
+}
+
+// shadowHero is the caster test of 0x5F1CC0 at shadow level 2 for a unit
+// node (type 0xB): its recno (short at unit +0) or the dword at unit +0x1E6
+// (a mount's rider recno) equals the controlled unit DAT_00A5B9E8
+// (dis 0x5F1EE6..0x5F1F09), so the hero's mount also takes the dynamic
+// volume.
+func (cb *combatSim) shadowHero(rec int32) bool {
+	if cb == nil || cb.ps == nil || cb.ps.recno == 0 {
+		return false
+	}
+	hero := int(cb.ps.recno)
+	if int(rec) == hero {
+		return true
+	}
+	cu := cb.units[int(rec)]
+	if cu == nil {
+		return false
+	}
+	r := cb.record(cu)
+	return r != nil && rdI32(r.Raw[:], unitOffRider) == hero
 }
 
 // actorFX is the frame context of the actor effects: the game clock
@@ -127,6 +155,9 @@ func (pv *stagePreview) syncActorFX(step bool) {
 	}
 	pv.fx.now = uint32(ps.mm.clock)
 	pv.fx.sector = ps.unitSector
+	if ps.mp != nil && ps.mp.stage != nil {
+		sc.WorldOrigin = ps.mp.stage.Origin // skinned light pick (scene.go SelectPointLights)
+	}
 	// 0x5F1CC0: control mode 4 drops the height gate; mission 1 with a
 	// cut-scene running lets every caster take the dynamic volume.
 	sc.ShadowFrame = rendering.ShadowFrame{
@@ -138,19 +169,57 @@ func (pv *stagePreview) syncActorFX(step bool) {
 // unitSector is the scene sector a unit is linked to (scene_cells.go) when it
 // is a sector of the stage drawn; nil otherwise.
 func (ps *playSession) unitSector(rec int32) *rendering.Sector {
+	if ps.cb == nil {
+		return nil
+	}
+	return ps.cellSector(ps.cb.unitCell[int(rec)])
+}
+
+// cellSector is the drawn scene sector of scene cell ci (index + 1, 0 =
+// none); nil when the cell is not a sector of the stage drawn.
+func (ps *playSession) cellSector(ci int) *rendering.Sector {
 	cb := ps.cb
 	if cb == nil || cb.scene == nil || ps.pv == nil || ps.pv.stage == nil || ps.mp == nil {
 		return nil
 	}
-	ci := cb.unitCell[int(rec)]
 	if ci <= 0 || ci > len(cb.scene.cells) {
 		return nil
 	}
 	c := &cb.scene.cells[ci-1]
-	if c.name == "" || c.stage < 0 || c.stage >= len(cb.scene.stages) || cb.scene.stages[c.stage] != ps.mp.stage {
+	if c.name == "" || c.stage < 0 || c.stage >= len(cb.scene.stages) {
 		return nil
 	}
+	if st := cb.scene.stages[c.stage]; st != ps.mp.stage {
+		return ps.nodeScenes.sector(st, c.name) // a drawn neighbour's own sector (node_scene.go)
+	}
 	return ps.pv.stage.Scene.SectorByName(c.name)
+}
+
+// objectSector is the sector link of a stage item (structure or stage
+// object) at stage-local position local: the item position commit 0x41FF50
+// -> 0x4311D0 runs the unit rule 0x54A2C0 on the item (+0xB6 the sector,
+// its actor +0x86 moved into the sector list by 0x5EFC50), so the item's
+// planes take that sector's point lights (0x5F07F0). cur is the item's link
+// (index + 1), updated in place.
+func (ps *playSession) objectSector(cur *int, local [3]float32) *rendering.Sector {
+	if ps == nil {
+		return nil
+	}
+	cb := ps.cb
+	if cb == nil || cb.scene == nil || len(cb.scene.cells) == 0 || ps.mp == nil || ps.mp.stage == nil {
+		return nil
+	}
+	o := ps.mp.stage.Origin
+	*cur = cb.scene.linkUnit(*cur, [3]float32{local[0] + o[0], local[1] + o[1], local[2]})
+	return ps.cellSector(*cur)
+}
+
+// setPlaneSector gives planes the sector sec (nil leaves them on the global
+// lights).
+func setPlaneSector(planes []rendering.RenderPlane, sec *rendering.Sector) {
+	for i := range planes {
+		planes[i].Sector = sec
+	}
 }
 
 // slashStartIDs are the task ids whose 0x501190 start begins the unit's

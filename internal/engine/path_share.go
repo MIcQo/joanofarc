@@ -152,7 +152,7 @@ func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan
 				st = rt.copyShare(en, o.Issuer)
 			case rt.sectorOf(en) != nil && !rt.ps.mp.bodyOff(en.act):
 				// Step 7: the coarse plan, status 2 - (n != 0) (path_coarse.go).
-				st = rt.coarsePlan(en, sg)
+				st = rt.coarsePlan(en, sg, true)
 			default:
 				st = rt.plan(en, sg) // no stage (tests) or body off (+0x3B8)
 			}
@@ -171,7 +171,7 @@ func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan
 // unloaded node takes the coarse plan (wantsCoarse, path_coarse.go).
 func (rt *aiRuntime) plan(en *aiEnt, goal [3]float32) ai.PathStatus {
 	if rt.wantsCoarse(en, goal) {
-		return rt.coarsePlan(en, goal)
+		return rt.coarsePlan(en, goal, false)
 	}
 	if !rt.moveTo(en.act, goal) {
 		return ai.PathNoRoute
@@ -299,18 +299,40 @@ func (rt *aiRuntime) copyShare(en *aiEnt, guide int) ai.PathStatus {
 	nodes := append([][3]float32{start}, plan...)
 	var nav *world.NavMesh
 	var poly *world.NavPoly
+	var nd *world.Stage
 	if rt.stageLoaded() {
-		if nav = rt.ps.mp.playNav(); nav != nil {
-			poly = rt.ps.mp.bodyPolygon(en.act)
+		// The copy walks the unit's node mesh in that node's frame (the gate
+		// shareOwnMesh holds: the node is loaded and the goal inside it).
+		if nav, nd = rt.ps.mp.unitNav(en.act.recno, u); nav != nil {
+			if poly = rt.ps.mp.bodyPolygon(en.act); poly != nil && en.act.bodyNav != nav {
+				poly = nil // the body stands on another node's mesh
+			}
+		}
+	}
+	if nd != nil {
+		u, gp = nodeFrame(nd, u, -1), nodeFrame(nd, gp, -1)
+		for i := range nodes {
+			nodes[i] = nodeFrame(nd, nodes[i], -1)
 		}
 	}
 	pts := copyGuidePath(nav, poly, u, gp, nodes)
+	if nd != nil {
+		for i := range pts {
+			pts[i] = nodeFrame(nd, pts[i], 1)
+		}
+	}
 	if len(pts) < 2 || rt.ps == nil || rt.ps.mp == nil || !rt.ps.mp.orderPath(en.act, pts[1:]) {
 		return ai.PathFollowing
 	}
 	rt.tuneMover(en.act) // the AI path rules, as after moveTo
 	rt.moveRequested(en.act, true)
 	return ai.PathReady
+}
+
+// nodeFrame moves the play-frame point p into the frame of node nd (sign
+// -1) or back (sign 1); nd's origin is relative to the play frame.
+func nodeFrame(nd *world.Stage, p [3]float32, sign float32) [3]float32 {
+	return [3]float32{p[0] + sign*nd.Origin[0], p[1] + sign*nd.Origin[1], p[2]}
 }
 
 // shareAttachDist2 is the 0x9D56C8 constant (9.0): the unit attaches to the

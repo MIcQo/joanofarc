@@ -117,7 +117,7 @@ func (e *Engine) loadActorPreview(ss *rendering.StaticStage, opts BootOptions, p
 		}
 		ap.chain = append(ap.chain, a)
 	}
-	ap.shadow = e.weaponsFor(ss).shadow(ch.Model.Path)
+	ap.shadow = e.weaponsFor(ss).shadow(ch.Model)
 	ap.loop = len(ap.chain) == 1 && animation.LoopsForMovement(ap.chain[0].Row.Movement)
 	ap.start(0)
 

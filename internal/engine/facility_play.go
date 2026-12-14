@@ -470,10 +470,13 @@ func (ps *playSession) garrisonSpawn(f *liveFacility, typ, level, leader int) in
 	u, _ := sc.ents.Units.Get(int32(rec))
 	cx, cy := (f.Box[0]+f.Box[3])/2, (f.Box[1]+f.Box[4])/2
 	z := f.Z
-	if st := ps.mp.stage; st != nil && st.Nav != nil {
-		lx, ly := st.ToLocal(cx, cy)
-		if st.Nav.FindPolygon(lx, ly, z, 0) != nil {
-			z = st.Nav.GroundHeight(lx, ly, z)
+	if st := ps.mp.stage; st != nil {
+		px, py := st.ToLocal(cx, cy) // play frame
+		if nav, nd := ps.mp.navAt([3]float32{px, py, z}); nav != nil {
+			lx, ly := nd.ToLocal(px, py)
+			if nav.FindPolygon(lx, ly, z, 0) != nil {
+				z = nav.GroundHeight(lx, ly, z)
+			}
 		}
 	}
 	u.X, u.Y, u.Z = cx, cy, z

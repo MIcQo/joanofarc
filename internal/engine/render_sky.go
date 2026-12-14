@@ -9,9 +9,16 @@ package engine
 //   - Sky.SunClear is the flare gate of 0x4A7BA0: no rain (0x41BF10(1)) and
 //     the line of sight 0x4D30F0 from the eye to the sun point.
 //
-// [PORT] 0x4D30F0 picks the whole scene; the port tests the segment against
-// the terrain and the static stage meshes of the camera collision world (the
-// geometry the glow occlusion test uses, camera_collide.go).
+// 0x4D30F0 walks the sectors whose bounds the segment box meets
+// (0x5EF610): a hit on the sector's static mesh (+0x38, pick 0x5D4A80)
+// blocks; then every actor of the sector list that is not a unit (node
+// type 0xB is skipped, so units never hide the sun) and whose world
+// bounding radius (0x5ACC80) exceeds 200 (0x9CFCA0) and whose sphere the
+// segment meets (0x60E3F0) is picked: a rigid model blocks unless the hit
+// triangle's material has RS mode 1 (alpha blended); a skinned model blocks
+// by its collision shape (kind 0 always, 1 sphere, 2 box, 3 cylinder).
+// The port tests the terrain and the stage objects of the camera collision
+// world (camera_collide.go) with the radius gate (boomMesh.ar).
 
 // syncSky hands the frame's clock, control mode and sun test to the scene.
 func (pv *stagePreview) syncSky(e *Engine) {
@@ -45,6 +52,10 @@ func (ps *playSession) sunClear(eye, sun [3]float32) bool {
 	return !cw.segmentBlocked(eye, sun)
 }
 
+// sunSightMinRadius is the actor radius 0x4D30F0 needs before it picks
+// the actor (0x9CFCA0 = 200.0, strict).
+const sunSightMinRadius float32 = 200
+
 // segmentBlocked reports whether the segment a-b meets the terrain or a
 // static stage mesh (the scene pick of 0x4D30F0, see the file comment). It
 // leaves the translucency list alone.
@@ -62,7 +73,7 @@ func (cw *cameraWorld) segmentBlocked(a, b [3]float32) bool {
 	}
 	for i := range cw.meshes {
 		m := &cw.meshes[i]
-		if !segSphere(a, d, m.c, m.r) {
+		if m.ar <= sunSightMinRadius || !segSphere(a, d, m.c, m.r) {
 			continue
 		}
 		for j := range m.tris {

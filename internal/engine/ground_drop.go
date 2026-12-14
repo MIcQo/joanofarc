@@ -39,10 +39,9 @@ const (
 // model's collision kind is cleared (+0xB8 = 0: the port's ground items
 // have no collision body, so nothing else changes).
 func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
-	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.playNav() == nil || e.ID <= 0 {
+	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil || e.ID <= 0 {
 		return false
 	}
-	nav := ps.mp.playNav()
 	o := ps.mp.stage.Origin
 	// The drop happens beside the unit the card shows (its feet position, stage-local).
 	cu := h.cardUnit(ps)
@@ -50,6 +49,9 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 		return false
 	}
 	pos := [3]float32{cu.X - o[0], cu.Y - o[1], cu.Z}
+	if nav, _ := ps.mp.navAt(pos); nav == nil {
+		return false // the unit's node is not loaded: no mesh record
+	}
 	rec0 := int(h.cardRec(ps))
 	ru := unitDropRadius(ps.unitDefOf(rec0))
 	d := float64(ru + ps.itemPickRadius(e.ID) + itemDropGap)
@@ -58,10 +60,15 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 		a := float64(cu.Heading+float32(sim.Range(360))) * math.Pi / 180
 		x := pos[0] + float32(-d*math.Cos(a))
 		y := pos[1] + float32(-d*math.Sin(a))
-		if nav.FindPolygon(x, y, pos[2], 0) == nil {
+		nav, st := ps.mp.navAt([3]float32{x, y, pos[2]}) // the mesh records of the loaded nodes
+		if nav == nil {
 			continue
 		}
-		z := nav.GroundHeight(x, y, pos[2]) + itemDropRise
+		lx, ly := st.ToLocal(x, y)
+		if nav.FindPolygon(lx, ly, pos[2], 0) == nil {
+			continue
+		}
+		z := nav.GroundHeight(lx, ly, pos[2]) + itemDropRise
 		world := [3]float32{o[0] + x, o[1] + y, z}
 		heading := float32(float64(cu.Heading) * math.Pi / 180)
 		if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {

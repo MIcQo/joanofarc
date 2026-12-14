@@ -78,6 +78,9 @@ type propDraw struct {
 	prop resources.StageProp
 	m    *weaponModel
 	mat  mgl32.Mat4
+	// cell is the object's scene sector link (render_actor_fx.go
+	// objectSector).
+	cell int
 }
 
 // propMatrix is the stage bake's prop transform: position, yaw HD and pitch
@@ -132,17 +135,22 @@ func (wo *worldObjects) propPlanes(out []rendering.RenderPlane) []rendering.Rend
 		clock = set.Clock
 	}
 	cull := &wo.pv.cull
-	for _, d := range wo.props {
+	for i := range wo.props {
+		d := &wo.props[i]
 		a := wo.anims[d.m]
 		if !cull.model(d.m, a, d.mat, &cull.props) {
 			continue
 		}
+		first := len(out)
 		if a != nil && d.m.skinned != nil {
 			pal := wo.framePalette(a.palette(structure.View{Clip: "default"}, clock))
 			out = d.m.skinned.AppendPlanes(out, "prop", d.mat, pal)
-			continue
+		} else {
+			out = d.m.appendPlanes(out, "prop", d.mat)
 		}
-		out = d.m.appendPlanes(out, "prop", d.mat)
+		if ps := wo.pv.play; ps != nil {
+			setPlaneSector(out[first:], ps.objectSector(&d.cell, [3]float32{d.prop.X, d.prop.Y, d.prop.Z}))
+		}
 	}
 	return out
 }

@@ -193,9 +193,10 @@ func (rt *aiRuntime) slide(en *aiEnt, deg, spd float32) {
 	np[0] += float32(math.Cos(rad)) * spd
 	np[1] += float32(math.Sin(rad)) * spd
 	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
-		if nav := rt.ps.mp.playNav(); nav != nil {
+		if nav, st := rt.ps.mp.navAt(np); nav != nil {
 			rt.ShiftSteps++
-			np[2] = nav.GroundHeight(np[0], np[1], np[2])
+			lx, ly := st.ToLocal(np[0], np[1])
+			np[2] = nav.GroundHeight(lx, ly, np[2])
 		}
 	}
 	a.pos = np

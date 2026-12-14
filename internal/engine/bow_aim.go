@@ -180,6 +180,7 @@ func (ps *playSession) bowEnter(cu *cunit) {
 	ps.cam.Mode = input.CameraAim
 	ps.placeAimCamera()
 	ps.hero.hidden = true
+	ps.setHeroZones(false) // 0x42B3C0: 0x427CC0(0) on the node's camera set (node_camera.go)
 	ps.bowAim(cu)
 }
 
@@ -204,6 +205,7 @@ func (ps *playSession) bowLeave() {
 	if !was {
 		return
 	}
+	ps.setHeroZones(true) // 0x42B6E0 / 0x42AD50: 0x427CC0(1) (node_camera.go)
 	// Idle only from the range actions 0x30..0x39 (0x42B6E0 / 0x42AD50).
 	if cu := ps.heroCU(); cu != nil && ps.cb.alive(cu) && cu.action >= 0x30 && cu.action <= 0x39 {
 		ps.oneShot, ps.current = false, nil

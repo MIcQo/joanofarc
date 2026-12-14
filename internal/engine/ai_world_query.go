@@ -37,15 +37,15 @@ const losEyeZ = 50.0
 //     +0x4E) or < 0; it is blocked when float(int16 grid value 0x4C59D0) > z.
 //   - a second walk continues from the same sample index on t's node.
 //
-// Port: units live in stage-local coordinates on the one loaded stage, so the
-// node origin is 0 and both nodes are mp.stage (sectorOf, path_share.go); the
-// node dims are the PFD grid's W / H (Cols-1 / Rows-1, the same .stg
-// CreateGrid values [C i12 2.4]). With one grid the second walk restarts at
-// the sample where the first one stopped out of bounds and stops there again,
-// so it only matters when u has no node: the original then reads an
-// uninitialised counter (-0x24(%ebp) is set only at 0x5131CE); the port
-// starts that walk at sample 0, which is unreachable for an AI shooter (it
-// always has a body on the stage).
+// Port: positions are in the play frame (the frame of the stage in play), so
+// the node origin is the node's origin relative to that frame; the node is
+// the unit's +0x339 (sectorOf, path_share.go) and its grid is read only while
+// it is loaded (nodeLoaded); the node dims are the PFD grid's W / H
+// (Cols-1 / Rows-1, the same .stg CreateGrid values [C i12 2.4]). When u has
+// no node the original reads an uninitialised counter for the second walk
+// (-0x24(%ebp) is set only at 0x5131CE); the port starts that walk at sample
+// 0, which is unreachable for an AI shooter (it always has a body on a
+// loaded node).
 func (rt *aiRuntime) TerrainBlocked(u, t int) bool {
 	te, ok := rt.ents[t]
 	if !ok {
@@ -67,14 +67,16 @@ func (rt *aiRuntime) TerrainBlocked(u, t int) bool {
 	i := int32(0)
 	walk := func(en *aiEnt) bool {
 		st := rt.sectorOf(en)
-		if st == nil || st.Nav == nil || st.Nav.Grid == nil {
+		if st == nil || st.Nav == nil || st.Nav.Grid == nil || !rt.nodeLoaded(st) {
 			return false
 		}
 		g := st.Nav.Grid
 		w, h := g.Cols-1, g.Rows-1
+		o := rt.ps.mp.stage.Origin
+		ox, oy := st.Origin[0]-o[0], st.Origin[1]-o[1] // node +0x44 / +0x48 in the play frame
 		for ; i < n; i++ {
-			cx := int32(float64(x) / losStep)
-			cy := int32(float64(y) / losStep)
+			cx := int32(float64(x-ox) / losStep)
+			cy := int32(float64(y-oy) / losStep)
 			if cx > w || cy > h || cx < 0 || cy < 0 {
 				return false
 			}

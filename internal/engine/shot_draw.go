@@ -92,9 +92,40 @@ func (wo *worldObjects) shotPlanes(out []rendering.RenderPlane) []rendering.Rend
 		if m == nil {
 			continue
 		}
-		out = m.appendPlanes(out, "shot", shotMatrix(ps.cb.structLocal(sh.pr.Pos), sh.orient()))
+		mat := shotMatrix(ps.cb.structLocal(sh.pr.Pos), sh.orient())
+		out = m.appendPlanes(out, "shot", mat)
+		out = wo.pv.fx.trailPlane(out, sh.trail, mat, sh.trailTex)
 	}
 	return out
+}
+
+// shotTrail is the trail of 0x5133E0 families 0, 1 and 2 (cases 0 and
+// 1 / 2): a new trail object (0x687130) on the flight item (0x6871F0, its
+// type's BlurVertexCtr points) started with the record's lifetime +0x32
+// (0x687500(TL); 0 falls back to 1300 ms). The trail is sampled through the
+// flight model's matrix while the shot is drawn (0x687880 from the actor
+// draw) and deleted with the record on a hit or its end (0x687410 from
+// 0x4FCC00 / 0x4551F0), so a finished shot draws no ribbon.
+func (cb *combatSim) shotTrail(s *cunit, sh *shot) {
+	if sh.fam > physics.FamEXPL || cb.ps == nil {
+		return
+	}
+	if it, ok := cb.shotAmmoItem(s); ok {
+		cb.startShotTrail(sh, it)
+	}
+}
+
+// startShotTrail builds and starts the trail of shot sh from its flight
+// item it (no trail for families past EXPL or an item without blur points).
+func (cb *combatSim) startShotTrail(sh *shot, it resources.ItemDef) {
+	if sh.fam > physics.FamEXPL || cb.ps == nil {
+		return
+	}
+	if sh.trail = rendering.NewSlashTrail(it.BlurVertices); sh.trail == nil {
+		return
+	}
+	sh.trailTex = it.BlurTexture
+	sh.trail.Start(uint32(cb.ps.mm.clock), uint32(int32(sh.pr.Params.TL)))
 }
 
 // orient is the direction the model points along (i58 Q4).
