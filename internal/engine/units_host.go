@@ -40,7 +40,11 @@ type unitsHost struct {
 	// leaves every unit without a rolled treasure.
 	drops            *resources.DropLists
 	dropInf, dropCap [7]int
-	DropRand         func(n int) int
+	// strHP / defHP are GAMEPLAY STR_HP / DEF_HP as the i16 globals
+	// DAT_00A3CC1C / DAT_00A3CCBA (C atoi, 0x51C680) the upgrade row apply
+	// 0x4949F0 multiplies (unit_autoupgrade.go).
+	strHP, defHP int16
+	DropRand     func(n int) int
 	// SearchRand is the shared simulation stream search_for_unit draws from
 	// (0..n-1); nil makes every re-roll of the search fail. IdleHook runs
 	// set_idle's 0x508B90 body.
@@ -213,6 +217,7 @@ func newUnitsHost(fsys *vfs.FS, ents *entities.WorldEntities) (*unitsHost, error
 	h.drops, _ = resources.LoadDropLists(fsys, h.items)
 	if gp, err := resources.LoadGameplay(fsys, false); err == nil {
 		h.dropInf, h.dropCap = gp.DropInf, gp.DropCap
+		h.strHP, h.defHP = int16(cAtoi(gp.Raw["STR_HP"])), int16(cAtoi(gp.Raw["DEF_HP"]))
 	}
 	h.seedNations()
 	return h, nil
@@ -1062,9 +1067,10 @@ func (h *unitsHost) AddExperience(u, xp int) {
 // SetLevel is 0x523190: a living unit below the level gains the XP that
 // reaches it (0x5229A0(rec(level-1).exp - XP, no propagation)), so the
 // level-up loop 0x522C40 runs with its point pools, refill and the skill
-// unlock 0x523240 of every old level [C: dq 0x523190]. 0x4A95A0 (the troop
-// re-equip) is not modelled. Without a level table the level field is
-// written directly.
+// unlock 0x523240 of every old level [C: dq 0x523190]. 0x4A95A0, the
+// auto-upgrade the garrison spawner runs after it, is autoUpgrade
+// (unit_autoupgrade.go). Without a level table the level field is written
+// directly.
 func (h *unitsHost) SetLevel(u, level int) bool {
 	up, ok := h.ents.Units.Get(int32(u))
 	if !ok || up.HP < 1 { // 0x42D0E0 on the record

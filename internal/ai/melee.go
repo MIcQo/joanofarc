@@ -62,6 +62,12 @@ func shift(w World, u, dir, prio, timeout int) {
 // sites [C i14 Q8.4].
 const turnTimeout = 2500
 
+// turnProjectile is TURN(prio, 0x653000(u, item)) toward the flight item of
+// 0x467C30 (0x538C90 l.106, 0x539A40 l.90, 0x53A060 l.93, 0x5392D0 l.91).
+func turnProjectile(w World, u, p, prio int) {
+	order(w, u, OrderTurn, prio, w.RotationToProjectile(u, p), 0, 0, 0, turnTimeout)
+}
+
 func turn(w World, u, target, prio int) {
 	order(w, u, OrderTurn, prio, w.RotationTo(u, target), 0, 0, 0, turnTimeout)
 }
@@ -205,7 +211,7 @@ func idleSG(w World, u, t, task int) int {
 		return 1
 	}
 	if p := w.NearestHostileProjectile(u, w.Range(u, 2)); p != 0 && !w.InAttackAction(u) && w.Rand(100) <= w.DefChance(u) {
-		turn(w, u, p, 1)
+		turnProjectile(w, u, p, 1)
 		order(w, u, OrderBlock, 1, 0, 0, 0, 0, 2000)
 	}
 	if attackPlace || w.TaskPara(u, 1) == 0 {
@@ -273,7 +279,7 @@ func sgFollow(w World, u int) int {
 		return 1
 	}
 	if p := w.NearestHostileProjectile(u, w.Range(u, 2)); p != 0 && !w.InAttackAction(u) && w.Rand(100) <= w.DefChance(u) {
-		turn(w, u, p, 1)
+		turnProjectile(w, u, p, 1)
 		order(w, u, OrderBlock, 1, 0, 0, 0, 0, 2000)
 	}
 	fT := 0

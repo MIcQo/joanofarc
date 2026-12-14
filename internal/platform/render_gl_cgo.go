@@ -472,6 +472,10 @@ func (d *glDevice) CreateTexture2D(up TextureUpload) TextureID {
 	return TextureID(tex)
 }
 
+// SupportsS3TC reports whether the active OpenGL context accepts compressed
+// S3TC/DXT uploads directly without an RGBA8 fallback.
+func (d *glDevice) SupportsS3TC() bool { return d.hasS3TC }
+
 func (d *glDevice) UpdateTexture2D(id TextureID, width, height int, rgba []byte) {
 	if id == 0 || width <= 0 || height <= 0 || len(rgba) < width*height*4 {
 		return

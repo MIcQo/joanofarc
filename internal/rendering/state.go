@@ -201,8 +201,10 @@ func UploadTexture(dev platform.RenderDevice, tex *resources.Texture, clamp, nea
 		}
 	}
 	if up.Format != platform.TexRGBA8 {
-		if rgba, err := tex.RGBA(); err == nil {
-			up.FallbackRGBA = rgba.Pix
+		if cap, ok := dev.(interface{ SupportsS3TC() bool }); !ok || !cap.SupportsS3TC() {
+			if rgba, err := tex.RGBA(); err == nil {
+				up.FallbackRGBA = rgba.Pix
+			}
 		}
 	}
 	return dev.CreateTexture2D(up)

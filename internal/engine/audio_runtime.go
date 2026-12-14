@@ -413,8 +413,8 @@ func (a *AudioRuntime) syncShotSounds(shots []*shot) {
 	}
 	live := make(map[*shot]bool, len(shots))
 	for _, sh := range shots {
-		if sh == nil || sh.dead {
-			continue
+		if sh == nil || sh.dead || sh.noBody {
+			continue // restored record: only the launch 0x5133E0 starts the voice (0x494810)
 		}
 		live[sh] = true
 		if sh.fam != physics.FamPROJ && sh.fam != physics.FamEXPL {

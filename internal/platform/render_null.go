@@ -161,6 +161,10 @@ func (n *NullRenderDevice) CreateTexture2D(up TextureUpload) TextureID {
 	return id
 }
 
+// SupportsS3TC reports that the null device accepts compressed DXT uploads
+// directly without needing a CPU-decompressed RGBA fallback.
+func (n *NullRenderDevice) SupportsS3TC() bool { return true }
+
 // UpdateTexture2D records the streamed level-0 pixels (TextureUpdates counts
 // calls, Textures[id].Mips[0] holds the latest data).
 func (n *NullRenderDevice) UpdateTexture2D(id TextureID, width, height int, rgba []byte) {

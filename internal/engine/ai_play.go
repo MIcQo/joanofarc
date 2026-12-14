@@ -632,16 +632,27 @@ func (rt *aiRuntime) preemptState(en *aiEnt) ai.PreemptState {
 	return s
 }
 
-// cancelRunning is 0x4BB660: the running order is dropped and the unit stops.
+// cancelRunning is 0x4BB660: the running order's cancel body runs (nits.go
+// cancelBody: 13, 0x16 and the full 0x4C1670 / 0x4C17A0 bodies of 7 / 8 /
+// 9), the order is dropped and the unit stops; for 7 / 8 / 9 the stop is the
+// body's own path clear 0x422F10, which 0x4C1670 may skip.
 func (rt *aiRuntime) cancelRunning(en *aiEnt) {
 	if en.cur == nil {
 		return
 	}
+	rt.cancelBody(en)
 	rt.cb.endAttack(en.rec)
 	rt.cb.setGuard(en.rec, false)
-	rt.stopWalk(en)
+	move := isMoveOrder(en.cur.ID)
+	if !move {
+		rt.stopWalk(en)
+	}
+	act := en.action
 	en.queue.Remove(en.cur.ID)
 	en.cur, en.started, en.attacking, en.action, en.walking = nil, false, false, aiActionIdle, false
+	if move {
+		en.action = act // the body's idle request stands
+	}
 }
 
 // onKnockdown is 0x509000's "+0x2DF <<= 1".
@@ -660,8 +671,6 @@ func (rt *aiRuntime) AtkChance(u int) int          { return rules.AtkChance(rt.g
 func (rt *aiRuntime) AtkSeed(u int) int            { return rt.get(u).seed }
 func (rt *aiRuntime) SetAtkSeed(u, v int)          { rt.get(u).seed = v }
 func (rt *aiRuntime) DefChance(u int) int          { return rt.cb.DefChance }
-func (rt *aiRuntime) TerrainBlocked(u, t int) bool { return false }
-func (rt *aiRuntime) HeroGateRecno114(u int) int   { return 0 }
 func (rt *aiRuntime) CanDownAttack(u int) bool {
 	cu := rt.cb.get(u)
 	return cu != nil && rt.cb.clip(cu, "DOWNATK") != nil // 0x652AA0 [H: row exists]
@@ -709,8 +718,6 @@ func (rt *aiRuntime) RefillEnergy(u int) {
 		rt.cb.syncRecord(cu)
 	}
 }
-func (rt *aiRuntime) NearestHostileProjectile(u, r int) int { return 0 }
-func (rt *aiRuntime) AimError(u, e int) float32             { return 0 }
 
 // PlaceReached is is_unit_inside_place 0x653F30 [C i59 Q1]: valid place, valid
 // unit (dead ones still in the table count), position inside the inclusive
@@ -730,7 +737,6 @@ func (rt *aiRuntime) SetUnitDead(u int) {
 		en.dead = true
 	}
 }
-func (rt *aiRuntime) BigReach(u int) bool { return false }
 
 // CutSceneActive is 0x4301C0: the cut-scene control byte ctl+0x744
 // (WorldState.Cut.Active, set_cut_scene_flag / start_cut_scene) [C: h3 Type
@@ -842,11 +848,18 @@ func (rt *aiRuntime) tick(dtMs int) {
 		}
 		rt.stepShot(en) // the 0x7C7AB0 shot chain runs from the action state
 		rt.landLatch(en)
-		if rt.cb.busy(rec) { // executors abort while hit/down/standing up
+		if rt.cb.busy(rec) {
 			en.airborne = false // the hit/knock/die request clears +0x213 [C: i53]
+		}
+		if orderGateAction(rt.cb.actionOf(rec)) {
+			// 0x4BAF80 (dis 0x4BAFE5-0x4BB02D): in 0x40-0x42, 0x3C, 0x29 or
+			// 0x4E no executor runs; the running order is kept (its deadline
+			// is its executor's, tested once the pause ends) and only the
+			// pending queue entries expire (0x4BAEE0 loop).
 			if en.cur != nil {
-				en.queue.Remove(en.cur.ID)
-				en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
+				en.queue.ExpireKeep(rt.clock, en.cur.ID)
+			} else {
+				en.queue.Expire(rt.clock)
 			}
 			// The think cadence 0x49D810 still runs: the melee preamble's
 			// hit test (an IDLE task with p1 0 ends when hit) needs it [C].
@@ -928,7 +941,7 @@ func (rt *aiRuntime) playIdle(en *aiEnt) {
 		if i2 == 0 && i3 == 0 {
 			i2, i3 = defIdle2Ch, defIdle3Ch
 		}
-		switch animation.IdleVariant(rt.rng.Float32(), i2, i3) {
+		switch animation.IdleVariant(rt.rand01(), i2, i3) {
 		case 2:
 			if v := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "IDLE2"}); v != nil {
 				act = v
@@ -1044,7 +1057,12 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 	if !ok {
 		if en.cur != nil { // expired
 			id := en.cur.ID
+			rt.orderEndBody(en, *en.cur) // the deadline end 0x4C1670 / 0x4C17A0
+			act := en.action
 			en.cur, en.started, en.attacking, en.action = nil, false, false, aiActionIdle
+			if isMoveOrder(id) {
+				en.action = act // the body's idle request stands
+			}
 			rt.expired(en, id)
 		}
 		return
@@ -1058,6 +1076,12 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 		} else {
 			rt.cancelRunning(en)
 		}
+	}
+	if en.cur != nil && en.cur.ID != h.ID && !en.queue.Has(en.cur.ID) {
+		// The running order left the queue by its deadline (Expire) while
+		// another waits: its executor's deadline end runs (0x4C1670 for 7 / 8,
+		// 0x4C17A0 for 9: the +0x3C9 clears).
+		rt.orderEndBody(en, *en.cur)
 	}
 	if en.cur == nil || en.cur.ID != h.ID {
 		o := h
@@ -1276,6 +1300,25 @@ var shiftClip = map[int]string{rules.ActionMoveL: "MOVE_L", rules.ActionMoveR: "
 // missing. The p3 counter (+0x2A) belongs to the mounted branch (0x49) only.
 func (rt *aiRuntime) comboChain(en *aiEnt, o *ai.Order) {
 	a := en.act
+	// 0x4BBF20 l.31-39 / l.130-141: a knock-down (0x40 / 0x41 / 0x42 / 0x3C
+	// / 0x29 / 0x4E) or a special attack (0x22, 0x1E-0x21) ends the order
+	// (+0x1D = 0, no idle request); a hit reaction 0x23-0x28 holds it until
+	// its deadline (+0x3A < clock) ends it; 0x2A or a dead unit (0x42D0E0)
+	// ends it.
+	switch act := rt.unitAction(en); act {
+	case 0x40, 0x41, 0x42, 0x3C, 0x29, 0x4E, 0x22, 0x1E, 0x1F, 0x20, 0x21, 0x2A:
+		rt.clearOrder(en)
+		return
+	case 0x23, 0x24, 0x25, 0x26, 0x27, 0x28:
+		if o.Deadline < rt.clock {
+			rt.clearOrder(en)
+		}
+		return
+	}
+	if en.dead {
+		rt.clearOrder(en)
+		return
+	}
 	row := func(n int) *animation.Action {
 		return clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: en.comboStr[:n]})
 	}
@@ -1360,6 +1403,10 @@ func (rt *aiRuntime) block(en *aiEnt, o *ai.Order) {
 // walk path-finds toward the order's goal and completes on arrival.
 func (rt *aiRuntime) walk(en *aiEnt, o *ai.Order) {
 	a := en.act
+	if o.ID == ai.OrderMoveToTarget || o.ID == ai.OrderMoveToRelative {
+		rt.moveToTarget(en, o)
+		return
+	}
 	var goal [3]float32
 	stop := float32(40)
 	switch o.ID {
@@ -1403,6 +1450,70 @@ func (rt *aiRuntime) walk(en *aiEnt, o *ai.Order) {
 		return
 	}
 	rt.keepShare(en, o, st)
+}
+
+// moveToTarget is MOVE_TO_TARGET 7 / MOVE_TO_RELATIVE 8, 0x4BFA10 (goal =
+// p1..p3, plus the unit position for 8, 0x4BAF80) [C dq 0x4BFA10, i67 Q3b].
+// The deadline end (+0x3A < clock -> 0x4C1670) is the queue's (execute).
+// Only while 0x508AB0 holds (moveReady):
+//   - arrival: planar d² <= REACH_DT², (2·REACH_DT)² for a rider, a class-8
+//     unit or distance class +0x22 >= 2 (reach) -> 0x4C1670 (orderEndBody);
+//   - +0x3C9 = the 4th parameter (+0x2E) when non-zero, then 0x505DD0;
+//     status 3 keeps the order (only the share flag rule applies).
+//
+// The hit / knock / die test at its top is unreachable: 0x4BAF80 runs no
+// executor in those actions (tick, orderGateAction).
+func (rt *aiRuntime) moveToTarget(en *aiEnt, o *ai.Order) {
+	if !rt.moveReady(en) {
+		return
+	}
+	a := en.act
+	var goal [3]float32
+	if o.ID == ai.OrderMoveToTarget {
+		org := rt.ps.mp.stage.Origin
+		goal = [3]float32{float32(o.P[0]) - org[0], float32(o.P[1]) - org[1], float32(o.P[2])}
+	} else {
+		goal = [3]float32{a.pos[0] + float32(o.P[0]), a.pos[1] + float32(o.P[1]), a.pos[2] + float32(o.P[2])}
+	}
+	// The radius test reads the stored distance class +0x22 (storeDistClasses,
+	// dist_class.go): REACH_DT for a unit on foot, not class 8 and +0x22 < 2,
+	// else 2·REACH_DT (dis 0x4BFA10 l.33-45).
+	reach := float32(reachDT)
+	if (rt.ps != nil && rt.ps.mountOf(en.rec) != 0) || en.class == rules.ClassSiege || rt.storedDistClass(en) >= 2 {
+		reach = 2 * reachDT
+	}
+	if sqDist2(goal[0], goal[1], a.pos[0], a.pos[1]) <= reach*reach {
+		rt.orderEndBody(en, *o) // 0x4C1670
+		rt.clearOrder(en)
+		return
+	}
+	if o.P[3] != 0 && rt.ps != nil {
+		rt.ps.setUnitTrackID(en.rec, o.P[3]) // +0x3C9 = order +0x2E before 0x505DD0
+	}
+	replan := !en.started || a.mover == nil
+	if replan {
+		en.started = true
+		en.goal = goal
+	}
+	rt.keepShare(en, o, rt.pathRequest(en, o, goal, replan))
+	if a.mover != nil {
+		en.action = aiActionIdle // the walk: the port has no walk action id (moveReady)
+	}
+}
+
+// isMoveOrder: orders 7 / 8 / 9, whose ends are the full bodies 0x4C1670 /
+// 0x4C17A0 (orderEndBody, idle request included).
+func isMoveOrder(id int) bool {
+	return id == ai.OrderMoveToTarget || id == ai.OrderMoveToRelative || id == ai.OrderMoveOnTrack
+}
+
+// clearOrder clears the running order (+0x1D = 0) and nothing else: no idle
+// request, the unit's action and combat state (swing, guard) stay. Used after
+// the end bodies of 7 / 8 / 9 and for the silent ends of 0x4BBF20.
+func (rt *aiRuntime) clearOrder(en *aiEnt) {
+	rt.Executed[en.cur.ID]++
+	en.queue.Remove(en.cur.ID)
+	en.cur, en.started, en.attacking, en.walking = nil, false, false, false
 }
 
 // approachEnemy is APPROACH_ENEMY 0x4BD420 [C: i53; dis 0x4BD5D2-0x4BD6A6].
@@ -1529,21 +1640,11 @@ func (rt *aiRuntime) onTaskSet(u, task int) {
 }
 
 // cancelOrders is 0x528300: the unit's order queue and running order are
-// dropped.
+// dropped. 0x528300 does not call 0x4BB660 (its callees are 0x428B70,
+// 0x41B3C0 and 0x4E4520), so no cancel body runs; callers that also run
+// 0x4BB660 use interruptOrders.
 func (rt *aiRuntime) cancelOrders(rec int) {
 	if en, ok := rt.ents[rec]; ok {
-		if en.cur != nil && rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.ents != nil {
-			if u, ok := rt.ps.mp.ents.Units.Get(int32(rec)); ok {
-				orderCancelBody(u.Raw[:], en.cur.ID) // nits.go
-			}
-			// Order 13 (ApproachItem): the wait counter lives in the detour
-			// state, +0x3F6 = +0x3FA is its MoveRequested.
-			if rt.paths != nil && en.cur.ID == orderCancelWait {
-				if st := rt.paths.units[int32(rec)]; st != nil {
-					st.d.MoveRequested()
-				}
-			}
-		}
 		en.queue.Clear()
 		en.cur, en.started = nil, false
 	}
@@ -1561,6 +1662,16 @@ func (rt *aiRuntime) scriptGiveOrder(u, id int, p [7]int) {
 	ai.Issue(rt, u, id, p[0], p[1] != 0, p[2], p[3], p[4], p[5], p[6])
 }
 
+// interruptOrders is 0x528300 together with the order cancel 0x4BB660 of the
+// running order (cancelBody), as 0x6618F0, 0x432300, 0x4404C0, 0x4E8500,
+// 0x6B8AF0 and the crew release of 0x7C6240 (l.172-175, 254-257) do.
+func (rt *aiRuntime) interruptOrders(rec int) {
+	if en, ok := rt.ents[rec]; ok {
+		rt.cancelBody(en)
+	}
+	rt.cancelOrders(rec)
+}
+
 // stopAllOrder is stop_all_order 0x6618F0: a running order is cancelled
 // (0x4BB660: attack and guard end, cancel body), the queue freed and the unit
 // stopped (0x422F10, no idle request) [C: dq 0x6618F0].
@@ -1574,7 +1685,7 @@ func (rt *aiRuntime) stopAllOrder(u int) {
 		rt.cb.endAttack(en.rec)
 		rt.cb.setGuard(en.rec, false)
 	}
-	rt.cancelOrders(u)
+	rt.interruptOrders(u) // 0x4BB660 (0x66194B)
 	en.attacking, en.action, en.walking = false, aiActionIdle, false
 	rt.stopWalk(en)
 }

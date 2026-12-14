@@ -221,7 +221,9 @@ func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 	putU16(u.Raw[:], unitOffBribeFlag, 2)
 	u.SyncFromRaw()
 	ps.bribeJoin(t, u, h.Recno)
-	if ps.cb.cancelOrders != nil {
+	if ps.ai != nil {
+		ps.ai.interruptOrders(t) // 0x528300, then 0x4BB660 on a running order (0x4E8500 l.96-99)
+	} else if ps.cb.cancelOrders != nil {
 		ps.cb.cancelOrders(t)
 	}
 	st.Bribed++

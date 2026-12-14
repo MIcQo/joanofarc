@@ -69,7 +69,14 @@ type combatSim struct {
 	addUnit func(int, *missionActor, resources.UnitDef, bool, int16)
 	hero    int
 	shots   []*shot
-	local   *world.World // stage-local physics world for knock-back
+	// shotSlots is the recno space of throw_item_array 0xA48500 (0x5857A0
+	// LIFO reuse) for the live shots; see shot_slots.go.
+	shotSlots shotSlotArray
+	// sysClock is the engine clock whose GameTimeMS is the game clock
+	// DAT_00A500BA (sys+0x32, seeded with timeGetTime, never 0 [C 0x499960])
+	// that the launch 0x5133E0 stamps into record +0x14.
+	sysClock *Clock
+	local    *world.World // stage-local physics world for knock-back
 
 	// T2 kill handler: constants, game type (DAT_00A58FA7, 2 = skip rule),
 	// the hero hit-combo counter (DAT_00A5BA62) and the hooks below.
@@ -209,9 +216,18 @@ type cunit struct {
 type shot struct {
 	pr      *physics.Projectile
 	shooter int
-	origin  [3]float32
-	dead    bool
-	fam     int // projectile family (physics.FamARW..FamCAN; shot_hits.go)
+	// recno is the shot's throw_item_array slot (shot_slots.go), 1-based;
+	// launch the game clock at launch (record +0x14).
+	recno  int32
+	launch uint32
+	// noBody marks a record restored from a save: 0x482E00 zeroes its body
+	// pointer, so it never moves and the next 0x4913C0 sweep deletes it if
+	// launched; raw keeps the loaded record for a re-save (shot_slots.go).
+	noBody bool
+	raw    *[savecompat.ThrowItemSize]byte
+	origin [3]float32
+	dead   bool
+	fam    int // projectile family (physics.FamARW..FamCAN; shot_hits.go)
 	// model is the ammo item's flight model name (shot_draw.go), "" for none.
 	model string
 	// dir is the launch velocity: families 0, 3, 4, 5 keep this orientation
@@ -245,7 +261,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	}
 	items, _ := resources.LoadItems(e.FS)
 	cb := &combatSim{
-		ps: ps, rng: e.RNG.Sim, units: map[int]*cunit{}, hero: int(ps.recno), AIDifficul: 1, diffD: 1,
+		ps: ps, rng: e.RNG.Sim, units: map[int]*cunit{}, hero: int(ps.recno), AIDifficul: 1, diffD: 1, sysClock: e.Clock,
 		local: &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}},
 	}
 	cb.dc = rules.DamageConsts{
@@ -1196,7 +1212,7 @@ func (cb *combatSim) launchArrow(s *cunit, to [3]float32) {
 	l := physics.ArrowLaunch(prm, from, to)
 	pr := physics.NewProjectile("ARW", prm, from, l)
 	sh := &shot{pr: pr, shooter: s.rec, origin: cb.pos(s), model: cb.shotModelName(s), dir: pr.Velocity}
-	cb.shots = append(cb.shots, sh)
+	cb.addShot(sh)
 	cb.Shots++
 	if s.hero {
 		cb.useAmmo(s) // 0x497490(1): only the controlled hero's shots use up the ammo
@@ -1215,15 +1231,25 @@ func (cb *combatSim) stepShots(dt int) {
 		}
 		return nav.GroundHeight(x, y, 1e4), true
 	}
+	// The sweep 0x4913C0 runs in the world update after the unit loop
+	// 0x51E280 (AI think and launches) and before the physics step 0x6AD660
+	// [C FACTS i5 Q8, i56 Q5]. For each launched record (+0x14 != 0), from the
+	// top recno down, it deletes one that is finished (+0x24, set by 0x4E6FB0
+	// on a contact in the previous physics step), whose body is gone (a
+	// record restored from a save), that came to rest (body +0x298) or that
+	// is past its lifetime (+0x26 == 0 in the port: no record stays stuck in
+	// a target) [C i40 5.1]. A record never launched is skipped and keeps its
+	// slot. So a shot that hit or landed stays in its slot until this sweep in
+	// the next frame, and a landed one stays visible to 0x467C30 until then.
+	cb.dropShots(func(s *shot) bool {
+		return s.launch != 0 && (s.dead || s.noBody || s.pr.Landed || s.pr.Swept())
+	})
+	// Physics 0x6AD660 -> 0x6A8060 for the records left.
 	for _, sh := range cb.shots {
-		if sh.dead {
+		if sh.dead || sh.noBody || sh.pr.Landed || sh.pr.Swept() {
 			continue
 		}
 		from, to := sh.pr.Step(int32(dt), ground)
-		if sh.pr.Removed && from == to { // swept (beyond DL or past TL) before the step
-			sh.dead = true
-			continue
-		}
 		bestT, best := float32(2), (*cunit)(nil)
 		for _, rec := range cb.order {
 			v := cb.units[rec]
@@ -1234,6 +1260,9 @@ func (cb *combatSim) stepShots(dt int) {
 				bestT, best = t, v
 			}
 		}
+		// A contact finishes the record (0x4E6FB0: the flight item, sound and
+		// trail are released at once, +0x08 = 0, so 0x467C30 no longer sees
+		// it); the slot is freed by the next sweep.
 		if cb.shotStructure(sh, from, to, bestT) { // a structure nearer than any unit (shot_hits.go)
 			sh.dead = true
 			continue
@@ -1243,26 +1272,21 @@ func (cb *combatSim) stepShots(dt int) {
 			sh.dead = true
 			continue
 		}
-		if sh.pr.Removed { // swept inside the step after flying the returned segment
-			sh.dead = true
-			continue
-		}
 		if sh.pr.Landed {
-			cb.shotLanded(sh, to)
-			sh.dead = true
+			cb.shotLanded(sh, to) // at rest: deleted by the next sweep
 		}
 	}
-	keep := cb.shots[:0]
-	for _, s := range cb.shots {
-		if !s.dead {
-			keep = append(keep, s)
-		}
-	}
-	cb.shots = keep
 }
 
 func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	a := cb.units[sh.shooter]
+	if a == nil {
+		// 0x514C40 l.40-45: the attacker +0x2A has no record (0x428B70), so
+		// the record is finished (0x4E6FB0) before any event: no deflect draw.
+		// 0x6A8060 l.468 applies its pass-through filter only for a valid
+		// attacker, so a gone attacker's arrow stops on any unit it touches.
+		return
+	}
 	if cb.hitRefused(v) {
 		return
 	}
@@ -1274,7 +1298,7 @@ func (cb *combatSim) arrowHit(sh *shot, v *cunit) {
 	}
 	// 0x5051E0 gates: 0x5094D0(victim, shooter) must hold (no friendly fire,
 	// nation-0 shooters cannot hurt anyone); the arrow is consumed regardless.
-	if a == nil || !cb.hostile(v, a) || rules.UntouchableAction(v.action) || rules.InDownState(v.action) || rules.Invulnerable(v.invinc, 0) { // arrows never hit a downed unit [C i4 step 5]
+	if !cb.hostile(v, a) || rules.UntouchableAction(v.action) || rules.InDownState(v.action) || rules.Invulnerable(v.invinc, 0) { // arrows never hit a downed unit [C i4 step 5]
 		return
 	}
 	rel := cb.relAngle(v, a)

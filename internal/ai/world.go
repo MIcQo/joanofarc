@@ -58,24 +58,28 @@ type World interface {
 	SetAtkSeed(u, v int)
 	// 0x512070: BLOCKPER * difficulty factor (i38); the engine supplies it (combat_play.go).
 	DefChance(u int) int
-	EnemyAttackingMe(u, e int) bool          // 0x651430
-	TerrainBlocked(u, t int) bool            // 0x5130A0
-	HostileToHero(u int) bool                // 0x5094D0 vs main character
-	HeroAlive(u int) bool                    // hero exists, alive and is not u
-	HeroGateRecno114(u int) int              // unit +0x114
-	CanDownAttack(u int) bool                // 0x652AA0
-	DownedEnemyNear(u int) bool              // 0x652820
-	CanEnergyAttack(u int) bool              // 0x652C10
-	CanRush(u int) bool                      // 0x652B00
-	RefillEnergy(u int)                      // 0x523700
-	ScenarioIndex() int                      // DAT_A58FA7: the campaign mission number 1..8
-	NearestHostileProjectile(u, rng int) int // 0x467C30
-	AimError(u, e int) float32               // 0x652F80 (degrees)
+	EnemyAttackingMe(u, e int) bool // 0x651430
+	TerrainBlocked(u, t int) bool   // 0x5130A0
+	HostileToHero(u int) bool       // 0x5094D0 vs main character
+	HeroAlive(u int) bool           // hero exists, alive and is not u
+	HeroGateRecno114(u int) int     // u's own i32 +0x114 (0x53ABD0 hero gate)
+	CanDownAttack(u int) bool       // 0x652AA0
+	DownedEnemyNear(u int) bool     // 0x652820
+	CanEnergyAttack(u int) bool     // 0x652C10
+	CanRush(u int) bool             // 0x652B00
+	RefillEnergy(u int)             // 0x523700
+	ScenarioIndex() int             // DAT_A58FA7: the campaign mission number 1..8
+	// NearestHostileProjectile is 0x467C30("E", rng): the nearest flight
+	// item within rng shot by a hostile living shooter (only by u's target
+	// when u has one); 0 none. The id is for RotationToProjectile.
+	NearestHostileProjectile(u, rng int) int
+	RotationToProjectile(u, p int) int // 0x653000 on that flight item (TURN argument)
+	AimError(u, e int) float32         // 0x652F80: trunc relative angle to e (degrees), 0 when either is gone
 
 	PlaceReached(place, u int) bool   // 0x653F30 (RETREAT arrival)
 	SetUnitDead(u int)                // 0x656410 (RETREAT end)
 	TargetGone(t int, item bool) bool // unit: 0x428B70 / 0x65C8D0; item: 0x425D50 (no item record)
-	BigReach(u int) bool              // 0x430190 hero/mounted, or unit +0x22 > 1 (RTS_MOVE_TO x5 radius)
+	BigReach(u int) bool              // 0x430190 mounted (+0x1E2), or unit +0x22 > 1 (RTS_MOVE_TO x5 radius)
 
 	// Cut scene.
 	CutSceneActive() bool            // 0x4301C0 byte +0x744

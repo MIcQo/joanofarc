@@ -302,6 +302,21 @@ func (m *Mover) PlanList() (start [3]float32, nodes [][3]float32) {
 // FollowRoute starts a world route (goal-first, as returned by FindPath).
 func (m *Mover) FollowRoute(r *world.Route) { m.Follow(r.Walk()) }
 
+// PlanCount is the planned node count of the list (0x66E8A0 on unit +0x432):
+// every planned node, passed ones included; 0 once arrived (the walker
+// clears the list at its end) [C i68 Q1].
+func (m *Mover) PlanCount() int {
+	if m.Arrived() {
+		return 0
+	}
+	return len(m.path) - m.first
+}
+
+// Passed is the walker node index unit +0x3E6: the planned nodes reached so
+// far (0x52DAA0 l.417-482 increments it per node reached and zeroes it at
+// the list end) [C i68 Q1, i69 Q6].
+func (m *Mover) Passed() int { return m.next - m.first }
+
 // Arrived reports whether the route is finished.
 func (m *Mover) Arrived() bool { return m.next >= len(m.path) }
 

@@ -143,7 +143,7 @@ func (cb *combatSim) launchShot(s *cunit, fam int, to [3]float32) bool {
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.Solve(name, prm, from, to)
 	pr := physics.NewProjectile(name, prm, from, l)
-	cb.shots = append(cb.shots, &shot{pr: pr, shooter: s.rec, origin: cb.pos(s), fam: fam, model: cb.shotModelName(s), dir: pr.Velocity})
+	cb.addShot(&shot{pr: pr, shooter: s.rec, origin: cb.pos(s), fam: fam, model: cb.shotModelName(s), dir: pr.Velocity})
 	cb.Shots++
 	return true
 }
@@ -175,7 +175,7 @@ func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32, limit float32)
 	}
 	set := cb.structs
 	a := cb.units[sh.shooter]
-	if set == nil || a == nil {
+	if set == nil {
 		return false
 	}
 	var best *structure.Structure
@@ -190,6 +190,9 @@ func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32, limit float32)
 	}
 	if best == nil {
 		return false
+	}
+	if a == nil {
+		return true // 0x514C40: attacker +0x2A gone (0x428B70): the record is finished (0x4E6FB0), no event
 	}
 	hit := cb.structWorld([3]float32{from[0] + (to[0]-from[0])*bestT, from[1] + (to[1]-from[1])*bestT, from[2] + (to[2]-from[2])*bestT})
 	ev := structure.Event{Kind: kind, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: hit}

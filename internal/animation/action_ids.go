@@ -28,6 +28,9 @@ var actionNames = map[string]int{
 	"CA_WALK": 0x6A,
 }
 
+// ActionNames returns the action-name -> id table (read only).
+func ActionNames() map[string]int { return actionNames }
+
 // ActionID maps an action name (the MOVEMENT column, 0x415820) to its id.
 // The original compares case-sensitively; this accepts any case. ok is false
 // for names outside the table.

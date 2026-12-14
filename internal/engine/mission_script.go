@@ -283,7 +283,11 @@ func (ps *playSession) removeMissionActor(a *missionActor) {
 	a.drawn = false
 	delete(ps.cb.units, recno)
 	ps.cb.order = slices.DeleteFunc(ps.cb.order, func(rec int) bool { return rec == recno })
-	ps.cb.shots = slices.DeleteFunc(ps.cb.shots, func(s *shot) bool { return s.shooter == recno })
+	// The unit's shots in flight stay: no unit delete touches throw_item_array
+	// (its only deleters are 0x4913C0, 0x44CDD0 node unload and 0x4E9F10 clear
+	// all); a record whose attacker +0x2A is gone is finished on its first
+	// contact without an event (0x514C40 l.40-45, 0x4E6FB0) and skipped by
+	// 0x467C30 (0x428B70).
 	if ps.ai != nil {
 		delete(ps.ai.ents, recno)
 		ps.ai.order = slices.DeleteFunc(ps.ai.order, func(rec int) bool { return rec == recno })

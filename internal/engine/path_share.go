@@ -255,10 +255,10 @@ func leggedPlanStart(wx, wy float32) [3]float32 {
 }
 
 // onTrack is the +0x3C9 test of step 6: exactly unit +0x3C9 != 0 (track id),
-// no task or node +0x5C test [C i67 Q3b]. The port writes it from the script
-// built-ins and MOVE_ON_TRACK only; the order 7/8 4th parameter store, the
-// clear at order end / interrupt and the clear on hit / knock / die actions are
-// not ported yet [C gaps, i67], so it is true only for assigned tracks.
+// no task or node +0x5C test [C i67 Q3b]. Writers: the script built-ins
+// (set_unit_track, the curr_task leader copy), MOVE_ON_TRACK (p1) and orders
+// 7 / 8 (the 4th parameter, ai_play.go walk); clears: the 7 / 8 / 9 end and
+// cancel bodies 0x4C1670 / 0x4C17A0 (nits.go orderEndBody).
 func (rt *aiRuntime) onTrack(en *aiEnt) bool {
 	return rt.ps != nil && rt.ps.unitTrackID(en.rec) != 0
 }

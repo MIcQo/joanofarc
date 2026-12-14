@@ -79,6 +79,10 @@ type saveSession struct {
 	// (ctl+0xC4 MOUNTED, +0xC5 radians, +0xC9 degrees); nil headless.
 	ride    func() savecompat.ControllerView
 	setRide func(savecompat.ControllerView)
+	// throwsOut / throwsIn connect section 12 to the live shots (shot_slots.go);
+	// nil headless, where the entity array is saved as loaded.
+	throwsOut func() *savecompat.ThrowItemArraySnapshot
+	throwsIn  func(*entities.WorldEntities)
 
 	profile   savecompat.ProfileView
 	listB     []uint16               // profile list B copied into B at mission start (list A: unitsHost.UniqueGot)
@@ -357,6 +361,17 @@ func exportThrows(a *entities.SlotArray[entities.Projectile]) *savecompat.ThrowI
 	return out
 }
 
+// throwArray is the section 12 source: the live shots when a play session is
+// attached, else the entity array.
+func (s *saveSession) throwArray(ents *entities.WorldEntities) *savecompat.ThrowItemArraySnapshot {
+	if s.throwsOut != nil {
+		if t := s.throwsOut(); t != nil {
+			return t
+		}
+	}
+	return exportThrows(ents.Projectiles)
+}
+
 func importThrows(s *savecompat.ThrowItemArraySnapshot) *entities.SlotArray[entities.Projectile] {
 	slots := make([]entities.SlotEntry[entities.Projectile], len(s.Slots))
 	for i, sl := range s.Slots {
@@ -611,7 +626,7 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 		World:    s.worldSource(),
 		Battle:   bv,
 		Nations:  snaps.Nations, Facilities: snaps.Facilities, Items: snaps.Items, Units: snaps.Units,
-		Places: exportPlaces(ents.Places, ents.Units), Throws: exportThrows(ents.Projectiles),
+		Places: exportPlaces(ents.Places, ents.Units), Throws: s.throwArray(ents),
 		Profile:    s.profile,
 		Controller: s.controllerView(),
 		Light:      s.lightView(minute, int64(max(0, clock-ws.Misc.RealStart))), Hud: s.objectives(clock),
@@ -819,6 +834,9 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	}
 	loaded.Difficulty = m.ents.Difficulty
 	*m.ents = *loaded
+	if s.throwsIn != nil {
+		s.throwsIn(m.ents) // section 12 records become the live shots (shot_slots.go)
+	}
 	m.synced = nil
 	rep.Units, rep.Items = m.ents.Units.LiveCount(), m.ents.Items.LiveCount()
 	clear(m.changes)

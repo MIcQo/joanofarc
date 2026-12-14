@@ -295,9 +295,6 @@ func (cb *combatSim) arrowStructure(sh *shot, from, to [3]float32, limit float32
 		return false
 	}
 	a := cb.units[sh.shooter]
-	if a == nil {
-		return false
-	}
 	var best *structure.Structure
 	bestT := limit
 	for _, s := range set.All() {
@@ -319,6 +316,9 @@ func (cb *combatSim) arrowStructure(sh *shot, from, to [3]float32, limit float32
 	}
 	if best == nil {
 		return false
+	}
+	if a == nil {
+		return true // 0x514C40: attacker +0x2A gone (0x428B70): the record is finished (0x4E6FB0), no event
 	}
 	set.Clock, set.HeroNation = cb.clock, cb.structHeroNation()
 	r := set.Post(best, structure.Event{Kind: structure.EvArrow, Sub: 1, Att: cb.structAttacker(a, 0, nil), Pos: to})

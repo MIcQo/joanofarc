@@ -417,7 +417,7 @@ func (ps *playSession) rtsExitReset() {
 	const orderOff, orderLen, savedOff = 0x2A5, 0x19, 0x2BE
 	u.Raw[0x102], u.Raw[0x103], u.Raw[0x23F] = 0, 0, 0
 	if ps.ai != nil {
-		ps.ai.cancelOrders(int(rec))
+		ps.ai.interruptOrders(int(rec)) // 0x4BB660 (0x4404C0)
 	}
 	copy(u.Raw[savedOff:savedOff+orderLen], u.Raw[orderOff:orderOff+orderLen])
 	clear(u.Raw[orderOff : orderOff+orderLen])
@@ -428,7 +428,7 @@ func (ps *playSession) rtsExitReset() {
 				continue
 			}
 			if ps.ai != nil {
-				ps.ai.cancelOrders(m)
+				ps.ai.interruptOrders(m) // 0x4BB660 (0x4404C0)
 			}
 			clear(mu.Raw[orderOff : orderOff+orderLen])
 			mu.SyncFromRaw()
@@ -510,6 +510,7 @@ func (ps *playSession) tick(dtMs int) {
 		ps.pv.syncDayLight(nil)
 	}
 	ps.Ticks++
+	ps.storeDistClasses() // 0x51E280: unit +0x22 = 0x508880() before each unit's think
 	if ps.ai != nil {
 		ps.ai.tick(dtMs)
 	}

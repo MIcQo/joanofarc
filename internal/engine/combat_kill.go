@@ -300,7 +300,9 @@ func (cb *combatSim) crewCascade(v *cunit, vr *entities.Unit, killer *cunit) {
 		wrI32(cr.Raw[:], unitOffAttEngine, 0)
 		wrI32(cr.Raw[:], unitOffAttIndex, 0)
 		wrI32(cr.Raw[:], unitOffAnimSpec, 0)
-		if cb.cancelOrders != nil {
+		if cb.ps != nil && cb.ps.ai != nil {
+			cb.ps.ai.interruptOrders(c) // 0x528300, then 0x4BB660 on a running order (0x7C6240 l.172-175, 254-257)
+		} else if cb.cancelOrders != nil {
 			cb.cancelOrders(c)
 		}
 		cu := cb.units[c]

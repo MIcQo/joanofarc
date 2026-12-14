@@ -208,7 +208,7 @@ func (ps *playSession) rebindState(target int) {
 	ws.Main[1] = target
 	ws.PlayerNation = rdI16(nu.Raw[:], 2) // DAT_00A57FAE = unit +2
 	if ps.ai != nil {
-		ps.ai.cancelOrders(target) // 0x4BB660 / 0x584580(1)
+		ps.ai.interruptOrders(target) // 0x4BB660 / 0x584580(1)
 	}
 	if !rts {
 		cur := nu.Raw[orderOff : orderOff+orderLen]
@@ -223,7 +223,7 @@ func (ps *playSession) rebindState(target int) {
 					continue
 				}
 				if ps.ai != nil {
-					ps.ai.cancelOrders(m)
+					ps.ai.interruptOrders(m) // 0x4BB660 (0x432300)
 				}
 				clear(mu.Raw[orderOff : orderOff+orderLen])
 				mu.SyncFromRaw()

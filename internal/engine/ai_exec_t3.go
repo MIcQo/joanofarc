@@ -25,7 +25,7 @@ const reachDT = physics.ReachDT
 // the hero, 30 for class-8 units or distance class >= 2; FOLLOW_FORMATION
 // (task 15) uses reachTask15. M is "mounted (0x430190) or class 8".
 func (rt *aiRuntime) reach(en *aiEnt) float32 {
-	_, last := physics.ReachRadii(physics.ReachDT, rt.reachM(en.rec, en.class), rt.distClass(en.act, en.rec == rt.hero), false)
+	_, last := physics.ReachRadii(physics.ReachDT, rt.reachM(en.rec, en.class), rt.storedDistClass(en), false)
 	return last
 }
 
@@ -41,8 +41,18 @@ func (rt *aiRuntime) reachM(rec, class int) bool {
 // reachTask15 is reach for a unit running FOLLOW_FORMATION: the last radius
 // is REACH_DT whatever the class [C: 0x52DAA0 +0x2A5 == 15].
 func (rt *aiRuntime) reachTask15(en *aiEnt) float32 {
-	_, last := physics.ReachRadii(physics.ReachDT, rt.reachM(en.rec, en.class), rt.distClass(en.act, en.rec == rt.hero), true)
+	_, last := physics.ReachRadii(physics.ReachDT, rt.reachM(en.rec, en.class), rt.storedDistClass(en), true)
 	return last
+}
+
+// storedDistClass is unit +0x22 as the executors (0x4BFA10, 0x4BFD70) and
+// the walker 0x52DAA0 read it: the class storeDistClasses wrote this tick
+// (dist_class.go); a unit without a record falls back to the live class.
+func (rt *aiRuntime) storedDistClass(en *aiEnt) int {
+	if raw := rt.recRaw(en.rec); raw != nil {
+		return rdI32(raw, unitOffDistClass)
+	}
+	return rt.distClass(en.act, en.rec == rt.hero)
 }
 
 // distClass is unit+0x22 for actor a (physics.DistanceClass to the hero).
@@ -96,13 +106,22 @@ func clipFinished(a *missionActor) bool { return a.anim == nil || a.anim.Finishe
 // replace it.
 func (rt *aiRuntime) moveTo(a *missionActor, goal [3]float32) bool {
 	if rt.moveFn != nil {
-		return rt.moveFn(a, goal)
+		if !rt.moveFn(a, goal) {
+			return false
+		}
+	} else {
+		if !rt.ps.mp.orderMove(a, goal) {
+			return false
+		}
+		rt.tuneMover(a)
+		rt.moveRequested(a, true) // 0x505DD0 after a path clear (path_block.go)
 	}
-	if !rt.ps.mp.orderMove(a, goal) {
-		return false
+	// The walker 0x52DAA0 puts a unit on a path into WALK 0x0A / RUN 0x0B
+	// (WK_DIST, i52 2); the port's walk is action 0 with a mover, so an idle
+	// request's action (setIdle) gives way and 0x508AB0 reads "not ready".
+	if en := rt.ents[int(a.recno)]; en != nil && en.action != aiActionAttack && readyAction(en.action) {
+		en.action = aiActionIdle
 	}
-	rt.tuneMover(a)
-	rt.moveRequested(a, true) // 0x505DD0 after a path clear (path_block.go)
 	return true
 }
 
@@ -187,10 +206,11 @@ func (rt *aiRuntime) endOrder(en *aiEnt) {
 }
 
 // expired is the stop of an order whose deadline ran out (the queue dropped
-// it): the T3 executors all stop the unit and return it to idle.
+// it): the T3 executors all stop the unit and return it to idle. MOVE_ON_TRACK
+// 9 ends through its body 0x4C17A0 in execute (orderEndBody) instead.
 func (rt *aiRuntime) expired(en *aiEnt, id int) {
 	switch id {
-	case ai.OrderJump, ai.OrderMove, ai.OrderMoveOnTrack, ai.OrderApproachPlace,
+	case ai.OrderJump, ai.OrderMove, ai.OrderApproachPlace,
 		ai.OrderFollowFormation, ai.OrderFollowUnit, ai.OrderSpecialMovement:
 		if en.act == nil {
 			return
@@ -316,7 +336,8 @@ func (rt *aiRuntime) trackNodes(id int) [][3]float32 {
 func (rt *aiRuntime) moveOnTrack(en *aiEnt, o *ai.Order) {
 	nodes := rt.trackNodes(o.P[0])
 	if o.P[0] == 0 || len(nodes) < 2 {
-		rt.endOrder(en)
+		rt.orderEndBody(en, *o) // 0x4C17A0 (dis 0x4BFDA7 / 0x4BFE03)
+		rt.clearOrder(en)
 		return
 	}
 	if rt.ps != nil {

@@ -16,6 +16,7 @@ import (
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/savecompat"
 	"joanofarc/internal/ui"
 	"joanofarc/internal/ui/minimap"
 )
@@ -119,6 +120,17 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 			s.rts = func() bool { return ps.rts.Active }
 		}
 		s.ride, s.setRide = ps.ctlRideView, ps.restoreCtlRide
+		s.throwsOut = func() *savecompat.ThrowItemArraySnapshot {
+			if ps.cb == nil {
+				return nil
+			}
+			return ps.cb.exportShotSlots()
+		}
+		s.throwsIn = func(ents *entities.WorldEntities) {
+			if ps.cb != nil {
+				ps.cb.loadShotSlots(ents)
+			}
+		}
 	}
 	h.save = s
 	return s

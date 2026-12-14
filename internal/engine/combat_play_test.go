@@ -25,6 +25,9 @@ func synthetic(t *testing.T) (*combatSim, *cunit, *cunit) {
 		dc: rules.DamageConsts{StrDam: 3, DexDam: 1, AmrDef: 1, MorNor: 50, FAttack: 130, FDefend: 70,
 			FallS: 800, FallE: 2400, DistP: 0.5, AmrExDef: 0.5, SieUDam: 1.5, BlockAng: 70},
 		cc: rules.CombatConsts{TFallF: 6000, VFallF: 3000, FFallR: 250, ArrFall: 25, FellDur: 2500, InvcDur: 6000, DefFall: 0.2}}
+	// The engine clock as the original starts it (timeGetTime, never 0).
+	cb.sysClock = NewClock()
+	cb.sysClock.Seed(5_000_000)
 	mk := func(rec int, nation int16, x float32, hero bool) *cunit {
 		cu := &cunit{rec: rec, hero: hero, nation: nation, hp: 50, maxH: 50, str: 7, def: 5, morale: 70, weapon: 40,
 			radius: 15, height: 78, stability: 100, anim: animation.NewAnimator(animation.NewRig(nil, 1))}

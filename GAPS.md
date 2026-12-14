@@ -428,12 +428,12 @@ Pure call-site hookups first. The code exists; only the wiring is missing.
 - [x] Delete or document the dead Go-only constants and functions (2.1 other rows); remove the stale `EffectsForClip` TODOs (5.3).
 
 Then partials to finish (the rule is in the docs):
-- [ ] AI world stubs: `TerrainBlocked` (0x5130A0 grid LOS), `NearestHostileProjectile` (0x467C30), `AimError` (0x652F80), `BigReach` / `HeroGateRecno114` (3.1 ai).
-- [ ] Unit +0x3C9 on-track writers and clears (3.1 ai).
+- [x] AI world stubs: `TerrainBlocked` (0x5130A0 grid LOS), `NearestHostileProjectile` (0x467C30), `AimError` (0x652F80), `BigReach` / `HeroGateRecno114` (3.1 ai). Note: the 3.1 wording was wrong in two places, per the disassembly: 0x467C30 filters on shots fired by the unit's own target and returns the flight item recno (`engine/ai_world_query.go`, slot recnos in `engine/shot_slots.go`), and 0x430190 has no hero test (mount +0x1E2, class 8, or stored +0x22 > 1). Open: no record stuck in a target (+0x26); a headless boot without `OriginalLoop` starts the game clock at 0, so a shot launched on the first frame is never swept.
+- [x] Unit +0x3C9 on-track writers and clears (3.1 ai). Note: the i67 Q3b "clear when the action becomes 0x40 / 0x41 / 0x42 / 0x3C / 0x29 / 0x4E" branch of 0x4BFA10 is unreachable in the original (0x4BAF80 gates the same set first, dis 0x4BAFE5-0x4BB02D), so the port pauses the executor and keeps the order and the id. End bodies 0x4C1670 / 0x4C17A0 run 0x508B90(0,1) (`engine/ai_set_idle.go`). Open: game over (`engine/hero_actions.go:289-292`) misses the hero's `rand(5)` idle draw and skips corpses (0x6B8AF0 has no death test); `stopSkid` (0x4533E0) is not reachable in live play because AI riders never get actions 0x44-0x46; the mover step is not gated in hit reactions (`engine/mission_preview.go:615`).
 - [ ] Mounted turning 0x43DAB0 with the TURN_ANG clamp and the scheme-3 +-15 deg window (3.1 combat). The K/J strafe turn at `engine/ride_play.go:137-145` still runs per 2 ms substep at the default shape rate [H]; scheme 3 is done (`engine/ride_fps.go`).
 - [ ] Critical counters +0x1B5 / +0x1B7 (3.1 combat).
 - [ ] AI seed 16-bit wrap (3.1 combat).
-- [ ] Garrison skill auto-upgrade 0x4A95A0, which also fixes the RNG stream order (3.1 ai).
+- [x] Garrison skill auto-upgrade 0x4A95A0, which also fixes the RNG stream order (3.1 ai). Includes the 0x4CD510 == 2 mode flags (+0x10C). `engine/unit_autoupgrade.go`; the uncompacted combo list of the original is kept on purpose (dis 0x4A9841).
 - [ ] Victory open 0x6E7900 side effects (3.1 script).
 - [ ] Script stubs: `drop_item_on_floor`, `get_default_weapon`, `can_rush_attack` / `can_energy_attack`, the garrison count in `enemy_exist_in_place`, the `enable_unit_physic` reader, the `change_camera` unit form, and the `end_cut_scene` slot restore (3.1 script).
 - [ ] Crew cascade weapon re-draw and DismissCrew re-equip (3.1 combat).

@@ -440,15 +440,17 @@ func groupLeader(ents *entities.WorldEntities, group int) int {
 // garrisonSpawn creates one garrison unit (0x51DFC0 + the set-up of
 // 0x467590): AI driven (+0x102 = 1), the owner place's nation, the rect
 // centre on the ground (0x467FD0 [H: the walk-mesh height when the stage
-// holds the point, else the facility z]), the facility heading, the group,
-// the level (0x523190), full HP. leader < 0 marks the garrison leader (names
-// +0x7F / +0x3D, team set-up); leader > 0 is the team a member joins. When
-// the block's order id +0x101 is set, both get that order (0x4BAC60, prio
-// +0x105, p1..p4, deadline clock + +0x11E); a member then gets the task
-// FOLLOW_UNIT (10, prio 5, p1 = +0x13C) when +0x13C is a valid unit
-// (0x4E4520 + 0x527FB0) [C: 0x467590 l.78-105, 150-181]. [PORT] not ported:
-// the skill auto-upgrade 0x4A95A0 for ranking < 4 (spends +0x12A/+0x12C,
-// draws the gameplay RNG) and the 0x4CD510 == 2 mode flags (+0x10C).
+// holds the point, else the facility z]), the facility heading, the group.
+// leader < 0 marks the garrison leader (names +0x7F / +0x3D, team set-up);
+// leader > 0 is the team a member joins. When the block's order id +0x101 is
+// set, both get that order (0x4BAC60, prio +0x105, p1..p4, deadline clock +
+// +0x11E); a member then gets the task FOLLOW_UNIT (10, prio 5, p1 = +0x13C)
+// when +0x13C is a valid unit (0x4E4520 + 0x527FB0) [C: 0x467590 l.78-105,
+// 150-181]. Then the level (0x523190), the skill auto-upgrade 0x4A95A0 when
+// ranking +0x104 < 4 (autoUpgrade, drawing the gameplay generator) and full
+// HP 0x4FE510(0x523320()). In scenario mode 2 (0x4CD510 == 2, TRAINING) the
+// dword +0x10C = 2: the leader before its order (dis 0x4677A2), a member
+// after its HP refill (dis 0x467B61).
 func (ps *playSession) garrisonSpawn(f *liveFacility, typ, level, leader int) int {
 	sc := ps.mp.script
 	nation := 0
@@ -478,20 +480,54 @@ func (ps *playSession) garrisonSpawn(f *liveFacility, typ, level, leader int) in
 		copyName(u.Raw[:], unitOffLongName, f.g.Name)
 	}
 	u.SyncFromRaw()
-	sc.SetLevel(rec, level)
-	if u, ok := sc.ents.Units.Get(int32(rec)); ok {
-		u.HP = u.MaxHP
-		u.SyncToRaw()
-	}
 	gscript.SetupGarrisonUnit(sc, rec, f.g.Group, max(leader, 0))
+	training := sc.scenarioMode() == scenarioTrainingMode // 0x4CD510() == 2
+	if leader < 0 && training {
+		garrisonModeFlags(sc.ents, rec)
+	}
 	if o := f.g.Rally; o.ID != 0 && ps.ai != nil {
 		ps.ai.postOrder(rec, ai.Order{ID: o.ID, Prio: o.Prio, P: o.P, Deadline: ps.ai.clock + uint32(o.Timeout)})
 	}
 	if leader >= 0 && f.follow != 0 && sc.ents.Units.IsLive(int32(f.follow)) && sc.unitsHost != nil {
 		sc.unitsHost.GiveTask(rec, ai.TaskFollowUnit, [5]int{5, f.follow, 0, 0, 0}, false)
 	}
+	sc.SetLevel(rec, level)
+	if u, ok := sc.ents.Units.Get(int32(rec)); ok && sc.unitsHost != nil {
+		if rdI32(u.Raw[:], entities.UnitOffTier) < 4 {
+			rnd := ps.simRand()
+			if rnd == nil {
+				rnd = sc.unitsHost.DropRand // the same stream 0xA45FA8 (stage_preview.go)
+			}
+			sc.unitsHost.autoUpgrade(u, rnd)
+		}
+		sc.unitsHost.recSetHP(u, sc.unitsHost.recMaxHP(u))
+	}
+	if leader >= 0 && training {
+		garrisonModeFlags(sc.ents, rec)
+	}
 	sc.changes[int32(rec)] = true // the next script pass creates the actor
 	return rec
+}
+
+// scenarioTrainingMode is SCENARIO_TRAINING_MODE of set_scenario_mode, the
+// value 0x4CD510 returns (FACTS: 0x65AAD0).
+const scenarioTrainingMode = 2
+
+// scenarioMode is 0x4CD510: the set_scenario_mode value of the running step
+// (0 without a script VM).
+func (m *missionScript) scenarioMode() int {
+	if m == nil || m.driver.VM == nil || m.driver.VM.State() == nil {
+		return 0
+	}
+	return m.driver.VM.State().Mode
+}
+
+// garrisonModeFlags is the 0x4CD510 == 2 store of 0x467590: dword +0x10C = 2
+// (movl $2, 0x10C(unit) on both paths, dis 0x4677A2 / 0x467B61).
+func garrisonModeFlags(ents *entities.WorldEntities, rec int) {
+	if u, ok := ents.Units.Get(int32(rec)); ok {
+		putU32(u.Raw[:], unitOff10C, 2)
+	}
 }
 
 // ---- barrack recruit (i31 4.4, i30d G3) -------------------------------------

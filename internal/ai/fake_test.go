@@ -43,6 +43,7 @@ type fakeWorld struct {
 	given      [][7]int // GiveTask calls: u, task, prio, p1, p2, p3, timeout
 	refilled   bool
 	projectile int
+	rotProj    int
 	aim        float32
 	itemClass  int
 	reached    bool
@@ -188,6 +189,7 @@ func (w *fakeWorld) RefillEnergy(u int)                    { w.refilled = true }
 func (w *fakeWorld) ScenarioIndex() int                    { return w.scenario }
 func (w *fakeWorld) NearestHostileProjectile(u, r int) int { return w.projectile }
 func (w *fakeWorld) AimError(u, e int) float32             { return w.aim }
+func (w *fakeWorld) RotationToProjectile(u, p int) int     { return w.rotProj }
 func (w *fakeWorld) PlaceReached(p, u int) bool            { return w.reached }
 func (w *fakeWorld) SetUnitDead(u int)                     { w.dead = append(w.dead, u) }
 func (w *fakeWorld) TargetGone(t int, item bool) bool      { return w.gone }
