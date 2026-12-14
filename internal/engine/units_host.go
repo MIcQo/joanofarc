@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"strings"
+	"sync"
 
 	"joanofarc/internal/ai"
 	"joanofarc/internal/entities"
@@ -25,9 +26,10 @@ import (
 type unitsHost struct {
 	WorldHost // clock, scenario/world state (world_host.go) and the Host defaults
 
-	ents   *entities.WorldEntities
-	side   gscript.SideState
-	utypes *entities.UnitTypeTable
+	ents     *entities.WorldEntities
+	side     gscript.SideState
+	utypes   *entities.UnitTypeTable
+	typeInfo []gscript.UnitTypeInfo // precomputed UnitTypeInfo indexed by unit type ID
 	// TrackIDOf resolves a unit track code (the stage .trk set).
 	TrackIDOf func(name string) int
 	// equipDirty lists units whose equipment a script changed (give_item.go).
@@ -206,18 +208,114 @@ func (h *unitsHost) levelTable() *entities.LevelTable {
 // nationSlots are the nation slots the missions use (world.NationForKingdom).
 var nationSlots = map[string]int{"ENGLISH": 1, "FRENCH": 2, "MERCEN": 3}
 
-func newUnitsHost(fsys *vfs.FS, ents *entities.WorldEntities) (*unitsHost, error) {
+type unitsHostCatalogues struct {
+	utypes           *entities.UnitTypeTable
+	typeInfo         []gscript.UnitTypeInfo
+	items            *resources.ItemCatalogue
+	sells            *resources.SellLists
+	drops            *resources.DropLists
+	dropInf, dropCap [7]int
+	strHP, defHP     int16
+}
+
+type unitsCataloguesEntry struct {
+	once sync.Once
+	val  *unitsHostCatalogues
+	err  error
+}
+
+var (
+	unitsCataloguesMu    sync.Mutex
+	unitsCataloguesByDir = map[string]*unitsCataloguesEntry{}
+)
+
+func buildUnitsHostCatalogues(fsys *vfs.FS) (*unitsHostCatalogues, error) {
 	units, err := resources.LoadUnits(fsys)
 	if err != nil {
 		return nil, err
 	}
-	h := &unitsHost{ents: ents, fsys: fsys, utypes: entities.BuildUnitTypeTable(units, nil)}
-	h.items, _ = resources.LoadItems(fsys)
-	h.sells, _ = resources.LoadSellLists(fsys)
-	h.drops, _ = resources.LoadDropLists(fsys, h.items)
+	c := &unitsHostCatalogues{utypes: entities.BuildUnitTypeTable(units, nil)}
+	c.items, _ = resources.LoadItems(fsys)
+	c.sells, _ = resources.LoadSellLists(fsys)
+	c.drops, _ = resources.LoadDropLists(fsys, c.items)
 	if gp, err := resources.LoadGameplay(fsys, false); err == nil {
-		h.dropInf, h.dropCap = gp.DropInf, gp.DropCap
-		h.strHP, h.defHP = int16(cAtoi(gp.Raw["STR_HP"])), int16(cAtoi(gp.Raw["DEF_HP"]))
+		c.dropInf, c.dropCap = gp.DropInf, gp.DropCap
+		c.strHP, c.defHP = int16(cAtoi(gp.Raw["STR_HP"])), int16(cAtoi(gp.Raw["DEF_HP"]))
+	}
+	maxID := 0
+	for i := range c.utypes.Types {
+		if id := c.utypes.Types[i].ID; id > maxID {
+			maxID = id
+		}
+	}
+	c.typeInfo = make([]gscript.UnitTypeInfo, maxID+1)
+	for i := range c.utypes.Types {
+		ut := &c.utypes.Types[i]
+		if ut.ID < 0 || ut.ID >= len(c.typeInfo) {
+			continue
+		}
+		c.typeInfo[ut.ID] = computeUnitTypeInfo(ut, c.items)
+	}
+	return c, nil
+}
+
+func loadUnitsHostCatalogues(fsys *vfs.FS) (*unitsHostCatalogues, error) {
+	if fsys.OverrideDir() != "" {
+		return buildUnitsHostCatalogues(fsys)
+	}
+	root := fsys.Root()
+	unitsCataloguesMu.Lock()
+	ent := unitsCataloguesByDir[root]
+	if ent == nil {
+		ent = &unitsCataloguesEntry{}
+		unitsCataloguesByDir[root] = ent
+	}
+	unitsCataloguesMu.Unlock()
+	ent.once.Do(func() {
+		ent.val, ent.err = buildUnitsHostCatalogues(fsys)
+	})
+	return ent.val, ent.err
+}
+
+func computeUnitTypeInfo(ut *entities.UnitType, items *resources.ItemCatalogue) gscript.UnitTypeInfo {
+	c := unitClassID(ut.Def.Raw["unitclass"])
+	info := gscript.UnitTypeInfo{Class: c, Kind: specialKind(ut.Def.Raw["special"]), Ranking: rankingID(ut.Def.Raw["ranking"])}
+	for _, p := range ut.Def.AttachPoints {
+		ap := gscript.AttachPoint{X: p.X, Y: p.Y, Z: p.Z, Dir: p.Dir}
+		switch strings.ToUpper(p.Usage) {
+		case "M":
+			ap.Mask = 1
+		case "F":
+			ap.Mask = 2
+		}
+		if !strings.EqualFold(p.Weapon, "none") && items != nil && p.Weapon != "" {
+			ap.Weapon = items.IDByCode(p.Weapon)
+		}
+		info.Attach = append(info.Attach, ap)
+	}
+	// +0x11C hit-target mask: the OR of the TriggerType tokens (0x525080
+	// l.219-250).
+	info.Flags = int(ut.Def.TriggerMask)
+	return info
+}
+
+func newUnitsHost(fsys *vfs.FS, ents *entities.WorldEntities) (*unitsHost, error) {
+	cat, err := loadUnitsHostCatalogues(fsys)
+	if err != nil {
+		return nil, err
+	}
+	h := &unitsHost{
+		ents:     ents,
+		fsys:     fsys,
+		utypes:   cat.utypes,
+		typeInfo: cat.typeInfo,
+		items:    cat.items,
+		sells:    cat.sells,
+		drops:    cat.drops,
+		dropInf:  cat.dropInf,
+		dropCap:  cat.dropCap,
+		strHP:    cat.strHP,
+		defHP:    cat.defHP,
 	}
 	h.seedNations()
 	return h, nil
@@ -867,29 +965,17 @@ func (h *unitsHost) UnitTypeID(code string) int {
 }
 
 func (h *unitsHost) UnitTypeInfo(id int) gscript.UnitTypeInfo {
+	if id >= 0 && id < len(h.typeInfo) {
+		return h.typeInfo[id]
+	}
+	if h.utypes == nil {
+		return gscript.UnitTypeInfo{}
+	}
 	ut, ok := h.utypes.ByID(id)
 	if !ok {
 		return gscript.UnitTypeInfo{}
 	}
-	c := unitClassID(ut.Def.Raw["unitclass"])
-	info := gscript.UnitTypeInfo{Class: c, Kind: specialKind(ut.Def.Raw["special"]), Ranking: rankingID(ut.Def.Raw["ranking"])}
-	for _, p := range ut.Def.AttachPoints {
-		ap := gscript.AttachPoint{X: p.X, Y: p.Y, Z: p.Z, Dir: p.Dir}
-		switch strings.ToUpper(p.Usage) {
-		case "M":
-			ap.Mask = 1
-		case "F":
-			ap.Mask = 2
-		}
-		if !strings.EqualFold(p.Weapon, "none") {
-			ap.Weapon = h.ItemTypeID(p.Weapon)
-		}
-		info.Attach = append(info.Attach, ap)
-	}
-	// +0x11C hit-target mask: the OR of the TriggerType tokens (0x525080
-	// l.219-250).
-	info.Flags = int(ut.Def.TriggerMask)
-	return info
+	return computeUnitTypeInfo(&ut, h.items)
 }
 
 // specialKind maps the unit.res Special key to the type record's +0x118 kind

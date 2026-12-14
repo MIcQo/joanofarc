@@ -72,6 +72,7 @@ const loadStepBudgetMS = 150
 // the mission-start auto-save data is already built: all of it happened inside
 // the loading phases (checked at a 33 ms and a 2 ms frame length).
 func TestNoAssetLoadsAfterLoadingScreen(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("slow")
 	}

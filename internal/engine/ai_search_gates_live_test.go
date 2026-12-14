@@ -38,6 +38,7 @@ func eSearchPair(t *testing.T) (*playSession, *aiEnt, *aiEnt) {
 // (type +0x11C & 1). The final 51% roll may leave the target unwritten, so
 // the returned recno is checked.
 func TestPlayESearchPrisonerAndTriggerGates(t *testing.T) {
+	t.Parallel()
 	ps, me, hero := eSearchPair(t)
 	rt := ps.ai
 	r := rt.rec(hero.rec)
@@ -79,6 +80,7 @@ func TestPlayESearchPrisonerAndTriggerGates(t *testing.T) {
 // on an 'F' slot is neither kept nor found by the 'E' search; on an 'M'
 // slot it is.
 func TestPlayESearchRamOperatorSkipped(t *testing.T) {
+	t.Parallel()
 	ps, me, hero := eSearchPair(t)
 	rt := ps.ai
 	sc := ps.mp.script
@@ -133,6 +135,7 @@ func TestPlayESearchRamOperatorSkipped(t *testing.T) {
 // give_task after set_prisoner(u, 2) leaves the task unchanged, and after
 // free_prisoner the same call is stored.
 func TestPlayGiveTaskRefusedWhilePrisoner(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	u := ps.ai.order[0]
@@ -155,6 +158,7 @@ func TestPlayGiveTaskRefusedWhilePrisoner(t *testing.T) {
 // HP, not an open one and not a friendly one; "EW" finds a hostile wall with
 // HP. The result is the item recno; 'E' may write it to +0x2D9.
 func TestPlaySearchItemGatesAndWalls(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, false)
 	rt := ps.ai
 	if rt.cb.structs == nil {

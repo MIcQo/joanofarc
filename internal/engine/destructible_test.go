@@ -158,6 +158,7 @@ func TestArrowStopsAtGateFrameLength(t *testing.T) {
 // TestBuildStructuresShipped: the structures of a shipped mission take the
 // item recnos of the mission build and their HP and levels from the .pro.
 func TestBuildStructuresShipped(t *testing.T) {
+	t.Parallel()
 	fsys := dataFS(t)
 	counts := map[int]int{}
 	for _, n := range []int{2, 4, 5, 6, 7, 8} {
@@ -190,6 +191,7 @@ func TestBuildStructuresShipped(t *testing.T) {
 // TestPlaySessionSharesStructures: the structures exist before the script's
 // init{} and the combat sim and the script host share one set.
 func TestPlaySessionSharesStructures(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	if sc == nil || sc.unitsHost.structs == nil || ps.cb.structs != sc.unitsHost.structs {

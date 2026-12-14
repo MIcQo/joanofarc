@@ -99,6 +99,7 @@ func TestMissionScriptCompletesObjectiveAfterReplacingActor(t *testing.T) {
 }
 
 func TestPlayAuthoredMissionScriptHeadless(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

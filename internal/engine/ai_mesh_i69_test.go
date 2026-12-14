@@ -11,6 +11,7 @@ import (
 // walkable polygon (2-D containment, blocked polygons excluded: the global
 // search 0x6AAE70) leaves the walk mesh.
 func TestAIStaysOnWalkMesh(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	nav := ps.mp.stage.Nav
 	if nav == nil {

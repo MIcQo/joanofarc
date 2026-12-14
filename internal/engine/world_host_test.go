@@ -88,6 +88,7 @@ func runScript(t *testing.T, root, name string, ticks int) (digest string, disti
 // Every shipped scenario script runs 600 ticks against the stub engine host
 // without error, makes progress, and replays to an identical digest.
 func TestShippedScenariosRunDeterministically(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

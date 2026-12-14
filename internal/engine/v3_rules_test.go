@@ -47,6 +47,7 @@ func TestBlockWithoutGuardRRowKeepsGuard(t *testing.T) {
 // restart it, one after it finished does; releasing the key ends the guard.
 // Same at 2 ms and 33 ms frames.
 func TestQ1BlockGuardRHolds(t *testing.T) {
+	t.Parallel()
 	ps := q1Boot(t)
 	var key platform.Key
 	for _, b := range ps.bindings.Get(ps.scheme, input.ActDefend) {
@@ -134,6 +135,7 @@ func TestAILightHitSkipsDownedVictim(t *testing.T) {
 // The level-up notice reads the unit type's sex (0x522C40: +0x117 == 'F' ->
 // CHARMOVE 3): Joan is female, the French infantry male.
 func TestQ1LevelUpNoticeSex(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	if sc == nil {

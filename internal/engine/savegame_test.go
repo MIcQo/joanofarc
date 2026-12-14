@@ -186,6 +186,7 @@ func TestFreshSaveS1L1(t *testing.T) {
 // objectives) and re-saves: every non-world section is equal to the retail
 // bytes or differs only in the listed fields.
 func TestRetailLoadThenResave(t *testing.T) {
+	t.Parallel()
 	fsys, root := saveTestFS(t)
 	for _, c := range []struct {
 		file string
@@ -486,6 +487,7 @@ func maskWorld(sl *savecompat.WorldSlot) {
 // equals the retail world array of all three saves in every field the loader
 // keeps, and has the retail length.
 func TestSynthWorldMatchesRetail(t *testing.T) {
+	t.Parallel()
 	fsys, root := saveTestFS(t)
 	for _, c := range []struct {
 		file string
@@ -548,6 +550,7 @@ func TestSynthWorldMatchesRetail(t *testing.T) {
 // TestSynthWorldEveryMission: every campaign mission maps to a world that
 // synthesizes, with the node counts predicted in i12 §5 (M6 shares M5's world).
 func TestSynthWorldEveryMission(t *testing.T) {
+	t.Parallel()
 	fsys, _ := saveTestFS(t)
 	nodes := map[int]int{1: 1, 2: 2, 3: 2, 4: 4, 5: 10, 6: 10, 7: 5, 8: 8}
 	size := map[int]int{1: 555, 2: 729, 3: 729, 4: 1077, 5: 2121, 6: 2121, 7: 1251, 8: 1773}
@@ -656,6 +659,7 @@ func TestStageSoundTriggersMatchRetail(t *testing.T) {
 // world .day, common.lgt and common.sca equals the retail record at the clock
 // time of the saves (M1 14:11 -> Normal_12, M2 / joan0000 15:00 -> Normal_15).
 func TestLightStageMatchesRetail(t *testing.T) {
+	t.Parallel()
 	fsys, root := saveTestFS(t)
 	for _, c := range []struct {
 		file string

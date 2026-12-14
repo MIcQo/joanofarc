@@ -61,6 +61,7 @@ func tapSnap() platform.InputSnapshot {
 // clicks were refused; and the sampler only saw MouseDown transitions, so a
 // tap inside one poll was lost.
 func TestQ1MouseTapStartsAttack(t *testing.T) {
+	t.Parallel()
 	ps := q1Boot(t)
 	settle(ps)
 	rec := int(ps.recno)
@@ -102,6 +103,7 @@ func TestQ1MouseTapStartsAttack(t *testing.T) {
 // (0x4367C0 -> 0x416ED0 / 0x50D170). Joan's A..AAAA rows are 'Y' in the
 // shipped data and chain from the start; AAAAA is 'N' and needs the skill.
 func TestQ1ComboStepsNeedTheSkill(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	byCombo := map[string]*animation.Action{}
 	for _, a := range ps.actions.Actions {
@@ -156,6 +158,7 @@ func TestQ1ComboStepsNeedTheSkill(t *testing.T) {
 // holds its last frame (action 0x2B does not loop, 0x4FF9F0), the same at 2
 // and 33 ms frames.
 func TestQ1GuardPlaysOnceAndHolds(t *testing.T) {
+	t.Parallel()
 	ps := q1Boot(t)
 	var key platform.Key
 	for _, b := range ps.bindings.Get(ps.scheme, input.ActDefend) {
@@ -205,6 +208,7 @@ func TestQ1GuardPlaysOnceAndHolds(t *testing.T) {
 // 0x4F8550). ENGLISH_LIGHT_INFANTRY carries a sword and a bow and shows the
 // sword; ENGLISH_ARCHER shows its bow.
 func TestQ1SwordUnitShowsNoBow(t *testing.T) {
+	t.Parallel()
 	eng, ps := q1BootE(t)
 	got := map[string]int{}
 	for _, a := range ps.mp.actors {
@@ -240,6 +244,7 @@ func TestQ1SwordUnitShowsNoBow(t *testing.T) {
 // mover carried the body on and played IDLE on arrival, so it faded out
 // standing. Same at 2 and 33 ms frames.
 func TestQ1KilledWalkerFalls(t *testing.T) {
+	t.Parallel()
 	for _, dt := range []int{2, 33} {
 		ps := q1Boot(t)
 		settle(ps)
@@ -291,6 +296,7 @@ func TestQ1KilledWalkerFalls(t *testing.T) {
 // collision sphere radius plus the hero's cylinder radius (0x49DA30, sphere
 // from 0x41E850), not the hero radius alone.
 func TestQ1PickupReachUsesItemRadius(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	sc := ps.mp.script
 	id := 0

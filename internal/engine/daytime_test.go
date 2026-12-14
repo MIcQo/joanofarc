@@ -100,6 +100,7 @@ func TestDayClockFrameIndependent(t *testing.T) {
 // and shows Normal_12 from S1L1w.day, not the Normal_09 the blend at t=0
 // would give; at 990 the scene blends Normal_12 -> Normal_15 halfway.
 func TestMission1StartsAtNormal12(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -153,6 +154,7 @@ func TestMission1StartsAtNormal12(t *testing.T) {
 // 0, 1440)) and holds Normal_15; the start minute comes from the script's
 // init, not the 720 default.
 func TestMission2StartsAtNormal15(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

@@ -89,6 +89,7 @@ func TestCritExpiryFrameIndependent(t *testing.T) {
 // Live path: a big HP loss of the controlled hero arms the strip from the
 // hero's own table (with the script switch on) and copies HP into +0x139.
 func TestCritArmerLive(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	uh := ps.mp.script.unitsHost

@@ -14,6 +14,7 @@ import (
 // drawn: baked from its .pro model, drawn live as a structure (not removed)
 // or drawn live as a skinned object (tents).
 func TestMission1ObjectsDrawable(t *testing.T) {
+	t.Parallel()
 	eng, _ := bootPlay(t, 1, true)
 	pv := eng.preview
 	ss, wo := pv.stage, pv.objs
@@ -81,6 +82,7 @@ func TestMission1ObjectsDrawable(t *testing.T) {
 // object has a type whose model file exists (what the bake and the live
 // drawer load).
 func TestAllMissionObjectsResolve(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

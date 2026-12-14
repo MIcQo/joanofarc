@@ -63,6 +63,7 @@ func placeHeroAt(ps *playSession, p [3]float32, headingDeg float32) {
 // an unowned gate opens it through the gate state machine, the next press
 // closes it; a locked gate stays closed and lands in the hero's +0x2E5.
 func TestInteractKeyTogglesGateLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	var g *structure.Structure
 	for _, s := range ps.cb.structs.All() {
@@ -140,6 +141,7 @@ func liveTarget(t *testing.T, ps *playSession) int {
 // frees a prisoner, talks to a talkable unit (hero +0x2E3) and bribes a
 // hostile bribable unit for the i33 price.
 func TestInteractPrisonerTalkBribeLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	tgt := liveTarget(t, ps)
@@ -260,6 +262,7 @@ func garrisonFacility(t *testing.T, ps *playSession) *liveFacility {
 // the leader's team) per frame once the rectangle is clear. The units become
 // live actors.
 func TestGarrisonSpawnerLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	f := garrisonFacility(t, ps)
@@ -319,6 +322,7 @@ func TestGarrisonSpawnerLive(t *testing.T) {
 // TestBarrackPendingFeedsGarrison: the barrack pending list releases one
 // recruit at a time into the empty facility queue; the spawner creates it.
 func TestBarrackPendingFeedsGarrison(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	f := garrisonFacility(t, ps)
@@ -341,6 +345,7 @@ func TestBarrackPendingFeedsGarrison(t *testing.T) {
 // TestPlacePoolRegenLive: the 0x4C3330 pool regen runs on the live places
 // and gives the same pool at 2 ms and 33 ms frames away from the threshold.
 func TestPlacePoolRegenLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	p, ok := sc.ents.Places.Get(1)
@@ -447,6 +452,7 @@ func TestSellPrice(t *testing.T) {
 // unique item on the floor once; a second delete of a unit with the same
 // unique finds it lying there and drops nothing.
 func TestScriptDeleteDropsUniqueLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	mk := func() int {
@@ -474,6 +480,7 @@ func TestScriptDeleteDropsUniqueLive(t *testing.T) {
 // RTS mode (task saved and cued empty, then restored) and is ignored
 // outside RTS mode; the HUD model shows the HOLD sprite set.
 func TestHoldButtonLive(t *testing.T) {
+	t.Parallel()
 	eng, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	u, _ := sc.ents.Units.Get(ps.recno)
@@ -530,6 +537,7 @@ func TestHoldButtonLive(t *testing.T) {
 // TestAIGateOpenPostsToGate: a GATE_OPEN toggle event of the AI executor
 // reaches the gate state machine.
 func TestAIGateOpenPostsToGate(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, false)
 	var g *structure.Structure
 	for _, s := range ps.cb.structs.All() {
@@ -558,6 +566,7 @@ func TestAIGateOpenPostsToGate(t *testing.T) {
 // clock + the time-out; a member also gets the task FOLLOW_UNIT (10, prio 5)
 // on the facility's +0x13C unit.
 func TestGarrisonRallyOrderAndFollow(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, false)
 	sc := ps.mp.script
 	f := garrisonFacility(t, ps)

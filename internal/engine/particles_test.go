@@ -151,6 +151,7 @@ func TestParticleFXSpawnPlacement(t *testing.T) {
 // clock, so 5 s of running gives the same spawn count with 2 ms and 33 ms
 // updates (within one spawn).
 func TestTerrainDustFrameLength(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{FixedTick: true, NoMissionScript: true})
 	settle(ps)
 	fx := ps.fx()

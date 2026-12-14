@@ -13,6 +13,7 @@ import (
 // the M1 save's light record is "Normal_12"), not from the stage's S1L1.day
 // (Special_Night_1..3), which kept the mission dark at every hour.
 func TestMissionLightsFromWorldDay(t *testing.T) {
+	t.Parallel()
 	eng, _ := bootPlay(t, 1, true)
 	pv := eng.preview
 	sc := pv.stage.Scene

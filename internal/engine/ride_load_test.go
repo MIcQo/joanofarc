@@ -14,6 +14,7 @@ import (
 // a hero saved mounted loads mounted with the controller in the mounted
 // branch, and a load of an unmounted save clears a live ctl+0xC4.
 func TestLoadMountedHero(t *testing.T) {
+	t.Parallel()
 	fsys, root := saveTestFS(t)
 	s := bringUp(t, fsys, 1)
 	hero := int32(s.m.State().Main[1])

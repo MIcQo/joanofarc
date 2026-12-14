@@ -140,6 +140,7 @@ func TestAutoUpgradeDefenseAndStop(t *testing.T) {
 // spawner with HP = 0x523320() and, ranking < 4, no affordable attribute
 // upgrade left (0x4A95A0 ran).
 func TestGarrisonModeFlagsAndUpgradeLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, true)
 	sc := ps.mp.script
 	f := garrisonFacility(t, ps)

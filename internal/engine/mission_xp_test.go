@@ -9,6 +9,7 @@ import (
 // 0x471620 l.50-72: an objective's XP goes to every record of ranking > 3
 // whose type is a party hero (0x42FF90), alive or not; other units get none.
 func TestObjectiveXPPaysPartyHeroes(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	hero, ok := sc.ents.Units.Get(ps.recno)

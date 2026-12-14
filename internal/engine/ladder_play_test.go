@@ -111,6 +111,7 @@ func TestLadderSearchFacing(t *testing.T) {
 // Live path: a ladder next to the hero, INTERACT attaches, the climb keys
 // replace the movement and the hero leaves at the top.
 func TestLadderLive(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	frames(eng, win, 1, 33*time.Millisecond)
@@ -135,6 +136,7 @@ func TestLadderLive(t *testing.T) {
 // Live path: DEFEND held on the ladder does not start GUARD or let the hero
 // fall; the climb keeps the controls.
 func TestLadderDefendHoldsZ(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	frames(eng, win, 1, 33*time.Millisecond)

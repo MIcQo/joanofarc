@@ -16,6 +16,7 @@ import (
 // unit with a melee primary and a bow (ORLEAN, ENGLISH_LIGHT_INFANTRY) does
 // not, and prewarmWeaponModels fills the cache.
 func TestSkinnedWeaponsDrawn(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

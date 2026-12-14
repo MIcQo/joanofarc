@@ -60,6 +60,7 @@ func TestFreshM2ObjectiveList(t *testing.T) {
 // weather records are zero in a first-frame save, defaults-only later
 // (joan0000). M2 (S3: probability 0) is byte-exact; M1 carries S1's 90 %.
 func TestFreshWeatherWords(t *testing.T) {
+	t.Parallel()
 	_, root := saveTestFS(t)
 	for n, file := range map[int]string{1: "Mission1-AutoSave.SAV", 2: "Mission2-AutoSave.SAV"} {
 		ret := retailSave(t, root, file).Sections[15].FixedRecs
@@ -112,6 +113,7 @@ func mustParams(s *saveSession) savecompat.WeatherParams {
 // recorded from add_gate_trigger with the item's modify slot, the main
 // character and the clock.
 func TestFreshM2Triggers(t *testing.T) {
+	t.Parallel()
 	_, root := saveTestFS(t)
 	ret := retailSave(t, root, "Mission2-AutoSave.SAV").Sections[18].Triggers.Recs
 	s, sf := freshSave(t, 2)
@@ -332,6 +334,7 @@ func TestFreshM2Facilities(t *testing.T) {
 // and facilities; objects of a class without a decoded section layout and
 // facilities of an open class (RECRUIT, WORKSHOP) are listed, not guessed.
 func TestFreshEntitiesEveryMission(t *testing.T) {
+	t.Parallel()
 	fsys, _ := saveTestFS(t)
 	for n := 1; n <= 8; n++ {
 		w, err := world.LoadMission(fsys, n)

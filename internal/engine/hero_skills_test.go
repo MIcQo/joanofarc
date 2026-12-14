@@ -14,6 +14,7 @@ import (
 // level 14) is the first locked light step; BB ('N', level 1) the first
 // locked heavy one. The special attacks follow 0x500D40 / the skill readers.
 func TestMission1SkillGates(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{})
 	settle(ps)
 	row := func(combo string) *animation.Action {

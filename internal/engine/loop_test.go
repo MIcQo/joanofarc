@@ -227,6 +227,7 @@ func bootPlayTest(t *testing.T, opts BootOptions) *playSession {
 // 2 ms frames; the camera ends at the same pose and the run clip at the same
 // time.
 func TestPlayHeroDistanceFrameRateIndependent(t *testing.T) {
+	t.Parallel()
 	run := func(dt int) (*playSession, float64) {
 		ps := bootPlayTest(t, BootOptions{FixedTick: true, NoMissionScript: true}) // the intro cut scene would lock the hero
 		start := ps.pos
@@ -254,6 +255,7 @@ func TestPlayHeroDistanceFrameRateIndependent(t *testing.T) {
 // TestPlayVariableDTEqualsSubdividedDT: a jittery frame sequence and the same
 // time in 1 ms frames end at (almost) the same hero state.
 func TestPlayVariableDTEqualsSubdividedDT(t *testing.T) {
+	t.Parallel()
 	seq := []int{2, 3, 2, 17, 2, 2, 33, 5, 2, 2, 1, 40, 2, 9, 2, 2, 31, 8, 2, 2, 2, 25}
 	run := func(subdivide bool) *playSession {
 		ps := bootPlayTest(t, BootOptions{FixedTick: true})
@@ -284,6 +286,7 @@ func TestPlayVariableDTEqualsSubdividedDT(t *testing.T) {
 // TestBootDefaultLoopSyntheticClock boots a play session on the default loop
 // with an injected clock and runs N frames, twice: identical results.
 func TestBootDefaultLoopSyntheticClock(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

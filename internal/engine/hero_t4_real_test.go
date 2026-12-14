@@ -19,6 +19,7 @@ func settle(ps *playSession) {
 }
 
 func TestHeroEnergyAttackPaysEPAndHP(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{})
 	settle(ps)
 	h := ps.heroCU()
@@ -53,6 +54,7 @@ func TestHeroEnergyAttackPaysEPAndHP(t *testing.T) {
 }
 
 func TestHeroRushAndDownAndHeavyCosts(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{})
 	settle(ps)
 	h := ps.heroCU()
@@ -80,6 +82,7 @@ func TestHeroRushAndDownAndHeavyCosts(t *testing.T) {
 // The bow: toggle, draw (0x30), ready (0x36), shoot (0x33) with one ammo
 // spent; the draw time shortens with RATE_OF_FIRE only through the enhancer.
 func TestHeroBowFlowAndAmmo(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{})
 	settle(ps)
 	h := ps.heroCU()
@@ -116,6 +119,7 @@ func TestHeroBowFlowAndAmmo(t *testing.T) {
 }
 
 func TestGameOverIdlesWorldOnce(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{})
 	settle(ps)
 	ps.gameOver()

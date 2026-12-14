@@ -66,6 +66,7 @@ func TestAttentionDismissReflow(t *testing.T) {
 // Live path: an attention message posts a pop-up; the CLOSE ATTENTION
 // MESSAGE action closes it.
 func TestAttentionDismissLive(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	h.attentionMessage(3, "")

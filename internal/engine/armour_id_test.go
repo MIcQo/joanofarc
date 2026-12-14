@@ -11,6 +11,7 @@ import (
 // A booted mission 1 seeds the hero's +0x15F from the type's EArmorCode
 // (0x4F8550, i67 Q2): Joan starts in JOAN_ARMOR_LV1 [C i66 Q1].
 func TestSpawnSeedsArmourID(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	ents, items := ps.mp.ents, ps.mp.script
 	if items == nil || ents == nil {

@@ -25,6 +25,7 @@ func firstItem(sc *missionScript, f func(class, typ int, code string) bool) int 
 // up on the next tick; food is refused while the script flag is clear; a
 // dead unit's treasure and an opened box's content land on the floor.
 func TestGroundPickupLive(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	sc := ps.mp.script
@@ -95,6 +96,7 @@ func TestGroundPickupLive(t *testing.T) {
 // TestGroundPickupArmory: walking over a ShowArmoryInterface item opens the
 // armory once per item type (0x49DA30 -> 0x6BBC90 / 0x6BA4B0).
 func TestGroundPickupArmory(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	sc := ps.mp.script
@@ -126,6 +128,7 @@ func TestGroundPickupArmory(t *testing.T) {
 // up a gold item at its feet (the player's gold grows, no SMS); at ranking 3
 // it does not.
 func TestGroundPickupByAIGeneral(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	gold := firstItem(sc, func(c, _ int, _ string) bool { return c == itemClassGold })

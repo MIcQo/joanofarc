@@ -31,6 +31,7 @@ func actionKey(t *testing.T, ps *playSession, act input.Action) platform.InputSn
 // placed box (0x48A1F0) and its content lands on the floor as a ground item
 // the world drawer shows.
 func TestBoxBreakDropsContentLive(t *testing.T) {
+	t.Parallel()
 	eng, ps := bootPlay(t, 1, false)
 	var box *structure.Structure
 	for _, s := range ps.cb.structs.All() {

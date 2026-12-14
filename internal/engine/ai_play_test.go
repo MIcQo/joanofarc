@@ -86,6 +86,7 @@ func aiDigest(ps *playSession) string {
 }
 
 func TestPlayAIRuns(t *testing.T) {
+	t.Parallel()
 	for _, m := range []int{1, 2} {
 		_, ps := bootPlay(t, m, false)
 		if ps.ai == nil || len(ps.ai.order) == 0 {
@@ -108,6 +109,7 @@ func TestPlayAIRuns(t *testing.T) {
 
 // TestPlayAIDeterministic: same boot, same ticks, same population.
 func TestPlayAIDeterministic(t *testing.T) {
+	t.Parallel()
 	var d [2]string
 	var th [2]int
 	for i := range d {
@@ -121,6 +123,7 @@ func TestPlayAIDeterministic(t *testing.T) {
 }
 
 func TestPlayNoAI(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	if ps.ai != nil {
 		t.Fatal("NoAI must disable the AI")
@@ -153,6 +156,7 @@ func enemyNearHero(t *testing.T, ps *playSession, dist float32) *missionActor {
 // TestPlayAIEngagesHero: a hostile soldier placed near the hero sees her
 // (Search E), approaches through the mover and attacks with an ATTACK clip.
 func TestPlayAIEngagesHero(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	a := enemyNearHero(t, ps, 120)
 	en := ps.ai.ents[int(a.recno)]
@@ -168,6 +172,7 @@ func TestPlayAIEngagesHero(t *testing.T) {
 // walks the actor toward its target; a ComboAttack plays the ATTACK clip and
 // records the clip's AM2 effects.
 func TestAIOrderExecution(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	a := enemyNearHero(t, ps, 600)
 	en := ps.ai.ents[int(a.recno)]
@@ -215,6 +220,7 @@ func TestAIOrderExecution(t *testing.T) {
 // TestPlayRTSTransitionTracks: rts.cm's rts_init/rts_deinit are installed and
 // F2 plays them in both directions; without the tracks the switch is instant.
 func TestPlayRTSTransitionTracks(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	runTicks(ps, 400) // the mission-1 intro cut scene (about 10 s) locks the controls
 	if ps.cam.RTSInit == nil || ps.cam.RTSDeinit == nil {
@@ -254,6 +260,7 @@ func TestPlayRTSTransitionTracks(t *testing.T) {
 // and stays on the walkable polygons while running over the stage; a hero
 // lifted above the ground falls back under gravity.
 func TestPlayGroundPhysics(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	nav := ps.mp.stage.Nav
 	for i := 0; i < 120; i++ {
@@ -282,6 +289,7 @@ func TestPlayGroundPhysics(t *testing.T) {
 // TestClipEffectsRecorded: effectsOf maps a clip's library effect list through
 // animation.EffectsForClip, and starting the hero's clip stores the result.
 func TestClipEffectsRecorded(t *testing.T) {
+	t.Parallel()
 	lib := &animation.Library{Effects: []resources.AM2Effect{
 		{Time: 10, Ref: 3, Script: "a.txt"}, {Time: 200, Ref: -1, Script: "b.txt"}, {Time: 900, Script: "late.txt"}}}
 	act := &animation.Action{Library: lib, HasClip: true, Clip: animation.Clip{Name: "x", StartMs: 0, EndMs: 500}}
@@ -306,6 +314,7 @@ func TestClipEffectsRecorded(t *testing.T) {
 // TestPlayAIManyEngageHero: several hostile soldiers placed around the hero all
 // notice and engage her, not only the first one (playtest: one reacts).
 func TestPlayAIManyEngageHero(t *testing.T) {
+	t.Parallel()
 	for _, m := range []int{1, 2, 3} {
 		_, ps := bootPlay(t, m, false)
 		var group []*missionActor
@@ -352,6 +361,7 @@ func TestPlayAIManyEngageHero(t *testing.T) {
 // TestMissionActorsCarryWeapons: enemies spawn with their default item.res
 // weapon and the weapon planes are drawn at the hand bone.
 func TestMissionActorsCarryWeapons(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	armed := 0
 	for _, a := range ps.mp.actors {

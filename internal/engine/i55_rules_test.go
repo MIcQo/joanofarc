@@ -16,6 +16,7 @@ import (
 // i55 Q2: the mount path has no test on the mount's HP; the rider gate reads
 // unit.res HorseRiding (JOAN_OF_ARC 10) without any port-written +0x173.
 func TestMountDeadHorseAndUnitResGateI55(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	frames(eng, win, 1, 33*time.Millisecond)

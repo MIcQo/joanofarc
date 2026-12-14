@@ -195,6 +195,55 @@ func (r rec) cstr(o, n int) string {
 	return string(b)
 }
 
+// eqCstr compares the NUL-terminated string at o (at most n bytes) against s
+// case-insensitively without allocating for ASCII names.
+func (r rec) eqCstr(o, n int, s string) bool {
+	b := r[o:]
+	if len(b) > n {
+		b = b[:n]
+	}
+	end := len(b)
+	for i, c := range b {
+		if c == 0 {
+			end = i
+			break
+		}
+	}
+	b = b[:end]
+	if len(b) != len(s) {
+		for _, c := range b {
+			if c >= 0x80 {
+				return strings.EqualFold(string(b), s)
+			}
+		}
+		for i := 0; i < len(s); i++ {
+			if s[i] >= 0x80 {
+				return strings.EqualFold(string(b), s)
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(b); i++ {
+		cb, cs := b[i], s[i]
+		if cb == cs {
+			continue
+		}
+		if cb >= 0x80 || cs >= 0x80 {
+			return strings.EqualFold(string(b), s)
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if cs >= 'A' && cs <= 'Z' {
+			cs += 'a' - 'A'
+		}
+		if cb != cs {
+			return false
+		}
+	}
+	return true
+}
+
 // Unit record offsets used here (S06 section 2 and the handler decompiles).
 const (
 	uNation     = 0x02  // i16
@@ -766,7 +815,7 @@ func unitsDefs(ru regFn) {
 			return Int(0), nil
 		}
 		for u := h.Slots(TabUnit); u >= 1; u-- {
-			if r := unitRec(h, u); r != nil && eqName(r.cstr(uName, 0x40), name) {
+			if r := unitRec(h, u); r != nil && r.eqCstr(uName, 0x40, name) {
 				return Int(u), nil
 			}
 		}
@@ -786,7 +835,7 @@ func unitsDefs(ru regFn) {
 	// 0x65C930 (recno, name): invalid or a different name -> 1, else dead.
 	ru("is_unit_dead_by_name", func(h UnitHost, c *Ctx, a Args) (Value, error) {
 		r := unitRec(h, a.Int(0))
-		if r == nil || !eqName(r.cstr(uName, 0x40), a.Str(1)) || r.dead() {
+		if r == nil || !r.eqCstr(uName, 0x40, a.Str(1)) || r.dead() {
 			return Int(1), nil
 		}
 		return Int(0), nil
@@ -1389,7 +1438,7 @@ func placeDefs(ru regFn) {
 			return Int(0), nil
 		}
 		for n := 1; n <= h.Slots(TabPlace); n++ {
-			if p := tabRec(h, TabPlace, n); p != nil && eqName(p.cstr(pName, 0x40), name) {
+			if p := tabRec(h, TabPlace, n); p != nil && p.eqCstr(pName, 0x40, name) {
 				return Int(n), nil
 			}
 		}
@@ -1427,32 +1476,43 @@ func placeDefs(ru regFn) {
 		if p == nil || p.u32(pActive) == 0 || f == "" {
 			return Int(0), nil
 		}
-		// The original walks a spatial grid; the visit order is ascending recno here.
 		box := boxOf(p, pBox)
-		for u := 1; u <= h.Slots(TabUnit); u++ {
+		filter := f[0]
+		if filter == 'P' {
+			u := h.MainUnit()
+			if u < 1 || u > h.Slots(TabUnit) {
+				return Int(0), nil
+			}
 			r := unitRec(h, u)
 			if r == nil || r.dead() || !box.has(r, uPos) {
-				continue
+				return Int(0), nil
 			}
-			if f[0] == 'P' {
-				if u == h.MainUnit() {
-					return Int(u), nil
-				}
+			return Int(u), nil
+		}
+		if filter != 'E' && filter != 'F' {
+			return Int(0), nil
+		}
+		pn := p.i32(pNation)
+		if filter == 'F' && nationOf(h, pn) == nil {
+			return Int(0), nil
+		}
+		// The original walks a spatial grid; the visit order is ascending recno here.
+		slots := h.Slots(TabUnit)
+		for u := 1; u <= slots; u++ {
+			r := unitRec(h, u)
+			if r == nil || r.dead() || !box.has(r, uPos) {
 				continue
 			}
 			if h.UnitTypeInfo(r.i16(uType)).Flags&0x2443 == 0 {
 				continue
 			}
-			switch f[0] {
-			case 'E':
-				if h.Hostile(p.i32(pNation), r.i16(uNation)) {
+			un := r.i16(uNation)
+			if filter == 'E' {
+				if h.Hostile(pn, un) {
 					return Int(u), nil
 				}
-			case 'F':
-				pn := p.i32(pNation)
-				if nationOf(h, pn) != nil && nationOf(h, r.i16(uNation)) != nil && (pn == r.i16(uNation) || !h.Hostile(pn, r.i16(uNation))) {
-					return Int(u), nil
-				}
+			} else if nationOf(h, un) != nil && (pn == un || !h.Hostile(pn, un)) {
+				return Int(u), nil
 			}
 		}
 		return Int(0), nil
@@ -1679,7 +1739,7 @@ func itemDefs(ru regFn) {
 			return Int(0), nil
 		}
 		for i := h.Slots(TabItem); i >= 1; i-- {
-			if it := tabRec(h, TabItem, i); it != nil && eqName(it.cstr(iName, 0x40), a.Str(0)) {
+			if it := tabRec(h, TabItem, i); it != nil && it.eqCstr(iName, 0x40, a.Str(0)) {
 				return Int(i), nil
 			}
 		}
@@ -1766,7 +1826,7 @@ func itemDefs(ru regFn) {
 		for guard := h.Slots(TabItem) + 1; name != "" && guard > 0; guard-- {
 			var found int
 			for i := h.Slots(TabItem); i >= 1; i-- {
-				if it := tabRec(h, TabItem, i); it != nil && eqName(it.cstr(iName, 0x40), name) {
+				if it := tabRec(h, TabItem, i); it != nil && it.eqCstr(iName, 0x40, name) {
 					found = i
 					break
 				}
@@ -1803,7 +1863,7 @@ func itemDefs(ru regFn) {
 	})
 	ru("is_item_deleted_by_name", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65B630 (recno, name)
 		it := tabRec(h, TabItem, a.Int(0))
-		if it == nil || !eqName(it.cstr(iName, 0x40), a.Str(1)) {
+		if it == nil || !it.eqCstr(iName, 0x40, a.Str(1)) {
 			return Int(1), nil
 		}
 		return Int(0), nil

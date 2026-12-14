@@ -133,6 +133,7 @@ func TestHeroRecordValid(t *testing.T) {
 // by 0x509E90 at hit time), refreshes it from there and never writes it back
 // [C i69 Q8].
 func TestCombatArmourFromRecord(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	if ps.mp.script == nil {
 		t.Skip("no script host")

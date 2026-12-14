@@ -77,6 +77,7 @@ func TestCardComboKinds(t *testing.T) {
 // of the bag (click-carry), F1 is ignored while it is on the cursor, a second
 // click on the bow rect equips it into the live equipment object.
 func TestCardInventoryLiveInput(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	u := h.hero(ps)
@@ -137,6 +138,7 @@ func TestCardInventoryLiveInput(t *testing.T) {
 // frame and the release on the next, so it carries and then equips the item
 // like the two-frame click of TestCardInventoryLiveInput.
 func TestCardInventoryTap(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	u := h.hero(ps)
@@ -180,6 +182,7 @@ func TestCardInventoryTap(t *testing.T) {
 // The known-list scroll bar drag latches on a press inside the band and keeps
 // following the mouse outside it until the release (0x62C930).
 func TestCardKnownScrollDragLatch(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	if h.hero(ps) == nil {

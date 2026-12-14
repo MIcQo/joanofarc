@@ -10,6 +10,7 @@ import (
 )
 
 func TestBootHeadlessWithDataDirAndConfig(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dataDir, "SOFTBONE.SYS"), nil, 0o644); err != nil {
 		t.Fatal(err)

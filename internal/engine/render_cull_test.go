@@ -15,6 +15,7 @@ import (
 // drawn a pixel. It also checks no mesh reads a palette entry the frame did
 // not upload.
 func TestCullBoundsContainUnits(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("short")
 	}

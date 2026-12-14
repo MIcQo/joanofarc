@@ -19,6 +19,7 @@ import (
 // its stage-file content: the content is the .stg Treasure code (fixed per
 // placed box, no RNG), so a box with Treasure none drops nothing by design.
 func TestBoxContainerTable(t *testing.T) {
+	t.Parallel()
 	fsys := dataFS(t)
 	cat, err := resources.LoadItems(fsys)
 	if err != nil {
@@ -115,6 +116,7 @@ func firstDropBox(ps *playSession, skip map[*structure.Structure]bool) *structur
 // break a box, the content stays on the floor at the box, is drawn and is not
 // consumed.
 func TestBoxDropThroughFrontEnd(t *testing.T) {
+	t.Parallel()
 	r := newFERig(t)
 	eng := r.eng
 	r.until("main menu", 20, r.mode(ModeMainMenu))
@@ -216,6 +218,7 @@ func attackFrame(t *testing.T, ps *playSession) platform.InputSnapshot {
 // has a model the ground-item drawer resolves, stays on the floor and is not
 // consumed while the hero is away.
 func TestBoxContentsDrawnMission1(t *testing.T) {
+	t.Parallel()
 	eng, ps := bootPlay(t, 1, false)
 	seen := map[int]bool{}
 	for _, s := range ps.cb.structs.All() {
@@ -249,6 +252,7 @@ func TestBoxContentsDrawnMission1(t *testing.T) {
 // TestBoxDropFrameLength: the melee break and the drop do not depend on the
 // frame length (2 ms, 7 ms, 16 ms vs the 33 ms tick).
 func TestBoxDropFrameLength(t *testing.T) {
+	t.Parallel()
 	for _, dt := range []int{2, 7, 16, 33} {
 		_, ps := bootPlay(t, 1, false)
 		box := firstDropBox(ps, nil)
@@ -286,6 +290,7 @@ func TestBoxDropFrameLength(t *testing.T) {
 // TestBoxArrowShotLive: a real arrow shot by the hero at a unit standing
 // behind a box breaks the box through the live projectile path.
 func TestBoxArrowShotLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	cb := ps.cb
 	box := firstDropBox(ps, nil)
@@ -327,6 +332,7 @@ func TestBoxArrowShotLive(t *testing.T) {
 // TestBoxContentAboveGround: the content spawns at the box position; its z is
 // within a body height of the walk-mesh ground (not under the terrain).
 func TestBoxContentAboveGround(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	nav := ps.mp.stage.Nav
 	worst := float32(0)

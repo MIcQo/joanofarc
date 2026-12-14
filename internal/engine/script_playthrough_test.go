@@ -5,10 +5,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
+	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/world"
 )
 
 // TestScenarioScriptPlaythrough runs every shipped scenario script through the
@@ -45,27 +48,71 @@ func TestScenarioScriptPlaythrough(t *testing.T) {
 	if miss := UnregisteredBuiltins(); len(miss) != 0 {
 		t.Errorf("%d built-ins have no handler: %v", len(miss), miss)
 	}
-	// Scripts are independent worlds: run them concurrently, then judge in order.
-	type pair struct{ a, b ScriptReport }
-	var reps []ScriptReport
-	for _, opts := range []PlaythroughOptions{
-		{Minutes: minutes, Seed: 1}, {Minutes: oracleMinutes, Seed: 1, Oracle: true}, {Minutes: minutes, Seed: 1, ForceWin: true},
-	} {
-		runs := make([]pair, len(scripts))
-		var wg sync.WaitGroup
-		sem := make(chan struct{}, runtime.NumCPU())
-		for i, sp := range scripts {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				sem <- struct{}{}
-				defer func() { <-sem }()
-				runs[i] = pair{RunScriptPlaythrough(fsys, sp, opts), RunScriptPlaythrough(fsys, sp, opts)}
-			}()
+	// Preload the 8 campaign worlds once: RunScriptPlaythrough only reads them.
+	type missionWorld struct {
+		w *world.World
+		n int
+	}
+	worldByScript := make(map[string]missionWorld, 8)
+	for n := 1; n <= 8; n++ {
+		if mw, err := world.LoadMission(fsys, n); err == nil && mw.Step != nil {
+			key := strings.ToLower(resources.ScriptBaseName(mw.Step.ScriptFileName))
+			if _, exists := worldByScript[key]; !exists {
+				worldByScript[key] = missionWorld{w: mw, n: n}
+			}
 		}
-		wg.Wait()
+	}
+	// Scripts are independent worlds: flatten all mode × script × determinism
+	// pairs into one worker pool (heaviest oracle runs first) so no straggler
+	// script leaves the remaining cores idle, then judge in deterministic order.
+	modes := []PlaythroughOptions{
+		{Minutes: minutes, Seed: 1},
+		{Minutes: oracleMinutes, Seed: 1, Oracle: true},
+		{Minutes: minutes, Seed: 1, ForceWin: true},
+	}
+	type pair struct{ a, b ScriptReport }
+	results := make([][]pair, len(modes))
+	for m := range modes {
+		results[m] = make([]pair, len(scripts))
+	}
+	type job struct {
+		mode   int
+		script int
+		second bool
+	}
+	// Schedule oracle (index 1) first so the longest 10-minute runs start immediately.
+	jobs := make(chan job, len(modes)*len(scripts)*2)
+	for _, m := range []int{1, 0, 2} {
+		for i := range scripts {
+			jobs <- job{mode: m, script: i, second: false}
+			jobs <- job{mode: m, script: i, second: true}
+		}
+	}
+	close(jobs)
+	var wg sync.WaitGroup
+	workers := runtime.NumCPU()
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				sp := scripts[j.script]
+				base := resources.ScriptBaseName(sp)
+				mw := worldByScript[strings.ToLower(strings.SplitN(base, "_", 2)[0])]
+				rep := runScriptPlaythrough(fsys, sp, mw.w, mw.n, modes[j.mode])
+				if j.second {
+					results[j.mode][j.script].b = rep
+				} else {
+					results[j.mode][j.script].a = rep
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	var reps []ScriptReport
+	for m, opts := range modes {
 		for i, sp := range scripts {
-			a, b := runs[i].a, runs[i].b
+			a, b := results[m][i].a, results[m][i].b
 			if a.Err != "" || a.Panic != "" {
 				t.Errorf("%s (%s): error %q panic %q", sp, opts.Mode(), a.Err, a.Panic)
 			}

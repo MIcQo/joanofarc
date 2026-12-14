@@ -75,6 +75,7 @@ func TestCutCameraTrackFrameIndependent(t *testing.T) {
 // when the brief opens (0x6CDFA0), so the scene is visible behind it, not a
 // full-screen black quad (the "black screen after his speech" report).
 func TestM5LaHireSpeechBriefNotBlack(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -131,6 +132,7 @@ func TestM5LaHireSpeechBriefNotBlack(t *testing.T) {
 // camera, over the 5200 ms cut_scene_move track, with the controls locked
 // until the glide ends; 2 ms and 33 ms frames give the same path.
 func TestCutSceneEndGlidesBackToGameplayPose(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

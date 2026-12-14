@@ -24,6 +24,7 @@ func keys(down ...platform.Key) platform.InputSnapshot {
 // RTS mode, a click selects her and a right-click on the ground issues an
 // RTS_MOVE_TO order that she path-finds to.
 func TestPlayWalkTheStage(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -133,6 +134,7 @@ func TestPlayWalkTheStage(t *testing.T) {
 // TestPlayCutSceneTrack plays S2L1's joan_cut_scene_1 (campaign step 3 =
 // SCENARIO_02) through the play session: the camera pose equals the keys.
 func TestPlayCutSceneTrack(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -173,6 +175,7 @@ func TestPlayCutSceneTrack(t *testing.T) {
 // default scheme is FPS with the cursor captured for mouse look, mouse motion
 // turns the hero, and RTS mode frees the cursor (T1).
 func TestPlayInputBetweenTicksAndCapture(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -247,6 +250,7 @@ func wrapDeg(d float32) float32 {
 // TestPlaySpawnsFromScript: without -pose the hero starts where the mission
 // script's init block places her, on a walkable polygon, and can move (T1).
 func TestPlaySpawnsFromScript(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -291,6 +295,7 @@ func TestPlaySpawnsFromScript(t *testing.T) {
 // TestPlayRTSGateAndExits covers the i2 RTS availability gate (scenario index
 // >= 5 unless allowed), the hero-death exit and the hard reset.
 func TestPlayRTSGateAndExits(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -341,6 +346,7 @@ func TestPlayRTSGateAndExits(t *testing.T) {
 // TestEscMenuFreesCursor: the in-game menu (Esc) needs the visible, free
 // cursor; closing it re-captures the cursor for FPS mouse look.
 func TestEscMenuFreesCursor(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

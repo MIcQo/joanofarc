@@ -51,6 +51,7 @@ func runTraced(ps *playSession, n int, walk bool) {
 // with and without -ai-trace ends with identical unit positions, and the
 // trace file has think and order lines.
 func TestAITraceDoesNotChangeSim(t *testing.T) {
+	t.Parallel()
 	out := filepath.Join(t.TempDir(), "trace.log")
 	a := bootTraced(t, out)
 	b := bootTraced(t, "")

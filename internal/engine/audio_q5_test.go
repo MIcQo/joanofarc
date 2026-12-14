@@ -171,6 +171,7 @@ func TestRealBattleRange(t *testing.T) {
 // The battle row is decoded on a goroutine while the fade runs and collected
 // by the fade end (run with -race). Needs the ADR-002 media cache.
 func TestRealMusicPrefetchThenLoad(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	dirs, err := vfs.DefaultUserDirs()
 	if root == "" || err != nil {

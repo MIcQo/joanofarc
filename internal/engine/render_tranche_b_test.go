@@ -153,6 +153,7 @@ func TestShotFlightModelLevels(t *testing.T) {
 
 // TestRenderTrancheBPlay runs the three real-data checks on one boot.
 func TestRenderTrancheBPlay(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	t.Run("lightning pause", func(t *testing.T) { testLightningPauseRestoresGamma(t, ps) })
 	t.Run("model particle textures", func(t *testing.T) { testModelParticleTextures(t, ps) })

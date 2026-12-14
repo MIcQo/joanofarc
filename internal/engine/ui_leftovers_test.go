@@ -40,6 +40,7 @@ func buttonCenter(t *testing.T, bs []ui.Button, id string) (float64, float64) {
 // description file and the key names, Esc steps back to the hub and then closes;
 // the siege page (9) opens the siege help popup.
 func TestBriefHubStrategicAndSiegeHelp(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	h := eng.preview.hud
 	pressKey(eng, win, platform.KeyF12)
@@ -89,6 +90,7 @@ func TestBriefHubStrategicAndSiegeHelp(t *testing.T) {
 }
 
 func TestKeyNamesFromBindings(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	h, ps := eng.preview.hud, eng.preview.play
 	if n := h.keyName(ps, 0xC); n == "" {
@@ -111,6 +113,7 @@ func TestKeyNamesFromBindings(t *testing.T) {
 // letter resets; completion sets the critical flag for the swing and starts
 // the banner on the game clock; the next press clears the flag.
 func TestCriticalStripAndBanner(t *testing.T) {
+	t.Parallel()
 	var c criticalStrip
 	if c.Press('A') {
 		t.Fatal("an unarmed strip never completes")
@@ -159,6 +162,7 @@ func TestCriticalStripAndBanner(t *testing.T) {
 }
 
 func TestLoadProgressSteps(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	steps := eng.fe.loadSteps()
 	if len(steps) < 10 {
@@ -177,6 +181,7 @@ func TestLoadProgressSteps(t *testing.T) {
 }
 
 func TestTextureQualityAndSFXFromConfig(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	c := eng.configDat()
 	for v, want := range map[uint8]resources.TextureQuality{0: resources.QualityLow, 1: resources.QualityMedium, 2: resources.QualityHigh, 9: resources.QualityMedium} {
@@ -208,6 +213,7 @@ func TestDialogRedFlagFromChoiceEntry(t *testing.T) {
 // Nation counters: every placed unit was counted; killing / deleting one
 // does not lower the total [C i40 4].
 func TestNationMembersCountedAndKeptOnDeath(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ents := eng.preview.play.mp.ents
 	total := func() int {
@@ -234,6 +240,7 @@ func TestNationMembersCountedAndKeptOnDeath(t *testing.T) {
 
 // Items given by script land in the hero's real equipment (so the F1 card shows them).
 func TestScriptGivenItemVisibleOnCard(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	u := h.hero(ps)
@@ -277,6 +284,7 @@ func TestScriptGivenItemVisibleOnCard(t *testing.T) {
 // A left press on another unit (ranking > 3) with the card open switches the
 // shown unit; the inventory page is forced.
 func TestCardShowsSwitchedUnit(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	if h.cardRec(ps) != ps.recno {
@@ -307,6 +315,7 @@ func TestCardShowsSwitchedUnit(t *testing.T) {
 
 // 0x512830: the item lands beside the hero on the walk mesh and becomes an item record.
 func TestDropToGroundSpawnsItem(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	before := ps.mp.ents.Items.LiveCount()
@@ -359,6 +368,7 @@ func TestMainMenuLoadPageEnter(t *testing.T) {
 // The RTS attack cursor family follows the first selected unit's type id
 // (type+2); type 7 keeps the previous family; no selection is infantry.
 func TestRTSAttackCursorFamilyByTypeID(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	if got := h.attackClass(ps); got != ui.AttackInfantry {

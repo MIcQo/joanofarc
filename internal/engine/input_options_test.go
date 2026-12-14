@@ -127,6 +127,7 @@ func TestMountedLookScaleAndCamera(t *testing.T) {
 // The live tick sets Camera.Mounted from the hero's mount link (0x430190 in
 // 0x563A20) and Sampler.Scoped from ctl+0xC4 only.
 func TestCameraMountedFromRideState(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{FixedTick: true, NoMissionScript: true})
 	hr, _ := ps.mp.ents.Units.Get(ps.recno)
 	old := binary.LittleEndian.Uint16(hr.Raw[unitOffMount:])
@@ -155,6 +156,7 @@ func TestCameraMountedFromRideState(t *testing.T) {
 // -scheme nor joa.toml names a scheme; the in-mission options page applies a
 // change live when it closes (persistConfig).
 func TestInputOptionsFromConfigDat(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")
@@ -211,6 +213,7 @@ func TestInputOptionsFromConfigDat(t *testing.T) {
 // opens the save page from its new key and F7 no longer does; in the J
 // scheme JOYPAD7 opens the character card (DEFAULTK has no J key for it).
 func TestPageHotkeysThroughActions(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	h, ps := eng.preview.hud, eng.preview.play
 	k, _ := input.ScancodeOf(platform.KeyK)

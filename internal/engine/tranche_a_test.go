@@ -15,6 +15,7 @@ import (
 // the task record, so a later give_task of a lower priority is accepted
 // (0x527F10 accepts any task when the unit has none).
 func TestStopCurrTaskReopensTask(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	var u int
@@ -48,6 +49,7 @@ func TestStopCurrTaskReopensTask(t *testing.T) {
 // (l.225-229 and 643-650): the four soldiers given IDLE drop it on
 // stop_curr_task and follow their captain's DEFEND_PLACE.
 func TestS1L1CampStopCurrTask(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	runLiveScript(t, sc, `{
@@ -99,6 +101,7 @@ func TestS1L1CampStopCurrTask(t *testing.T) {
 // timeout), the give_order WAIT stays blocked while it is pending, and
 // stop_all_order drops it.
 func TestScriptOrdersReachAI(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	var u int
@@ -137,6 +140,7 @@ func TestScriptOrdersReachAI(t *testing.T) {
 // TestSetIdleStopsHero: set_idle on the controlled hero leaves the RUN row at
 // once, and in a cut scene the hero's clip keeps advancing.
 func TestSetIdleStopsHero(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	if ps.anims["RUN"] == nil || ps.anims["IDLE"] == nil {
 		t.Skip("hero lacks RUN / IDLE")
@@ -167,6 +171,7 @@ func TestSetIdleStopsHero(t *testing.T) {
 // set_unit_ranking(joan, "GENERAL") creates the team object and a unit put in
 // team 1 follows Joan.
 func TestHeroBecomesTeamLeader(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	runTicks(ps, 5) // the init block of S1L1.sce
 	sc := ps.mp.script
@@ -219,6 +224,7 @@ func aiSwingActor(ps *playSession) (*aiEnt, *animation.Action) {
 // TestAIAttackRootMotionFrameIndependent: an AI swing moves the unit by the
 // clip's root travel (0x52DAA0 first branch), the same at 2 ms and 33 ms.
 func TestAIAttackRootMotionFrameIndependent(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	en, act := aiSwingActor(ps)
 	if en == nil {
@@ -252,6 +258,7 @@ func TestAIAttackRootMotionFrameIndependent(t *testing.T) {
 // (90 units from the hero, facing it: the A swing misses from there without
 // the lunge) lunges in and hits.
 func TestAIAttackRootMotionLandsHit(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	en, _ := aiSwingActor(ps)
 	if en == nil {
@@ -277,6 +284,7 @@ func TestAIAttackRootMotionLandsHit(t *testing.T) {
 // TestKnockHopsReturnToGround: a unit knocked four times in the air lands on
 // the ground under it, not on a floor raised by the hop.
 func TestKnockHopsReturnToGround(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	nav := ps.mp.stage.Nav
 	var v *cunit
@@ -312,6 +320,7 @@ func TestKnockHopsReturnToGround(t *testing.T) {
 // TestKnockStaysOnNavMesh: repeated strong knocks in every direction never
 // carry a unit off the walkable polygons.
 func TestKnockStaysOnNavMesh(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	nav := ps.mp.stage.Nav
 	var v *cunit

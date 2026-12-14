@@ -30,6 +30,7 @@ func loadingBarWidth(dl *ui.DrawList) int {
 // full. Before the fix phase 4 drew the bg uncropped (full) and phase 5 reset
 // it to 4 px. Checked at 33 ms and 2 ms frames.
 func TestLoadingBarNeverResets(t *testing.T) {
+	t.Parallel()
 	if testing.Short() {
 		t.Skip("slow")
 	}

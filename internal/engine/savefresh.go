@@ -96,20 +96,45 @@ type stageObjectItem struct {
 	obj   resources.StageObject
 }
 
-// objectTypesCache keeps the object table per file system: it is ~800 .pro
-// files and both the save synthesis and the structures read it.
-var objectTypesCache sync.Map // *vfs.FS -> *resources.ObjectTypes
+// objectTypesCache keeps the immutable object table (~800 .pro files) per
+// install root when no override layer supplies a .pro file, and per *vfs.FS
+// otherwise. A per-key sync.Once avoids duplicate loads under concurrent boots.
+type objectTypesEntry struct {
+	once sync.Once
+	val  *resources.ObjectTypes
+	err  error
+}
+
+var (
+	objectTypesMu    sync.Mutex
+	objectTypesByKey = map[any]*objectTypesEntry{}
+)
+
+func objectTypesCacheKey(vf *vfs.FS) any {
+	if vf.OverrideDir() == "" {
+		return vf.Root()
+	}
+	for _, e := range vf.Glob(".pro") {
+		if e.Layer == vfs.LayerOverride {
+			return vf
+		}
+	}
+	return vf.Root()
+}
 
 func loadObjectTypes(vf *vfs.FS) (*resources.ObjectTypes, error) {
-	if v, ok := objectTypesCache.Load(vf); ok {
-		return v.(*resources.ObjectTypes), nil
+	key := objectTypesCacheKey(vf)
+	objectTypesMu.Lock()
+	ent := objectTypesByKey[key]
+	if ent == nil {
+		ent = &objectTypesEntry{}
+		objectTypesByKey[key] = ent
 	}
-	t, err := resources.LoadObjectTypes(vf)
-	if err != nil {
-		return nil, err
-	}
-	objectTypesCache.Store(vf, t)
-	return t, nil
+	objectTypesMu.Unlock()
+	ent.once.Do(func() {
+		ent.val, ent.err = resources.LoadObjectTypes(vf)
+	})
+	return ent.val, ent.err
 }
 
 // stageObjectItems enumerates the gameplay objects of every stage in the

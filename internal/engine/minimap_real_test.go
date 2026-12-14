@@ -13,6 +13,7 @@ import (
 // unit carries VISION_R, the fog mask exists and the hero's own cell is
 // visible, and the shipped atlases hold the zoom-1 tiles and ping sprites.
 func TestMinimapFogReal(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

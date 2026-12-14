@@ -236,6 +236,7 @@ func TestHeroPlaceLowestRecnoStrictCircle(t *testing.T) {
 // 0x5094D0 as the RTS fog gate reads it: nation 0 and dead units (other
 // than the main character) are not hostile.
 func TestFogHostileDeadAndNationZero(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 2, false)
 	hero := ps.heroNation()
 	foe := int16(1)

@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/charmap"
@@ -74,6 +75,18 @@ type FS struct {
 	index map[string]Entry
 	// keys is a sorted slice of canonical keys for deterministic iteration.
 	keys []string
+
+	// readCache, when non-nil (enabled via EnableReadCache on immutable roots),
+	// caches file bytes by OSPath to avoid repeated open/read syscalls.
+	readCache *sync.Map
+}
+
+// EnableReadCache enables an in-memory byte cache for ReadFile on this VFS
+// instance. Call only before concurrent use on an immutable directory tree.
+func (v *FS) EnableReadCache() {
+	if v.readCache == nil {
+		v.readCache = &sync.Map{}
+	}
 }
 
 var (
@@ -186,6 +199,11 @@ func (v *FS) Root() string {
 	return v.installDir
 }
 
+// OverrideDir returns the configured override overlay directory (may be empty).
+func (v *FS) OverrideDir() string {
+	return v.overrideDir
+}
+
 // MediaCacheDir returns the configured ADR-002 media cache directory (may be empty).
 func (v *FS) MediaCacheDir() string {
 	return v.mediaCacheDir
@@ -233,9 +251,18 @@ func (v *FS) ReadFile(name string) ([]byte, error) {
 	if !ok {
 		return nil, &fs.PathError{Op: "read", Path: name, Err: fs.ErrNotExist}
 	}
+	if v.readCache != nil {
+		if cached, hit := v.readCache.Load(e.OSPath); hit {
+			src := cached.([]byte)
+			return append([]byte(nil), src...), nil
+		}
+	}
 	b, err := os.ReadFile(e.OSPath)
 	if err != nil {
 		return nil, &fs.PathError{Op: "read", Path: name, Err: err}
+	}
+	if v.readCache != nil && len(b) <= 4<<20 {
+		v.readCache.LoadOrStore(e.OSPath, append([]byte(nil), b...))
 	}
 	return b, nil
 }

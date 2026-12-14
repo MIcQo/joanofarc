@@ -14,6 +14,7 @@ import (
 // messenger cut scene (tactic event 4, "Event4 waypoint"): footsteps stop
 // while the cut scene owns the hero and are posted again once it ends.
 func TestFootstepsResumeAfterMessengerCut(t *testing.T) {
+	t.Parallel()
 	e, ps := bootPlay(t, 1, false)
 	std, err := resources.LoadSTDSet(e.FS)
 	if err != nil {
@@ -89,6 +90,7 @@ func TestFootstepsResumeAfterMessengerCut(t *testing.T) {
 // The same through the interactive frame path: HUD on, dialog lines wait
 // for clicks (playerCuts), Forward held all along, a click every 2 s.
 func TestFootstepsResumeAfterMessengerCutClicks(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	h.playerCuts = true

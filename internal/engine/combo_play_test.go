@@ -85,6 +85,7 @@ func TestHeroChainAdvancesToNextRow(t *testing.T) {
 }
 
 func TestPlayJoanLightChainRows(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	a1 := nextComboRow(ps.actions, "", 'A')
 	if a1 == nil {

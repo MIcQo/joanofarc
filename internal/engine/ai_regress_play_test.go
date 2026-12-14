@@ -104,6 +104,7 @@ func teamAheadOfHero(t *testing.T, dist float32) (*playSession, []*missionActor,
 // the hero enters its zone; the captain must close on the hero, not follow
 // whatever unit the priority argument names.
 func TestPlayTacticFollowClosesOnHero(t *testing.T) {
+	t.Parallel()
 	ps, _, lead := teamAheadOfHero(t, 900)
 	if ps.mp.script == nil {
 		t.Skip("no mission script")
@@ -124,6 +125,7 @@ func TestPlayTacticFollowClosesOnHero(t *testing.T) {
 // its next think during the hit (0x531F90 preamble) and so does its leader's,
 // so the team fights instead of standing still.
 func TestPlayStruckIdleUnitWakes(t *testing.T) {
+	t.Parallel()
 	ps, g, lead := teamAheadOfHero(t, 500)
 	for _, a := range g {
 		if task, p1 := ps.ai.RawTask(int(a.recno)), ps.ai.TaskPara(int(a.recno), 1); task == 7 && p1 != 0 {
@@ -165,6 +167,7 @@ func TestPlayStruckIdleUnitWakes(t *testing.T) {
 // TestPlayCompanionFollowsHero (symptom 3): Jean de Metz, given FOLLOW_UNIT
 // Joan by the S1L1 init script, keeps up with the walking hero.
 func TestPlayCompanionFollowsHero(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	stepPlay(ps, 400, false)
 	jean := actorByType(ps, "JEAN_DE_METZ")

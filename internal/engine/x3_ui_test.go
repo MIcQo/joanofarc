@@ -46,6 +46,7 @@ func TestCreditsCloseFadesFrameLength(t *testing.T) {
 
 // The quit tail closes the armory at once and the F1 card [C: i56 row 1].
 func TestQuitTailClosesArmoryAndCard(t *testing.T) {
+	t.Parallel()
 	_, ps, h := bootHUD(t, 2)
 	sc := ps.mp.script
 	id := 0
@@ -75,6 +76,7 @@ func TestQuitTailClosesArmoryAndCard(t *testing.T) {
 // the workshop 0x6EC480 in the chain 0x52F930, i57 row 39), so the first Esc
 // closes the barrack and the next one the workshop.
 func TestFacilityBothScreensOpen(t *testing.T) {
+	t.Parallel()
 	_, ps, h := bootHUD(t, 7)
 	sc := ps.mp.script
 	ws := facilityByRec(t, ps, 196, facClassWorkshop)
@@ -117,6 +119,7 @@ func TestFacilityBothScreensOpen(t *testing.T) {
 // Through the real frame loop only: the barrack slides in while the world is
 // paused, takes Esc in state 1, slides out and the world resumes.
 func TestBarrackSlideFrameLoop(t *testing.T) {
+	t.Parallel()
 	eng, ps, h := bootHUD(t, 5)
 	sc := ps.mp.script
 	f := facilityByRec(t, ps, 3, facClassRecruit)

@@ -5,10 +5,52 @@ import (
 	"fmt"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/rendering"
+	"joanofarc/internal/resources/vfs"
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 )
+
+type cachedVFSEntry struct {
+	once sync.Once
+	fs   *vfs.FS
+	err  error
+}
+
+type cachedVFSKey struct {
+	installDir    string
+	mediaCacheDir string
+}
+
+var (
+	testVFSMu    sync.Mutex
+	testVFSCache = map[cachedVFSKey]*cachedVFSEntry{}
+)
+
+func init() {
+	openVFS = func(opts vfs.Options) (*vfs.FS, error) {
+		dataDir := os.Getenv("JOA_DATA_DIR")
+		if dataDir == "" || opts.OverrideDir != "" || opts.InstallDir != dataDir {
+			return vfs.New(opts)
+		}
+		key := cachedVFSKey{installDir: opts.InstallDir, mediaCacheDir: opts.MediaCacheDir}
+		testVFSMu.Lock()
+		ent := testVFSCache[key]
+		if ent == nil {
+			ent = &cachedVFSEntry{}
+			testVFSCache[key] = ent
+		}
+		testVFSMu.Unlock()
+		ent.once.Do(func() {
+			ent.fs, ent.err = vfs.New(opts)
+			if ent.err == nil && ent.fs != nil {
+				ent.fs.EnableReadCache()
+			}
+		})
+		return ent.fs, ent.err
+	}
+}
 
 // syncRecords copies the drawn units' positions into the entity records.
 func (rt *aiRuntime) syncRecords() {

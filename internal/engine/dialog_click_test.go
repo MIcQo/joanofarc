@@ -27,6 +27,7 @@ func click(eng *Engine, win *platform.HeadlessWindow, dt time.Duration) {
 // the cut scene instead of opening the menu (0x6CA5C0). 2 ms and 33 ms
 // frames reveal in the same time.
 func TestOpeningDialogueWaitsForClick(t *testing.T) {
+	t.Parallel()
 	revealMs := map[time.Duration]int64{}
 	for _, dt := range []time.Duration{2 * time.Millisecond, 33 * time.Millisecond} {
 		eng, win := uiEngine(t)
@@ -87,6 +88,7 @@ func TestOpeningDialogueWaitsForClick(t *testing.T) {
 // (0x4F8550): the sword in weapon slot A, the bow in the bow slot; the F1
 // card's inventory shows them.
 func TestHeroSpawnsWithDefaultWeapons(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	u := h.hero(ps)
@@ -130,6 +132,7 @@ func TestDialogVoiceKeyFromLinePrefix(t *testing.T) {
 // polls), seen only through the MousePressed latch, so the HUD's own click
 // test must use the latch too. Without a dialog the same tap is a play press.
 func TestDialogClickNotAPlayPress(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	h, sc, ps := eng.preview.hud, eng.preview.mission.script, eng.preview.play
 	h.playerCuts = true

@@ -10,6 +10,7 @@ import (
 // of rank > 2 owns a team object even with Group none. Shipped data has 10
 // such units in missions 4, 5 and 7 (S4L1_1..4, S5L1_5, S7L1_1, S7L1_5).
 func TestPlacedRankedUnitsOwnTeamObject(t *testing.T) {
+	t.Parallel()
 	for _, mission := range []int{4, 5, 7} {
 		_, ps := bootPlay(t, mission, true)
 		ranked := 0

@@ -30,6 +30,7 @@ func TestParseActionChain(t *testing.T) {
 // playing her A-AA-AAA combo: capture mode draws the skinned actor and the
 // attached sword, and the interactive loop walks through the chain.
 func TestActorPreviewJoanCombo(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set; skipping T1 actor preview test")

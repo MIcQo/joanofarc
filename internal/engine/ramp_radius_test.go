@@ -13,6 +13,7 @@ import (
 // wall radius 0 (point in polygon) [C i58 Q5]; the earlier cylinder-radius
 // clearance of 15 blocked these ramps.
 func TestWatchtowerRampsWalkable(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, true)
 	o := ps.mp.stage.Origin
 	for _, c := range []struct {

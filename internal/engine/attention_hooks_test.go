@@ -8,6 +8,7 @@ import (
 )
 
 func TestAttentionHooks(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	t.Run("bribe", func(t *testing.T) { bribeGoldRefusalPostsMessage2(t, eng) })
 	t.Run("pause", func(t *testing.T) { pauseRunsMusicDirectorOnly(t, eng, win) })

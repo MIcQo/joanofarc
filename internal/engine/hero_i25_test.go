@@ -10,6 +10,7 @@ import (
 // An attack clip moves the hero by its root travel (clip rendered in place) and
 // the travel is the same at 2 ms and 33 ms frames [i25 section 4].
 func TestHeroAttackRootMotionFrameLength(t *testing.T) {
+	t.Parallel()
 	run := func(dt int) (pos [3]float32, heading float32) {
 		ps := bootPlayTest(t, BootOptions{})
 		settle(ps)

@@ -50,6 +50,7 @@ func TestArrowDLNeverRemoves(t *testing.T) {
 // A hero with a plain BOW (no effect 0x10: fold 0, so DL 0) shoots an arrow
 // that flies until a hit or TL; an AI unit keeps the plain DL [H port gap].
 func TestArrowDLLive(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps := eng.preview.play
 	cb := ps.cb

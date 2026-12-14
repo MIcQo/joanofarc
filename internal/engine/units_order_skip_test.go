@@ -7,6 +7,7 @@ import (
 )
 
 func TestOrderSkipCompletesRunningAndQueuedOrders(t *testing.T) {
+	t.Parallel()
 	ps, _, en := orderActor(t)
 	ai.Issue(ps.ai, en.rec, ai.OrderBlock, 2, false, 0, 0, 0, 0, 60000)
 	ai.Issue(ps.ai, en.rec, ai.OrderTurn, 1, false, 90, 0, 0, 0, 60000)

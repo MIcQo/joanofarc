@@ -38,6 +38,7 @@ func liveHorse(t *testing.T, ps *playSession) *cunit {
 // the back key moves backwards, the strafe keys turn the horse, and INTERACT
 // on a standing horse dismounts.
 func TestMountRideDismountLive(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	frames(eng, win, 1, 33*time.Millisecond)
@@ -84,6 +85,7 @@ func TestMountRideDismountLive(t *testing.T) {
 // The ride servo, back and strafe are frame-length independent: the same
 // 990 ms with 2 ms and 33 ms frames ends at the same pose.
 func TestRideBackStrafeFrameIndependent(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	frames(eng, win, 1, 33*time.Millisecond)
@@ -107,6 +109,7 @@ func TestRideBackStrafeFrameIndependent(t *testing.T) {
 // After a gallop the horse coasts on friction; once it is below the moving
 // threshold the hero can dismount (no exact-zero test).
 func TestDismountAfterGallop(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	frames(eng, win, 1, 33*time.Millisecond)

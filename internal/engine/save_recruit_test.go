@@ -13,6 +13,7 @@ import (
 // record (i64 F5): list A present with its id and rows, the link +0x91, and
 // the pending list rows of the live facility.
 func TestSaveRecruitFacilityLive(t *testing.T) {
+	t.Parallel()
 	_, ps, _ := bootHUD(t, 5)
 	sc := ps.mp.script
 	f := facilityByRec(t, ps, 3, facClassRecruit)

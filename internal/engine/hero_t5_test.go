@@ -340,6 +340,7 @@ func TestSwitchTargetGates(t *testing.T) {
 // 0x6D8AC0 l.141-144: the card inventory gate reads the card unit's prisoner
 // byte +0x2E1 (set_prisoner), not a constant 0, and its +0x2F byte.
 func TestCardGatePrisoner(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	u, ok := ps.mp.ents.Units.Get(ps.recno)
@@ -362,6 +363,7 @@ func TestCardGatePrisoner(t *testing.T) {
 // 0x6F7780 l.99-106: a card switch to a party hero keeps the page; any other
 // unit forces the inventory page.
 func TestCardSwitchForcesInventoryForNonHero(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	sc := ps.mp.script
 	hero, _ := sc.ents.Units.Get(ps.recno)
@@ -383,6 +385,7 @@ func TestCardSwitchForcesInventoryForNonHero(t *testing.T) {
 // pick: the card switches only on a press within 36 px of a strip portrait
 // centre (115 + 92i - 800 + W, H - 58).
 func TestCardSwitchPicksStripPortrait(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	l := ui.Default
 	n := len(ps.holdSlots())

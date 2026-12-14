@@ -39,6 +39,7 @@ func bowStep(ps *playSession, f *input.Frame, light bool, dt int) {
 // hidden; leaving: the follow camera behind the aim heading (0x42B6E0 eases
 // slot 0 to the hero heading at once), the hero shown.
 func TestBowEnterLeaveCamera(t *testing.T) {
+	t.Parallel()
 	ps := bowSession(t)
 	pressRange(ps)
 	if ps.bow.phase != bowLoad || ps.cam.Mode != input.CameraAim || !ps.hero.hidden {
@@ -71,6 +72,7 @@ func TestBowEnterLeaveCamera(t *testing.T) {
 // truncation): the hero turns with the aim, the same at 2 ms and 33 ms
 // frames; the pitch is limited to AIM_HA (60 deg).
 func TestBowMouseLookFrameLength(t *testing.T) {
+	t.Parallel()
 	run := func(dt int) (h, v float32) {
 		ps := bowSession(t)
 		pressRange(ps)
@@ -107,6 +109,7 @@ func TestBowMouseLookFrameLength(t *testing.T) {
 // In range mode the strafe and run keys move the hero without turning him
 // (0x5124B0 tasks); the camera stays first person on him.
 func TestBowModeMoves(t *testing.T) {
+	t.Parallel()
 	ps := bowSession(t)
 	pressRange(ps)
 	start, h := ps.pos, ps.heading
@@ -143,6 +146,7 @@ func TestBowModeMoves(t *testing.T) {
 // the shot leaves along the camera ray, one arrow is spent, and the next draw
 // starts after the release.
 func TestBowDrawFireAmmo(t *testing.T) {
+	t.Parallel()
 	ready := func(dt int) (*playSession, int) {
 		ps := bowSession(t)
 		pressRange(ps)
@@ -212,6 +216,7 @@ func TestBowDrawFireAmmo(t *testing.T) {
 // The crosshair frame advances every ~100 ms the same at 2 and 33 ms; the
 // model shows the lock and the ammo state.
 func TestBowCrosshairFrames(t *testing.T) {
+	t.Parallel()
 	run := func(dt int) int {
 		ps := bowSession(t)
 		pressRange(ps)

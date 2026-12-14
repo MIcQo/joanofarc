@@ -244,6 +244,7 @@ func TestRideFPSFrameLength(t *testing.T) {
 // Live: the mount sets ctl+0xC4 and ctl+0xC9, the dismount clears ctl+0xC4;
 // with +0x74 = 1 the FPS tick pins the camera to the hero (0x4384E0).
 func TestCtlMountedLive(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{FixedTick: true, NoMissionScript: true})
 	ps.tick(33)
 	ps.setScheme(input.SchemeFPS)

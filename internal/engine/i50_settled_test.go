@@ -162,6 +162,7 @@ func TestUnitDropRadius(t *testing.T) {
 // attempt; the world item takes the unit's nation and heading (+0x62,
 // radians) and the 0x52 pick-up record (the port's floor record).
 func TestDropToGroundSimStreamNationHeading(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	seed := eng.RNG.Sim.Seed()
@@ -331,6 +332,7 @@ func TestGlowFadeFrameLength(t *testing.T) {
 // draws (0x4E6FE0 runs whether or not sound plays): the music pick draws
 // once per update.
 func TestHeadlessDirectorsDrawSimStream(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps := eng.preview.play
 	if ps.audio != nil || ps.silent == nil {

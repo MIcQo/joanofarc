@@ -41,6 +41,7 @@ func TestRenderLevelsFromConfig(t *testing.T) {
 
 // Live path: the mission scene carries the CONFIG.DAT levels.
 func TestMissionSceneUsesConfigLevels(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	s, w, b := renderLevelsFrom(eng.configDat())
 	sc := eng.preview.stage.Scene
@@ -171,6 +172,7 @@ func TestPlaySoundIDRow(t *testing.T) {
 // Live path: a script attention message posts a pop-up with its id, and the
 // voice stored by set_attention_call_message_voice is latched in state 4.
 func TestAttentionVoiceLive(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
 	ws := ps.mp.script.State()

@@ -13,6 +13,7 @@ import (
 // HUD atlases are uploaded once, a frame queues HUD quads, and Close frees the
 // textures again.
 func TestPlayHUDHeadless(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

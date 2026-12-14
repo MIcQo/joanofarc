@@ -57,6 +57,7 @@ func frames(eng *Engine, win *platform.HeadlessWindow, n int, dt time.Duration) 
 // stands still and the UI stays alive (pages switch, the typewriter and the
 // message log keep running on the real clock); Esc again resumes.
 func TestPauseFreezesWorldKeepsUIAlive(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	sc := eng.preview.mission.script
@@ -133,6 +134,7 @@ func TestPauseFreezesWorldKeepsUIAlive(t *testing.T) {
 // The typewriter reveals the same text at 2 ms and at 33 ms frames: it keys
 // off the elapsed real time, not the frame count (40 chars/s).
 func TestDialogTypewriterFrameSizeIndependent(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	sc := eng.preview.mission.script
 	ws := sc.State()
@@ -158,6 +160,7 @@ func TestDialogTypewriterFrameSizeIndependent(t *testing.T) {
 // cut_scene_texture while the wipe runs, a full black quad when covered, and
 // the HUD is hidden during the cut scene.
 func TestCutSceneOverlayDrawn(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	h, sc := eng.preview.hud, eng.preview.mission.script
 	pressKey(eng, win, platform.KeyEscape) // paused: the script no longer steps the cut scene
@@ -200,6 +203,7 @@ func TestCutSceneOverlayDrawn(t *testing.T) {
 // The brief, buy and letter interfaces close on a click or key
 // (CloseBrief/CloseBuy/CloseLetter) when the UI is attached.
 func TestModalsDismissedByClickOrKey(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	sc := eng.preview.mission.script
 	ws := sc.State()
@@ -237,6 +241,7 @@ func TestModalsDismissedByClickOrKey(t *testing.T) {
 
 // F7/F8/F9/F12 and Esc open the real pages (not placeholder panels) and pause.
 func TestPageKeysOpenScreens(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	h := eng.preview.hud
 	for _, tc := range []struct {
@@ -259,6 +264,7 @@ func TestPageKeysOpenScreens(t *testing.T) {
 
 // A won mission shows the victory screen until CONTINUE; the hero's gold is the shop's.
 func TestVictoryScreenOnMissionWin(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	ws := eng.preview.mission.script.State()
 	ws.Result, ws.MissionOver = gscript.ResultWon, true
@@ -287,6 +293,7 @@ func TestCutMoveFromCutsceneCM(t *testing.T) {
 
 // The minimap world size is the .wor CreateGrid times 2048 (S1L1: 8 x 8 -> 16384).
 func TestHUDWorldSizeFromGrid(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	h := eng.preview.hud
 	if h.worldW != 16384 || h.worldH != 16384 {
@@ -304,6 +311,7 @@ func TestHUDWorldSizeFromGrid(t *testing.T) {
 // XP flows from the script's experience awards through the STD.SET LEVEL table
 // into the HUD bar/percentage and the F1 card (i9 Q3).
 func TestXPLevelUpReachesHUDAndCard(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h, sc := eng.preview.play, eng.preview.hud, eng.preview.mission.script
 	var levelUps []int
@@ -333,6 +341,7 @@ func TestXPLevelUpReachesHUDAndCard(t *testing.T) {
 // 0x6F3C90: Esc closes the in-game menu, and Esc on a card/log opened from the
 // menu returns to the menu first.
 func TestEscClosesIngameMenuAndReturnsFromSubPage(t *testing.T) {
+	t.Parallel()
 	eng, win := uiEngine(t)
 	h := eng.preview.hud
 	frames(eng, win, 3, 33*time.Millisecond)
@@ -358,6 +367,7 @@ func TestEscClosesIngameMenuAndReturnsFromSubPage(t *testing.T) {
 
 // The reveal waits for the letterbox gate: closed bars keep the text at zero.
 func TestDialogTypewriterWaitsForGate(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	sc := eng.preview.mission.script
 	ws := sc.State()

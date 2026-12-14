@@ -210,6 +210,7 @@ func TestUnitMarkerKind(t *testing.T) {
 
 // The minimap ctor 0x70E1D0 starts at zoom 1; set_minimap_rotation reaches the model.
 func TestMinimapDefaultZoomAndRotation(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps, h := eng.preview.play, eng.preview.hud
 	if ps.mm.zoom != 1 {

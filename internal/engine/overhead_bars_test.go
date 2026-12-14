@@ -34,6 +34,7 @@ func TestOverheadRules(t *testing.T) {
 // Live: an enemy near the hero gets a frame and two fill quads; F11 hides
 // every bar and the controlled hero never has one outside RTS mode.
 func TestOverheadBarsLive(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	wo := ps.pv.objs
 	en, _ := aiSwingActor(ps)

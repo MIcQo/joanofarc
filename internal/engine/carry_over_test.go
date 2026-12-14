@@ -85,6 +85,7 @@ func TestLoadUnitNeedsFlag(t *testing.T) {
 // back in mission 2 through load_unit; Restart keeps the carry, New Campaign
 // clears it.
 func TestCarryOverMission1To2(t *testing.T) {
+	t.Parallel()
 	r := newFERig(t)
 	eng := r.eng
 	r.until("main menu", 20, r.mode(ModeMainMenu))

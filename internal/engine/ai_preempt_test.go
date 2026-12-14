@@ -11,6 +11,7 @@ import (
 // running APPROACH_ENEMY is replaced at once and cancelled [C i42 2.1]. Same
 // outcome at 2 ms and 33 ms frames.
 func TestOrderPreemptGate(t *testing.T) {
+	t.Parallel()
 	for _, dt := range []int{2, 33} {
 		ps, a, en := orderActor(t)
 		a.heading, a.mover = 0, nil
@@ -45,6 +46,7 @@ func TestOrderPreemptGate(t *testing.T) {
 // spawned unit, row or not, and the hero only in RTS mode [C i34 1.7]; the
 // mission number feeds ScenarioIndex [C i34 1.5].
 func TestAtkBumpGateAndMission(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	rt := ps.ai
 	a := enemyNearHero(t, ps, 300)

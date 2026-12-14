@@ -6,6 +6,7 @@ import "testing"
 // eases by at most 40 per tick toward the real HP, and the target clears 3000 ms
 // after the last set, independent of the frame length.
 func TestHUDTargetEaseAndTimeout(t *testing.T) {
+	t.Parallel()
 	eng, _ := uiEngine(t)
 	ps := eng.preview.play
 	for _, dt := range []int{2, 33} {

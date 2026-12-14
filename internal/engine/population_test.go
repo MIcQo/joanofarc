@@ -103,6 +103,7 @@ func TestScriptPopulationS1L1(t *testing.T) {
 // script creates: no map unit is lost and the numbering is unchanged. This is
 // why a mission with a script runs script-driven by default.
 func TestScriptPopulationKeepsMapUnits(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{"S1L1", "S3L1"} {
 		w, m := scriptedMission(t, base)
 		maps := mapUnitCount(w)
@@ -161,6 +162,7 @@ func getU16(b []byte, o int) uint16 { return uint16(b[o]) | uint16(b[o+1])<<8 }
 // A mission with a script plays script-driven by default; NoMissionScript
 // (-no-mission-script) is the map-object fallback.
 func TestPlayDefaultsToMissionScript(t *testing.T) {
+	t.Parallel()
 	root := os.Getenv("JOA_DATA_DIR")
 	if root == "" {
 		t.Skip("JOA_DATA_DIR not set")

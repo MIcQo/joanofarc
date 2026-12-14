@@ -107,6 +107,7 @@ func econSettle(h *hudRuntime, ps *playSession) {
 // barrack_set_recruit_list list; a click on row 0's add arrow and Enter queue
 // one recruit for the hero's group and pay its Gold; Esc closes unpaid.
 func TestBarrackScreenLive(t *testing.T) {
+	t.Parallel()
 	eng, ps, h := bootHUD(t, 5)
 	sc := ps.mp.script
 	f := facilityByRec(t, ps, 3, facClassRecruit)
@@ -171,6 +172,7 @@ func TestBarrackScreenLive(t *testing.T) {
 // four list types; the help popup only closes with its CLOSE button; BUILD
 // enqueues the wanted engine and pays the Gold.
 func TestWorkshopScreenLive(t *testing.T) {
+	t.Parallel()
 	eng, ps, h := bootHUD(t, 7)
 	sc := ps.mp.script
 	f := facilityByRec(t, ps, 197, facClassWorkshop)
@@ -228,6 +230,7 @@ func TestWorkshopScreenLive(t *testing.T) {
 // TestWorkshopAlenconRule: a resource workshop (fund modes 1 / 2) does not
 // open for Joan.
 func TestWorkshopAlenconRule(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 7, true)
 	f := facilityByRec(t, ps, 196, facClassWorkshop)
 	if f.ws == nil || f.ws.FundMode == PayNormal {
@@ -251,6 +254,7 @@ func TestWorkshopAlenconRule(t *testing.T) {
 // TestArmoryLive: the controlled hero receiving a ShowArmoryInterface item
 // opens the armory once per item type; BACK / Esc closes it.
 func TestArmoryLive(t *testing.T) {
+	t.Parallel()
 	_, ps, h := bootHUD(t, 2)
 	sc := ps.mp.script
 	id := 0
@@ -310,6 +314,7 @@ func TestBuyQuoteShopKind(t *testing.T) {
 // TestBuySellLive: the buy screen opened by the script carries the shop's
 // quote; a right click on a bag item sells the whole entry at that price.
 func TestBuySellLive(t *testing.T) {
+	t.Parallel()
 	_, ps, h := bootHUD(t, 2)
 	sc := ps.mp.script
 	if sc.sells == nil || sc.items == nil {
@@ -381,6 +386,7 @@ func TestBuySellLive(t *testing.T) {
 // and a workshop box, the workshop request (second) is the one left, and a
 // recruit-only hit still opens.
 func TestFacilityOpenersBothRun(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 7, true)
 	sc := ps.mp.script
 	ws := facilityByRec(t, ps, 196, facClassWorkshop)

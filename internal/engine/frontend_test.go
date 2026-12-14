@@ -93,6 +93,7 @@ func (r *feRig) newGame(diff int) {
 // Main Menu (fade, teardown) -> mode 3 -> New Campaign again: the play path is
 // re-entrant.
 func TestFrontEndNewGameQuitToMenuAndAgain(t *testing.T) {
+	t.Parallel()
 	r := newFERig(t)
 	eng := r.eng
 	r.until("main menu", 20, r.mode(ModeMainMenu))
@@ -230,6 +231,7 @@ func TestFrontEndCreditsEscReturnsToMenu(t *testing.T) {
 }
 
 func TestFrontEndGameOverRestart(t *testing.T) {
+	t.Parallel()
 	r := newFERig(t)
 	eng := r.eng
 	eng.fe.loadMission, eng.fe.loadKind = 1, ui.LoadKindNew
@@ -260,6 +262,7 @@ func TestFrontEndGameOverRestart(t *testing.T) {
 // show_ending(1) runs the bad ending over the paused mission and ends in the
 // credits; the world is released again.
 func TestFrontEndBadEndingGoesToCredits(t *testing.T) {
+	t.Parallel()
 	r := newFERig(t)
 	eng := r.eng
 	eng.fe.loadMission, eng.fe.loadKind = 1, ui.LoadKindNew
@@ -280,6 +283,7 @@ func TestFrontEndBadEndingGoesToCredits(t *testing.T) {
 // Game over "Quit to main menu" hides the panel at once (0x6B7D50) and the quit
 // fade runs over the plain world.
 func TestFrontEndGameOverQuitHidesPanel(t *testing.T) {
+	t.Parallel()
 	r := newFERig(t)
 	eng := r.eng
 	eng.fe.loadMission, eng.fe.loadKind = 1, ui.LoadKindNew

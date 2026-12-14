@@ -97,10 +97,30 @@ func ListScenarioScripts(fsys *vfs.FS) []string {
 // tick (the harness has no UI). Nothing plays the mission, so a script that
 // waits for units to fight or walk stays blocked there.
 func RunScriptPlaythrough(fsys *vfs.FS, scriptPath string, opts PlaythroughOptions) (rep ScriptReport) {
+	base := resources.ScriptBaseName(scriptPath)
+	want := strings.SplitN(base, "_", 2)[0]
+	var w *world.World
+	mission := 0
+	for n := 1; n <= 8; n++ {
+		step, err := resources.LoadScenarioStep(fsys, resources.ScenarioStepPath(n))
+		if err != nil || step == nil {
+			continue
+		}
+		if strings.EqualFold(resources.ScriptBaseName(step.ScriptFileName), want) {
+			if mw, err := world.LoadMission(fsys, n); err == nil && mw.Step != nil {
+				w, mission = mw, n
+			}
+			break
+		}
+	}
+	return runScriptPlaythrough(fsys, scriptPath, w, mission, opts)
+}
+
+func runScriptPlaythrough(fsys *vfs.FS, scriptPath string, w *world.World, mission int, opts PlaythroughOptions) (rep ScriptReport) {
 	if opts.Minutes <= 0 {
 		opts.Minutes = 30
 	}
-	rep = ScriptReport{Mode: opts.Mode(), Script: scriptPath, Calls: map[string]int{}, Unimpl: map[string]int{}}
+	rep = ScriptReport{Mode: opts.Mode(), Script: scriptPath, Mission: mission, Calls: map[string]int{}, Unimpl: map[string]int{}}
 	base := resources.ScriptBaseName(scriptPath)
 	rep.Include = strings.Contains(base, "_")
 	defer func() {
@@ -109,17 +129,6 @@ func RunScriptPlaythrough(fsys *vfs.FS, scriptPath string, opts PlaythroughOptio
 		}
 	}()
 
-	var w *world.World
-	for n := 1; n <= 8; n++ {
-		mw, err := world.LoadMission(fsys, n)
-		if err != nil || mw.Step == nil {
-			continue
-		}
-		if strings.EqualFold(resources.ScriptBaseName(mw.Step.ScriptFileName), strings.SplitN(base, "_", 2)[0]) {
-			w, rep.Mission = mw, n
-			break
-		}
-	}
 	if w == nil {
 		w = &world.World{}
 	}

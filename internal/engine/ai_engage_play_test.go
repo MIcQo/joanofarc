@@ -13,6 +13,7 @@ import (
 // is planar-nearer than that slot (the FOLLOW_FORMATION executor finishes the
 // order then, 0x4BE770).
 func TestPlayTeamEngagesNoSlotDrift(t *testing.T) {
+	t.Parallel()
 	ps, g, _ := teamAheadOfHero(t, 300)
 	for _, a := range g {
 		// The S1L1 camp IDLE task holds a unit until it is woken (see

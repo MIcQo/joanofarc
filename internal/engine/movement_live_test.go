@@ -16,6 +16,7 @@ import (
 // runs the AI path rules (blocking move, detour counters) and the AI movers
 // carry the blocking Move callback and the turn stall.
 func TestLiveMovementHooksWired(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	if ps.mp.paths == nil || ps.ai.paths == nil {
 		t.Fatal("path hooks not attached")
@@ -48,6 +49,7 @@ func TestLiveMovementHooksWired(t *testing.T) {
 // behind the hero's left shoulder (inside the front half) snaps the hero to
 // face it through the per-tick hook.
 func TestLiveAutoTargetSnap(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	if ps.auto.enabled != nil && !ps.auto.enabled() {
 		t.Skip("CONFIG.DAT has melee auto-target off")
@@ -68,6 +70,7 @@ func TestLiveAutoTargetSnap(t *testing.T) {
 // mover steps in missions 1 and 2 (the contact rule must not stall
 // formations).
 func TestLiveHoldShare(t *testing.T) {
+	t.Parallel()
 	for _, m := range []int{1, 2} {
 		_, ps := bootPlay(t, m, false)
 		runTicks(ps, 900)
@@ -82,6 +85,7 @@ func TestLiveHoldShare(t *testing.T) {
 // TestLiveRideHero: a hero linked to a horse (+0x1E2) rides through the
 // play loop: forward moves her and the horse keeps her position.
 func TestLiveRideHero(t *testing.T) {
+	t.Parallel()
 	ps := walkStage(t)
 	if len(ps.mp.actors) == 0 {
 		t.Skip("no actors")
@@ -130,6 +134,7 @@ func walkStage(t *testing.T) *playSession {
 // TestLiveGateStopsHero: a closed gate across the hero's path stops her
 // drive step (driveFixups in locomote).
 func TestLiveGateStopsHero(t *testing.T) {
+	t.Parallel()
 	ps := walkStage(t)
 	ps.feed(keys(platform.KeyUp))
 	ps.tick(33)
@@ -154,6 +159,7 @@ func TestLiveGateStopsHero(t *testing.T) {
 // TestLiveFollowRiders: an AI unit linked to a horse actor drags it along
 // (ai tick -> followRiders).
 func TestLiveFollowRiders(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	if len(ps.mp.actors) < 2 {
 		t.Skip("too few actors")

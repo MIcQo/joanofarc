@@ -11,6 +11,7 @@ import (
 // The boom never leaves the eye below the terrain, never lengthens the
 // distance, and the stage meshes stop it somewhere around the mission-1 start.
 func TestCameraBoomRealStage(t *testing.T) {
+	t.Parallel()
 	ps := bootPlayTest(t, BootOptions{FixedTick: true, NoMissionScript: true})
 	settle(ps)
 	cw := &cameraWorld{ps: ps}

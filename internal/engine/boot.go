@@ -87,6 +87,10 @@ type BootOptions struct {
 	Track   string
 }
 
+// openVFS is vfs.New in production; tests override it to reuse the read-only
+// JOA_DATA_DIR index across boots.
+var openVFS = vfs.New
+
 // Boot loads configuration, resolves optional VFS/overlays, opens the platform
 // window (or HeadlessWindow), and returns a ready-to-run Engine.
 //
@@ -149,7 +153,7 @@ func Boot(opts BootOptions) (*Engine, error) {
 
 	var fsys *vfs.FS
 	if cfg.DataDir != "" {
-		fsys, err = vfs.New(vfs.Options{
+		fsys, err = openVFS(vfs.Options{
 			InstallDir:    cfg.DataDir,
 			OverrideDir:   cfg.OverrideDir,
 			MediaCacheDir: cfg.MediaCacheDir,

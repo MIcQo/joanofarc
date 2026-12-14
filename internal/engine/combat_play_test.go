@@ -153,6 +153,7 @@ func TestArrowHitAndDeterminism(t *testing.T) {
 // TestPlayFightDeterministic runs the real population with AI and combat twice
 // (needs the game data) and compares HP and positions.
 func TestPlayFightDeterministic(t *testing.T) {
+	t.Parallel()
 	if d := os.Getenv("JOA_DATA_DIR"); d == "" {
 		t.Skip("JOA_DATA_DIR not set")
 	} else if _, err := os.Stat(d); err != nil {

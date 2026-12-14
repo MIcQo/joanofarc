@@ -30,6 +30,7 @@ func groupedHostiles(ps *playSession, n int) []*missionActor {
 // their leader (search "L") and fall through to E-search and ATTACK instead of
 // queueing FOLLOW_FORMATION every think (h3-ai.md leaderPreamble).
 func TestPlayGroupedEnemiesEngage(t *testing.T) {
+	t.Parallel()
 	for _, m := range []int{1, 3} {
 		_, ps := bootPlay(t, m, false)
 		group := groupedHostiles(ps, 6)
@@ -74,6 +75,7 @@ func TestPlayGroupedEnemiesEngage(t *testing.T) {
 // TestPlaySearchLeaderRange: "L" is -1 for a leader, the leader within 1000,
 // and 0 for a member farther than 1000 (which then follows formation).
 func TestPlaySearchLeaderRange(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	var member *missionActor
 	for _, a := range groupedHostiles(ps, 1000) {

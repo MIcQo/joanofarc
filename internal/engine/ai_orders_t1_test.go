@@ -30,6 +30,7 @@ func orderActor(t *testing.T) (*playSession, *missionActor, *aiEnt) {
 }
 
 func TestShiftExecutorMovesSidewaysAndIsFrameIndependent(t *testing.T) {
+	t.Parallel()
 	var dist [2]float64
 	for i, dt := range []int{2, 33} {
 		ps, a, en := orderActor(t)
@@ -56,6 +57,7 @@ func TestShiftExecutorMovesSidewaysAndIsFrameIndependent(t *testing.T) {
 }
 
 func TestTurnExecutorRotatesWithinDeadline(t *testing.T) {
+	t.Parallel()
 	var final [2]float32
 	for i, dt := range []int{2, 33} {
 		ps, a, en := orderActor(t)
@@ -85,6 +87,7 @@ func TestTurnExecutorRotatesWithinDeadline(t *testing.T) {
 }
 
 func TestComboChainPlaysEachLetter(t *testing.T) {
+	t.Parallel()
 	for _, dt := range []int{2, 33} {
 		ps, a, en := orderActor(t)
 		for _, c := range []string{"A", "AA"} {
@@ -117,6 +120,7 @@ func TestComboChainPlaysEachLetter(t *testing.T) {
 }
 
 func TestComboChainIsFrameLengthEquivalent(t *testing.T) {
+	t.Parallel()
 	var steps, swings [2]int
 	for i, dt := range []int{2, 33} {
 		ps, a, en := orderActor(t)
@@ -142,6 +146,7 @@ func TestComboChainIsFrameLengthEquivalent(t *testing.T) {
 }
 
 func TestBlockHoldsWhileWindingUpThenHandsOffToAI(t *testing.T) {
+	t.Parallel()
 	ps, a, en := orderActor(t)
 	rt := ps.ai
 	en.hasRow = true // the hand-off needs the AI row
@@ -176,6 +181,7 @@ func TestBlockHoldsWhileWindingUpThenHandsOffToAI(t *testing.T) {
 // the clip ends and the action holds (0x7C7AB0 l.277-279) until the order
 // ends.
 func TestBlockGuardClipPlaysOnce(t *testing.T) {
+	t.Parallel()
 	ps, _, _ := orderActor(t)
 	rt := ps.ai
 	var en *aiEnt

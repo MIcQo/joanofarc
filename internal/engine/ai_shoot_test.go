@@ -72,6 +72,7 @@ func runShot(t *testing.T, dt int) ([]string, int, int) {
 // the order once the chain is done; the release time is the same at 2 ms
 // and 33 ms frames up to one frame per chain step.
 func TestPlayAIShootRunsLoadChain(t *testing.T) {
+	t.Parallel()
 	m33, f33, done := runShot(t, 33)
 	if len(m33) < 3 || m33[0] != "SHTLOAD" || m33[len(m33)-1] != "SHTOUT" && m33[len(m33)-1] != "SHTOUTH" {
 		t.Fatalf("chain %v", m33)
@@ -92,6 +93,7 @@ func TestPlayAIShootRunsLoadChain(t *testing.T) {
 // 0x4BD090: a target outside +-10 degrees of the facing makes the order
 // wait without starting SHTLOAD.
 func TestPlayAIShootWaitsForFacing(t *testing.T) {
+	t.Parallel()
 	_, ps := bootPlay(t, 1, false)
 	rt := ps.ai
 	en := shooterOf(t, ps)
