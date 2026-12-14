@@ -540,6 +540,7 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 	if mm.m == nil || e.FS == nil || fe.quit != nil {
 		return
 	}
+	mm.devMenuInput(in) // 0x70A370 cheat word and 'S' (dev_console.go)
 	a := fe.cv.ui()
 	esc := in.IsKeyPressed(platform.KeyEscape)
 	x, y, ok := e.canvasMouse(in)

@@ -159,15 +159,11 @@ func buildAnimTriggers(vf *vfs.FS, w *world.World) []*animTrigger {
 
 // unitActionID is the unit's action +0x215 for the trigger handlers (the
 // standing test 0x508AB0 reads that word): the combat sim's action while it
-// owns one, else the AI order runner's, else the action row of the clip the
-// unit plays. ok is false when the port cannot tell (no clip or no row).
-//
-// Known gap: the port keeps no single copy of +0x215. A walking AI unit has
-// no action id of its own (ai_play.go, moveToTarget: "the port has no walk
-// action id"), so its action is read back from the clip it plays; two rows
-// that share a clip cannot be told apart, and a unit with no clip is skipped
-// where the original would test whatever 0x501190 stored last (1 after the
-// unit init 0x4F8550).
+// owns one, else the AI order runner's, else, while the unit follows a path
+// on foot, the walker's gait action (missionActor.walkAct, 0x52DAA0), else
+// the action row of the clip the unit plays. ok is false when the port
+// cannot tell (no clip or no row); such a unit is treated as standing, as
+// the unit init 0x4F8550 l.52 leaves +0x215 = 1.
 func (cb *combatSim) unitActionID(u *cunit) (int, bool) {
 	if u.action != 0 {
 		return u.action, true
@@ -179,6 +175,9 @@ func (cb *combatSim) unitActionID(u *cunit) (int, bool) {
 	}
 	if u.hero && cb.ps != nil && cb.ps.current != nil {
 		return animation.ActionID(cb.ps.current.Row.Movement)
+	}
+	if a := u.act; a != nil && a.mover != nil && a.walkAct != 0 {
+		return a.walkAct, true
 	}
 	var set *animation.ActionSet
 	anim := u.anim

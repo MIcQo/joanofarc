@@ -29,7 +29,7 @@ func MaterialColours(lib *Library, t float32, out []MaterialColour) []MaterialCo
 			r, g, b := k[i].R, k[i].G, k[i].B
 			if w != 0 {
 				n := k[i+1]
-				r, g, b = r+(n.R-r)*w, g+(n.G-g)*w, b+(n.B-b)*w
+				r, g, b = r+float32((n.R-r)*w), g+float32((n.G-g)*w), b+float32((n.B-b)*w)
 			}
 			c.R, c.G, c.B = ColourByte(r), ColourByte(g), ColourByte(b)
 		}
@@ -37,7 +37,7 @@ func MaterialColours(lib *Library, t float32, out []MaterialColour) []MaterialCo
 			i, w := lerpBracket(len(k), func(i int) float32 { return k[i].T }, t)
 			a := k[i].A
 			if w != 0 {
-				a += (k[i+1].A - a) * w
+				a += float32((k[i+1].A - a) * w)
 			}
 			c.A, c.Blend = ColourByte(a), true
 		}

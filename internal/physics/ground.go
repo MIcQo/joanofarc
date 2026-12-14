@@ -46,8 +46,8 @@ func (b *Body) Step(gh, gLevel, dt float32) { b.StepAccel(gh, gLevel, dt, 0) }
 // frame length.
 func (b *Body) StepAccel(gh, gLevel, dt, extra float32) {
 	g := GravityForce(gLevel) + extra
-	b.Z += b.VZ*dt + g*dt*dt/2
-	b.VZ += g * dt
+	b.Z += float32(b.VZ*dt) + g*dt*dt/2
+	b.VZ += float32(g * dt)
 	b.Z, b.VZ, b.OnGround = GroundSnap(b.Z, b.VZ, gh)
 }
 

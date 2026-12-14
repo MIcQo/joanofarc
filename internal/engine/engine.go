@@ -136,6 +136,19 @@ type Engine struct {
 
 	savedSpeed   float32 // speed restored by SetPaused(false) (DAT_A500D0)
 	pendingInput *platform.InputSnapshot
+
+	// seedSim / seedCos are the seeds the RNG streams started from (the
+	// replay header records them).
+	seedSim, seedCos uint32
+	// rec records a golden replay (replay.go); nil when off.
+	rec *replayRecorder
+	// audioTrace is the -audio-trace timeline writer (nil when off).
+	audioTracePath string
+	audioTrace     *platform.AudioTracer
+	audioTraceFile *os.File
+	// dev is the developer console unlock, prompt and debug overlay state
+	// (dev_console.go, debug_overlay.go).
+	dev devState
 }
 
 // FrameInfo is the per-iteration frame context [C 0x499960 / i5 Q7].
@@ -227,6 +240,8 @@ func New(opts Options) (*Engine, error) {
 		Time:         opts.Time,
 		ClearColor:   [4]float32{0.05, 0.06, 0.09, 1.0},
 		savedSpeed:   1,
+		seedSim:      simSeed,
+		seedCos:      cosSeed,
 
 		SkipMovies:     opts.SkipMovies || opts.Config.SkipMovies,
 		OpenMovieAudio: opts.OpenMovieAudio,
@@ -254,6 +269,11 @@ func (e *Engine) Close() {
 	}
 	e.closePreview()
 	e.fe.close()
+	if err := e.rec.close(); err != nil {
+		e.Logger.Warn("replay record", "err", err)
+	}
+	e.rec = nil
+	e.closeAudioTrace()
 	if e.Audio != nil {
 		e.Audio.Close()
 		e.Audio = nil
@@ -274,6 +294,10 @@ func (e *Engine) Close() {
 //     otherwise fixed 30 Hz catch-up simulation ticks (0..MaxCatchUpTicks)
 //  5. Present (SwapBuffers, only if this frame rendered)
 func (e *Engine) StepFrame(dt time.Duration) {
+	if e.rec != nil {
+		defer e.rec.recordFrame(dt)
+	}
+	e.dev.loopFrame(dt) // debug overlay frame rate / frame time (0x58AB10, 0x45E7F0)
 	if e.Modes.ApplyPending() {
 		e.Logger.Debug("mode switched", "from", e.Modes.Previous().String(), "to", e.Modes.Current().String())
 	}
@@ -358,6 +382,9 @@ func (e *Engine) StepFrame(dt time.Duration) {
 // request (WM_CLOSE, which raises the quit confirm and does not stop the
 // clocks) and quit.
 func (e *Engine) handleEvents(input *platform.InputSnapshot) {
+	if e.rec != nil {
+		e.rec.raw = *input // the replay keeps the snapshot as polled
+	}
 	e.FrameSeq++
 	e.ActivateApp(input.Focused)
 	if input.CloseRequested && e.OnCloseRequest != nil {

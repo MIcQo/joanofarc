@@ -831,6 +831,7 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 		wm.Bars = false
 		h.renderer.Draw(ui.BuildWipe(ui.Default, wm))
 	}
+	h.drawDev() // console prompt and debug overlay (debug_overlay.go)
 }
 
 // wipeModel converts the script's cut-scene object to the draw model: the

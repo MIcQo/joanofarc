@@ -118,8 +118,9 @@ func TestGrassRNGOrder(t *testing.T) {
 	p := f.Patches()[0]
 	ref.Range(100)
 	for i := 0; i < 2; i++ {
-		tilt := float32(int(ref.Range(5))-10)*grassDegToRadF32 + 5*float32(grassDegToRad)
-		yaw := float32(int(ref.Range(10))-20)*grassDegToRadF32 + 10*float32(grassDegToRad)
+		// The product is rounded before the add, as in grass.go (FMA fence).
+		tilt := float32(float32(int(ref.Range(5))-10)*grassDegToRadF32) + 5*float32(grassDegToRad)
+		yaw := float32(float32(int(ref.Range(10))-20)*grassDegToRadF32) + 10*float32(grassDegToRad)
 		x := float32(ref.Range(192)) + p.X0
 		y := float32(ref.Range(192)) + p.Y0
 		in := p.Instances[i]

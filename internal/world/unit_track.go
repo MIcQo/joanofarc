@@ -170,7 +170,7 @@ func (t *Track) snap(p [3]float32) int {
 	best, bi := float32(999999.0), -1
 	for i, n := range t.Nodes {
 		dx, dy, dz := n.Pos[0]-p[0], n.Pos[1]-p[1], n.Pos[2]-p[2]
-		if d := float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz))); d < best {
+		if d := float32(math.Sqrt(float64(float32(dx*dx) + float32(dy*dy) + float32(dz*dz)))); d < best {
 			best, bi = d, i
 		}
 	}

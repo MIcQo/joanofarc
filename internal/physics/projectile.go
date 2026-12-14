@@ -157,7 +157,7 @@ func SolveLaunch(p resources.ProjectileParams, floor float32, from, to [3]float3
 	dist := len3(d)
 	if p.MXD < dist && dist > 0 {
 		s := p.MXD / dist
-		to = [3]float32{from[0] + d[0]*s, from[1] + d[1]*s, from[2] + d[2]*s}
+		to = [3]float32{from[0] + float32(d[0]*s), from[1] + float32(d[1]*s), from[2] + float32(d[2]*s)}
 		dist = p.MXD
 		d = sub3(to, from)
 	}
@@ -303,8 +303,8 @@ func (pr *Projectile) stepMicro(us int32) {
 	dt := float32(us) / 1e6
 	g := pr.Params.GL * Gravity
 	for k := 0; k < 2; k++ {
-		pr.Pos[k] += pr.Velocity[k] * dt * UnitsPerMetre
+		pr.Pos[k] += float32(pr.Velocity[k] * dt * UnitsPerMetre)
 	}
-	pr.Pos[2] += (pr.Velocity[2]*dt - g*dt*dt/2) * UnitsPerMetre
-	pr.Velocity[2] -= g * dt
+	pr.Pos[2] += float32((float32(pr.Velocity[2]*dt) - g*dt*dt/2) * UnitsPerMetre)
+	pr.Velocity[2] -= float32(g * dt)
 }

@@ -651,3 +651,18 @@ func (m *MainMenuModel) row(a Assets, out *DrawList, layer int, sub bool, id, te
 	}
 	out.Text(layer, font, text, tx, ty, col)
 }
+
+// CheatRest is the 'S' cheat gate of 0x70A370: the rows rest (+0x341E == 0,
+// set by 0x70ACB0 when the main or the sub row pair is at x 0) and no
+// difficulty choice is pending (+0x3419..+0x341C).
+func (m *MainMenuModel) CheatRest() bool {
+	atRest := func(xs *[5]float32) bool {
+		for _, x := range xs {
+			if x != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	return (atRest(&m.mainX) || atRest(&m.subX)) && m.pend != MMNewGame
+}

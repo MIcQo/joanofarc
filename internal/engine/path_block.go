@@ -71,14 +71,23 @@ func (rt *aiRuntime) attachPaths(gp *resources.GameplayConfig) {
 			wk := gp.WkDist
 			// 0x52DAA0 gait: gated on +0x1E2 == 0 (not riding, 0x52EAAC)
 			// and the airborne latch +0x213 == 0 (0x52EB88) [C: i52].
+			// The same test sets the unit action +0x215 (0x0A / 0x0B via
+			// 0x501190); a rider goes to 0x466D50 instead and an airborne
+			// unit keeps its action, so walkAct is cleared / left as is.
 			rt.ps.mp.walkGait = func(a *missionActor, l float32) bool {
 				if rt.ps.mountOf(int(a.recno)) != 0 {
+					a.walkAct = 0
 					return false
 				}
 				if en := rt.ents[int(a.recno)]; en != nil && en.airborne {
 					return false
 				}
-				return physics.ChooseGait(l, wk) == physics.Walk
+				if physics.ChooseGait(l, wk) == physics.Walk {
+					a.walkAct = 0x0A
+					return true
+				}
+				a.walkAct = 0x0B
+				return false
 			}
 		}
 	}

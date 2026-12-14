@@ -476,6 +476,9 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 					return // game over owns the frame
 				}
 				if pv.play != nil {
+					if e.devInput(in, scenario, pv.play) {
+						return // the console prompt takes the frame (0x45BC10)
+					}
 					if pv.hud != nil && pv.hud.input(in, scenario, pv.play) {
 						return // a page or modal owns the input; the world is paused
 					}

@@ -43,6 +43,18 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runRenderPose(args[1:], stdout)
 	case "movies-info":
 		return runMoviesInfo(args[1:], stdout)
+	case "savediff":
+		return runSaveDiff(args[1:], stdout)
+	case "replay":
+		return runReplay(args[1:], stdout, stderr)
+	case "tracediff":
+		return runTraceDiff(args[1:], stdout)
+	case "imgdiff":
+		return runImgDiff(args[1:], stdout)
+	case "audiotrace":
+		return runAudioTrace(args[1:], stdout)
+	case "fmafence":
+		return runFMAFence(args[1:], stdout)
 	case "-h", "--help", "help":
 		printUsage(stdout)
 		return nil
@@ -63,6 +75,19 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "                                        Report whether the startup movies resolve (install vs media cache)")
 	fmt.Fprintln(w, "  render-pose [-data DIR] -stage S1L1 -out img.png")
 	fmt.Fprintln(w, "                                        Render a static stage pose or 512x256 save preview")
+	fmt.Fprintln(w, "  savediff [-max N] a.SAV b.SAV         Section- and field-aware .SAV comparison")
+	fmt.Fprintln(w, "  replay record [-game BIN] -out FILE -- [game flags]")
+	fmt.Fprintln(w, "                                        Record a golden replay with the game")
+	fmt.Fprintln(w, "  replay run [-game BIN] [-every N] [-fields] [-golden LOG] [-out LOG] FILE")
+	fmt.Fprintln(w, "                                        Replay headless; state hash every N frames")
+	fmt.Fprintln(w, "  replay bisect A.log B.log | -game-a BIN -game-b BIN FILE")
+	fmt.Fprintln(w, "                                        First divergent tick and differing fields")
+	fmt.Fprintln(w, "  replay info FILE                      Print a replay header")
+	fmt.Fprintln(w, "  tracediff [-ignore k,..] [-max N] A B Compare two event traces event by event")
+	fmt.Fprintln(w, "  imgdiff [-region n=x,y,w,h].. [-ssim T] [-de T] A B")
+	fmt.Fprintln(w, "                                        Per-region SSIM and mean ΔE of two images")
+	fmt.Fprintln(w, "  audiotrace [-max N] A [B]             Print or compare -audio-trace timelines")
+	fmt.Fprintln(w, "  fmafence [-fix] <packages>            Report (or fence) unfenced float32 multiply-adds")
 }
 
 // requiredCoreFiles are the baseline files expected in a valid install

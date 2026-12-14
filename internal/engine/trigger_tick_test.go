@@ -187,3 +187,52 @@ func TestMeleeNeedsTriggerMaskBit(t *testing.T) {
 		t.Fatalf("TRIGGER_ATTACK: hp %d hits %d", hp, hits)
 	}
 }
+
+// An AI unit on a path has the walker's gait action +0x215 (0x52DAA0 via
+// 0x501190): 0x0A walk when the path is at most WK_DIST long, 0x0B run
+// beyond it. Neither is a standing action, so the unit fires PLAY_ANIMATION
+// triggers whatever clip it plays; once the path ends the mirror is unused.
+func TestTriggerUnitActionWalkerGait(t *testing.T) {
+	t.Parallel()
+	_, ps := bootPlay(t, 1, false)
+	cb := ps.cb
+	if ps.mp.walkGait == nil {
+		t.Fatal("no gait chooser installed")
+	}
+	var u *cunit
+	for _, rec := range cb.order {
+		c := cb.units[rec]
+		if c != nil && !c.hero && c.act != nil && c.action == 0 && ps.mountOf(rec) == 0 {
+			if en := ps.ai.ents[rec]; en != nil && en.action == 0 && !en.airborne {
+				u = c
+				break
+			}
+		}
+	}
+	if u == nil {
+		t.Fatal("no idle AI unit on foot")
+	}
+	a := u.act
+	for _, tc := range []struct {
+		dx   float32
+		want int
+	}{{30, 0x0A}, {400, 0x0B}} {
+		pts := [][3]float32{a.pos, {a.pos[0] + tc.dx, a.pos[1], a.pos[2]}}
+		if !ps.mp.orderPath(a, pts) {
+			t.Fatalf("path of %v not started", tc.dx)
+		}
+		if a.walkAct != tc.want {
+			t.Fatalf("path %v: walkAct %#x, want %#x", tc.dx, a.walkAct, tc.want)
+		}
+		got, ok := cb.unitActionID(u)
+		if !ok || got != tc.want || standingAction(got) {
+			t.Fatalf("path %v: unit action %#x ok %v, want %#x", tc.dx, got, ok, tc.want)
+		}
+	}
+	// Off the path the mirror is not read: a stale walk mirror under the
+	// RUN clip reports the clip's row.
+	a.mover, a.walkAct = nil, 0x0A
+	if got, ok := cb.unitActionID(u); ok && got == 0x0A {
+		t.Fatalf("stopped unit still reports the gait mirror %#x", got)
+	}
+}

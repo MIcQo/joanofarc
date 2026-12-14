@@ -35,6 +35,13 @@ type missionActor struct {
 	heading   float32
 	mover     *physics.Mover
 	idle, run *animation.Action
+	// walkAct mirrors the unit action +0x215 that the path walker 0x52DAA0
+	// writes while the unit follows a path on foot: 0x0B run when (float)
+	// WK_DIST < path length +0x40E, else 0x0A walk, through 0x501190(act, 0,
+	// 1) [C dis 0x52EAA9-0x52EAE4, 0x52EB88-0x52EBC2]. 0 = not set (a rider,
+	// whose gait goes through 0x466D50, or no gait data); read only while
+	// mover != nil (unitActionID, trigger_tick.go).
+	walkAct int
 
 	// weapons are the rigid item meshes (item.res ModelName .SMO) attached to
 	// bones of the rig, drawn with the bone pose.

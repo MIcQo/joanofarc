@@ -130,13 +130,13 @@ func (m *NavMesh) boxPolys(b NavBox, allVerts bool) []int32 {
 		axis := [3][3]float32{{c, s, 0}, {-s, c, 0}, {0, 0, b.Scale}} // matrix rows 0..2
 		xf := func(v [3]float32) [3]float32 {
 			return [3]float32{
-				v[0]*axis[0][0] + v[1]*axis[1][0] + b.Pos[0],
-				v[0]*axis[0][1] + v[1]*axis[1][1] + b.Pos[1],
-				v[2]*axis[2][2] + b.Pos[2]}
+				float32(v[0]*axis[0][0]) + float32(v[1]*axis[1][0]) + b.Pos[0],
+				float32(v[0]*axis[0][1]) + float32(v[1]*axis[1][1]) + b.Pos[1],
+				float32(v[2]*axis[2][2]) + b.Pos[2]}
 		}
 		p1, p0 := xf(b.Max), xf(b.Min)
 		length := func(v [3]float32) float32 {
-			return float32(math.Sqrt(float64(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])))
+			return float32(math.Sqrt(float64(float32(v[0]*v[0]) + float32(v[1]*v[1]) + float32(v[2]*v[2]))))
 		}
 		rad := max(length(b.Min), length(b.Max))
 		if !overlap([3]float32{b.Pos[0] - rad, b.Pos[1] - rad, b.Pos[2] + b.Min[2]},
@@ -146,8 +146,8 @@ func (m *NavMesh) boxPolys(b NavBox, allVerts bool) []int32 {
 		var d, lo, hi [3]float32
 		for i := range 3 {
 			n := axis[i]
-			d[i] = -(n[0]*p1[0] + n[1]*p1[1] + n[2]*p1[2])
-			if v := n[0]*p0[0] + n[1]*p0[1] + n[2]*p0[2] + d[i]; v <= 0 {
+			d[i] = -(float32(n[0]*p1[0]) + float32(n[1]*p1[1]) + float32(n[2]*p1[2]))
+			if v := float32(n[0]*p0[0]) + float32(n[1]*p0[1]) + float32(n[2]*p0[2]) + d[i]; v <= 0 {
 				lo[i] = v
 			} else {
 				hi[i] = v
@@ -159,7 +159,7 @@ func (m *NavMesh) boxPolys(b NavBox, allVerts bool) []int32 {
 			v[1] += float32(r.OffI[1])
 			for i := range 3 {
 				n := axis[i]
-				if f := n[0]*v[0] + n[1]*v[1] + n[2]*v[2] + d[i]; f < lo[i] || hi[i] < f {
+				if f := float32(n[0]*v[0]) + float32(n[1]*v[1]) + float32(n[2]*v[2]) + d[i]; f < lo[i] || hi[i] < f {
 					return false
 				}
 			}

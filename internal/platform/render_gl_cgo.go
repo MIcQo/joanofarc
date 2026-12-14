@@ -33,6 +33,7 @@ type glRenderTarget struct {
 }
 
 type glDevice struct {
+	tris     uint64 // TrianglesDrawn: running count of drawn triangles
 	hasS3TC  bool
 	meshes   map[MeshID]*glMesh
 	targets  map[FramebufferID]*glRenderTarget
@@ -382,6 +383,7 @@ func (d *glDevice) DrawMesh(id MeshID) {
 	if m == nil || m.indexCount == 0 {
 		return
 	}
+	d.tris += uint64(m.indexCount / 3)
 	gl.BindVertexArray(m.vao)
 	gl.DrawElements(gl.TRIANGLES, m.indexCount, gl.UNSIGNED_INT, nil)
 	gl.BindVertexArray(0)
@@ -392,10 +394,14 @@ func (d *glDevice) DrawMeshRange(id MeshID, firstIndex, indexCount int) {
 	if m == nil || indexCount <= 0 {
 		return
 	}
+	d.tris += uint64(indexCount / 3)
 	gl.BindVertexArray(m.vao)
 	gl.DrawElementsWithOffset(gl.TRIANGLES, int32(indexCount), gl.UNSIGNED_INT, uintptr(firstIndex*4))
 	gl.BindVertexArray(0)
 }
+
+// TrianglesDrawn is the running count of triangles submitted (TriangleCounter).
+func (d *glDevice) TrianglesDrawn() uint64 { return d.tris }
 
 func (d *glDevice) DeleteMesh(id MeshID) {
 	m := d.meshes[id]

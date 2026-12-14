@@ -168,7 +168,7 @@ func SwayWeight(z, h float32) float32 {
 		k = h / 40
 	}
 	r := z / h
-	return 1 - k*r*r
+	return 1 - float32(k*r*r)
 }
 
 // randf is 0x5906F0: (b - a) * (r / 32767.0) + a.
@@ -230,12 +230,12 @@ func (f *GrassField) Tick(cx, cy, cz float32, dtMs int) {
 			continue
 		}
 		mx, my := p.X0+GrassPatchSize/2, p.Y0+GrassPatchSize/2
-		d := float32(math.Sqrt(float64((cy-my)*(cy-my) + (cx-mx)*(cx-mx))))
+		d := float32(math.Sqrt(float64(float32((cy-my)*(cy-my)) + float32((cx-mx)*(cx-mx)))))
 		switch {
 		case d > R:
 			p.Visible, p.Alpha, p.Translucent = false, 0, false
 		case d > GrassNearAlpha:
-			a := int((d-GrassNearAlpha)/(R-GrassNearAlpha)*-128.0 + 255.0) // 0x9D074C -128.0
+			a := int(float32((d-GrassNearAlpha)/(R-GrassNearAlpha)*-128.0) + 255.0) // 0x9D074C -128.0
 			p.Visible, p.Alpha, p.Translucent = true, uint8(max(0, min(255, a))), true
 		default:
 			p.Visible, p.Alpha, p.Translucent = true, 255, false
@@ -349,14 +349,14 @@ func (f *GrassField) generate(p *GrassPatch) {
 			var yaw, tilt float32
 			switch {
 			case m.C >= 0 && m.D == 0:
-				yaw = float32(f.rand(10)-20)*grassDegToRadF32 + m.C
+				yaw = float32(float32(f.rand(10)-20)*grassDegToRadF32) + m.C
 			case m.C >= 0:
-				tilt = float32(f.rand(5)-10)*grassDegToRadF32 + m.D
-				yaw = float32(f.rand(10)-20)*grassDegToRadF32 + m.C
+				tilt = float32(float32(f.rand(5)-10)*grassDegToRadF32) + m.D
+				yaw = float32(float32(f.rand(10)-20)*grassDegToRadF32) + m.C
 			case m.D == 0:
 				yaw = float32(float64(f.rand(32)) * 6.2831855 / 32) // table 0xA38790
 			default:
-				tilt = float32(f.rand(5)-10)*grassDegToRadF32 + m.D
+				tilt = float32(float32(f.rand(5)-10)*grassDegToRadF32) + m.D
 				yaw = float32(f.rand(360)) * grassDegToRadF32
 			}
 			x := float32(f.rand(GrassPatchSize)) + p.X0
@@ -450,9 +450,9 @@ func (f *GrassField) wind(dtMs int) {
 		dt = 0.05
 	}
 	for i := range f.w {
-		f.w[i] += f.v[i] * dt
+		f.w[i] += float32(f.v[i] * dt)
 	}
-	if l2 := f.w[0]*f.w[0] + f.w[1]*f.w[1] + f.w[2]*f.w[2]; l2 > 100 {
+	if l2 := float32(f.w[0]*f.w[0]) + float32(f.w[1]*f.w[1]) + float32(f.w[2]*f.w[2]); l2 > 100 {
 		l := float32(math.Sqrt(float64(l2)))
 		for i := range f.w {
 			f.w[i] = f.w[i] / l * 10
@@ -460,11 +460,11 @@ func (f *GrassField) wind(dtMs int) {
 	}
 	var acc [3]float32
 	for i := range acc {
-		acc[i] = f.w[i]*-4.38 + f.v[i]*-0.15 // 0xC08C28F6, 0xBE19999A
+		acc[i] = float32(f.w[i]*-4.38) + float32(f.v[i]*-0.15) // 0xC08C28F6, 0xBE19999A
 	}
 	if f.t <= 0 {
 		if f.t >= -10 {
-			f.t -= randf(f.RNG, 0, dt+0.001) * 5.0
+			f.t -= float32(randf(f.RNG, 0, dt+0.001) * 5.0)
 		} else {
 			strong := f.rand(10) < 3
 			var mag float32
@@ -490,11 +490,11 @@ func (f *GrassField) wind(dtMs int) {
 		}
 		if dt > 0 {
 			for i := range acc {
-				acc[i] += f.g[i] * (step / dt)
+				acc[i] += float32(f.g[i] * (step / dt))
 			}
 		}
 	}
 	for i := range f.v {
-		f.v[i] += acc[i] * dt
+		f.v[i] += float32(acc[i] * dt)
 	}
 }

@@ -182,7 +182,7 @@ func SkinnedMorphNormal(bone *Affine, p [3]float32) (pos, normal [3]float32) {
 }
 
 func normalize3(v [3]float32) [3]float32 {
-	l := float32(math.Sqrt(float64(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])))
+	l := float32(math.Sqrt(float64(float32(v[0]*v[0]) + float32(v[1]*v[1]) + float32(v[2]*v[2]))))
 	if l == 0 {
 		return v
 	}

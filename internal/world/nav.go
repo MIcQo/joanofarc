@@ -267,7 +267,7 @@ func (m *NavMesh) Contains(p *NavPoly, x, y, radius float32, includeBlocked bool
 	for k := range p.Verts {
 		a, b := m.side(p, k)
 		x1, y1 := float32(a[0]), float32(a[1])
-		cross := (x-x1)*float32(b[1]-a[1]) - (y-y1)*float32(b[0]-a[0])
+		cross := float32((x-x1)*float32(b[1]-a[1])) - float32((y-y1)*float32(b[0]-a[0]))
 		if cross > 0 {
 			return false
 		}

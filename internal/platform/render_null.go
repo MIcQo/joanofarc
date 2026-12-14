@@ -4,11 +4,13 @@ package platform
 // and headless runs without a GPU. It tracks resource handles, draw calls, and
 // state transitions deterministically.
 type NullRenderDevice struct {
-	nextID       uint32
-	ActiveProg   ProgramID
-	ActiveFBO    FramebufferID
-	BoundTex     [8]TextureID
-	DrawCalls    int
+	nextID     uint32
+	ActiveProg ProgramID
+	ActiveFBO  FramebufferID
+	BoundTex   [8]TextureID
+	DrawCalls  int
+	// Triangles is the running count of triangles drawn (TriangleCounter).
+	Triangles    uint64
 	ClearCalls   int
 	LastClear    [4]float32
 	StateChanges int
@@ -137,12 +139,14 @@ func (n *NullRenderDevice) UpdateMesh(id MeshID, verts []byte, indices []uint32)
 
 func (n *NullRenderDevice) DrawMesh(id MeshID) {
 	if n.Meshes[id] > 0 {
+		n.Triangles += uint64(n.Meshes[id] / 3)
 		n.DrawCalls++
 	}
 }
 
 func (n *NullRenderDevice) DrawMeshRange(_ MeshID, _, indexCount int) {
 	if indexCount > 0 {
+		n.Triangles += uint64(indexCount / 3)
 		n.DrawCalls++
 		n.DrawTex = append(n.DrawTex, n.BoundTex[0])
 	}
@@ -280,4 +284,14 @@ func (n *NullRenderDevice) SetPolygonOffset(enabled bool, factor, units float32)
 func (n *NullRenderDevice) SetClearDepthStencil(depth float32, stencil int32) {
 	n.ClearDepth = depth
 	n.ClearStencil = stencil
+}
+
+// TrianglesDrawn is the running count of triangles drawn (TriangleCounter).
+func (n *NullRenderDevice) TrianglesDrawn() uint64 { return n.Triangles }
+
+// TriangleCounter is implemented by render devices that count the triangles
+// they draw; the debug overlay's "Polygons Count:" is the per-frame delta
+// (DAT_00A526BF, "Triangle per frame", 0x45D330).
+type TriangleCounter interface {
+	TrianglesDrawn() uint64
 }

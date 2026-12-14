@@ -34,13 +34,13 @@ func (l *Library) computeReach() {
 				var f float32 // Frobenius norm >= operator norm
 				for r := 0; r < 3; r++ {
 					for c := 0; c < 3; c++ {
-						f += k[r][c] * k[r][c]
+						f += float32(k[r][c] * k[r][c])
 					}
 				}
 				l.maxScale = max(l.maxScale, float32(math.Sqrt(float64(f))))
 			}
 		}
-		l.reach = l.reach*reachSlack + 1
+		l.reach = float32(l.reach*reachSlack) + 1
 		return
 	}
 	pos := make([]float32, len(l.local))   // bound on |T_world|
@@ -51,14 +51,14 @@ func (l *Library) computeReach() {
 		for i := range keys {
 			p = max(p, vecLen(keys[i].P))
 			q := keys[i].Q
-			nq := q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3]
+			nq := float32(q[0]*q[0]) + float32(q[1]*q[1]) + float32(q[2]*q[2]) + float32(q[3]*q[3])
 			s = max(s, nq+float32(math.Abs(float64(1-nq))))
 		}
 		if len(keys) == 0 {
 			p, s = 0, 1 // an empty track samples the identity key
 		}
 		if par := parents[b]; par >= 0 && par < b {
-			pos[b] = pos[par] + p*scale[par]
+			pos[b] = pos[par] + float32(p*scale[par])
 			scale[b] = s * scale[par]
 		} else {
 			pos[b], scale[b] = p, s
@@ -66,7 +66,7 @@ func (l *Library) computeReach() {
 		l.reach = max(l.reach, pos[b])
 		l.maxScale = max(l.maxScale, scale[b])
 	}
-	l.reach = l.reach*reachSlack + 1
+	l.reach = float32(l.reach*reachSlack) + 1
 }
 
 func maxKeyTranslation(tr *Track) float32 {
@@ -79,7 +79,7 @@ func maxKeyTranslation(tr *Track) float32 {
 }
 
 func vecLen(v [3]float32) float32 {
-	return float32(math.Sqrt(float64(v[0]*v[0] + v[1]*v[1] + v[2]*v[2])))
+	return float32(math.Sqrt(float64(float32(v[0]*v[0]) + float32(v[1]*v[1]) + float32(v[2]*v[2]))))
 }
 
 // Reach bounds the distance of every bone of any pose of l from the model
@@ -115,7 +115,7 @@ func (a *Animator) Reach() (r, scale float32, ok bool) {
 	}
 	scale = a.lib.BoneScale()
 	if a.pinRoot {
-		r += 2 * a.lib.rootReach * reachSlack
+		r += float32(2 * a.lib.rootReach * reachSlack)
 	}
 	if a.BlendWeight() < 1 {
 		if !a.fromReachOK {

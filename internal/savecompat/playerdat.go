@@ -171,6 +171,36 @@ func PlayerDatFromView(v ProfileView) (*Profile, error) {
 	return &p, nil
 }
 
+// PlayerDatFromViewHead is PlayerDatFromView over the struct bytes of the
+// profile as it was read (head, the file's first 0x48 bytes): 0x4C8810 writes
+// the live struct, and after 0x4C8BB0 that struct is the file's header with
+// the character pointer +0x24 zeroed for an empty table and the other fields
+// rewritten by play. So the header bytes nobody writes (the name's tail after
+// its NUL, the list pointers +0x2C / +0x34, the dword +0x44) are kept, the
+// table pointer +0x24 keeps its file value only while characters exist (the
+// reader's heap addresses cannot be reproduced; any value is overwritten on
+// the next read), and the counts, gold, play time and command points come
+// from the view. An unchanged profile re-encodes byte for byte.
+func PlayerDatFromViewHead(v ProfileView, head *[ProfileSize]byte) (*Profile, error) {
+	p, err := PlayerDatFromView(v)
+	if err != nil || head == nil {
+		return p, err
+	}
+	fresh := p.P
+	p.P = *head
+	if cstr(head[:ProfileNameSize]) != v.Name {
+		copy(p.P[:ProfileNameSize], fresh[:ProfileNameSize])
+	}
+	for _, off := range [...]int{0x20, 0x28, 0x30, 0x38, 0x3C, 0x40} {
+		put32(p.P[:], off, get32(fresh[:], off))
+	}
+	if len(v.Characters) == 0 {
+		put32(p.P[:], 0x24, 0) // 0x4C8BB0: +0x24 = 0 for a zero count
+	}
+	copy(p.Name[:], p.P[:ProfileNameSize]) // the second block is the same memory
+	return p, nil
+}
+
 // ViewFromPlayerDat decodes the profile view of a parsed profile file.
 func ViewFromPlayerDat(p *Profile) ProfileView {
 	return ProfileView{Name: cstr(p.Name[:]), Gold: int32(get32(p.P[:], 0x38)), PlayMs: int32(get32(p.P[:], 0x3C)),

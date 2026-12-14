@@ -102,7 +102,7 @@ func sample(sc resources.PScalar, r *rng.LCG) float32 {
 	if sc.Const() {
 		return sc.Min
 	}
-	return sc.Min + (sc.Max-sc.Min)*r.Float32()
+	return sc.Min + float32((sc.Max-sc.Min)*r.Float32())
 }
 
 func sampleVec(v resources.PVec3, r *rng.LCG) [3]float32 {
@@ -145,11 +145,11 @@ func (s *System) Step(dt float32, cos *rng.LCG) {
 			} else {
 				g := constVec(d.Gravity)
 				for k := range p.Vel {
-					p.Vel[k] += g[k] * dt
+					p.Vel[k] += float32(g[k] * dt)
 				}
 			}
 			for k := range p.Pos {
-				p.Pos[k] += p.Vel[k] * dt
+				p.Pos[k] += float32(p.Vel[k] * dt)
 			}
 			if d.HasRotation != 0 && p.orbit != 0 {
 				c := constVec(d.RotationCenter)
@@ -159,7 +159,7 @@ func (s *System) Step(dt float32, cos *rng.LCG) {
 				p.Pos = rotateAbout(p.Pos, c, constVec(d.RotationAxis), p.orbit*dt)
 			}
 			if d.SelfRotation != 0 {
-				p.Spin += p.spinSpeed * dt
+				p.Spin += float32(p.spinSpeed * dt)
 			}
 			p.Size = lerpScalarKeys(d.SizeKeys, p.sizeKeys, p.size0, t)
 			p.Color = lerpColorKeys(d.ColorKeys, p.colorKeys, p.color0, t)
@@ -171,7 +171,7 @@ func (s *System) Step(dt float32, cos *rng.LCG) {
 		if !q.started || q.stopped || s.stopped {
 			continue
 		}
-		q.pending += q.rate * dt
+		q.pending += float32(q.rate * dt)
 		for q.pending >= 1 {
 			q.pending--
 			if d.NumParticles > 0 && len(q.live) >= d.NumParticles {
@@ -259,7 +259,7 @@ func lerpScalarKeys(keys []resources.PKey, vals []float32, v0 float32, t float32
 	} else {
 		vb = va
 	}
-	return va + (vb-va)*f
+	return va + float32((vb-va)*f)
 }
 
 func lerpColorKeys(keys []resources.PKey, vals [][4]float32, v0 [4]float32, t float32) [4]float32 {
@@ -278,7 +278,7 @@ func lerpColorKeys(keys []resources.PKey, vals [][4]float32, v0 [4]float32, t fl
 	}
 	var out [4]float32
 	for k := range out {
-		out[k] = va[k] + (vb[k]-va[k])*f
+		out[k] = va[k] + float32((vb[k]-va[k])*f)
 	}
 	return out
 }
@@ -296,7 +296,7 @@ func lerpVecKeys(keys []resources.PKey, vals [][3]float32, v0 [3]float32, t floa
 	}
 	var out [3]float32
 	for k := range out {
-		out[k] = va[k] + (vb[k]-va[k])*f
+		out[k] = va[k] + float32((vb[k]-va[k])*f)
 	}
 	return out
 }

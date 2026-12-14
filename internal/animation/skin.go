@@ -45,7 +45,7 @@ func SkinCPU(m *resources.AM1, pose []Affine) []SkinnedObject {
 					n[k] = float32(in.Weight*bn[k]) + n[k]
 				}
 			}
-			if l := float32(math.Sqrt(float64(n[0]*n[0] + n[1]*n[1] + n[2]*n[2]))); l > 0 {
+			if l := float32(math.Sqrt(float64(float32(n[0]*n[0]) + float32(n[1]*n[1]) + float32(n[2]*n[2])))); l > 0 {
 				n = [3]float32{n[0] / l, n[1] / l, n[2] / l}
 			}
 			so.Positions[vi], so.Normals[vi] = p, n

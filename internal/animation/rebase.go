@@ -96,15 +96,15 @@ func d3dFromQuat(q [4]float32) d3dMat {
 	x2, y2, z2 := q[0]*2, q[1]*2, q[2]*2
 	wx := x2 * q[3]
 	var m d3dMat
-	m[0][0] = (1 - y2*q[1]) - z2*q[2]
-	m[0][1] = y2*q[0] + z2*q[3]
-	m[0][2] = z2*q[0] - y2*q[3]
-	m[1][0] = y2*q[0] - z2*q[3]
-	m[1][1] = (1 - x2*q[0]) - z2*q[2]
-	m[1][2] = z2*q[1] + wx
-	m[2][0] = z2*q[0] + y2*q[3]
-	m[2][1] = z2*q[1] - wx
-	m[2][2] = (1 - x2*q[0]) - y2*q[1]
+	m[0][0] = (1 - float32(y2*q[1])) - float32(z2*q[2])
+	m[0][1] = float32(y2*q[0]) + float32(z2*q[3])
+	m[0][2] = float32(z2*q[0]) - float32(y2*q[3])
+	m[1][0] = float32(y2*q[0]) - float32(z2*q[3])
+	m[1][1] = (1 - float32(x2*q[0])) - float32(z2*q[2])
+	m[1][2] = float32(z2*q[1]) + wx
+	m[2][0] = float32(z2*q[0]) + float32(y2*q[3])
+	m[2][1] = float32(z2*q[1]) - wx
+	m[2][2] = (1 - float32(x2*q[0])) - float32(y2*q[1])
 	m[3][3] = 1
 	return m
 }
@@ -206,7 +206,7 @@ func d3dInverse(m *d3dMat) d3dMat {
 // quatSlerp is D3DXQuaternionSlerp as linked in the exe (0x767EEB): the
 // shorter arc (sign flip on a negative dot), linear below 1e-5 of 1 - dot.
 func quatSlerp(a, b [4]float32, t float32) [4]float32 {
-	dot := float64(a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3])
+	dot := float64(float32(a[0]*b[0]) + float32(a[1]*b[1]) + float32(a[2]*b[2]) + float32(a[3]*b[3]))
 	sign := 1.0
 	if dot < 0 {
 		sign = -1
@@ -234,9 +234,9 @@ func quatSlerp(a, b [4]float32, t float32) [4]float32 {
 // lerpKey is 0x5B8840(a, b, f).
 func lerpKey(a, b *QuatKey, f float32) QuatKey {
 	g := 1 - f
-	k := QuatKey{T: f*b.T + g*a.T, Q: quatSlerp(a.Q, b.Q, f)}
+	k := QuatKey{T: float32(f*b.T) + float32(g*a.T), Q: quatSlerp(a.Q, b.Q, f)}
 	for i := 0; i < 3; i++ {
-		k.P[i] = f*b.P[i] + g*a.P[i]
+		k.P[i] = float32(f*b.P[i]) + float32(g*a.P[i])
 	}
 	return k
 }

@@ -31,6 +31,10 @@ type carryOver struct {
 	// fileRead: the profile file SAVE\<name>.dat has been looked for
 	// (0x4C9CD0 runs once, at start).
 	fileRead bool
+	// head is the profile struct as the file held it (0x4C8BB0 reads the
+	// 0x48 bytes straight into the profile), zero for a new profile; the
+	// write keeps its bytes that play does not rewrite.
+	head [savecompat.ProfileSize]byte
 }
 
 // profileFileName is the file of a profile: SAVE\<name>.dat (0x4C8810 /
@@ -81,12 +85,15 @@ func (fe *frontEnd) loadProfileFile() {
 	}
 	c.prof = savecompat.ViewFromPlayerDat(p)
 	c.prof.Name = name
+	c.head = p.P
 }
 
 // writeProfileFile is 0x4C8810: the current profile goes to SAVE\<name>.dat
-// in the user save directory. The struct copy at the head of the file holds
-// zeros where the original leaves its heap pointers (the reader overwrites
-// them).
+// in the user save directory. The struct copy at the head of the file is the
+// header that was read with the played fields rewritten
+// (savecompat.PlayerDatFromViewHead): its pointer fields keep the file's
+// stale values where the original writes its own heap addresses (the reader
+// overwrites them), so an unchanged profile is written back byte for byte.
 func (fe *frontEnd) writeProfileFile() {
 	e := fe.e
 	if fe.carry == nil || e.Config.SaveDir == "" {
@@ -96,7 +103,7 @@ func (fe *frontEnd) writeProfileFile() {
 	if v.Name == "" {
 		return
 	}
-	p, err := savecompat.PlayerDatFromView(v)
+	p, err := savecompat.PlayerDatFromViewHead(v, &fe.carry.head)
 	var b []byte
 	if err == nil {
 		b, err = savecompat.MarshalPlayerDat(p)

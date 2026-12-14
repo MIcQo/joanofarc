@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,6 +37,14 @@ func TestProfileFileLoadAndStore(t *testing.T) {
 	}
 	if fe.carry.avail {
 		t.Fatal("DAT_00A58F95 is not in the file")
+	}
+	// Written back unchanged, the file is the one that was read, byte for byte.
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	fe.writeProfileFile()
+	if b, err := os.ReadFile(file); err != nil || !bytes.Equal(b, src) {
+		t.Fatalf("unchanged profile written back differs (%v)", err)
 	}
 	// The store rewrites the file from the profile; the decoded content is
 	// the one that was read.

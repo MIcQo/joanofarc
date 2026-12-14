@@ -7,8 +7,10 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"syscall"
 
@@ -62,12 +64,28 @@ func main() {
 		ptMinutes   = flag.Int("playthrough-minutes", 10, "simulated minutes per script for -script-playthrough")
 		ptOut       = flag.String("playthrough-out", "", "report file for -script-playthrough (default stdout)")
 		track       = flag.String("track", "", "play a .cm camera track of the stage first (e.g. joan_cut_scene_1 on S2L1; needs -play)")
+		simSeed     = flag.Uint("sim-seed", 0, "seed of the simulation RNG stream (0 with -cosmetic-seed 0 = wall clock, as the original)")
+		cosSeed     = flag.Uint("cosmetic-seed", 0, "seed of the cosmetic RNG stream")
+		recordPath  = flag.String("replay-record", "", "record a golden replay (header + per-frame input) to this file")
+		runPath     = flag.String("replay-run", "", "run a recorded replay headless and write its state hashes, then exit")
+		runEvery    = flag.Int("replay-every", 30, "with -replay-run: a state hash every N frames")
+		runFields   = flag.Bool("replay-fields", false, "with -replay-run: add one hash per state component (unit, item, rng, ...)")
+		runOut      = flag.String("replay-out", "", "with -replay-run: hash log file (default stdout)")
+		runForce    = flag.Bool("replay-force", false, "with -replay-run: run even when the install fingerprint differs")
+		audioTrace  = flag.String("audio-trace", "", "write the audio event timeline (JSON lines) to this file")
 	)
 	flag.Parse()
 
 	if *fixedTick != 0 && *fixedTick != engine.TickHz {
 		fmt.Fprintf(os.Stderr, "joa: -fixed-tick must be 0 (original loop) or %d\n", engine.TickHz)
 		os.Exit(2)
+	}
+	if *runPath != "" {
+		if err := runReplay(*runPath, *dataDir, *configPath, *runEvery, *runFields, *runForce, *runOut); err != nil {
+			fmt.Fprintf(os.Stderr, "joa: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 	if *playthrough {
 		root := *dataDir
@@ -131,6 +149,10 @@ func main() {
 		Track:           *track,
 		NoAI:            *noAI,
 		AITrace:         *aiTrace,
+		AudioTrace:      *audioTrace,
+		ReplayRecord:    *recordPath,
+		SimSeed:         uint32(*simSeed),
+		CosmeticSeed:    uint32(*cosSeed),
 	}
 
 	// Only override config booleans when explicitly supplied on the command line.
@@ -172,4 +194,56 @@ func main() {
 		fmt.Fprintf(os.Stderr, "joa: runtime error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// runReplay is -replay-run: boot headless from the replay header, check the
+// install fingerprint, feed the frames and write the hash log.
+func runReplay(path, dataDir, configPath string, every int, fields, force bool, outPath string) error {
+	f, err := engine.ReadReplayFile(path)
+	if err != nil {
+		return err
+	}
+	opts, err := engine.BootOptionsFromReplay(f.Header)
+	if err != nil {
+		return err
+	}
+	opts.DataDir, opts.ConfigPath = dataDir, configPath
+	if opts.ConfigPath == "" {
+		dir, err := os.MkdirTemp("", "joa-replay")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		opts.ConfigPath = filepath.Join(dir, "joa.toml") // defaults, not the user's joa.toml
+	}
+	eng, err := engine.Boot(opts)
+	if err != nil {
+		return err
+	}
+	defer eng.Close()
+	if d := engine.ReplayFingerprintDiff(f, eng); len(d) > 0 {
+		for _, l := range d {
+			fmt.Fprintf(os.Stderr, "joa: fingerprint: %s\n", l)
+		}
+		if !force {
+			return fmt.Errorf("install fingerprint differs from the replay's (-replay-force runs anyway)")
+		}
+	}
+	if !f.Header.Boot.Headless {
+		fmt.Fprintln(os.Stderr, "joa: the replay was recorded with a window; the run is headless")
+	}
+	cps, err := engine.RunReplay(eng, f, every, fields)
+	if err != nil {
+		return err
+	}
+	out := io.Writer(os.Stdout)
+	if outPath != "" {
+		w, err := os.Create(outPath)
+		if err != nil {
+			return err
+		}
+		defer w.Close()
+		out = w
+	}
+	return engine.WriteCheckpoints(out, cps)
 }

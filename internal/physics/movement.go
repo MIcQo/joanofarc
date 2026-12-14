@@ -115,7 +115,7 @@ func ReachRadii(reachDT int, m bool, distClass int, task15 bool) (mid, last floa
 // reached is the 0x52DAA0 node test: planar dist2 <= float(r*r).
 func reached(p, wp [3]float32, r float32) bool {
 	dx, dy := p[0]-wp[0], p[1]-wp[1]
-	return dx*dx+dy*dy <= r*r
+	return float32(dx*dx)+float32(dy*dy) <= r*r
 }
 
 // ChooseGait is the 0x52DAA0 gait choice: the unit walks when the path
@@ -138,7 +138,7 @@ func PathLength3D(pts [][3]float32) float32 {
 	var l float32
 	for i := 1; i < len(pts); i++ {
 		dx, dy, dz := pts[i][0]-pts[i-1][0], pts[i][1]-pts[i-1][1], pts[i][2]-pts[i-1][2]
-		l += float32(math.Sqrt(float64(dx*dx + dy*dy + dz*dz)))
+		l += float32(math.Sqrt(float64(float32(dx*dx) + float32(dy*dy) + float32(dz*dz))))
 	}
 	return l
 }

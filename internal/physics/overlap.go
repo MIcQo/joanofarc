@@ -39,7 +39,7 @@ type Solid struct {
 func (p Pose) rot(v [3]float32, yaw float32) [3]float32 {
 	sn, cs := math.Sincos(float64(yaw))
 	s, c := float32(sn), float32(cs)
-	return [3]float32{v[0]*c - v[1]*s, v[0]*s + v[1]*c, v[2]}
+	return [3]float32{float32(v[0]*c) - float32(v[1]*s), float32(v[0]*s) + float32(v[1]*c), v[2]}
 }
 
 // vecToWorld is vector_transform by the model matrix (no translation).
@@ -120,7 +120,7 @@ func Overlap(a, b Solid) bool {
 func sphereSphere(a [3]float32, ra float32, b [3]float32, rb float32) bool {
 	d0, d1, d2 := a[0]-b[0], a[1]-b[1], a[0]-b[2]
 	r := ra + rb
-	return !(r*r < d0*d0+d1*d1+d2*d2)
+	return !(r*r < float32(d0*d0)+float32(d1*d1)+float32(d2*d2))
 }
 
 // sphereBox is 0x69D5D0 (sphere centre c, radius r against lo..hi): outside
@@ -147,7 +147,7 @@ func sphereBox(c [3]float32, r float32, lo, hi [3]float32) bool {
 		}
 	}
 	d0, d1, d2 := c[0]-n[0], c[1]-n[1], c[2]-n[2]
-	return !(r*r < d0*d0+d1*d1+d2*d2)
+	return !(r*r < float32(d0*d0)+float32(d1*d1)+float32(d2*d2))
 }
 
 // cylinderSphere is 0x69D210 (cylinder centre c, radius cr, height ch; sphere
@@ -156,23 +156,23 @@ func sphereBox(c [3]float32, r float32, lo, hi [3]float32) bool {
 // (top < s.z < top + sr) or below the bottom (bottom - sr < s.z < bottom),
 // else a miss; then (cr + that)^2 >= planar d^2.
 func cylinderSphere(c [3]float32, cr, ch float32, s [3]float32, sr float32) bool {
-	lo, hi := c[2]-ch*0.5, ch*0.5+c[2]
+	lo, hi := c[2]-float32(ch*0.5), float32(ch*0.5)+c[2]
 	var rr float32
 	switch {
 	case lo <= s[2] && s[2] <= hi:
 		rr = sr
 	case hi < s[2] && hi+sr > s[2]:
 		d := s[2] - hi
-		rr = float32(math.Sqrt(float64(sr*sr - d*d)))
+		rr = float32(math.Sqrt(float64(float32(sr*sr) - float32(d*d))))
 	case lo-sr < s[2] && s[2] < lo:
 		d := lo - s[2]
-		rr = float32(math.Sqrt(float64(sr*sr - d*d)))
+		rr = float32(math.Sqrt(float64(float32(sr*sr) - float32(d*d))))
 	default:
 		return false
 	}
 	dx, dy := c[0]-s[0], c[1]-s[1]
 	r := cr + rr
-	return !(r*r < dx*dx+dy*dy)
+	return !(r*r < float32(dx*dx)+float32(dy*dy))
 }
 
 // cylinderCylinder is 0x69D160: (ra + rb)^2 >= planar d^2 and
@@ -180,7 +180,7 @@ func cylinderSphere(c [3]float32, cr, ch float32, s [3]float32, sr float32) bool
 func cylinderCylinder(a [3]float32, ra, ha float32, b [3]float32, rb, hb float32) bool {
 	dx, dy := a[0]-b[0], a[1]-b[1]
 	r := ra + rb
-	if r*r < dx*dx+dy*dy {
+	if r*r < float32(dx*dx)+float32(dy*dy) {
 		return false
 	}
 	dz := float32(math.Abs(float64(a[2] - b[2])))
@@ -192,7 +192,7 @@ func cylinderCylinder(a [3]float32, ra, ha float32, b [3]float32, rb, hb float32
 // then the planar circle / rectangle test with the same early hit as
 // sphereBox on x and y.
 func cylinderBox(c [3]float32, r, h float32, lo, hi [3]float32) bool {
-	bottom, top := c[2]-h*0.5, h*0.5+c[2]
+	bottom, top := c[2]-float32(h*0.5), float32(h*0.5)+c[2]
 	if top < lo[2] || hi[2] < bottom {
 		return false
 	}
@@ -213,7 +213,7 @@ func cylinderBox(c [3]float32, r, h float32, lo, hi [3]float32) bool {
 		}
 	}
 	dx, dy := c[0]-n[0], c[1]-n[1]
-	return !(r*r < dx*dx+dy*dy)
+	return !(r*r < float32(dx*dx)+float32(dy*dy))
 }
 
 // obb is the oriented box of 0x6A30C0: three axis vectors of full extent and
@@ -235,15 +235,15 @@ func boxBox(a obb, lo, hi [3]float32) bool {
 	var l [3]float32
 	for i := range 3 {
 		e := a.axis[i]
-		l[i] = float32(math.Sqrt(float64(e[0]*e[0] + e[1]*e[1] + e[2]*e[2])))
+		l[i] = float32(math.Sqrt(float64(float32(e[0]*e[0]) + float32(e[1]*e[1]) + float32(e[2]*e[2]))))
 		inv := 1 / l[i]
 		u[i] = [3]float32{e[0] * inv, e[1] * inv, e[2] * inv}
 	}
 	var org [3]float32
 	for k := range 3 {
-		org[k] = a.centre[k] - 0.5*(a.axis[0][k]+a.axis[1][k]+a.axis[2][k])
+		org[k] = a.centre[k] - float32(0.5*(a.axis[0][k]+a.axis[1][k]+a.axis[2][k]))
 	}
-	dot := func(p, q [3]float32) float32 { return p[0]*q[0] + p[1]*q[1] + p[2]*q[2] }
+	dot := func(p, q [3]float32) float32 { return float32(p[0]*q[0]) + float32(p[1]*q[1]) + float32(p[2]*q[2]) }
 	var o obb
 	for i := range 3 {
 		var e [3]float32
@@ -274,7 +274,7 @@ func obbEdgesHit(o obb, lo, hi [3]float32) bool {
 			}
 		}
 		for d := range 3 {
-			corner[k][d] = c[d] - 0.5*(s[0]*o.axis[0][d]+s[1]*o.axis[1][d]+s[2]*o.axis[2][d])
+			corner[k][d] = c[d] - float32(0.5*(float32(s[0]*o.axis[0][d])+float32(s[1]*o.axis[1][d])+float32(s[2]*o.axis[2][d])))
 		}
 	}
 	for i := range 2 {
@@ -340,22 +340,22 @@ func segBoxHit(p, q, lo, hi [3]float32) bool {
 		switch {
 		case c&1 != 0:
 			t := (hi[2] - p[2]) / (q[2] - p[2])
-			n = [3]float32{(q[0]-p[0])*t + p[0], (q[1]-p[1])*t + p[1], hi[2]}
+			n = [3]float32{float32((q[0]-p[0])*t) + p[0], float32((q[1]-p[1])*t) + p[1], hi[2]}
 		case c&2 != 0:
 			t := (lo[2] - p[2]) / (q[2] - p[2])
-			n = [3]float32{(q[0]-p[0])*t + p[0], (q[1]-p[1])*t + p[1], lo[2]}
+			n = [3]float32{float32((q[0]-p[0])*t) + p[0], float32((q[1]-p[1])*t) + p[1], lo[2]}
 		case c&4 != 0:
 			t := (lo[1] - p[1]) / (q[1] - p[1])
-			n = [3]float32{(q[0]-p[0])*t + p[0], lo[1], (q[2]-p[2])*t + p[2]}
+			n = [3]float32{float32((q[0]-p[0])*t) + p[0], lo[1], float32((q[2]-p[2])*t) + p[2]}
 		case c&8 != 0:
 			t := (hi[1] - p[1]) / (q[1] - p[1])
-			n = [3]float32{(q[0]-p[0])*t + p[0], hi[1], (q[2]-p[2])*t + p[2]}
+			n = [3]float32{float32((q[0]-p[0])*t) + p[0], hi[1], float32((q[2]-p[2])*t) + p[2]}
 		case c&0x10 != 0:
 			t := (lo[0] - p[0]) / (q[0] - p[0])
-			n = [3]float32{lo[0], (q[1]-p[1])*t + p[1], (q[2]-p[2])*t + p[2]}
+			n = [3]float32{lo[0], float32((q[1]-p[1])*t) + p[1], float32((q[2]-p[2])*t) + p[2]}
 		case c&0x20 != 0:
 			t := (hi[0] - p[0]) / (q[0] - p[0])
-			n = [3]float32{hi[0], (q[1]-p[1])*t + p[1], (q[2]-p[2])*t + p[2]}
+			n = [3]float32{hi[0], float32((q[1]-p[1])*t) + p[1], float32((q[2]-p[2])*t) + p[2]}
 		}
 		if c == cp {
 			p, cp = n, outcode(n, lo, hi)

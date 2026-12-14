@@ -109,13 +109,16 @@ type Mixer struct {
 	musicFade   float32
 	envActive   [EnvChannels]bool
 	envFade     [EnvChannels]float32
+
+	linear bool         // the distance model passed to NewMixer
+	trace  *AudioTracer // nil: no -audio-trace (audio_trace.go)
 }
 
 // NewMixer wraps dev. linearDistance is CONFIG+0x43 ("3D Sound"): true selects
 // AL_LINEAR_DISTANCE_CLAMPED, false AL_NONE (0x454000(DAT_00A57FFB != 0 ? 2 : 0)).
 // Defaults match CONFIG.DAT: music 77, env 39, sfx 100.
 func NewMixer(dev Device, linearDistance bool) *Mixer {
-	m := &Mixer{dev: dev, music: 77, env: 39, sfx: 100, musicFade: 1,
+	m := &Mixer{dev: dev, music: 77, env: 39, sfx: 100, musicFade: 1, linear: linearDistance,
 		at: [3]float32{1, 0, 0}, up: [3]float32{0, 0, 1}}
 	for i := range m.envFade {
 		m.envFade[i] = 1
@@ -280,11 +283,14 @@ func (m *Mixer) PlaySFX(clip ClipID, p SFXParams) int {
 		devGain = 0
 	}
 	m.slots[i] = SlotState{Active: true, SoundID: p.SoundID, Pos: pos, Clip: clip, Gain: gain}
-	m.dev.Start(i, clip, SourceParams{Pos: pos, Gain: devGain, RefDist: p.RefDist, MaxDist: p.MaxDist, Rolloff: p.Rolloff, Loop: p.Loop})
+	sp := SourceParams{Pos: pos, Gain: devGain, RefDist: p.RefDist, MaxDist: p.MaxDist, Rolloff: p.Rolloff, Loop: p.Loop}
+	m.dev.Start(i, clip, sp)
+	m.trace.start(m, "sfx", i, p.SoundID, clip, gain, sp)
 	return slot
 }
 
 func (m *Mixer) stopSlot(i int) {
+	m.trace.stop(i, m.slots[i].SoundID)
 	m.dev.Stop(i)
 	m.slots[i] = SlotState{}
 }
@@ -341,7 +347,9 @@ func (m *Mixer) Update() {
 // PlayMusic starts the music source (SOURCE_RELATIVE 1) at full fade.
 func (m *Mixer) PlayMusic(clip ClipID, loop bool) {
 	m.musicActive, m.musicFade = true, 1
-	m.dev.Start(MusicSource, clip, SourceParams{Gain: m.vol(m.music) * 0.01, Relative: true, Loop: loop, RefDist: 1, MaxDist: 1, Rolloff: 0})
+	sp := SourceParams{Gain: m.vol(m.music) * 0.01, Relative: true, Loop: loop, RefDist: 1, MaxDist: 1, Rolloff: 0}
+	m.dev.Start(MusicSource, clip, sp)
+	m.trace.start(m, "music", MusicSource, -1, clip, sp.Gain, sp)
 }
 
 // PlayStream starts a queued-buffer PCM stream on the music source (movie
@@ -397,7 +405,9 @@ func (m *Mixer) PlayEnv(c int, clip ClipID, loop bool) {
 		return
 	}
 	m.envActive[c], m.envFade[c] = true, 1
-	m.dev.Start(EnvSource0+c, clip, SourceParams{Gain: m.vol(m.env) * 0.01, Relative: true, Loop: loop, RefDist: 1, MaxDist: 1})
+	sp := SourceParams{Gain: m.vol(m.env) * 0.01, Relative: true, Loop: loop, RefDist: 1, MaxDist: 1}
+	m.dev.Start(EnvSource0+c, clip, sp)
+	m.trace.start(m, "env", EnvSource0+c, -1, clip, sp.Gain, sp)
 }
 
 // StopEnv stops environment channel c.

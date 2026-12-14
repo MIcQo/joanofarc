@@ -116,8 +116,8 @@ func HorseServo(vel [3]float32, dir [2]float32, capMS, accel, dtS float32, n [3]
 	fr := min(0.5*mu*abs32(n[2]*servoGravity)*dtS, servoFrictionCap)
 	gn := -servoGravity * n[2] // g . n with g = (0, 0, -9.81)
 	for i := range 3 {
-		a := acc[i]*dtS - n[i]*gn*dtS
-		newVel[i] = ((1-fr)*vel[i] + a) / (1 + fr)
+		a := float32(acc[i]*dtS) - float32(n[i]*gn*dtS)
+		newVel[i] = (float32((1-fr)*vel[i]) + a) / (1 + fr)
 		disp[i] = (vel[i] + newVel[i]) * 0.5 * dtS
 	}
 	return newVel, disp

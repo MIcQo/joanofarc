@@ -3,6 +3,7 @@ package engine
 import (
 	"io/fs"
 	"log/slog"
+	"os"
 	"strings"
 
 	"joanofarc/internal/animation"
@@ -111,6 +112,7 @@ func (e *Engine) initAudio(std *resources.STDSet) {
 func (e *Engine) initAudioOn(std *resources.STDSet, bank *resources.SoundBank, dev platform.Device) {
 	opt := e.loadAudioOptions()
 	mix := platform.NewMixer(dev, opt.Sound3D)
+	e.openAudioTrace(mix)
 	// Music and ambience picks draw from the gameplay generator 0xA45FA8:
 	// 0x4B3940 and the 0x4E6FE0 intervals call 0x590540 (i50).
 	rnd := e.RNG.Sim
@@ -487,4 +489,33 @@ func (a *AudioRuntime) optionPageCues(prev, next int, closed bool) {
 	if closed {
 		a.playCode("BUTTON_SLIDE_MANY")
 	}
+}
+
+// openAudioTrace attaches the -audio-trace timeline writer to mix: every
+// start and stop of a source with the game clock, sound row, source type and
+// distance gain (platform.AudioTracer; compared by joa-tools audiotrace).
+func (e *Engine) openAudioTrace(mix *platform.Mixer) {
+	if e.audioTracePath == "" {
+		return
+	}
+	e.closeAudioTrace()
+	f, err := os.Create(e.audioTracePath)
+	if err != nil {
+		e.Logger.Warn("audio trace disabled", "err", err)
+		return
+	}
+	e.audioTraceFile = f
+	e.audioTrace = platform.NewAudioTracer(f, func() int64 { return e.Clock.GameTimeMS })
+	mix.SetTrace(e.audioTrace)
+}
+
+func (e *Engine) closeAudioTrace() {
+	if e.audioTraceFile == nil {
+		return
+	}
+	if err := e.audioTrace.Flush(); err != nil {
+		e.Logger.Warn("audio trace", "err", err)
+	}
+	e.audioTraceFile.Close()
+	e.audioTrace, e.audioTraceFile = nil, nil
 }

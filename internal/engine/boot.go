@@ -7,6 +7,7 @@ import (
 
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/rules"
 )
 
 // BootOptions configures high-level engine startup from CLI flags or tests.
@@ -85,6 +86,14 @@ type BootOptions struct {
 	AITrace string
 	Scheme  string
 	Track   string
+
+	// Rules, when set, replaces the configured rule set (replay runs boot with
+	// the recorded rules).
+	Rules *rules.Rules
+	// ReplayRecord writes a golden replay of the run to this file (replay.go).
+	ReplayRecord string
+	// AudioTrace writes the audio event timeline to this file (-audio-trace).
+	AudioTrace string
 }
 
 // openVFS is vfs.New in production; tests override it to reuse the read-only
@@ -149,6 +158,9 @@ func Boot(opts BootOptions) (*Engine, error) {
 		cfg.LogLevel = opts.LogLevel
 	}
 
+	if opts.Rules != nil {
+		cfg.Rules = *opts.Rules
+	}
 	logger := NewLogger(opts.LogOut, cfg.LogLevel)
 
 	var fsys *vfs.FS
@@ -208,6 +220,13 @@ func Boot(opts BootOptions) (*Engine, error) {
 	}
 	eng.MaxTicks = opts.MaxTicks
 	eng.aiTracePath = opts.AITrace
+	eng.audioTracePath = opts.AudioTrace
+	if opts.ReplayRecord != "" {
+		if err := eng.startReplayRecord(opts.ReplayRecord, opts); err != nil {
+			eng.Close()
+			return nil, fmt.Errorf("engine: replay record: %w", err)
+		}
+	}
 	eng.fe.setBase(opts) // missions started from the menu inherit these options
 	eng.fe.cur = opts.Mission
 	eng.applyMipFilter() // CONFIG +0x96, before any stage texture (render_config.go)
