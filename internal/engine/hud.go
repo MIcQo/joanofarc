@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"encoding/binary"
 	"log/slog"
 	"path"
@@ -54,6 +55,11 @@ type hudRuntime struct {
 	// unlogged ticker of pickups / area notices / "Loading map..." (i10 Q1c).
 	msgLog ui.MsgLog
 	sms    ui.SMSTicker
+	// arrowStamp are the level-up arrow stamps of the eight strip positions
+	// (HUD +0xD5, level_arrow.go).
+	arrowStamp [8]uint32
+	// qs is the quick save / quick load interface (quicksave.go).
+	qs ui.QuickSave
 	// hireRefused is DAT_00A591B5: MESSAGE 2 posts once per game/load.
 	hireRefused bool
 	banner      ui.LevelBanner // level-up banner (0x6FFED0), game-time driven
@@ -295,7 +301,9 @@ func (h *hudRuntime) strip(ps *playSession) []ui.HeroSlot {
 	if ents == nil {
 		return nil
 	}
-	return heroStrip(ents, types, ps.recno, armourCode(ents, h.cardItems(ps)), func(rec int32) bool { return h.minimapWindow(ps, h.unitPos(ps, rec)) })
+	slots, recs := heroStripRecs(ents, types, ps.recno, armourCode(ents, h.cardItems(ps)), func(rec int32) bool { return h.minimapWindow(ps, h.unitPos(ps, rec)) })
+	h.levelArrows(ps, ents, slots, recs) // 0x704260 (level_arrow.go)
+	return slots
 }
 
 // unitPos is the position of unit rec (the hero's own for the controlled one).
@@ -369,8 +377,11 @@ func dialogBody(s string) string {
 // typewriter and the message-log feed.
 func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.sms.Advance(int(realDtMs))
-	h.siegeAdvance(realDtMs) // 0x721270 -> 0x73B040
-	h.econAdvance(realDtMs)  // facility / armory slides run on the real clock (the world is paused)
+	h.quickAdvance(realDtMs, sc) // 0x6E3A90, also while paused
+	h.levelArrowExpire(sc)       // 0x52C490: LEVELARR ms after the level-up
+	h.siegeAdvance(realDtMs)     // 0x721270 -> 0x73B040
+	h.briefTextAdvance(realDtMs) // 0x724210: page 1 arrow hold repeat
+	h.econAdvance(realDtMs)      // facility / armory slides run on the real clock (the world is paused)
 	h.critFire(h.ps)
 	h.pickupNotices(h.ps) // food refusal MESSAGE 3 (ground_pickup.go)
 	h.hireNotices(h.ps)   // bribe gold refusal MESSAGE 2 (attention_hooks.go)
@@ -421,7 +432,14 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	for _, a := range ws.Attention {
 		if !h.seenAttn[a.ID] {
 			h.seenAttn[a.ID] = true
-			h.post(ui.LogAttention, "", a.Text)
+			portrait, text := "", a.Text
+			if a.ByUnit { // 0x4AB330: the unit's type -> portrait, its name +0x3D -> "_name:_ " prefix
+				portrait, text = h.attentionUnit(sc, a.Unit, text)
+			} else if a.Speaker != "" { // 0x4AA3C0: speaker display name -> portrait and "_name:_ " prefix
+				portrait = ui.AttentionPortrait(a.Speaker, sc.heroArmour)
+				text = ui.AttentionText(a.Speaker, text)
+			}
+			h.post(ui.LogAttention, portrait, text)
 			if h.ps != nil {
 				h.ps.attn.push(int(h.e.Clock.GameTimeMS), a.ID) // the script's pop-up (0x4AD710)
 			}
@@ -429,7 +447,7 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	}
 	// SMS ticker lines raised by built-ins (give_item_to_unit: SMS 4).
 	for _, n := range ws.Notices {
-		h.Notice(ui.Format(h.assets.String("SMS", n.Row), n.Arg), 0, 0)
+		h.postNotice(n)
 	}
 	ws.Notices = ws.Notices[:0]
 }
@@ -442,6 +460,29 @@ func (h *hudRuntime) post(kind uint8, portrait, text string) {
 		mission = h.e.missionNumber()
 	}
 	h.msgLog.AddAt(uint32(h.e.Clock.GameTimeMS), mission, kind, text, portrait)
+}
+
+// postNotice formats a queued notice from its text table and pushes it with
+// its 0x6E5700 kind and flag.
+func (h *hudRuntime) postNotice(n gscript.SMSNotice) {
+	table := n.Table
+	if table == "" {
+		table = "SMS"
+	}
+	text := h.assets.String(table, n.Row)
+	if n.HasNum {
+		text = ui.Format(text, n.Num)
+	} else {
+		text = ui.Format(text, n.Arg)
+	}
+	kind := n.Kind
+	if n.KindFromHead {
+		kind = 0
+		if h.sms.HeadKind() == 1 { // 0x6E6010
+			kind = 1
+		}
+	}
+	h.Notice(text, kind, n.Flag)
 }
 
 // Notice queues a line on the unlogged SMS ticker (pickups, map loading; the original never posts "entering/leaving" rows 1/2); kind 1/2 interrupt the line being shown.
@@ -484,6 +525,22 @@ func (h *hudRuntime) portrait(sc *missionScript, d gscript.Dialog) string {
 	return ui.PortraitFor(unitCode(sc, u), sc.heroArmour)
 }
 
+// attentionUnit is the record ctor 0x4AB330 for the unit form of
+// attention_call_message_2: the MESSAGE sprite by the unit's type name and
+// the text prefixed with the unit's name (the C string at +0x3D, 0x40 bytes);
+// an invalid recno (0x428B70) gives M0000 and the bare text.
+func (h *hudRuntime) attentionUnit(sc *missionScript, rec int, text string) (portrait, out string) {
+	u, ok := sc.ents.Units.Get(int32(rec))
+	if !ok {
+		return ui.AttentionUnitPortrait("", false, nil), ui.AttentionUnitText("", text, false)
+	}
+	name := u.Raw[0x3D : 0x3D+0x40]
+	if i := bytes.IndexByte(name, 0); i >= 0 {
+		name = name[:i]
+	}
+	return ui.AttentionUnitPortrait(unitCode(sc, u), true, sc.heroArmour), ui.AttentionUnitText(string(name), text, true)
+}
+
 // heroArmour is the hero lookup of 0x639B40: the type id by name (0x5270B0),
 // the highest live recno of that type (0x51FD50) and its armour item code
 // (+0x15F -> item +0x10).
@@ -522,8 +579,9 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 	act := h.edges.Poll(bind, scheme, in)
 	h.autoSave(sc, ps)
 
-	modal := h.modalInput(in, click, sc, ps) && h.modalOpen(sc)
-	if !modal {
+	quick := h.quickPopupInput(in, click) // the quick-load confirmation owns its frames
+	modal := !quick && h.modalInput(in, click, sc, ps) && h.modalOpen(sc)
+	if !modal && !quick {
 		if pressed(platform.KeyPause) {
 			h.userPause = !h.userPause
 		}
@@ -538,13 +596,21 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 				ps.uiTakenKeys = append(ps.uiTakenKeys, platform.KeySpace, platform.KeyEnter)
 			}
 		}
-		if act.IsPressed(input.ActMainMenu) && h.pages.Current == ui.PageNone && !cutEsc {
+		// With no page open the page keys (0x6F5A70, Esc included) and the
+		// quick keys are reached only through 0x42E1A0, behind its gate; an
+		// open page calls 0x6F5A70 from its own handler, ungated.
+		blocked := h.pages.Current == ui.PageNone && h.hotkeysBlocked(sc, ps)
+		wasBrief := h.pages.Current == ui.PageBrief
+		if act.IsPressed(input.ActMainMenu) && h.pages.Current == ui.PageNone && !cutEsc && !blocked {
 			h.pages.Press(ui.PageMenu)
 		}
 		// 0x6F7780: with an item on the cursor (0x6DE1D0) the card ignores
 		// Esc and every page key.
 		locked := h.cardLocked()
-		if !locked {
+		// 0x73D830: while a remap row waits for its key (+0x114 >= 0) the
+		// options handler skips the page-key dispatcher 0x6F5A70.
+		capturing := h.pages.Current == ui.PageOptions && h.sc.opt != nil && ui.RemapCapturing(h.sc.opt)
+		if !locked && !capturing && !blocked {
 			h.pageKeys(&act)
 		}
 		switch h.pages.Current {
@@ -562,8 +628,17 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 			}
 		case ui.PageNone:
 			h.holdInput(in, click, ps) // HOLD / RESUME strip buttons (hud_hold.go)
+			if !blocked {
+				h.quickKeys(&act, sc, ps) // F5 / F6 need no menu open (0x42E1A0)
+			}
 		default:
 			h.pageInput(in, click, sc)
+		}
+		if wasBrief && h.pages.Current != ui.PageBrief {
+			// 0x720CA0: Esc on the hub and an accepted page key close the
+			// brief through 0x722950 -> 0x721A60(6), whose leave step stops
+			// the text page's voice.
+			h.briefLeave()
 		}
 	}
 	if h.pages.Current == ui.PageNone {
@@ -572,7 +647,7 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 	if h.pages.Current != ui.PageCard {
 		h.cardClosed(ps)
 	}
-	want := modal || h.userPause || h.pages.Current != ui.PageNone
+	want := modal || h.userPause || h.pages.Current != ui.PageNone || h.qs.Pausing()
 	if want && h.ps != nil && h.ps.cursor != nil {
 		// Menus, pages and modals need the free, visible OS cursor; the play tick
 		// (updateCapture) re-captures it on resume.
@@ -585,13 +660,44 @@ func (h *hudRuntime) input(in platform.InputSnapshot, sc *missionScript, ps *pla
 	return want
 }
 
+// hotkeysBlocked is the gate at the head of the hotkey step 0x42E1A0 (dq and
+// dis 0x42E1AF-0x42E26F), which returns before the page keys 0x6F5A70 and the
+// quick keys when any of these holds:
+//
+//   - DAT_00A596AB, the byte of set_stop_unit_process_flag (0x65C500);
+//   - 0x4301C0(0xA58F90), the cut-scene control lock ctl+0x744, or
+//     0x42CED0(0xA5D380), the cut-scene object's active byte +4 (cutActive);
+//   - ctl+0x81, a control scheme switch waiting for its enter step: the
+//     port's switch is immediate (setScheme), so it is never set;
+//   - ctl+0x7C and DAT_00A48CE0: no code sets either (0x432300 only writes
+//     DAT_00A48CE0 = 0; no writer of ctl+0x7C in the decompile);
+//   - 0x42D160(0xA59A98) the ingame menu's +0x24, 0x4303D0(0xA53CB0) the
+//     brief's open byte, 0x4303F0(0xA55AD0) the message log's: an open page,
+//     which the caller tests (the gate is asked only with no page open);
+//   - DAT_00A48CEF == 2, the training mode no shipped scenario sets.
+//
+// The quick keys then test 0x42D160, 0x430340 (card +0x6AE), 0x430370 (save
+// menu +0x4B05), 0x4303A0 (options +0x122) and 0x4303D0 again: no page open.
+// The pause is not in the list: the step runs while the game is paused.
+//
+// The cut-scene test follows playerCuts, the existing harness rule of that
+// field: a headless run has no player to end a cut scene with Esc, so there
+// Esc and the page keys keep working during one.
+func (h *hudRuntime) hotkeysBlocked(sc *missionScript, ps *playSession) bool {
+	if sc != nil && sc.Side().Get("stop_unit_process") != 0 {
+		return true
+	}
+	return h.playerCuts && ps != nil && ps.cutActive()
+}
+
 // dialogInput is the in-game part of 0x52F930 before the pages: Esc during
 // a cut scene ends it (0x6CA5C0; it reports true so the menu stays shut), then
 // the dialog input 0x63C1C0: a left click or a fresh Space / Enter press
 // either reveals the current line at once (the typewriter jumps to the end)
 // or, when every line is done, lets the dialog wait advance. The original
-// ignores 0x63C1C0's result for the pages, so Esc and the page keys still
-// work; took reports that the click / Space / Enter went to a dialog line,
+// ignores 0x63C1C0's result for the pages, so an open page still takes Esc
+// and the page keys (with no page open the gate of 0x42E1A0 decides,
+// hotkeysBlocked); took reports that the click / Space / Enter went to a dialog line,
 // and the caller keeps that press out of the play input so it does not also
 // start a hero attack or jump [H: in the original the cut scene's control
 // lock (ctl+0x744) covers this; the port also drops the press so a sampler
@@ -704,6 +810,10 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	}
 	if ws == nil || !ui.SMSSuppressed(ws.Cut.Active) {
 		h.renderer.Draw(ui.BuildSMS(h.assets, ui.Default, &h.sms)) // 0x6E5280: not drawn during cut scenes
+	}
+	h.renderer.Draw(ui.BuildQuickSave(h.assets, ui.Default, &h.qs)) // 0x6E39A0
+	if ws != nil {
+		h.renderer.Draw(ui.BuildKillPanel(h.assets, ui.Default, killPanelModel(ws))) // 0x6DF180
 	}
 	if ws != nil {
 		h.drawModal(ws, ps)

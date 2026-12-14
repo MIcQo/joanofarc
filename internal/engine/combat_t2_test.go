@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"joanofarc/internal/entities"
+	"joanofarc/internal/world"
 )
 
 // M9 tranche T2: kill XP, EP refill, counters, morale ripple, corpse removal.
@@ -230,9 +231,23 @@ func TestCorpseNeverRemoved(t *testing.T) {
 	v.hp = 0
 	cb.afterDamage(v, a)
 	// The hero never gets a timer-driven removal either.
+	// The hero's death launch (0x7C6240 l.486-501) stays active: the session
+	// gets a stage so the launched body can be placed.
+	cb.ps.mp.stage = &world.Stage{}
 	h := cb.units[cb.hero]
 	h.hp = 0
 	cb.afterDamage(h, a)
+	if !h.knock.Active() || !v.knock.Active() {
+		t.Fatalf("no death launch: hero %+v unit %+v", h.knock, v.knock)
+	}
+	from, vfrom := cb.pos(h), cb.pos(v)
+	cb.tick(100)
+	if to := cb.pos(h); to == from {
+		t.Fatalf("the death launch did not move the hero: %v", to)
+	}
+	if to := cb.pos(v); to == vfrom {
+		t.Fatalf("the death launch did not move the protected unit: %v", to)
+	}
 	cb.tick(100000)
 	if cb.units[v.rec] == nil || cb.units[cb.hero] == nil || cb.Reaped != 0 {
 		t.Fatal("protected corpse removed")

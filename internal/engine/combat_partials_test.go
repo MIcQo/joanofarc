@@ -245,6 +245,7 @@ func TestCrewCascadeLiveKillRedrawsWeapons(t *testing.T) {
 	er.SyncToRaw()
 	binary.LittleEndian.PutUint16(er.Raw[entities.UnitOffType:], 1)
 	eng.act.pos = [3]float32{50, 0, 0}
+	eng.act.unit.TriggerMask = 1 // TRIGGER_ATTACK: the engine takes melee hits
 	h := heroSwing(cb)
 	cb.tick(33)
 	if cb.Hits != 1 || !eng.died {

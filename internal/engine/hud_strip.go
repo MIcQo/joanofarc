@@ -27,9 +27,16 @@ const unitOffStripGate = 0x30
 // Tint Active is +0x2F == 0 && +0x2E1 == 0 && onMap(rec), the view test 0x717A90
 // (hudRuntime.minimapWindow; nil: true) [C i66 Q1, i67 Q3b].
 func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl int32, armour func(rec int32, t entities.UnitType) string, onMap func(rec int32) bool) []ui.HeroSlot {
+	s, _ := heroStripRecs(ents, types, ctl, armour, onMap)
+	return s
+}
+
+// heroStripRecs is heroStrip plus the unit recno of each slot (the strip's
+// tag list +0x125 that the level-up arrows 0x704260 walk).
+func heroStripRecs(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl int32, armour func(rec int32, t entities.UnitType) string, onMap func(rec int32) bool) ([]ui.HeroSlot, []int32) {
 	cu, ok := ents.Units.Get(ctl)
 	if !ok || types == nil {
-		return nil
+		return nil, nil
 	}
 	var recs [len(stripTypes)]int32
 	var utype [len(stripTypes)]entities.UnitType
@@ -49,6 +56,7 @@ func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl 
 		}
 	})
 	var out []ui.HeroSlot
+	var recsOut []int32
 	for i := range recs {
 		if recs[i] == 0 {
 			continue
@@ -64,8 +72,9 @@ func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl 
 			Active:     u.Raw[0x2F] == 0 && u.Raw[unitOffPrisoner] == 0 && (onMap == nil || onMap(recs[i])),
 			OnHold:     unitOnHold(u.Raw[:]),
 		})
+		recsOut = append(recsOut, recs[i])
 	}
-	return out
+	return out, recsOut
 }
 
 // stripSquad is the squad part of a strip slot in 0x6F9B60: the count box

@@ -146,6 +146,18 @@ type AttentionMsg struct {
 	ID    int
 	Text  string
 	Until int64
+	// Speaker is the second argument of 0x4AD710: "" (no speaker),
+	// "TMESS" (attention_call_message with a non-zero second argument,
+	// 0x65CEA0) or a speaker display name (attention_call_message_2 with a
+	// string second argument, 0x65CF00). The HUD picks the log portrait and
+	// the "_name:_ " prefix from it (ui.AttentionPortrait).
+	Speaker string
+	// ByUnit marks the unit form of attention_call_message_2 (an integer
+	// second argument, 0x65CF40 -> 0x4AD9A0 -> record ctor 0x4AB330): Unit
+	// is the recno the portrait and the "_name:_ " prefix come from
+	// (ui.AttentionUnitPortrait); Speaker is unused.
+	ByUnit bool
+	Unit   int
 }
 
 // SMSNotice is a line for the unlogged SMS ticker raised by a built-in
@@ -153,6 +165,18 @@ type AttentionMsg struct {
 type SMSNotice struct {
 	Row int
 	Arg string
+	// Table is the text table of Row, "" = "SMS" (the workshop notice is
+	// WORKSHOP row 0x11, the RTS toggle SYSDET row 1).
+	Table string
+	// Num replaces Arg as the %1d argument when HasNum is set (barrels of gold).
+	Num    int
+	HasNum bool
+	// Kind and Flag are the queue arguments of 0x6E5700 (kinds 1 and 2
+	// interrupt the shown line; flag 1 drops the queued flag-1 lines first).
+	// KindFromHead takes the kind from the ticker instead: 1 when the line
+	// being shown has kind 1 (0x6E6010), else 0.
+	Kind, Flag   int
+	KindFromHead bool
 }
 
 // CutScene is the cut-scene object behind the predicates (0x6CA170 layout:
@@ -1074,14 +1098,32 @@ func registerWorld(r Registry, p Predicates) {
 		i := i
 		ret1(n, func(c *Ctx, a Args, w *WorldState) { // 0x65E810/0x65E8C0: only when not already up
 			if w.KillIface[i] == 0 {
-				w.KillIface[i] = 1 + a.Int(0)&0xFF
+				typ := a.Int(0) & 0xFF
+				w.KillIface[i] = 1 + typ
+				// 0x6DFE10 / 0x6E00B0: the counter types 0, 1 and 4 clear the
+				// hit-point-bar byte +0x52 of every citizen.
+				if typ == 0 || typ == 1 || typ == 4 {
+					killIfaceCitizenBars(c, 0)
+				}
 				w.event(now(c), n, "", a.Int(0))
 			}
 		})
 	}
-	ret1("end_kill_interface", func(c *Ctx, a Args, w *WorldState) { w.KillIface[0] = 0 })   // 0x65E850
-	ret1("end_kill_interface_2", func(c *Ctx, a Args, w *WorldState) { w.KillIface[1] = 0 }) // 0x65E900
-	ret1("call_gameover_msg", func(c *Ctx, a Args, w *WorldState) {                          // 0x65EBD0
+	// 0x65E850 -> 0x6DFF10 and 0x65E900 -> 0x6E01D0. Slot 1 always closes;
+	// slot 2 only when open. Both branches of either function set the
+	// citizens' byte to 1 (the else-branch test "(t != 0 && t != 1) || t != 4"
+	// is always true).
+	ret1("end_kill_interface", func(c *Ctx, a Args, w *WorldState) {
+		w.KillIface[0] = 0
+		killIfaceCitizenBars(c, 1)
+	})
+	ret1("end_kill_interface_2", func(c *Ctx, a Args, w *WorldState) {
+		if w.KillIface[1] != 0 {
+			w.KillIface[1] = 0
+			killIfaceCitizenBars(c, 1)
+		}
+	})
+	ret1("call_gameover_msg", func(c *Ctx, a Args, w *WorldState) { // 0x65EBD0
 		w.GameOverMsg = a.Str(0)
 		w.event(now(c), "GAMEOVER", a.Str(0))
 	})
@@ -1480,8 +1522,26 @@ func registerWorld(r Registry, p Predicates) {
 			if a.Str(0) == "" {
 				return Int(0), nil
 			}
+			speaker, byUnit, unit := "", false, 0
+			if len(a) > 1 {
+				switch {
+				case name == "attention_call_message" && a.Int(1) != 0:
+					speaker = "TMESS" // dis 0x64D7D9-0x64D7F3 -> 0x65CEA0(text, arg 2)
+				case name == "attention_call_message_2" && a[1].T == fscript.String:
+					speaker = a.Str(1) // dis 0x64D9F5-0x64DA27: argument type 3 -> 0x65CF00(text, name, voice)
+				case name == "attention_call_message_2" && a[1].T == fscript.Int:
+					// dis 0x64DA37-0x64DA69: argument type 1 -> 0x65CF40(text,
+					// unit, voice) -> 0x4AD9A0, the record of ctor 0x4AB330.
+					byUnit, unit = true, a.Int(1)
+				case name == "attention_call_message_2":
+					// dis 0x64DA41-0x64DA45: neither type 3 nor 1 jumps past
+					// both calls, so no message is raised.
+					return Int(0), nil
+				}
+			}
 			w.NextMsg++
-			w.Attention = append(w.Attention, AttentionMsg{ID: w.NextMsg, Text: a.Str(0), Until: t + AttentionMs})
+			w.Attention = append(w.Attention, AttentionMsg{ID: w.NextMsg, Text: a.Str(0), Until: t + AttentionMs,
+				Speaker: speaker, ByUnit: byUnit, Unit: unit})
 			w.event(t, "ATTENTION", a.Str(0), a.Int(1))
 			return Int(w.NextMsg), nil
 		})
@@ -1700,5 +1760,24 @@ const EndNoteKey = 4
 func (w *WorldState) endNote(id, note int, clock int64) {
 	if id >= 1 && id <= w.EndCount {
 		w.EndLog = append(w.EndLog, EndOp{Recno: id, Note: note, Clock: clock})
+	}
+}
+
+// killIfaceCitizenBars is the unit loop shared by the kill interface
+// (0x6DFE10, 0x6DFF10, 0x6E00B0, 0x6E01D0): every valid unit whose type
+// class (+2) is 0 and that owns a hit-point-bar object (+0x31D) gets that
+// object's byte +0x52 set to v, the byte set_unit_hide_hit_point_bar_flag
+// (0x652DE0) writes; it is kept as the same side state.
+func killIfaceCitizenBars(c *Ctx, v int) {
+	h, ok := c.Host.(UnitHost)
+	if !ok {
+		return
+	}
+	for u := h.Slots(TabUnit); u >= 1; u-- {
+		r := unitRec(h, u)
+		if r == nil || h.UnitTypeInfo(r.i16(uType)).Class != 0 || r.u32(0x31D) == 0 {
+			continue
+		}
+		h.Side().Set("hpbarhide:"+itoa(u), v)
 	}
 }

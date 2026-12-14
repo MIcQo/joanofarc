@@ -282,6 +282,24 @@ func (a *AudioRuntime) codePlaying(code string) bool {
 	return false
 }
 
+// stopCode is 0x4CECD0 on the SOUND_CODE's sound id: the first of the 12 SFX
+// slots that holds the id and is not stopped is stopped; id 0 does nothing.
+func (a *AudioRuntime) stopCode(code string) {
+	if a == nil || a.Sys == nil || a.tab == nil {
+		return
+	}
+	row, ok := a.tab.SoundByCode(code)
+	if !ok || row.ID == 0 {
+		return
+	}
+	for slot := 1; slot <= platform.SFXSlots; slot++ {
+		if v := (audio.Voice{Slot: slot, ID: row.ID}); a.Sys.VoicePlaying(v) {
+			a.Sys.StopVoice(v)
+			return
+		}
+	}
+}
+
 // Advance steps the sound system (event queue, slot reaping) by dtMs.
 func (a *AudioRuntime) Advance(dtMs int) {
 	if a == nil {

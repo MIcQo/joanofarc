@@ -30,6 +30,8 @@ import (
 //     (type +0x4E): drunk at once (0x50B4F0), item removed;
 //   - class 0xF named S7_food*: refused with MESSAGE 3 while the script flag
 //     (set_food_can_be_picked) is clear, else removed and FoodPicked++;
+//   - class 0xF with the type code S7_GOLDBAR (barrel of gold): removed, the
+//     barrel counter DAT_00A591B6 goes up, SMS 11 / 12 for any picker;
 //   - class 8 (GOLD): the player's gold += (count ? count : 1) * Price
 //     (T+0x2E) whoever picks, SMS 3 for the controlled hero, item removed;
 //   - anything else: 0x495F40 (inventory add of the picker); a non-zero
@@ -50,9 +52,7 @@ import (
 // 0x41B3F0 on the unit array 0xA47C08 with DAT_00A5B9E8 (the controlled
 // hero) must exist and its +2 equal the picker's +2 (dis 0x49DA91-0x49DAC0)
 // [C i57 PORT r13]. [PORT] the pickers run in recno
-// order and dead units do not scan; the class
-// 0xF barrel-of-gold quest branch (hidden condition) is not modelled and such
-// items go to the inventory; the item level of a floor item the port did not
+// order and dead units do not scan; the item level of a floor item the port did not
 // spawn is its MinLevel and its count 1; the "new item" pop-up flow
 // (0x6BBC90) and the PICKUP sound are not played.
 
@@ -64,6 +64,8 @@ const (
 	itemClassGold  = 8
 	itemClassMiss  = 0xF
 	smsPickedUp    = 3
+	// barrelItemCode is the quest item of the barrel-of-gold branch.
+	barrelItemCode = "S7_GOLDBAR"
 )
 
 // floorItem is what the port knows about an item it put on the floor.
@@ -353,6 +355,19 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 	case typ == itemTypeRedPot && d.Damage < ps.cb.effMaxH(cu)-cu.hp:
 		ps.cb.drink(cu, ai.PotionRed, d.Damage)
 		ps.pick.Drunk++
+		take(false)
+	case class == itemClassMiss && strings.EqualFold(d.Code, barrelItemCode):
+		// 0x49DA30 l.90-117 (dis 0x49DE47-0x49DE6C: class 0xF and stricmp
+		// 0x7C07B0 of the type code with "S7_GOLDBAR" 0x9D74E0): any picker;
+		// the counter DAT_00A591B6 (get_gold_crates_get) goes up and the
+		// ticker shows SMS 11 for the first barrel, SMS 12 with the count
+		// afterwards, kind = (head kind == 1), flag 1.
+		ws.GoldCratesGot++
+		row := ui.SMSBarrels
+		if ws.GoldCratesGot == 1 {
+			row = ui.SMSBarrel
+		}
+		ws.Notices = append(ws.Notices, gscript.SMSNotice{Row: row, Num: ws.GoldCratesGot, HasNum: true, KindFromHead: true, Flag: 1})
 		take(false)
 	case class == itemClassMiss && len(d.Code) >= 7 && strings.EqualFold(d.Code[:7], "S7_food"):
 		if !ws.FoodCanBePicked {

@@ -25,6 +25,7 @@ const (
 	ClassHouse    = 3
 	ClassWall     = 4
 	ClassBox      = 10
+	ClassSwitch   = 13
 	ClassKeg      = 18
 )
 
@@ -216,6 +217,16 @@ type Structure struct {
 	Scale float32
 	// Nation is item +8 (0 none).
 	Nation int
+	// Trigger is item +0x7E: 0x200 from the class constructors (every gate
+	// 0x48C360, a box whose type has OpenWithInteract 0x489FB0), replaced by
+	// the .stg TriggerType key when the object has one (0x4F3DF0). The
+	// interact search 0x4D6320 and the gate handler 0x48CAF0 read it.
+	Trigger uint32
+	// TargetName / Target are switch +0xC2 / +0x103 (class 13): the .stg
+	// TriggerItemName and the item it resolves to on the switch's first
+	// event (0x479270); the name is cleared once resolved.
+	TargetName string
+	Target     int
 
 	HP, MaxHP int32 // gate/obstacle/house +0xC2/+0xC6, wall +0xC6/+0xCA
 	Level     int   // +0x52: ModelLevel at start, 0 = base model
@@ -285,6 +296,9 @@ func New(id int, p *Proto, pos [3]float32, yawRad float32, nation int) *Structur
 	}
 	if p.Class == ClassGate || p.Class == ClassBox || p.Class == ClassKeg {
 		s.NeedKey = p.NeedKey
+	}
+	if p.Class == ClassGate || p.Class == ClassBox && p.OpenWithInteract {
+		s.Trigger = EvInteract
 	}
 	if p.Class == ClassGate {
 		s.Clip = "f_closed"

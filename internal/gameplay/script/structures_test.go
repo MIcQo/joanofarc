@@ -59,3 +59,29 @@ func TestStructureBuiltins(t *testing.T) {
 		atk = FUNC("get_gate_attacked", 1)`)
 	ints(t, vm, map[string]int{"hp": 800, "atk": 1})
 }
+
+// set_item_can_interact_flag 0x65E930 writes item +0x7E, the field the gate
+// handler and the interact search read: the live structure follows.
+func TestCanInteractFlagReachesStructure(t *testing.T) {
+	set := structure.NewSet()
+	g := structure.New(1, &structure.Proto{Class: structure.ClassGate, HP: 100}, [3]float32{}, 0, 0)
+	set.Add(g)
+	m := &memStructs{memUnits: newMem(), set: set}
+	run(t, m, "INT a", `
+		a = FUNC("add_item", "gate", "FRENCH")
+		FUNC("set_item_can_interact_flag", 1, 0)`)
+	if g.Trigger != 0 {
+		t.Fatalf("flag 0: +0x7E = %#x", g.Trigger)
+	}
+	op := &structure.Operator{ID: 1, Shown: true}
+	if set.Post(g, structure.Event{Kind: structure.EvInteract, Sub: 1, Op: op}); g.State != structure.GateClosed {
+		t.Fatal("a gate with the flag cleared opened")
+	}
+	run(t, m, "", `FUNC("set_item_can_interact_flag", 1, 5)`)
+	if g.Trigger != structure.EvInteract {
+		t.Fatalf("flag 1: +0x7E = %#x", g.Trigger)
+	}
+	if set.Post(g, structure.Event{Kind: structure.EvInteract, Sub: 1, Op: op}); g.State == structure.GateClosed {
+		t.Fatal("a gate with the flag set stayed closed")
+	}
+}

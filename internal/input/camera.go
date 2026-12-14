@@ -328,6 +328,17 @@ func (c *Camera) PlayTrack(t *TrackPlayer) {
 // Track returns the playing track, if any.
 func (c *Camera) Track() *TrackPlayer { return c.track }
 
+// TrackPlaying is the track player test 0x428AA0 for the camera's own
+// player: a track is installed (the RTS entry and exit tracks, a .cm track
+// from PlayTrack) and has not run out; the exit that waits for its first
+// Update counts, its tracks are built there.
+func (c *Camera) TrackPlaying() bool {
+	if c.Mode != CameraTrack {
+		return false
+	}
+	return c.rtsPhase == rtsPhasePending || c.track != nil && !c.track.Done()
+}
+
 // Update advances one tick. hero is the controlled unit's feet position and
 // heading (degrees); dtMs is the tick length.
 func (c *Camera) Update(f *Frame, hero [3]float32, heading float32, dtMs int) {

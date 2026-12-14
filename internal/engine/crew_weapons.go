@@ -162,8 +162,9 @@ func (cb *combatSim) cascadeCrew(c, i, idleRec int, ram bool, roles []string, ki
 	if ram && i < len(roles) && slotKind(roles[i])&2 != 0 && cu != nil && cb.alive(cu) {
 		cu.flag, cu.hp = 0, 0
 		cb.syncRecord(cu)
-		cb.onDeath(cu, killer)
-		cb.die(cu)
+		if cb.onDeath(cu, killer) {
+			cb.die(cu)
+		}
 		return
 	}
 	cb.redrawWeapons(c, true)

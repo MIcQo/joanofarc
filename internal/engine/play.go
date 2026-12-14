@@ -117,6 +117,7 @@ type playSession struct {
 	bow       heroBow
 	fwdEdgeAt uint32              // ctl+0x86: clock of the last keyboard-event frame
 	tapKey    input.Action        // ctl+0x82: first edge-pressed of keys 4..7 on that frame (0 none)
+	dodgeTap  int                 // this frame's completed double tap 5..7 (0x430480 local_60), 0 none
 	flick     input.FlickDetector // J stick double flick (0x432D30): ctl+0x82/+0x86/+0x8A for the pad
 	rushUntil uint32
 	airMs     int
@@ -194,7 +195,9 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	if len(unknown) > 0 {
 		e.Logger.Warn("DEFAULTK rows without an action", "rows", unknown)
 	}
-	if err := bind.ApplyOverrides(e.Config.Controls.Bindings); err != nil {
+	// The key table (DEFAULTK plus the CONFIG +0xB5 remaps, 0x4CAE70) is
+	// what the session plays with; the joa.toml overrides come on top.
+	if err := e.loadKeyTable(bind); err != nil {
 		return nil, err
 	}
 	// The scheme is CONFIG.DAT +0x6B (0x42DE70 -> 0x42E040, input_options.go);
@@ -595,6 +598,7 @@ func (ps *playSession) tick(dtMs int) {
 	}
 	if ps.rts.Active {
 		units, pick := ps.screenPick(&f)
+		ps.rtsMinimap(&f, &pick) // minimap_play.go: 0x717650 order / camera jump
 		ps.rtsUnits, ps.rtsPick, ps.rtsCX, ps.rtsCY = units, pick, float32(f.CursorX), float32(f.CursorY)
 		if o, ok := ps.rts.Update(&f, ps.mouseDown, units, pick, ps); ok {
 			ps.Orders[o.Task]++
@@ -626,14 +630,25 @@ func (ps *playSession) tick(dtMs int) {
 			case f.IsPressed(input.ActHeavyAttack) && ps.anims["HEAVY"] != nil:
 				ps.heroPress('B')
 			}
-			ps.heroQueued()
-			guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot && ps.bow.phase == bowOff
-			if guard && ps.cb.actionOf(int(ps.recno)) == 0 {
-				// GUARD 0x2B does not loop (0x4FF9F0): it plays once and holds
-				// its last frame while the key is held (0x7C7AB0 returns for 0x2B).
-				ps.setAnim(ps.anims["GUARD"], false)
+			// The dodge block (0x430480 l.219-262) sits behind the guard
+			// handler 0x436250 in the chain, which returns 1 whenever the
+			// defend key is held, 0x500BA0 passes and the hero is not in the
+			// jump phase: with those the block is never reached. The block
+			// itself returns 1, so nothing after it runs on that frame.
+			dodged := false
+			if !consumed && !(f.IsDown(input.ActDefend) && ps.heroCanAct() && !ps.jumpPhase) {
+				dodged = ps.heroDodge() // double taps 5..7, after the attack chain (hero_actions.go)
 			}
-			ps.cb.setGuard(int(ps.recno), guard)
+			if !dodged {
+				ps.heroQueued()
+				guard := f.IsDown(input.ActDefend) && ps.anims["GUARD"] != nil && !ps.oneShot && ps.bow.phase == bowOff
+				if guard && ps.cb.actionOf(int(ps.recno)) == 0 {
+					// GUARD 0x2B does not loop (0x4FF9F0): it plays once and holds
+					// its last frame while the key is held (0x7C7AB0 returns for 0x2B).
+					ps.setAnim(ps.anims["GUARD"], false)
+				}
+				ps.cb.setGuard(int(ps.recno), guard)
+			}
 		} else {
 			ps.queued, ps.combo = 0, "" // hit, down or dead: the chain ends
 		}

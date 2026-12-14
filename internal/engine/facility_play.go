@@ -289,6 +289,12 @@ func (ps *playSession) tickFacilities(dtMs int) {
 			f.ws.update(fr.clock, func(typ, group int) {
 				if rec := fr.spawn(f, typ, 1, 0); rec != 0 {
 					gscript.SetupGarrisonUnit(sc, rec, group, 0)
+					// 0x46A040 l.139-143 (the unit got its spot): the ticker
+					// shows WORKSHOP row 0x11 (0x4DDFF0, kind 0, flag 0) and
+					// RTS_SIEGE_009 plays (0x4CEEF0).
+					ws := sc.State()
+					ws.Notices = append(ws.Notices, gscript.SMSNotice{Table: "WORKSHOP", Row: workshopBuiltRow})
+					ps.audioCode("RTS_SIEGE_009")
 				}
 			}, ps.audioCode, ps.audioCodePlaying)
 		}

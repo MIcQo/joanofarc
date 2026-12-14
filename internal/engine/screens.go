@@ -793,7 +793,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			s.menu = &ui.MenuModel{}
 		case ui.PageOptions:
 			h.config()
-			s.opt = &ui.OptionsModel{Shift: ui.MissionShift, Store: s.store}
+			s.opt = &ui.OptionsModel{Shift: ui.MissionShift, Store: s.store, Remap: h.e.remapStore(h.ps)}
 		case ui.PageSave, ui.PageLoad:
 			s.saves = newSaveDirBackend(h.e.Config.SaveDir)
 			if ss := h.saveSess(sc, h.ps); ss != nil {
@@ -856,7 +856,9 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 		}
 	case ui.PageOptions:
 		s.opt.Hover = id
-		if esc {
+		if ui.OptionCapture(s.opt, h.e.remapInput(in)) {
+			// 0x745B10 with +0x114 >= 0: the frame belongs to the remap capture
+		} else if esc {
 			if ui.OptionEsc(s.opt) {
 				h.persistConfig()
 				h.closePage()
@@ -866,6 +868,9 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 				h.persistConfig()
 				h.closePage()
 			}
+		} else {
+			// 0x760DF0: a held slider arrow repeats on the real frame dt (DAT_00A500B6).
+			ui.OptionHold(s.opt, id, x, in.MouseDown[platform.MouseLeft], int(h.e.Frame.RealDTMS))
 		}
 		esc = false
 	case ui.PageSave, ui.PageLoad:
@@ -1128,7 +1133,11 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 		if s.letter == nil || s.letterKey != ws.LetterItem {
 			s.letter, s.letterKey = h.letterModel(sc), ws.LetterItem
 		}
-		if click || esc || in.IsKeyPressed(platform.KeyEnter) || in.IsKeyPressed(platform.KeySpace) {
+		// 0x6E0830 (letter view 0xA46040, from 0x52F930): Esc, Space or a
+		// left or right mouse press (0x594700(2)) closes it via 0x6E09D0.
+		// Enter does not. The joypad press of buttons 0..3 (0x63E420,
+		// DAT_00A51D6B) is not ported.
+		if click || in.MousePressed[platform.MouseRight] || esc || in.IsKeyPressed(platform.KeySpace) {
 			ws.CloseLetter()
 			s.letter = nil
 		}

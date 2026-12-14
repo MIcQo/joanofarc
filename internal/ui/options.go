@@ -147,7 +147,8 @@ func OptionRows(page int) []OptRow {
 }
 
 // optPageStrings is the OPTMENU title / button string of each page.
-var optPageStrings = map[int]int{OptMain: 34, OptVideo: 35, OptAudio: 36, OptInput: 37, OptGame: 38}
+// The remap page keeps the main page's title (0x73D2C0 default case).
+var optPageStrings = map[int]int{OptMain: 34, OptVideo: 35, OptAudio: 36, OptInput: 37, OptGame: 38, OptRemapPage: 34}
 
 // Geometry [C unless marked].
 const (
@@ -189,6 +190,102 @@ type OptionsModel struct {
 	Store   OptionsStore
 	Hover   string
 	Pressed bool
+
+	// hold is the per-slider auto-repeat state of 0x760DF0, keyed by page and
+	// row; holdArrow is the arrow button whose pressed flag (+0x8A) is set
+	// ("sl<row>" plus "l" or "r"), "" when none.
+	hold      map[[2]int]*sliderHold
+	holdArrow string
+
+	// Remap is the key table behind the REMAP KEYS page; without one the
+	// REMAP KEYS button stays inert. remapSel is the category spinner
+	// selection +0x100 (1-based, 0 = the ctor's 1), remapIDs the listed row
+	// ids +0x110 and capture the row waiting for an input, 1-based (+0x114
+	// plus one, 0 = none).
+	Remap    RemapStore
+	remapSel int
+	remapIDs []int
+	capture  int
+}
+
+// sliderHold is one slider widget's hold timer (+0x95) and repeat carry
+// (+0x91), both in real ms. Nothing in 0x760DF0 clears the hold timer, so
+// once a slider's arrows were held for 300 ms in total every later hold
+// repeats at once.
+type sliderHold struct{ held, carry int }
+
+// Slider arrow auto-repeat [C 0x760DF0: cmp 0x12C at 0x760EF8, doubles
+// 0x9DF8A0 = 2000.0 and 0x9DF8B0 = 0.4 at 0x760F38].
+const (
+	optHoldMs     = 300
+	optRepeatNum  = 2000.0
+	optRepeatMult = 0.4
+)
+
+// sliderArrow reports which arrow of a slider row the canvas x is on:
+// -1 left, +1 right, 0 the drag area.
+func sliderArrow(x float32) int {
+	rel := int(x) - optCtlX
+	switch {
+	case rel < optDragX0-5:
+		return -1
+	case rel > optDragX1+5:
+		return 1
+	}
+	return 0
+}
+
+func (m *OptionsModel) sliderHold(row int) *sliderHold {
+	if m.hold == nil {
+		m.hold = map[[2]int]*sliderHold{}
+	}
+	k := [2]int{m.Page, row}
+	if m.hold[k] == nil {
+		m.hold[k] = &sliderHold{}
+	}
+	return m.hold[k]
+}
+
+// OptionHold is the held-arrow branch of the slider input 0x760DF0, run once
+// per frame after the click test: while the left button stays down on the
+// arrow that was pressed (button +0x8A) and the cursor is inside it, the hold
+// timer +0x95 counts real ms up to 300; after that the carry +0x91 counts
+// and, when it reaches ftol(2000 / ((max - min) * 0.4)) ms, the slider moves
+// one step (clamped) and the carry drops by that interval: one step per
+// frame at most, as in the original. down is the left button state, id the
+// button under the cursor and x the canvas x.
+func OptionHold(m *OptionsModel, id string, x float32, down bool, dtMs int) {
+	if !down {
+		m.holdArrow = ""
+		return
+	}
+	if m.holdArrow == "" || !strings.HasPrefix(id, optSlide) {
+		return
+	}
+	dir := sliderArrow(x)
+	if dir == 0 || id+map[int]string{-1: "l", 1: "r"}[dir] != m.holdArrow {
+		return
+	}
+	i, _ := strconv.Atoi(id[len(optSlide):])
+	rows := OptionRows(m.Page)
+	if i >= len(rows) || rows[i].Kind != OptSlider {
+		return
+	}
+	r, st := rows[i], m.sliderHold(i)
+	if st.held < optHoldMs {
+		st.held += dtMs
+		return
+	}
+	st.carry += dtMs
+	iv := int(optRepeatNum / (float64(r.Steps) * optRepeatMult))
+	if st.carry < iv {
+		return
+	}
+	cur := r.Selection(m.Store.Get(r.Key))
+	if next := cur + dir; next >= 0 && next <= r.Steps {
+		m.Store.Set(r.Key, r.Value(next))
+	}
+	st.carry -= iv
 }
 
 // OptionButtons returns the hit rectangles in draw order. Slider rows are one
@@ -201,6 +298,9 @@ func OptionButtons(a Assets, m *OptionsModel) []Button {
 			bs = append(bs, Button{ID: optPageBtn + strconv.Itoa(p), Rect: Rect{optMainBtnX, optMainBtnY0 + optMainPitch*(p-1) + sh, 512, 64}, Label: a.String("OPTMENU", optPageStrings[p])})
 		}
 		return append(bs, Button{ID: OptBack, Rect: Rect{462, optBottomY + sh, 100, 30}, Label: a.String("OPTMENU", 39)})
+	}
+	if m.Page == OptRemapPage {
+		return remapButtons(a, m)
 	}
 	var bs []Button
 	for i, r := range OptionRows(m.Page) {
@@ -221,7 +321,7 @@ func OptionButtons(a Assets, m *OptionsModel) []Button {
 	case OptInput:
 		// REMAP KEYS / DEFAULT / BACK at 212 / 437 / 662, 150 x 30 [C: i37 sec 6].
 		bs = append(bs,
-			Button{ID: OptRemap, Rect: Rect{212, by, 150, 30}, Label: a.String("OPTMENU", 11), Disabled: true}, // remap page not built
+			Button{ID: OptRemap, Rect: Rect{212, by, 150, 30}, Label: a.String("OPTMENU", 11), Disabled: m.Remap == nil},
 			Button{ID: OptDefault, Rect: Rect{437, by, 150, 30}, Label: a.String("OPTMENU", 33)},
 			Button{ID: OptBack, Rect: Rect{662, by, 150, 30}, Label: a.String("OPTMENU", 39)})
 	default: // video, audio: DEFAULT 387, BACK 537
@@ -235,7 +335,18 @@ func OptionButtons(a Assets, m *OptionsModel) []Button {
 // OptionClick applies a click at canvas x on button id; it reports whether
 // the options menu should close (BACK on the main page).
 func OptionClick(a Assets, m *OptionsModel, id string, x float32) (closed bool) {
+	if m.Page == OptRemapPage {
+		remapClick(m, id)
+		return false
+	}
 	switch {
+	case id == OptRemap:
+		// 0x745B10 page 3: list the spinner's category (0x7478A0), open page 5.
+		if m.Remap != nil {
+			remapRebuild(m)
+			m.capture = 0
+			m.Page = OptRemapPage
+		}
 	case id == OptBack:
 		if m.Page == OptMain {
 			return true
@@ -255,11 +366,15 @@ func OptionClick(a Assets, m *OptionsModel, id string, x float32) (closed bool) 
 			r := rows[i]
 			cur := r.Selection(m.Store.Get(r.Key))
 			rel := int(x) - optCtlX
-			switch {
-			case rel < optDragX0-5: // left arrow: one step, clamped [C i57 row 2: 0x760DF0]
+			m.holdArrow = ""
+			switch sliderArrow(x) {
+			case -1: // left arrow: one step, clamped; the press clears the repeat carry +0x91 [C 0x760DF0, dis 0x760E7F]
 				cur--
-			case rel > optDragX1+5: // right arrow: one step, clamped [C i57 row 3]
+				m.holdArrow = id + "l"
+				m.sliderHold(i).carry = 0
+			case 1: // right arrow: one step, clamped; the carry is kept [C 0x760DF0, dis 0x760FE8-0x761017]
 				cur++
+				m.holdArrow = id + "r"
 			default:
 				cur = int(math.Round(float64(rel-optDragX0) / float64(optDragX1-optDragX0) * float64(r.Steps)))
 			}
@@ -303,6 +418,11 @@ func OptionEsc(m *OptionsModel) (closed bool) {
 	if m.Page == OptMain {
 		return true
 	}
+	if m.Page == OptRemapPage { // CANCEL's hotkey: restore (0x4CC220), back to the input page
+		m.Remap.Cancel()
+		m.Page = OptInput
+		return false
+	}
 	m.Page = OptMain
 	return false
 }
@@ -325,6 +445,10 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 			out.Sprite(1, TableCommon2, "cm"+stateOf(b.ID, hover, m.Pressed).suffix(), b.Rect.X, b.Rect.Y)
 			out.BoxText(1, FontScreenLabel, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
 		}
+		return out
+	}
+	if m.Page == OptRemapPage {
+		buildRemap(out, a, m)
 		return out
 	}
 	// Labels are text on every page, Goudy14(22) white, right aligned at x2-40 [C: i37 sec 6].

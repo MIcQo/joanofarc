@@ -2,9 +2,13 @@ package engine
 
 import (
 	"encoding/binary"
+	"math"
 	"strings"
 
+	"joanofarc/internal/ai"
+	"joanofarc/internal/animation"
 	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 )
@@ -226,15 +230,18 @@ func (cb *combatSim) awardXP(rec, xp int, propagate bool) {
 // JOAN swap request and the corpse stamp. It does not play DIE (see die) and
 // does not delete the unit. Runs once per victim. Nation strength is not
 // ported.
-func (cb *combatSim) onDeath(v, k *cunit) {
+//
+// It reports whether the death presentation follows (the caller's DIE
+// request): false for the game type 2 exemption and for the undying hold.
+func (cb *combatSim) onDeath(v, k *cunit) bool {
 	if v == nil || v.died {
-		return
+		return false
 	}
 	vr, kr := cb.record(v), cb.record(k)
 	if cb.gameType == 2 && vr != nil && kr != nil &&
 		int32(binary.LittleEndian.Uint32(vr.Raw[unitOff10C:])) == 1 &&
 		binary.LittleEndian.Uint32(kr.Raw[unitOff10C:]) != 0 {
-		return
+		return false
 	}
 	v.died, v.diedAt = true, cb.clock
 	// 0x7C6240 l.98-104: a bribed killer (+0x2EB == 2) of a unit whose nation
@@ -276,6 +283,96 @@ func (cb *combatSim) onDeath(v, k *cunit) {
 	if cb.cancelOrders != nil {
 		cb.cancelOrders(v.rec) // 0x528300(V): the current order is cancelled
 	}
+	if vr != nil && rdI32(vr.Raw[:], unitOffNoDelete) == 1 {
+		cb.undyingHold(v, vr)
+		return false
+	}
+	cb.deathImpulse(v, k)
+	dropLabel(vr) // 0x7C6240 l.570-575: the label object +0x31D is deleted
+	return true
+}
+
+// undyingHold is the +0x114 == 1 branch of 0x7C6240 (l.459-467; +0x114 is
+// written by set_unit_retreat 0x656210): the invincibility timer +0x1DD
+// becomes 0x7FFFFFFF, HP is set to 1 (0x4FE510(1)), the unit's team object is
+// dissolved (0x42DD70), it is given task 7 with the priority of its current
+// task plus one (0x4E4520(7, (char)+0x2A9 + 1, 0, 0, 0, 0) through 0x527FB0)
+// and the two words +0x114 / +0x116 become -1. The routine then returns: no
+// impulse, no DIE request and no fade. The kill counters, rewards, cascades
+// and the drop above have already run. 0x42DD70 also refreshes the nation unit
+// lists (0x4B5E40, nation +0x1531 / +0x1539) for each released member and for
+// the leader; gscript.DissolveTeam does that through the host
+// (entities/nation_lists.go).
+func (cb *combatSim) undyingHold(v *cunit, vr *entities.Unit) {
+	v.died = false
+	v.invinc = math.MaxInt32
+	v.hp = min(1, cb.effMaxH(v))
+	prio := int(int8(vr.Raw[unitOffTaskPrio])) + 1
+	if cb.ps != nil && cb.ps.mp != nil && cb.ps.mp.script != nil && cb.ps.mp.script.unitsHost != nil {
+		h := cb.ps.mp.script.unitsHost
+		gscript.DissolveTeam(h, v.rec)
+		h.GiveTask(v.rec, ai.TaskIdle, [5]int{int(int8(prio)), 0, 0, 0, 0}, false)
+	}
+	wrI32(vr.Raw[:], unitOffNoDelete, -1)
+	cb.syncRecord(v)
+}
+
+// deathKnock is the force the death routine staged for the DIE request.
+type deathKnock struct {
+	dir   [2]float32
+	f, vf float32
+}
+
+// deathImpulse is the launch of the normal death path of 0x7C6240 (l.409-424,
+// l.486-501; dis 0x7C7157-0x7C7218): the direction is the killer's heading
+// minus 0x505960(K, V), as a byte angle (0x5762C0), and the force is
+// (cos * F, sin * F, V) with F = 3000 and V = 500 or, when the killer has an
+// action list and its current action row (+0x0A) names a hit script (row
+// +0x72), that script's AttackForce (+0x4C) and VerticalAttackForce (+0x50).
+// A victim in H_DROP (0x4E) gets three times the vector; a victim in THROWN
+// (0x3B) gets none. The slot is filled by 0x6B11A0(vec, clock, 100). The
+// force is staged here, where the victim's action is still the one it died
+// in, and die applies it.
+func (cb *combatSim) deathImpulse(v, k *cunit) {
+	v.deathKnock = nil
+	if k == nil || v.action == 0x3B || !k.hero && k.act == nil || !v.hero && v.act == nil {
+		// 0x7C6240 l.496-500 launches only a victim that has an actor
+		// (+0x2F5) with a body (+0x5C) and is not THROWN; in the port an
+		// actor always has its body. The killer supplies the heading, which
+		// the port reads from its actor.
+		return
+	}
+	f, vf := float32(3000), float32(500)
+	if hit := cb.currentHit(k); hit != nil {
+		f, vf = float32(int(hit.AttackForce)), float32(int(hit.VerticalAttackForce))
+	}
+	if v.action == 0x4E {
+		f, vf = f*3, vf*3
+	}
+	b := knockByteAngle(cb.heading(k) - cb.relAngle(k, v))
+	v.deathKnock = &deathKnock{dir: [2]float32{byteCos(b), byteSin(b)}, f: f, vf: vf}
+}
+
+// currentHit is the hit script of the unit's current action row (action list
+// +0x2F1, row index +0x0A, row +0x72): the swing's row while one runs, else
+// the row of the clip the unit plays. Nil when the row has no script.
+func (cb *combatSim) currentHit(u *cunit) *animation.HitScript {
+	if u.sw != nil {
+		return u.sw.hit
+	}
+	if u.char == nil || u.char.Actions == nil || u.anim == nil {
+		return nil
+	}
+	lib, clip, ok := u.anim.Clip()
+	if !ok {
+		return nil
+	}
+	for _, a := range u.char.Actions.Actions {
+		if a.HasClip && a.Library == lib && a.Clip == clip {
+			return a.Hit
+		}
+	}
+	return nil
 }
 
 // Attach-state fields of a crew unit and the cart / summon link
@@ -364,8 +461,9 @@ func (cb *combatSim) summonCascade(v *cunit, vr *entities.Unit, killer *cunit) {
 		if lu := cb.units[l]; lu != nil && !lu.died {
 			lu.flag, lu.hp = 0, 0
 			cb.syncRecord(lu)
-			cb.onDeath(lu, killer)
-			cb.die(lu)
+			if cb.onDeath(lu, killer) {
+				cb.die(lu)
+			}
 		}
 	}
 	wrI32(vr.Raw[:], unitOffLinkTarget, 0)
@@ -523,6 +621,7 @@ func (cb *combatSim) setUnitDead(rec int) bool {
 		cu.diedAt = cb.clock
 	}
 	if r := cb.record(cu); r != nil {
+		dropLabel(r) // 0x656410 l.81-84
 		cu.flag = int32(binary.LittleEndian.Uint32(r.Raw[entities.UnitOffStateFlag:]))
 		cu.hp = 0
 		if cu.flag != 0 {
@@ -600,6 +699,9 @@ func (cb *combatSim) reapCorpses() {
 	for _, cu := range gone {
 		cb.unhookMount(cu.rec)
 		cb.leaveTeam(cu.rec)
+		if vr, ok := cb.ps.mp.ents.Units.Get(int32(cu.rec)); ok { // 0x461F10: 0x4B5CC0 on the unit's nation
+			cb.ps.mp.ents.RemoveFromNationLists(int32(cu.rec), int32(rdI16(vr.Raw[:], entities.UnitOffNationID)))
+		}
 		cb.ps.mp.ents.Units.Delete(int32(cu.rec)) // 0x51E1F0 -> 0x471530 free
 		cb.ps.removeMissionActor(cu.act)
 		cb.Reaped++
@@ -725,6 +827,7 @@ func (cb *combatSim) leaveTeam(rec int) {
 			if mr, ok := cb.ps.mp.ents.Units.Get(int32(m)); ok && m != rec {
 				binary.LittleEndian.PutUint16(mr.Raw[entities.UnitOffLeader:], 0)
 				binary.LittleEndian.PutUint16(mr.Raw[entities.UnitOffTeam:], 0)
+				cb.ps.mp.ents.RefreshNationLists(int32(m)) // 0x42FCB0 tail: 0x4B5E40
 			}
 		}
 		sub[teamOffCount] = 0

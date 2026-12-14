@@ -372,6 +372,9 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				pv.hud.scenario = ps.scenario
 				e.wireFrontEndHooks(pv.hud)
 				warmHUDText(pv.hud.assets)
+				hud := pv.hud
+				ps.mm.click = func(px, py float64) (float32, float32, bool, bool) { return hud.minimapClickAt(ps, px, py) }
+				ps.mm.hasMap = func() bool { return hud.minimapLoaded(ps) }
 			}
 			if pv.mission != nil && pv.mission.script != nil {
 				ps.wireProgress(pv.mission.script, pv.hud)

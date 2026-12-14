@@ -111,6 +111,14 @@ type combatSim struct {
 	// StructHits counts damaging structure events, BoxDrops opened box
 	// contents and KegBlasts the unit halves of keg explosions.
 	structs *structure.Set
+	// animTrigs are the stage PLAY_ANIMATION trigger records (trigger_tick.go).
+	animTrigs []*animTrigger
+	// scene is the scene sector list of the mission world and unitCell the
+	// sector each unit is linked to (unit +0x345, index + 1; scene_cells.go).
+	scene    *sceneCells
+	unitCell map[int]int
+	// shown latches the unit show 0x442820 per recno (showLabels).
+	shown map[int]bool
 	// itemBodies are the physics bodies of the NeedCollision stage objects
 	// outside the structure set (stageItemBodies, struct_nav.go).
 	itemBodies []physics.Solid
@@ -185,6 +193,9 @@ type cunit struct {
 	knock    physics.KnockSlot
 	knockDir [2]float32
 	knockF   [3]float32 // the force vector of the active knock (0x6B11A0 slot +0x21C)
+	// deathKnock is the launch of the death routine, staged by onDeath and
+	// applied by die (combat_kill.go deathImpulse).
+	deathKnock *deathKnock
 	// hop is the actor's vertical knock arc (metres above the ground);
 	// hopZ the stage units currently added to the position.
 	hop     physics.Body
@@ -954,6 +965,16 @@ func (cb *combatSim) stepHops(dt int) {
 // 0x509950 damage, 0x75D540 reaction).
 func (cb *combatSim) melee(a, v *cunit) {
 	sw := a.sw
+	// 0x4EF090: a unit takes a hit event only when its type mask +0x11C has
+	// the event's bit; the attack actions post TRIGGER_ATTACK (1) and the
+	// DOWN attack 0x22 posts TRIGGER_DOWN_ATTACK (0x400) (0x501190 l.677-935).
+	bit := uint32(resources.TriggerAttack)
+	if sw.action == 0x22 {
+		bit = resources.TriggerDownAttack
+	}
+	if cb.trigMask(v)&bit == 0 {
+		return
+	}
 	if cb.hitRefused(v) {
 		return
 	}
@@ -1126,8 +1147,9 @@ func (cb *combatSim) afterDamage(v, a *cunit) bool {
 		return false
 	}
 	cb.Kills++
-	cb.onDeath(v, a)
-	cb.die(v)
+	if cb.onDeath(v, a) {
+		cb.die(v)
+	}
 	return true
 }
 
@@ -1141,15 +1163,21 @@ func (cb *combatSim) die(v *cunit) {
 	if v.act != nil {
 		v.act.mover = nil
 	}
-	if _, ok := cb.requestAllowed(v, rules.ActionDie); !ok {
-		return
+	// The death launch staged by onDeath (0x6B11A0 in 0x7C6240) precedes the
+	// DIE request and does not depend on it being accepted.
+	dk := v.deathKnock
+	v.deathKnock = nil
+	if _, ok := cb.requestAllowed(v, rules.ActionDie); ok {
+		v.sw, v.knock = nil, physics.KnockSlot{}
+		v.action = rules.ActionDie
+		if cb.play(v, "DIE", false) == nil {
+			v.anim.Advance(0)
+		}
+		cb.syncRecord(v) // ActionID 0x2A
 	}
-	v.sw, v.knock = nil, physics.KnockSlot{}
-	v.action = rules.ActionDie
-	if cb.play(v, "DIE", false) == nil {
-		v.anim.Advance(0)
+	if dk != nil {
+		cb.applyKnock(v, dk.dir, dk.f, dk.vf)
 	}
-	cb.syncRecord(v) // ActionID 0x2A
 }
 
 func (cb *combatSim) react(v *cunit, action int) {
@@ -1352,6 +1380,8 @@ func (cb *combatSim) tick(dt int) {
 	cb.stepShots(dt)
 	cb.stepBodies() // awake bodies take their walk polygon (struct_nav.go)
 	cb.tickStructures()
+	cb.showLabels()   // 0x4FEE60 -> 0x442820 -> 0x52B970: label objects (overhead_bars.go)
+	cb.tickTriggers() // 0x4EF090: stage PLAY_ANIMATION records (trigger_tick.go)
 	cb.stepKnock(dt)
 	cb.stepHops(dt)
 	cb.stepCombo() // hit-combo widget 0x702740 (combat_kill.go)

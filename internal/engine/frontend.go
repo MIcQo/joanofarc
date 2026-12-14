@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"joanofarc/internal/input"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
@@ -56,6 +57,11 @@ type frontEnd struct {
 	ending *ui.EndingModel
 
 	cfg *savecompat.ConfigDat // CONFIG.DAT (+0x0A difficulty, options)
+
+	// keys is the key table 0xA48820 (remap_keys.go); remapMods the modifier
+	// word of the last options-menu frame (input object +0x152).
+	keys      *input.KeyTable
+	remapMods uint16
 
 	// carry is the campaign profile the missions share (carry_over.go).
 	carry *carryOver
@@ -266,6 +272,7 @@ func (fe *frontEnd) resetCarryOver() {
 	if fe.carry == nil {
 		fe.carry = newCarryOver()
 	}
+	fe.writeProfileFile() // 0x4C9F00 l.9-12: the current profile is written before it is freed
 	fe.carry.reset()
 }
 
@@ -549,10 +556,14 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 		id := hit(ui.OptionButtons(a, mm.opt))
 		mm.opt.Hover = id
 		prev, closed := mm.opt.Page, false
-		if esc {
+		if ui.OptionCapture(mm.opt, e.remapInput(in)) {
+			// 0x745B10 with +0x114 >= 0: the frame belongs to the remap capture
+		} else if esc {
 			closed = ui.OptionEsc(mm.opt)
 		} else if click && id != "" {
 			closed = ui.OptionClick(a, mm.opt, id, x)
+		} else {
+			ui.OptionHold(mm.opt, id, x, down, int(e.Frame.RealDTMS)) // 0x760DF0 held slider arrow
 		}
 		e.Audio.optionPageCues(prev, mm.opt.Page, closed) // audio_runtime.go
 		if closed {
@@ -605,7 +616,7 @@ func (mm *menuMode) act(r ui.MainMenuResult) {
 		fe.startQuit(ui.QuitToWindows) // no confirm: the fade only [C Q9]
 	case ui.MMOptions:
 		e.configDat()
-		mm.opt = &ui.OptionsModel{Shift: 0, Store: &configStore{c: fe.cfg, mhz: e.cpuMHz()}}
+		mm.opt = &ui.OptionsModel{Shift: 0, Store: &configStore{c: fe.cfg, mhz: e.cpuMHz()}, Remap: e.remapStore(nil)}
 		mm.page = ui.PageOptions
 	case ui.MMLoad:
 		b := &menuSaves{saveDirBackend: newSaveDirBackend(e.Config.SaveDir), fe: fe}
@@ -616,6 +627,7 @@ func (mm *menuMode) act(r ui.MainMenuResult) {
 
 func (mm *menuMode) Update(dtMS int64, _ platform.InputSnapshot) {
 	fe := mm.fe
+	fe.loadProfileFile() // 0x4C9CD0: once (carry_over.go)
 	if fe.closeGate() {
 		fe.tickQuit(dtMS) // 0x70ACB0 and 0x4E6FE0 are skipped while sys+0x151 is set
 		return

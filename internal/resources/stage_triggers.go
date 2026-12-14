@@ -21,6 +21,41 @@ type StageTrigger struct {
 	Target string // target_item (TRIGGER_PLAY_ANIMATION)
 }
 
+// Trigger type bits of 0x494DC0 (record +0x00, item +0x7E, unit type +0x11C).
+const (
+	TriggerAttack         = 0x1
+	TriggerArrowAttack    = 0x2
+	TriggerFadeOut        = 0x4
+	TriggerFadeIn         = 0x8
+	TriggerThrow          = 0x10
+	TriggerGate           = 0x20
+	TriggerStoneAttack    = 0x40
+	TriggerFog            = 0x80
+	TriggerPlayAnimation  = 0x100
+	TriggerInteract       = 0x200
+	TriggerDownAttack     = 0x400
+	TriggerPlaySound      = 0x800
+	TriggerPlayAmbSound   = 0x1000
+	TriggerExplosiveArrow = 0x2000
+	TriggerExplosiveKeg   = 0x4000
+)
+
+var stageTriggerBits = map[string]uint32{
+	"TRIGGER_ATTACK": TriggerAttack, "TRIGGER_ARROW_ATTACK": TriggerArrowAttack, "TRIGGER_FADEOUT": TriggerFadeOut,
+	"TRIGGER_FADEIN": TriggerFadeIn, "TRIGGER_THROW": TriggerThrow, "TRIGGER_GATE": TriggerGate,
+	"TRIGGER_STONE_ATTACK": TriggerStoneAttack, "TRIGGER_EXPLOSIVE_ARROW_ATTACK": TriggerExplosiveArrow,
+	"TRIGGER_EXPLOSIVE_KEG_ATTACK": TriggerExplosiveKeg, "TRIGGER_FOG": TriggerFog,
+	"TRIGGER_PLAY_ANIMATION": TriggerPlayAnimation, "TRIGGER_INTERACT": TriggerInteract,
+	"TRIGGER_DOWN_ATTACK": TriggerDownAttack, "TRIGGER_PLAY_SOUND": TriggerPlaySound,
+	"TRIGGER_PLAY_AMB_SOUND": TriggerPlayAmbSound,
+}
+
+// StageTriggerBit is 0x494DC0: the bit of a TRIGGER_* name (stricmp), 0 for
+// any other text.
+func StageTriggerBit(name string) uint32 {
+	return stageTriggerBits[strings.ToUpper(strings.TrimSpace(name))]
+}
+
 // IsSound reports a TRIGGER_PLAY_SOUND / TRIGGER_PLAY_AMB_SOUND trigger.
 func (t StageTrigger) IsSound() bool {
 	return strings.EqualFold(t.Type, "TRIGGER_PLAY_SOUND") || strings.EqualFold(t.Type, "TRIGGER_PLAY_AMB_SOUND")

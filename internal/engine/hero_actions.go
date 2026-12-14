@@ -193,17 +193,28 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		return light || heavy
 	}
 	// Double tap (0x430480 l.93-125): first the tap test, ctl+0x82 != 0,
-	// clock - ctl+0x86 < 300 and the press edge of that key; only tap == 4
-	// (forward) reaches 0x4367C0. Then, on any frame with a keyboard event,
-	// ctl+0x82 = the first edge-pressed of keys 4..7 (forward, back, strafe
-	// left, strafe right) else 0, and ctl+0x86 = clock: any other key press
-	// between the two forward taps cancels the tap. [C i51 0x430480] "a keyboard event"
-	// (DAT_00A51D5E) is any action pressed this frame; the dodge taps 5..7
-	// (tasks 0x15..0x17) are not ported.
+	// clock - ctl+0x86 < 300 and the press edge of that key: tap 4 (forward)
+	// reaches 0x4367C0 as the rush, taps 5 / 7 / 6 (back, strafe right, strafe
+	// left) are the dodges 0x15 / 0x16 / 0x17 (heroDodge). Then, on any frame
+	// with a keyboard event, ctl+0x82 = the first edge-pressed of keys 4..7
+	// (forward, back, strafe left, strafe right) else 0, and ctl+0x86 = clock:
+	// any other key press between the two taps cancels the tap. [C i51
+	// 0x430480] "a keyboard event" (DAT_00A51D5E) is any action pressed this
+	// frame.
 	tap := false
-	if ps.tapKey != 0 && cb.clock-ps.fwdEdgeAt < rushTapMs && f.IsPressed(ps.tapKey) && ps.tapKey == input.ActMoveForward {
-		ps.rushUntil = cb.clock + rushTapMs
-		tap = true
+	ps.dodgeTap = 0
+	if ps.tapKey != 0 && cb.clock-ps.fwdEdgeAt < rushTapMs && f.IsPressed(ps.tapKey) {
+		switch ps.tapKey {
+		case input.ActMoveForward:
+			ps.rushUntil = cb.clock + rushTapMs
+			tap = true
+		case input.ActMoveBack:
+			ps.dodgeTap = input.FlickBack
+		case input.ActStrafeLeft:
+			ps.dodgeTap = input.FlickLeft
+		case input.ActStrafeRight:
+			ps.dodgeTap = input.FlickRight
+		}
 	}
 	if anyPressed(f) {
 		ps.tapKey = 0
@@ -216,12 +227,17 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		ps.fwdEdgeAt = cb.clock
 	}
 	// J pad (0x432D30): a double flick of the stick up at full tilt is tap 4
-	// (the rush); the button-A dodge flicks 5..7 are not ported, as for the
-	// keys [C i1 §5].
+	// (the rush); with button A held the double flicks down / left / right
+	// are taps 5 / 6 / 7, the same dodges as the keys [C i1 §5, 0x432D30
+	// l.86-120].
 	if ps.scheme == input.SchemeJ && f.PadOn {
-		if code, dbl := ps.flick.Update(int(cb.clock), f.PadAngle(), f.PadClass(), f.IsDown(input.ActCenterCamera)); dbl && code == input.FlickFwd {
-			ps.rushUntil = cb.clock + rushTapMs
-			tap = true
+		if code, dbl := ps.flick.Update(int(cb.clock), f.PadAngle(), f.PadClass(), f.IsDown(input.ActCenterCamera)); dbl {
+			if code == input.FlickFwd {
+				ps.rushUntil = cb.clock + rushTapMs
+				tap = true
+			} else {
+				ps.dodgeTap = code
+			}
 		}
 	}
 	if ps.heroBow(f, light) {
@@ -259,6 +275,49 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		}
 	}
 	return false
+}
+
+// dodgeAction maps the double-tap code to the dodge action: 5 -> 0x15 JUMP_B,
+// 7 -> 0x16 JUMP_R, 6 -> 0x17 JUMP_L [C 0x430480 l.219-262, 0x432D30
+// l.186-229].
+var dodgeAction = map[int]struct {
+	action   int
+	movement string
+}{
+	input.FlickBack:  {0x15, "JUMP_B"},
+	input.FlickRight: {0x16, "JUMP_R"},
+	input.FlickLeft:  {0x17, "JUMP_L"},
+}
+
+// heroDodge is the dodge tail of the controller chain (0x430480 l.219-262,
+// the same block in 0x432D30): it runs after the attack, rush and jump
+// handlers declined the frame, when this frame completed a double tap 5..7
+// (ps.dodgeTap). The action starts only when 0x500BA0 passes (heroCanAct),
+// the hero is not in the jump phase (+0x213 != 1) nor in IDLEUP 5 / IDLEDN 6,
+// it has an action list (+0x2F1) and that list holds a row with the action
+// id (0x416DC0); then 0x501190(action, 0, 1). The clip's Bip01 root travel
+// moves the body (0x52DAA0 first branch lists 0x15..0x17; 0x4F0B50 gives
+// these tasks no base speed), which heroStart / attackMotion apply. The tap
+// frame is consumed whether or not the action started (the chain returns 1).
+func (ps *playSession) heroDodge() bool {
+	d, ok := dodgeAction[ps.dodgeTap]
+	if !ok {
+		return false
+	}
+	ps.dodgeTap = 0
+	if !ps.heroCanAct() || ps.jumpPhase || ps.actions == nil {
+		return true
+	}
+	if act := ps.cb.actionOf(int(ps.recno)); act == 5 || act == 6 {
+		return true
+	}
+	row := ps.heroRow(animation.ActionKey{Movement: d.movement})
+	if row == nil {
+		return true
+	}
+	ps.queued, ps.combo = 0, ""
+	ps.heroStart(row, d.action)
+	return true
 }
 
 // anyPressed reports a frame with a key press (DAT_00A51D5E != 0, any keyboard event this frame [C i51]).

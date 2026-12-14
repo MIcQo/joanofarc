@@ -57,7 +57,8 @@ func overheadNameText(name string, level int) string {
 // unitNameSource returns the name source of a unit's label and whether the
 // unit may have one at all (it leads a team or has a valid leader record).
 // [H] an empty record name falls back to the type's unit.res Name / ShortName
-// (the port's spawn code does not copy them into +0x3D / +0x7F).
+// (initUnit copies them into +0x3D / +0x7F as 0x4F8550 does, so this only
+// covers a record that was not built through it).
 func (ps *playSession) unitNameSource(u *entities.Unit) (string, bool) {
 	if ps.mp == nil || ps.mp.ents == nil {
 		return "", false

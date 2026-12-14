@@ -3,9 +3,11 @@ package engine
 import (
 	"encoding/binary"
 	"math"
+	"strconv"
 
 	"github.com/go-gl/mathgl/mgl32"
 
+	"joanofarc/internal/entities"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
@@ -173,6 +175,88 @@ func (wo *worldObjects) overheadArt() *overheadArt {
 	return art
 }
 
+// unitOffLabel is unit +0x31D, the overhead label object (0x53 bytes, ctor
+// 0x520170 = memset 0) that carries the bar and the name. The port stores 1
+// for "exists"; its byte +0x52 is the script side state "hpbarhide:<recno>".
+const unitOffLabel = 0x31D
+
+// showLabels is the label half of the unit show. The position commit
+// 0x4FEE60 (l.101-151) calls the show 0x442820 for a unit that has a world
+// node (+0x339) whose stream state +0x43 is set and is not shown yet (+0x2ED
+// == 0); the show calls 0x52B970, which (l.292-305) creates the label object
+// when the unit has none and either its +0x102 is set or it is the main
+// character (recno == DAT_00A47C36). The port keeps every node loaded, so
+// the show happens once, at the first commit inside a node box; cb.shown is
+// that latch. The object is deleted by the death routine (0x7C6240 l.570,
+// onDeath), set_unit_dead (0x656410, setUnitDead) and the unit delete.
+func (cb *combatSim) showLabels() {
+	if cb.scene == nil || len(cb.scene.stages) == 0 || cb.ps == nil || cb.ps.mp == nil ||
+		cb.ps.mp.script == nil || cb.ps.mp.script.unitsHost == nil {
+		return
+	}
+	h := cb.ps.mp.script.unitsHost
+	var org [2]float32
+	if cb.ps.mp.stage != nil {
+		org = cb.ps.mp.stage.Origin
+	}
+	if cb.shown == nil {
+		cb.shown = map[int]bool{}
+	}
+	main := h.MainUnit()
+	for _, rec := range cb.order {
+		u := cb.units[rec]
+		if u == nil || cb.shown[rec] || !u.hero && u.act == nil {
+			continue
+		}
+		p := cb.pos(u)
+		if !cb.scene.inWorld([3]float32{p[0] + org[0], p[1] + org[1], p[2]}) {
+			continue
+		}
+		cb.shown[rec] = true
+		r := cb.record(u)
+		if r == nil || binary.LittleEndian.Uint32(r.Raw[unitOffLabel:]) != 0 {
+			continue
+		}
+		if rdI16(r.Raw[:], 0x102) != 0 || rec == main {
+			putU32(r.Raw[:], unitOffLabel, 1)
+			h.Side().Set(labelHideKey(rec), 0)
+		}
+	}
+	for rec := range cb.shown {
+		if cb.units[rec] == nil {
+			delete(cb.shown, rec)
+		}
+	}
+}
+
+func labelHideKey(rec int) string { return "hpbarhide:" + strconv.Itoa(rec) }
+
+// dropLabel deletes the label object of a unit (+0x31D = 0).
+func dropLabel(r *entities.Unit) {
+	if r != nil {
+		putU32(r.Raw[:], unitOffLabel, 0)
+	}
+}
+
+// citizenBarHidden is the tail of the bar update 0x4FB320 (dis 0x4FBC0F-
+// 0x4FBC5E): for a unit whose type class (+2) is 0 and whose label byte
+// +0x52 is 1 the bar quad's width and height are set to 0.01 (0x3C23D70A),
+// the size it also gets beyond 1000 units from the camera. The byte is
+// written by set_unit_hide_hit_point_bar_flag (0x652DE0) and by the kill
+// interface (0x6DFE10, 0x6DFF10, 0x6E00B0, 0x6E01D0); for any other class it
+// is never read.
+func (cb *combatSim) citizenBarHidden(cu *cunit) bool {
+	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.script == nil || cb.ps.mp.script.unitsHost == nil {
+		return false
+	}
+	h := cb.ps.mp.script.unitsHost
+	r := cb.record(cu)
+	if r == nil || binary.LittleEndian.Uint32(r.Raw[unitOffLabel:]) == 0 {
+		return false
+	}
+	return h.UnitTypeInfo(rdI16(r.Raw[:], entities.UnitOffType)).Class == 0 && h.Side().Get(labelHideKey(cu.rec)) == 1
+}
+
 // overheadBarPlanes appends the bars of 0x43B890 / 0x4FB320.
 func (wo *worldObjects) overheadBarPlanes(out []rendering.RenderPlane) []rendering.RenderPlane {
 	pv := wo.pv
@@ -206,6 +290,9 @@ func (wo *worldObjects) overheadBarPlanes(out []rendering.RenderPlane) []renderi
 		}
 		if !main && pv.mission.modelHidden != nil && pv.mission.modelHidden(rec) {
 			continue
+		}
+		if ps.cb.citizenBarHidden(cu) {
+			continue // 0x4FB320: the quad is shrunk to 0.01 x 0.01
 		}
 		p := ps.cb.pos(cu)
 		z := overheadBodyZ(specialKind(cu.special))

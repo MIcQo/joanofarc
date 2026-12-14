@@ -397,6 +397,40 @@ func (b *aabb) has(pos rec, posOff int) bool {
 
 func nationOf(h UnitHost, n int) rec { return tabRec(h, TabNation, n) }
 
+// NationListHost is the optional host side of the nation unit lists (nation
+// +0x1531 team owners, +0x1539 free units): RefreshNationLists is 0x4B5E40 on
+// the unit's own nation, RemoveFromNationLists 0x4B5CC0 on the given one.
+type NationListHost interface {
+	RefreshNationLists(u int)
+	RemoveFromNationLists(u, nation int)
+}
+
+// refreshLists is the "nation valid -> 0x4B5E40(unit)" tail of the team
+// routines (0x42FCB0, 0x42DD70, 0x438F80, 0x447600, 0x5089E0).
+func refreshLists(h UnitHost, u int) {
+	if l, ok := h.(NationListHost); ok {
+		l.RefreshNationLists(u)
+	}
+}
+
+// setNation is the list half of the nation setter 0x509250: nothing when the
+// nation is unchanged; else the unit leaves both lists of the old nation
+// (0x4B5CC0), +2 is written and the new nation's lists take it (0x4B5E40).
+func setNation(h UnitHost, u int, r rec, n int) {
+	old := r.i16(uNation)
+	if old == n {
+		return
+	}
+	l, ok := h.(NationListHost)
+	if ok {
+		l.RemoveFromNationLists(u, old)
+	}
+	r.s16(uNation, n)
+	if ok {
+		l.RefreshNationLists(u)
+	}
+}
+
 // relSub is 0x4B42E0: the relation sub-record of nation a toward nation b.
 func relSub(a rec, b int) int { return 0x55 + (b-1)*0xF4 }
 
@@ -410,6 +444,7 @@ func leaveTeam(h UnitHost, u int, r rec) {
 	}
 	r.s16(uLeader, 0)
 	r.s16(uTeam, 0)
+	refreshLists(h, u)
 	r.s8(uControl, 0)
 }
 
@@ -457,6 +492,7 @@ func makeLeader(h UnitHost, u int, r rec) {
 	}
 	binary.LittleEndian.PutUint16(t[0:], uint16(u))
 	t[0x37] = 1
+	refreshLists(h, u)
 	// Two copies of the unit's pose (+0x0E..+0x1A) at +0x38 and +0x48.
 	copy(t[0x38:0x48], r[uPos:uPos+16])
 	copy(t[0x48:0x58], r[uPos:uPos+16])
@@ -474,6 +510,17 @@ func dissolve(h UnitHost, u int, r rec) {
 		}
 	}
 	h.DropTeam(u)
+	refreshLists(h, u)
+}
+
+// DissolveTeam is 0x42DD70 on u for the engine (the undying hold of the death
+// routine 0x7C6240): a leader's team object is freed and every member leaves
+// with its join flag +0x39 set. A unit without a team object is left alone.
+func DissolveTeam(h UnitHost, u int) {
+	if r := unitRec(h, u); r != nil && r.isLeader() {
+		dissolve(h, u, r)
+		h.Touch(TabUnit, u)
+	}
 }
 
 func reverse(s []int) []int {
@@ -531,6 +578,7 @@ func joinTeam(h UnitHost, u int, r rec, leader int) {
 		r.s16(uJoinFlag, 0)
 		r.s16(uTeam, lr.i16(uTeam))
 		addMember(t, u, r)
+		refreshLists(h, u)
 		// 0x523190(leader's level): raise the member to the leader's level.
 		if lv := lr.i16(uLevel); lv > r.i16(uLevel) {
 			h.SetLevel(u, lv)
@@ -570,6 +618,7 @@ func setRanking(h UnitHost, u int, r rec, rank int) {
 	if rank > 2 && !r.isLeader() {
 		makeLeader(h, u, r)
 	}
+	refreshLists(h, u)
 }
 
 // setUnitTeam is 0x657FD0: a non-leader joins the first leader that carries the
@@ -926,7 +975,11 @@ func unitsDefs(ru regFn) {
 			return Int(0), nil
 		}
 		n := h.NationID(a.Str(1))
-		r.s16(uNation, n)
+		if n == 0 {
+			r.s16(uNation, 0) // unknown name: +2 = 0 written directly, no 0x509250
+		} else {
+			setNation(h, u, r, n)
+		}
 		h.Touch(TabUnit, u)
 		return Int(n), nil
 	})
@@ -1216,7 +1269,7 @@ func teamDefs(ru regFn) {
 		if n < 1 {
 			return Int(0), nil
 		}
-		r.s16(uNation, n)
+		r.s16(uNation, n) // 0x6582F0 writes +2 directly, the nation lists are not touched
 		h.Touch(TabUnit, l)
 		for _, m := range teamMembers(h.Team(l, false)) {
 			if mr := unitRec(h, m); mr != nil {
@@ -1597,7 +1650,7 @@ func placeDefs(ru regFn) {
 		for u := h.Slots(TabUnit); u >= 1; u-- {
 			r := unitRec(h, u)
 			if r != nil && r.i16(uNation) != to && !r.dead() && h.UnitTypeInfo(r.i16(uType)).Class == 8 && inBox(p, pBox, r, uPos) {
-				r.s16(uNation, to)
+				setNation(h, u, r, to)
 				h.Touch(TabUnit, u)
 			}
 		}
@@ -1891,6 +1944,12 @@ func itemDefs(ru regFn) {
 			v = 0x200
 		}
 		it.s32(iCanInter, v)
+		// item +0x7E is the field the interact search 0x4D6320, the gate
+		// handler 0x48CAF0 and the switch relay 0x479270 read: the live
+		// structure of the item follows the record.
+		if st := structOf(h)(a.Int(0)); st != nil {
+			st.Trigger = uint32(v)
+		}
 		h.Touch(TabItem, a.Int(0))
 		return Int(1), nil
 	})

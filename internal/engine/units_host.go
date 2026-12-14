@@ -747,6 +747,12 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	}
 	r := ut.Def.Raw
 	putU16(u.Raw[:], entities.UnitOffType, uint16(ut.ID))
+	// 0x4F8550 l.68-69: strcpy of the type's Name (type +0xB4, at most 0x28
+	// characters, 0x525080 l.95) into +0x3D and of its ShortName (type +0xDE,
+	// at most 0x20, l.98) into +0x7F. The map placement 0x558A60 writes the
+	// .uni name over +0x3D afterwards (SeedMission).
+	copyTypeName(u.Raw[:], 0x3D, r["name"], 0x28)
+	copyTypeName(u.Raw[:], 0x7F, r["shortname"], 0x20)
 	u.HP = int32(atoi(r["hp"]))
 	u.BaseMaxHP, u.MaxHP = u.HP, u.HP
 	u.Energy = int32(atoi(r["ep"]))
@@ -835,6 +841,16 @@ func copyName(b []byte, o int, s string) {
 	copy(b[o:o+0x40], s)
 }
 
+// copyTypeName is the strcpy of a unit type string of at most n characters
+// (the loader's strncpy bound) with its terminator.
+func copyTypeName(b []byte, o int, s string, n int) {
+	if len(s) > n {
+		s = s[:n]
+	}
+	copy(b[o:], s)
+	b[o+len(s)] = 0
+}
+
 func f32bits(f float32) uint32 { return math.Float32bits(f) }
 
 // ---- gscript.Host (core unit methods) --------------------------------------
@@ -866,6 +882,7 @@ func (h *unitsHost) AddUnit(code, nation string) int {
 	up, _ := h.ents.Units.Get(rec)
 	up.Recno = int16(rec)
 	up.SyncToRaw()
+	h.ents.RefreshNationLists(rec) // 0x509250 -> 0x4B5E40
 	h.initUnit(up, code)
 	h.restoreOnCreate(up, code) // 0x51DFC0: a carried hero of this code (carry_over.go)
 	return int(rec)
@@ -1019,6 +1036,7 @@ func (h *unitsHost) SpawnUnitByType(typeID, nation int) int {
 	up, _ := h.ents.Units.Get(rec)
 	up.Recno = int16(rec)
 	up.SyncToRaw()
+	h.ents.RefreshNationLists(rec) // 0x509250 -> 0x4B5E40
 	h.initUnit(up, ut.Def.Code)
 	// The garrison and barrack spawners follow 0x51DFC0 with 0x5089E0(type
 	// +0x149), the type ranking [C: dq 0x467590 l.54/137, 0x46A040 l.85]; the
@@ -1098,6 +1116,22 @@ func (h *unitsHost) Team(u int, create bool) []byte {
 	return up.Sub33[:]
 }
 
+// RefreshNationLists / RemoveFromNationLists make the host a
+// gscript.NationListHost (0x4B5E40 / 0x4B5CC0, entities/nation_lists.go).
+func (h *unitsHost) RefreshNationLists(u int) { h.ents.RefreshNationLists(int32(u)) }
+
+func (h *unitsHost) RemoveFromNationLists(u, nation int) {
+	h.ents.RemoveFromNationLists(int32(u), int32(nation))
+}
+
+// dropFromNationLists is the list step of the unit destructor 0x461F10: the
+// unit leaves both lists of its nation (0x4B5CC0).
+func (h *unitsHost) dropFromNationLists(u int) {
+	if up, ok := h.ents.Units.Get(int32(u)); ok {
+		h.ents.RemoveFromNationLists(int32(u), int32(rdI16(up.Raw[:], entities.UnitOffNationID)))
+	}
+}
+
 func (h *unitsHost) DropTeam(u int) {
 	if up, ok := h.ents.Units.Get(int32(u)); ok {
 		up.Sub33 = nil
@@ -1106,6 +1140,7 @@ func (h *unitsHost) DropTeam(u int) {
 }
 
 func (h *unitsHost) DeleteUnit(u int) {
+	h.dropFromNationLists(u)
 	h.ents.Units.Delete(int32(u))
 	if h.main == u {
 		h.main = 0

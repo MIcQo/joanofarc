@@ -70,6 +70,11 @@ type BriefModel struct {
 	HelpOnly   bool
 	Selected   int // selected objective row (Objectives tab)
 	Background string
+	// TextPage is the brief text page (objective menu page 1): Background is
+	// the page text and TextScroll the first-line value +0x8D of its text
+	// widget (BriefTextTop when the page opens) [C: 0x723C80, 0x7246F0].
+	TextPage   bool
+	TextScroll int
 	Objectives []Objective
 	Hover      string // id of the hovered button
 	Pressed    bool
@@ -121,7 +126,85 @@ const (
 	BriefView2D  = "view2d"
 	BriefHelp    = "help"
 	briefRow     = "row" // objective rows "row0".."row9"
+	// Scroll arrows of the brief text page (+0x85 / +0x89).
+	BriefTextUp   = "text_up"
+	BriefTextDown = "text_down"
 )
+
+// Brief text page (page 1) [C: dq 0x723C80 widgets, 0x7246F0 open, 0x7240F0
+// draw, 0x724210 input, 0x626320 WRAP]: the text widget +0x81 is a WRAP box
+// (262,210)-(788,610) in Goudy14(22) white (0xA51608) with line spacing 2
+// and first line +0x8D; the arrows aw_u_* / aw_d_* stand at (478,192) and
+// (478,609). The page has no TXT_FV frame (0x7246F0 fades in BACK, the two
+// arrows and the text only).
+const (
+	BriefTextTop                 = -4 // +0x8D at open and after leaving (0xFFFC)
+	briefTextX1, briefTextY1     = 0x106, 0xD2
+	briefTextX2, briefTextY2     = 0x314, 0x262
+	briefTextGap                 = 2
+	briefTextRows                = 10 // the down gate is first line < lines - 10
+	briefTextArrowX              = 0x1DE
+	briefTextUpY, briefTextDownY = 0xC0, 0x261
+)
+
+// briefTextLines are the wrapped lines of the page text; their number is the
+// line count +0x8F that 0x627D80 takes from the same WRAP layout.
+func briefTextLines(a Assets, m *BriefModel) []string {
+	f, err := a.Font(FontScreenBody)
+	if err != nil || f == nil {
+		return nil
+	}
+	return WrapText(f, m.Background, briefTextX2-briefTextX1+1)
+}
+
+// textCanUp / textCanDown are the arrow gates of 0x7240F0 and 0x724210.
+func (m *BriefModel) textCanUp() bool { return m.TextScroll > BriefTextTop }
+func (m *BriefModel) textCanDown(a Assets) bool {
+	return m.TextScroll < len(briefTextLines(a, m))-briefTextRows
+}
+
+// BriefTextStep is one scroll step of 0x724210: dir < 0 the up arrow (first
+// line - 1 while above -4), dir > 0 the down arrow (+ 1 while below the line
+// count - 10). It reports whether the first line changed.
+func BriefTextStep(a Assets, m *BriefModel, dir int) bool {
+	switch {
+	case dir < 0 && m.textCanUp():
+		m.TextScroll--
+	case dir > 0 && m.textCanDown(a):
+		m.TextScroll++
+	default:
+		return false
+	}
+	return true
+}
+
+// buildBriefText draws page 1 (0x7240F0): the arrows (layer 4) while their
+// gate holds, the text (layer 6) and the full-screen OBJMENU "mask" sprite
+// at (0,0) over it. WRAP 0x626320 with first line n: for n < 1 the text
+// starts 1 - n line steps below the box top; for n > 1 the first n - 1 lines
+// are skipped; a line is drawn only while its bottom stays inside the box.
+func buildBriefText(out *DrawList, a Assets, m *BriefModel) {
+	if m.textCanUp() {
+		out.Sprite(4, TableCommon2, "aw_u"+stateOf(BriefTextUp, m.Hover, m.Pressed).suffix(), briefTextArrowX, briefTextUpY)
+	}
+	if m.textCanDown(a) {
+		out.Sprite(4, TableCommon2, "aw_d"+stateOf(BriefTextDown, m.Hover, m.Pressed).suffix(), briefTextArrowX, briefTextDownY)
+	}
+	if f, err := a.Font(FontScreenBody); err == nil && f != nil {
+		lines := briefTextLines(a, m)
+		y, first := briefTextY1, 0
+		if m.TextScroll < 1 {
+			y += (1 - m.TextScroll) * lineStep(f, briefTextGap)
+		} else {
+			first = m.TextScroll - 1
+		}
+		for i := first; i < len(lines) && y-1+f.LineHeight() <= briefTextY2; i++ {
+			out.Text(6, FontScreenBody, lines[i], briefTextX1, y, White)
+			y += lineStep(f, briefTextGap)
+		}
+	}
+	out.Sprite(6, TableObjMenu, "mask", 0, 0)
+}
 
 // BriefButtons are the hit rectangles of the page in draw order.
 func BriefButtons(a Assets, m *BriefModel) []Button {
@@ -145,6 +228,19 @@ func BriefButtons(a Assets, m *BriefModel) []Button {
 		}
 	} else {
 		bs = []Button{{ID: BriefBack, Rect: Rect{briefBackX, by, 100, briefTabH}, Label: a.String("OBJMENU", 9)}}
+	}
+	if m.TextPage {
+		arrow := func(id, sprite string, y int) {
+			if r, ok := a.Sprite(TableCommon2, sprite); ok {
+				bs = append(bs, Button{ID: id, Rect: Rect{briefTextArrowX, y, r.Width, r.Height}})
+			}
+		}
+		if m.textCanUp() {
+			arrow(BriefTextUp, "aw_u_ot", briefTextUpY)
+		}
+		if m.textCanDown(a) {
+			arrow(BriefTextDown, "aw_d_ot", briefTextDownY)
+		}
 	}
 	if m.Tab == TabObjectives {
 		for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
@@ -179,6 +275,15 @@ func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 		for _, b := range BriefButtons(a, m) {
 			mbutton(out, 2, b, stateOf(b.ID, m.Hover, m.Pressed))
 		}
+		return out
+	}
+	if m.TextPage {
+		for _, b := range BriefButtons(a, m) {
+			if b.ID == BriefBack {
+				mbutton(out, 2, b, stateOf(b.ID, m.Hover, m.Pressed))
+			}
+		}
+		buildBriefText(out, a, m)
 		return out
 	}
 	out.Sprite(2, TableObjMenu, "txt_fv", briefListX, briefListY)

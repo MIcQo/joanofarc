@@ -338,8 +338,41 @@ func (st *Set) handle(s *Structure, ev Event) Result {
 		st.boxEvent(s, ev, &r)
 	case ClassKeg:
 		st.kegEvent(s, ev, &r)
+	case ClassSwitch:
+		st.switchEvent(s, ev, &r)
 	}
 	return r
+}
+
+// ---- SWITCH (0x479270) ------------------------------------------------------
+
+// switchEvent is the one real method of item class 13. On any event the
+// pending TriggerItemName is resolved (0x49F420: the highest live item whose
+// name matches, 0 when none) and cleared. An interact event (0x200) from a
+// unit (record +0x0A == 1) that may operate the switch (0x428600) is then
+// forwarded when the switch has a trigger type (+0x7E != 0) and the target is
+// live: 0x4EEF00(type = +0x7E, items, target, source kind 2 = the switch
+// itself, at the switch position, radius 1.0). The target's own handler sees
+// an item source, so a gate ignores a forwarded 0x200 (0x48CAF0 wants a unit)
+// and takes a forwarded 0x20.
+func (st *Set) switchEvent(s *Structure, ev Event, r *Result) {
+	if s.TargetName != "" {
+		s.Target = 0
+		if t := st.ByName(s.TargetName); t != nil {
+			s.Target = t.ID
+		}
+		s.TargetName = ""
+	}
+	if ev.Kind != EvInteract || s.Trigger == 0 {
+		return
+	}
+	t := st.Get(s.Target)
+	if t == nil || t.Removed || ev.Sub != 1 || ev.Op == nil || !CanOperate(s, *ev.Op) {
+		return
+	}
+	// Post, not handle: a keg the forwarded event sets off explodes from its
+	// own position.
+	r.Toggled = st.Post(t, Event{Kind: int(s.Trigger), Sub: 2, Source: s.ID, ProjDamage: s.Proto.Damage, Pos: s.Pos}).Toggled
 }
 
 // setLevel is vtbl+0x18 (0x4F1760): the model of the new level replaces the
@@ -387,7 +420,9 @@ func (st *Set) gateEvent(s *Structure, ev Event, r *Result) {
 	p := s.Proto
 	switch ev.Kind {
 	case EvInteract:
-		if ev.Sub != 1 || ev.Op == nil || !CanOperate(s, *ev.Op) { // +0x7E is 0x200 for every gate
+		// 0x48CAF0 l.30: a gate whose +0x7E is 0 ignores the event (the
+		// constructor sets 0x200, a .stg TriggerType key replaces it).
+		if s.Trigger == 0 || ev.Sub != 1 || ev.Op == nil || !CanOperate(s, *ev.Op) {
 			return
 		}
 		if s.NeedKey == 0 {

@@ -225,6 +225,16 @@ func TestWorkshopScreenLive(t *testing.T) {
 	if f.ws.Types[0].Built != 1 || len(f.ws.Rows) != 0 {
 		t.Fatalf("built %d rows %d", f.ws.Types[0].Built, len(f.ws.Rows))
 	}
+	// 0x46A040 l.139-143: the placed unit puts WORKSHOP row 0x11 on the ticker.
+	h.update(0, sc)
+	built := h.assets.String("WORKSHOP", workshopBuiltRow)
+	found := false
+	for _, n := range h.sms.Nodes {
+		found = found || n.Text == built
+	}
+	if built == "" || !found {
+		t.Fatalf("no %q ticker line after the build: %+v", built, h.sms.Nodes)
+	}
 }
 
 // TestWorkshopAlenconRule: a resource workshop (fund modes 1 / 2) does not

@@ -103,6 +103,12 @@ func (t *SMSTicker) Push(text string, kind, flag int) {
 	t.Nodes = append(t.Nodes, n)
 }
 
+// Clear is 0x6E5E00: every queued node is dismissed and the state returns
+// to 0 (the quick-load strip empties the ticker before it slides in).
+func (t *SMSTicker) Clear() {
+	t.Nodes, t.started, t.state, t.HeldMs = nil, false, smsStart, 0
+}
+
 // begin readies the head: both widgets invisible and off screen at -width.
 func (t *SMSTicker) begin() {
 	t.width = 0
@@ -165,6 +171,15 @@ func (t *SMSTicker) Advance(dtMs int) {
 		}
 		return
 	}
+}
+
+// HeadKind is 0x6E6010: the kind of the line being shown, 0 when the queue
+// is empty.
+func (t *SMSTicker) HeadKind() int {
+	if len(t.Nodes) == 0 {
+		return 0
+	}
+	return t.Nodes[0].Kind
 }
 
 // Head is the line currently shown, "" when empty.

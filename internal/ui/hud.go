@@ -80,6 +80,40 @@ type HeroSlot struct {
 	// draws DICON (blinks in the low-HP branch) [C i58 Q3, 0x6F9B60].
 	Alert     int
 	AlertIcon bool
+	// Arrows is the level-up arrow of 0x704260 as a bit mask: bit 0 ARROW1,
+	// bit 1 ARROW2, bit 2 ARROW3 (LevelArrows).
+	Arrows uint8
+}
+
+// LevelArrows is the arrow rule of the hero strip (0x704260) for one slot.
+// Without the unit's level-up flag (+0x130) all three arrows show while the
+// unit has attribute or combo points to spend (+0x12C / +0x12A) and the
+// slot's stamp is cleared. With the flag the slot's stamp takes the game
+// clock when it is 0 and the arrow builds up in four LEVSTEP-ms frames:
+// ARROW3, ARROW2 + ARROW3, all three, nothing. It returns the mask and the
+// new stamp.
+func LevelArrows(flag, points bool, clock, stamp uint32, levStep int) (mask uint8, newStamp uint32) {
+	if !flag {
+		if points {
+			mask = 7
+		}
+		return mask, 0
+	}
+	if stamp == 0 {
+		stamp = clock
+	}
+	if levStep <= 0 {
+		return 0, stamp
+	}
+	switch (clock - stamp) / uint32(levStep) % 4 {
+	case 0:
+		mask = 4
+	case 1:
+		mask = 6
+	case 2:
+		mask = 7
+	}
+	return mask, stamp
 }
 
 // TargetInfo is the target panel at the top-left (0x6F9B60 first half).
@@ -436,6 +470,17 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 		// 0x6FC9B2), so a negative count is boxed too.
 		if s.Squad != 0 {
 			out.TextBox(LayerHUD, FontHUDGold, strconv.Itoa(s.Squad), tbl6E4(i)+shift, H-0x23, 0x10, AlignCenter, tint)
+		}
+	}
+
+	// Level-up arrows (0x704260, after the slots): slot x table 0x9DE64C
+	// - 729 + W, ARROW1 / 2 / 3 at H - 100 / 92 / 84, white.
+	for k := 0; k < n; k++ {
+		x := tbl64C(maxHeroSlots-n+k) - 729 + W
+		for bit, y := range [3]int{H - 100, H - 0x5C, H - 0x54} {
+			if m.Slots[k].Arrows&(1<<bit) != 0 {
+				out.Sprite(LayerHUD, TableMainGame, "ARROW"+strconv.Itoa(bit+1), x, y)
+			}
 		}
 	}
 

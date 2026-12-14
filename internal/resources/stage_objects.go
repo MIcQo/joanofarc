@@ -28,6 +28,20 @@ type StageObject struct {
 	// FinalState is the gate's FinalState key (0x4F3DF0 -> gate +0xD2,
 	// atoi to a byte) [C i63 Q6.5].
 	FinalState int
+	// TriggerType is the item's TriggerType key (0x4F3DF0 l.303-311): when
+	// the key is present the created item's +0x7E becomes the trigger bit of
+	// the name (StageTriggerBit, 0 for an unknown name such as "0"),
+	// replacing the value the class constructor preset.
+	TriggerType    string
+	HasTriggerType bool
+	// TriggerItemName is the key of the same name (0x4F3DF0 l.313-322): on
+	// an item of class 13 (SWITCH) the name is copied to switch +0xC2; the
+	// token is read with a 0x40 limit, so at most 63 characters.
+	TriggerItemName string
+	// Width, Length and Height are the WIDTH / LENGTH / HEIGHT keys (atoi);
+	// the largest of the three sizes an EnlargeSceneSector item (0x4F3DF0
+	// l.173-206).
+	Width, Length, Height int
 }
 
 // ParseStageObjects extracts the CreateObject blocks of a .stg payload in file
@@ -54,6 +68,13 @@ func ParseStageObjects(b []byte) ([]StageObject, error) {
 		if _, ok := blk.Get("TreasureLevel"); ok {
 			o.TreasureLevel = num("TreasureLevel")
 		}
+		if _, ok := blk.Get("TriggerType"); ok {
+			o.TriggerType, o.HasTriggerType = str("TriggerType"), true
+		}
+		if o.TriggerItemName = str("TriggerItemName"); len(o.TriggerItemName) > 0x3F {
+			o.TriggerItemName = o.TriggerItemName[:0x3F]
+		}
+		o.Width, o.Length, o.Height = num("WIDTH"), num("LENGTH"), num("HEIGHT")
 		out = append(out, o)
 	}
 	return out, nil
@@ -84,11 +105,19 @@ type ObjectType struct {
 	// CanTransparent (.pro, item +0x1DF): crossed by the camera boom ray the
 	// object turns translucent instead of blocking (0x424010, i47 section 9).
 	CanTransparent bool
+	// EnlargeSceneSector (.pro, type +0x1E1): the stage item loader grows
+	// the scene sector that holds the object (0x4F3DF0, i33 6).
+	EnlargeSceneSector bool
 	// ItemType is the .pro ItemType name (STD.SET ITEMTYPE row, type +0x02):
 	// "Grass Terrain Object" is class 6, the sector decorations (i39 2.7).
 	ItemType string
 	// Proto is the destructible level block and footprint (0x4A0160).
 	Proto ObjectProto
+	// MiscAnim is type +0x87 of a "Miscellaneous Object" (item type 0x25,
+	// 0x4A0160 l.149-158): the two pairs after Name are read by position,
+	// the level count (+0x31) and the animation name the PLAY_ANIMATION
+	// trigger starts (0x433670).
+	MiscAnim string
 	// Light2d is the HasLight2d block (0x4A0160, type +0x1B1..+0x1C1).
 	Light2d Light2d
 }
@@ -208,11 +237,34 @@ func LoadObjectTypes(fsys *vfs.FS) (*ObjectTypes, error) {
 		t := ObjectType{ID: itemResRows + 1 + i, Code: objectKey(code), ItemClass: kvStr(doc, "ItemClass"), ModelCode: kvStr(doc, "Code"),
 			Damage: kvInt(doc, "Damage"), Defense: kvInt(doc, "Defense"), Duration: kvInt(doc, "Duration"),
 			OpenWithInteract: kvBool(doc, "OpenWithInteract"), ModifyCamera: kvBool(doc, "ModifyCamera"),
-			CanTransparent: kvBool(doc, "CanTransparent"), ItemType: kvStr(doc, "ItemType")}
+			CanTransparent: kvBool(doc, "CanTransparent"), EnlargeSceneSector: kvBool(doc, "EnlargeSceneSector"),
+			ItemType: kvStr(doc, "ItemType")}
 		t.Proto = ParseObjectProto(doc, t.ItemClass)
+		t.MiscAnim = parseMiscAnim(doc, t.ItemType)
 		t.Light2d = parseLight2d(doc)
 		ot.byCode[t.Code] = len(ot.Types)
 		ot.Types = append(ot.Types, t)
 	}
 	return ot, nil
+}
+
+// miscItemType is the STD.SET ITEMTYPE name of item type 0x25.
+const miscItemType = "Miscellaneous Object"
+
+// parseMiscAnim is the item type 0x25 branch of 0x4A0160: after the Name
+// value the reader skips a key and reads the level count, skips a key and
+// reads the animation name (ModelLevel and AnimName in the shipped files).
+func parseMiscAnim(doc *text.KeyValueDoc, itemType string) string {
+	if !strings.EqualFold(strings.TrimSpace(itemType), miscItemType) {
+		return ""
+	}
+	for i, kv := range doc.Pairs {
+		if strings.EqualFold(kv.Key, "Name") {
+			if i+2 < len(doc.Pairs) {
+				return strings.TrimSpace(doc.Pairs[i+2].Value)
+			}
+			return ""
+		}
+	}
+	return ""
 }

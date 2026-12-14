@@ -9,6 +9,7 @@ import (
 	meshfmt "joanofarc/internal/format/mesh"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/world"
@@ -35,7 +36,8 @@ import (
 // runtime handles.
 func structureClass(class int) bool {
 	switch class {
-	case structure.ClassGate, structure.ClassObstacle, structure.ClassHouse, structure.ClassWall, structure.ClassBox, structure.ClassKeg:
+	case structure.ClassGate, structure.ClassObstacle, structure.ClassHouse, structure.ClassWall, structure.ClassBox, structure.ClassKeg,
+		structure.ClassSwitch:
 		return true
 	}
 	return false
@@ -61,11 +63,17 @@ func buildStructures(vf *vfs.FS, w *world.World) *structure.Set {
 		s := structure.New(o.build, p, [3]float32{o.spec.X, o.spec.Y, o.spec.Z}, float32(o.spec.HD*math.Pi/180), int(o.spec.Nation))
 		s.Name = o.spec.Name
 		s.Scale = o.obj.Scale // item +0x6E -> model +0x28
+		if o.obj.HasTriggerType {
+			s.Trigger = resources.StageTriggerBit(o.obj.TriggerType) // 0x4F3DF0: item +0x7E
+		}
 		if cls == structure.ClassBox {
 			s.Content, s.ContentLevel = o.spec.Treasure, o.spec.Level
 		}
 		if cls == structure.ClassGate {
 			s.FinalState = structure.GateState(o.obj.FinalState)
+		}
+		if cls == structure.ClassSwitch {
+			s.TargetName = o.obj.TriggerItemName // 0x4F3DF0: switch +0xC2
 		}
 		set.Add(s)
 	}
@@ -99,7 +107,9 @@ func (cb *combatSim) attachStructures(vf *vfs.FS) {
 		set = buildStructures(vf, cb.ps.mp.world)
 	}
 	cb.structs, cb.vf = set, vf
-	cb.ladders = buildLadders(vf, cb.ps.mp.world) // ladder_play.go
+	cb.ladders = buildLadders(vf, cb.ps.mp.world)        // ladder_play.go
+	cb.animTrigs = buildAnimTriggers(vf, cb.ps.mp.world) // trigger_tick.go
+	cb.scene, cb.unitCell = buildSceneCells(vf, cb.ps.mp.world), map[int]int{}
 	set.MissionID = cb.ps.scenario
 	set.GatewayBlocked = cb.gatewayBlocked
 	set.Sound = func(code string, pos [3]float32) {
@@ -347,6 +357,17 @@ func (cb *combatSim) tickStructures() {
 // (0x5B4A00(name, 1, +0x86)), which a ModelName level swap replaces before
 // the clip is started (setLevel then play).
 func structClipLengths(vf *vfs.FS) func(*structure.Structure, string) uint32 {
+	find := structClipFind(vf)
+	return func(s *structure.Structure, clip string) uint32 {
+		ms, _ := find(s, clip)
+		return ms
+	}
+}
+
+// structClipFind is structClipLengths with the lookup result: found is false
+// when the model has no library or the library has no clip of that name
+// (0x5B4A60 then leaves the clip id 0).
+func structClipFind(vf *vfs.FS) func(*structure.Structure, string) (ms uint32, found bool) {
 	libs := map[string]*meshfmt.AM2{}
 	lib := func(s *structure.Structure) *meshfmt.AM2 {
 		m := strings.TrimSpace(s.Model())
@@ -374,19 +395,19 @@ func structClipLengths(vf *vfs.FS) func(*structure.Structure, string) uint32 {
 		libs[key] = l
 		return l
 	}
-	return func(s *structure.Structure, clip string) uint32 {
+	return func(s *structure.Structure, clip string) (uint32, bool) {
 		l := lib(s)
 		if l == nil {
-			return 0
+			return 0, false
 		}
 		for _, c := range l.Clips {
 			if strings.EqualFold(strings.TrimSpace(c.Name), clip) {
 				if d := c.EndMs - c.StartMs; d > 0 {
-					return uint32(d)
+					return uint32(d), true
 				}
-				return 0
+				return 0, true
 			}
 		}
-		return 0
+		return 0, false
 	}
 }

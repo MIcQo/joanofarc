@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -822,5 +823,59 @@ func TestSaveNextArrowHitMatchesSprite(t *testing.T) {
 	}
 	if hit.W == 0 {
 		t.Fatal("no next arrow")
+	}
+}
+
+// TestOptionSliderHold checks the held-arrow auto-repeat of 0x760DF0: 300 ms
+// of hold, then one step per ftol(2000 / (steps * 0.4)) ms with the carry
+// kept, the same at 2 ms and 33 ms frames.
+func TestOptionSliderHold(t *testing.T) {
+	a := newFake()
+	run := func(dt, total int, right bool) float64 {
+		store := memStore{"MusicVolume": 50}
+		m := &OptionsModel{Page: OptAudio, Store: store}
+		x := float32(optCtlX + optArrowLDX)
+		if right {
+			x = float32(optCtlX + optArrowRDX + 5)
+		}
+		OptionClick(a, m, optSlide+"0", x) // the press: one step
+		for ms := 0; ms < total; ms += dt {
+			OptionHold(m, optSlide+"0", x, true, dt)
+		}
+		return store["MusicVolume"]
+	}
+	// 100 steps: interval ftol(2000 / 40) = 50 ms; 990 ms = 300 hold + 13 steps.
+	for _, dt := range []int{2, 33} {
+		if got := run(dt, 990, false); got != 50-1-13 {
+			t.Errorf("left hold dt=%d: got %v, want 36", dt, got)
+		}
+		if got := run(dt, 990, true); got != 50+1+13 {
+			t.Errorf("right hold dt=%d: got %v, want 64", dt, got)
+		}
+	}
+	if got := run(10, 290, true); got != 51 {
+		t.Errorf("no repeat before 300 ms: got %v", got)
+	}
+	// Releasing drops the pressed flag: no repeat without a new press.
+	store := memStore{"MusicVolume": 50}
+	m := &OptionsModel{Page: OptAudio, Store: store}
+	x := float32(optCtlX + optArrowRDX + 5)
+	OptionClick(a, m, optSlide+"0", x)
+	OptionHold(m, optSlide+"0", x, false, 10)
+	for i := 0; i < 100; i++ {
+		OptionHold(m, optSlide+"0", x, true, 10)
+	}
+	if store["MusicVolume"] != 51 {
+		t.Errorf("released arrow repeated: %v", store["MusicVolume"])
+	}
+	// Mouse sensitivity (20 steps): ftol(2000 / 8) = 250 ms.
+	store = memStore{"MouseSensitivity": 0}
+	m = &OptionsModel{Page: OptInput, Store: store}
+	OptionClick(a, m, optSlide+"1", x)
+	for ms := 0; ms < 300+500; ms += 10 {
+		OptionHold(m, optSlide+"1", x, true, 10)
+	}
+	if got := m.Store.Get("MouseSensitivity"); math.Abs(got-0.3) > 1e-9 {
+		t.Errorf("20-step slider: got %v, want 0.3", got)
 	}
 }

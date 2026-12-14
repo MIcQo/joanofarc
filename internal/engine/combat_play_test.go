@@ -19,6 +19,7 @@ func synthetic(t *testing.T) (*combatSim, *cunit, *cunit) {
 	t.Helper()
 	ents := entities.NewWorldEntities()
 	ps := &playSession{mp: &missionPreview{ents: ents}, hero: &actorPreview{}}
+	ps.hero.unit.TriggerMask = 0x401
 	hr := ents.Units.Add(entities.Unit{NationID: 2})
 	ps.recno = hr
 	cb := &combatSim{ps: ps, rng: rng.New(7), units: map[int]*cunit{}, hero: int(hr), diffD: 1,
@@ -33,6 +34,7 @@ func synthetic(t *testing.T) (*combatSim, *cunit, *cunit) {
 			radius: 15, height: 78, stability: 100, anim: animation.NewAnimator(animation.NewRig(nil, 1))}
 		if !hero {
 			cu.act = &missionActor{recno: int32(rec), pos: [3]float32{x, 0, 0}}
+			cu.act.unit.TriggerMask = 0x401 // TRIGGER_ATTACK | TRIGGER_DOWN_ATTACK (type +0x11C)
 		}
 		cb.units[rec] = cu
 		cb.order = append(cb.order, rec)

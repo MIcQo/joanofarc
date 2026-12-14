@@ -57,6 +57,11 @@ func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
 		}
 	}
 	sc.OnLevelUp = func(u, gained int) {
+		clock := uint32(sc.Clock())
+		if hud != nil {
+			clock = uint32(hud.e.Clock.GameTimeMS) // the clock the HUD arrow reads (DAT_00A500BA)
+		}
+		markLevelUp(sc, u, clock) // 0x522C40: +0x130 = 1, +0x131 = clock
 		if int32(u) == ps.recno {
 			ps.audio.playCodeAt("LEVELUP", ps.pos)
 			if hud != nil {

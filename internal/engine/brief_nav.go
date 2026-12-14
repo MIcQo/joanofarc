@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"strconv"
 	"strings"
 
 	"joanofarc/internal/platform"
 	"joanofarc/internal/ui"
+	"joanofarc/internal/world"
 )
 
 // briefNav is the objective menu's page switch (0x721A60) behind the F12 page:
@@ -13,19 +15,111 @@ import (
 // 1 / 2 / 5 (background, objectives, battleground: the BriefModel tabs), 8
 // (strategic command) and 9 (siege weapons: the shell with HELP and the help
 // popup, the six unit rows, the stat panel and the 3-D preview,
-// brief_siege.go). Townships (3) and commanders (4) have no Go page, their
-// hub rows do nothing.
+// brief_siege.go) and 3 (townships: the territory list of 0x738920 with its
+// hover panel; the 3-D map behind it and its camera pan 0x738340 belong to
+// the unported map scene) and 4 (commanders: the general list of 0x728390,
+// the selected commander's panel and troops; its 3-D preview is not ported,
+// brief_cmdr.go). Page 1 shows the step's objective file and plays the
+// mission brief voice (0x7246F0, stopped by 0x724BF0 on leaving the page).
 type briefNav struct {
 	page  int // 0 hub, else the page number
 	hub   *ui.BriefHubModel
 	strat *ui.StrategicModel
 	siege *ui.BriefModel
+	// towns is page 3's list; townShell its brief shell (frame, title, BACK).
+	towns     *ui.TownshipsModel
+	townShell *ui.BriefModel
+	// cmdrs is page 4's list and panel; cmdrShell its brief shell.
+	cmdrs     *ui.CommandersModel
+	cmdrShell *ui.BriefModel
 	// siegeRows and siegeView are page 9's rows / panel model and its
 	// preview actor (brief_siege.go).
 	siegeRows *ui.SiegeModel
 	siegeView *siegePreview
 	popup     *ui.Popup // a help popup (siege page; workshop via openHelpPopup)
+	// textHeld is the page 1 scroll arrow in its pressed state (widget +0x8A)
+	// and textTimer the repeat accumulator +0x91 (0x724210).
+	textHeld  string
+	textTimer int
 	text      string
+}
+
+// briefVoiceMax is the last mission with a brief voice: the switch of
+// 0x7246F0 / 0x724BF0 covers MISSION_BRIEF_1..8.
+const briefVoiceMax = 8
+
+// briefObjText is the file read of 0x7246F0: SCRIPT\SCENARIO\<objective
+// file name of the step record, +0x104>.OBJ, read whole as latin-1. ok is
+// false when the file does not exist or cannot be read.
+func (h *hudRuntime) briefObjText() (text string, ok bool) {
+	if h.e.FS == nil || h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil || h.ps.mp.world.Step == nil {
+		return "", false
+	}
+	b, err := h.e.FS.ReadFile("script/scenario/" + h.ps.mp.world.Step.ObjectiveFileName + ".obj")
+	if err != nil {
+		return "", false
+	}
+	r := make([]rune, len(b))
+	for i, c := range b {
+		r[i] = rune(c)
+	}
+	return string(r), true
+}
+
+// briefVoice is the voice code of the mission ("" beyond mission 8).
+func (h *hudRuntime) briefVoice() string {
+	if h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil {
+		return ""
+	}
+	if m := h.ps.mp.world.Mission; m >= 1 && m <= briefVoiceMax {
+		return "MISSION_BRIEF_" + strconv.Itoa(m)
+	}
+	return ""
+}
+
+// briefTextOpen is 0x7246F0: the page text is the objective file; only when
+// it loaded the voice MISSION_BRIEF_<mission number> (1..8) plays. Without
+// the file the text is OBJMENU row 15 (0x4DBD30) and there is no voice.
+func (h *hudRuntime) briefTextOpen() {
+	h.sc.brief.TextPage, h.sc.brief.TextScroll = true, ui.BriefTextTop // +0x8D = 0xFFFC
+	text, ok := h.briefObjText()
+	if !ok {
+		h.sc.brief.Background = h.assets.String("OBJMENU", 15)
+		return
+	}
+	h.sc.brief.Background = text
+	if v := h.briefVoice(); v != "" {
+		h.ps.audioCode(v)
+	}
+}
+
+// briefTextClose is the voice stop of 0x724BF0: 0x4CECD0 on the sound id of
+// the mission's MISSION_BRIEF_<n>, whether or not the page started it.
+func (h *hudRuntime) briefTextClose() {
+	n := &h.sc.nav
+	h.sc.brief.TextPage, h.sc.brief.TextScroll, h.sc.brief.Pressed = false, ui.BriefTextTop, false
+	n.textHeld = ""
+	if v := h.briefVoice(); v != "" {
+		h.ps.audio.stopCode(v)
+	}
+}
+
+// briefLeave is the leave half of the sub page switch 0x721A60 (the switch on
+// the current sub page +0x80 before the new one is stored): page 1 stops the
+// brief voice (0x724BF0) and page 9 drops the siege preview (0x73B1C0). Every
+// way out of a sub page goes through it: BACK (0x721A60(0)), and the close of
+// the whole menu 0x722950 -> 0x721A60(6), which the brief input 0x720CA0
+// calls for Esc on the hub and for a page key that 0x6F5A70 accepted (l.160:
+// in a mission, sub page != 6). The mission reset 0x71D2D0 calls 0x724BF0
+// directly as well.
+func (h *hudRuntime) briefLeave() {
+	n := &h.sc.nav
+	switch n.page {
+	case 1:
+		h.briefTextClose()
+	case 9:
+		n.siegeRows, n.siegeView = nil, nil
+	}
 }
 
 // desFile reads a DES\ text file as latin-1; "" when it is missing.
@@ -73,6 +167,16 @@ func (h *hudRuntime) openBriefPage(page int, sc *missionScript) bool {
 	switch page {
 	case 1, 2, 5:
 		s.brief.Tab = map[int]ui.BriefTab{1: ui.TabBackground, 2: ui.TabObjectives, 5: ui.TabBattleground}[page]
+		if page == 1 {
+			h.briefTextOpen()
+		}
+	case 3:
+		n.towns = &ui.TownshipsModel{Towns: h.townships(sc)} // 0x738B50 -> 0x738920(0)
+		n.townShell = &ui.BriefModel{Title: s.brief.Title, Tab: ui.TabBackground, Selected: -1}
+	case 4:
+		n.cmdrs = ui.NewCommanders(h.commanders(sc)) // 0x728A90 -> 0x728390(0)
+		// Title: OBJMENU 7 (0x71F690 case 4, 0x4DBBB0).
+		n.cmdrShell = &ui.BriefModel{Title: h.assets.String("OBJMENU", 7), Tab: ui.TabBackground, Selected: -1}
 	case 8:
 		n.strat = ui.NewStrategic()
 	case 9:
@@ -98,6 +202,18 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 	}
 	back := esc || enter
 	switch n.page {
+	case 3: // 0x7380B0: the two arrows, then Esc (0x1B) alone goes back
+		n.towns.Hover, n.townShell.Hover = id, id
+		back = esc || (click && id == ui.BriefBack)
+		if click {
+			ui.TownshipsClick(n.towns, id)
+		}
+	case 4: // 0x7277A0: the arrows, BACK +0x70 (or Esc, 0x6218C0(0x1B, ..)), the unit rows
+		n.cmdrs.Hover, n.cmdrShell.Hover = id, id
+		back = esc || (click && id == ui.BriefBack)
+		if click {
+			ui.CommandersClick(n.cmdrs, id)
+		}
 	case 0:
 		n.hub.Hover = id
 		if click {
@@ -130,14 +246,15 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 		}
 	default: // 1, 2, 5: the brief model
 		s.brief.Hover = id
+		if n.page == 1 {
+			h.briefTextInput(in.MouseDown[platform.MouseLeft], id, click)
+		}
 		if click && id != "" && ui.ClickBrief(s.brief, id) {
 			back = true
 		}
 	}
 	if back {
-		if n.page == 9 {
-			n.siegeRows, n.siegeView = nil, nil // 0x73B1C0 drops the preview
-		}
+		h.briefLeave()
 		n.page = 0 // 0x721A60(0)
 	}
 	return false
@@ -151,6 +268,10 @@ func (h *hudRuntime) briefButtons() []ui.Button {
 		return ui.PopupButtons(h.assets, ui.Default, n.popup)
 	case n.page == 0:
 		return ui.BriefHubButtons(h.assets, n.hub)
+	case n.page == 3:
+		return append(ui.BriefButtons(h.assets, n.townShell), ui.TownshipsButtons(h.assets, n.towns)...)
+	case n.page == 4:
+		return append(ui.BriefButtons(h.assets, n.cmdrShell), ui.CommandersButtons(h.assets, n.cmdrs)...)
 	case n.page == 8:
 		return ui.StrategicButtons(h.assets, n.strat)
 	case n.page == 9:
@@ -168,6 +289,14 @@ func (h *hudRuntime) briefDraw() {
 	switch n.page {
 	case 0:
 		h.renderer.Draw(ui.BuildBriefHub(h.assets, ui.Default, n.hub))
+	case 3:
+		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, n.townShell))
+		h.renderer.Draw(ui.BuildTownships(h.assets, n.towns))
+	case 4:
+		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, n.cmdrShell))
+		h.renderer.Draw(ui.BuildCommanders(h.assets, n.cmdrs))
+		// The camera +0x155 renders here in the original (brief_cmdr.go).
+		h.renderer.Draw(ui.BuildCommandersFrame(n.cmdrs)) // 0x727740
 	case 8:
 		h.renderer.Draw(ui.BuildStrategic(h.assets, ui.Default, n.strat))
 	case 9:
@@ -182,5 +311,80 @@ func (h *hudRuntime) briefDraw() {
 	if n.popup != nil {
 		n.popup.Hover, n.popup.Pressed = s.hover, false
 		h.renderer.Draw(ui.BuildPopup(h.assets, ui.Default, n.popup))
+	}
+}
+
+// townships are the rows source of 0x738920: every territory record in recno
+// order (the sorted-name order of territoryOrderOf) with its name +4, terrain
+// +0x26, ScrName +0x3C and the icon family of its owner +0x38 (0x7370B0:
+// FRENCH, ENGLISH or MERCEN, other).
+func (h *hudRuntime) townships(sc *missionScript) []ui.Township {
+	if h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil {
+		return nil
+	}
+	var out []ui.Township
+	for i, d := range territoryOrderOf(h.ps.mp.world.Territories) {
+		owner := int(world.NationForKingdom(d.Kingdom))
+		if sc != nil {
+			if v, ok := sc.Side().N[territoryKey(i+1)]; ok {
+				owner = v
+			}
+		}
+		side := ui.TownNeutral
+		switch owner {
+		case int(world.NationForKingdom("FRENCH")):
+			side = ui.TownFrench
+		case int(world.NationForKingdom("ENGLISH")), int(world.NationForKingdom("MERCEN")):
+			side = ui.TownEnemy
+		}
+		pic := d.ScrName // the record field is 8 bytes (as territoryPic)
+		if len(pic) > 8 {
+			pic = pic[:8]
+		}
+		out = append(out, ui.Township{Name: d.Name, Terrain: int(territoryType[strings.ToLower(d.Type)]), Side: side, Pic: pic})
+	}
+	return out
+}
+
+// briefTextInput is the arrow part of 0x724210 (page 1). The arrows are
+// 0x6211D0 buttons polled by 0x6218C0: the press only sets the pressed state
+// +0x8A, the release inside the button is the click. A click steps the text
+// one line (the up arrow also clears the repeat timer +0x91); while an arrow
+// stays pressed with the cursor inside it, briefTextAdvance repeats the step.
+func (h *hudRuntime) briefTextInput(down bool, id string, click bool) {
+	n, m := &h.sc.nav, h.sc.brief
+	switch {
+	case click && (id == ui.BriefTextUp || id == ui.BriefTextDown):
+		n.textHeld = id
+	case n.textHeld != "" && !down:
+		if id == n.textHeld {
+			if id == ui.BriefTextUp {
+				ui.BriefTextStep(h.assets, m, -1)
+				n.textTimer = 0
+			} else {
+				ui.BriefTextStep(h.assets, m, 1)
+			}
+		}
+		n.textHeld = ""
+	}
+	m.Pressed = n.textHeld != ""
+}
+
+// briefTextAdvance is the hold repeat of 0x724210: the real frame time
+// (DAT_00A500B6) adds to +0x91 while an arrow is pressed under the cursor;
+// above 99 it loses 100 and the text steps one line (once per frame).
+func (h *hudRuntime) briefTextAdvance(realDtMs int64) {
+	n := &h.sc.nav
+	if h.pages.Current != ui.PageBrief || n.page != 1 || n.textHeld == "" || h.sc.hover != n.textHeld || h.sc.brief == nil {
+		return
+	}
+	n.textTimer += int(realDtMs)
+	if n.textTimer > 99 {
+		n.textTimer -= 100
+		dir := 1
+		if n.textHeld == ui.BriefTextUp {
+			dir = -1
+		}
+		ui.BriefTextStep(h.assets, h.sc.brief, dir)
 	}
 }

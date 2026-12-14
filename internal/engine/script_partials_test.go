@@ -471,6 +471,24 @@ func TestChangeCameraUnitFormLive(t *testing.T) {
 	}
 }
 
+// pastOpening runs the mission until its script's opening cut scene has
+// started and ended. The opening block calls set_idle on the hero
+// (0x508B90(0, 1)), which ends a walk ordered before it, so the hero walk
+// tests order theirs afterwards.
+func pastOpening(t *testing.T, ps *playSession) {
+	t.Helper()
+	seen := false
+	for i := 0; i < 2000; i++ {
+		runTicks(ps, 1)
+		if ps.cutActive() {
+			seen = true
+		} else if seen {
+			return
+		}
+	}
+	t.Fatalf("the opening cut scene did not start and end (started %v)", seen)
+}
+
 // heroBodyOff switches the controlled hero's physics off through the script
 // VM (enable_unit_physic 0x5102A0 flag 0) and orders the hero's walk to the
 // stage-local goal (the walker, the hero's path walk 0x52DAA0).
@@ -491,8 +509,8 @@ func heroBodyOff(t *testing.T, ps *playSession, goal [3]float32) {
 // put on the goal and idles.
 func TestHeroBodyOffWalkLive(t *testing.T) {
 	t.Parallel()
-	_, ps := bootPlay(t, 2, true) // mission 1 idles the hero by script at its start
-	runTicks(ps, 1)
+	_, ps := bootPlay(t, 2, true)
+	pastOpening(t, ps)
 	ps.heading = 0
 	ps.placeHero()
 	start := ps.pos
@@ -526,7 +544,7 @@ func TestHeroBodyOffWalkFrameLength(t *testing.T) {
 	t.Parallel()
 	walk := func(dt, n int) ([3]float32, [3]float32) {
 		_, ps := bootPlay(t, 2, true)
-		runTicks(ps, 1)
+		pastOpening(t, ps)
 		ps.heading = 0
 		ps.placeHero()
 		start := ps.pos

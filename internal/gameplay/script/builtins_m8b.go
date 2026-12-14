@@ -1427,7 +1427,7 @@ func registerM8b(r Registry) {
 		}
 		for u := h.Slots(TabUnit); u >= 1; u-- {
 			if r := unitRec(h, u); r != nil && r.i16(uTeam) == s16(a.Int(0)) {
-				r.s16(uNation, n)
+				r.s16(uNation, n) // 0x658420 writes +2 directly
 				h.Touch(TabUnit, u)
 			}
 		}

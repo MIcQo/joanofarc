@@ -3,6 +3,8 @@ package engine
 import (
 	"bytes"
 	"encoding/binary"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"joanofarc/internal/entities"
@@ -26,12 +28,102 @@ import (
 type carryOver struct {
 	avail bool // DAT_00A58F95: load_unit may restore (mission >= 2)
 	prof  savecompat.ProfileView
+	// fileRead: the profile file SAVE\<name>.dat has been looked for
+	// (0x4C9CD0 runs once, at start).
+	fileRead bool
+}
+
+// profileFileName is the file of a profile: SAVE\<name>.dat (0x4C8810 /
+// 0x4C8BB0 build "SAVE\" + the profile's name + ".dat").
+func profileFileName(name string) string { return name + ".dat" }
+
+// loadProfileFile is the start-up profile read 0x4C9CD0 -> 0x4C8BB0: the
+// current profile is the one named by CONFIG.DAT +0x17 (DAT_00A57FCF), and
+// when its file exists the character table, the id lists, gold, play time and
+// command points come from it. DAT_00A58F95 is not in the file, so load_unit
+// still restores nobody until a mission is stored. The user save directory is
+// read first, then the install's SAVE folder (as for CONFIG.DAT). It runs
+// once, from the main menu's first update, so a session that boots straight
+// into a mission (tools, tests) starts from the new-game profile.
+func (fe *frontEnd) loadProfileFile() {
+	if fe.carry == nil {
+		fe.carry = newCarryOver()
+	}
+	c := fe.carry
+	if c.fileRead {
+		return
+	}
+	c.fileRead = true
+	e := fe.e
+	if e.FS == nil && e.Config.SaveDir == "" {
+		return
+	}
+	name := e.configDat().ProfileName()
+	if name == "" {
+		return
+	}
+	var b []byte
+	if dir := e.Config.SaveDir; dir != "" {
+		b, _ = os.ReadFile(filepath.Join(dir, profileFileName(name)))
+	}
+	if b == nil && e.FS != nil {
+		b, _ = e.FS.ReadFile("SAVE/" + profileFileName(name))
+	}
+	if b == nil {
+		c.prof.Name = name // 0x4CA050: a new profile of that name
+		return
+	}
+	p, err := savecompat.ParsePlayerDat(b)
+	if err != nil {
+		e.Logger.Warn("profile file not read", "name", name, "err", err)
+		c.prof.Name = name
+		return
+	}
+	c.prof = savecompat.ViewFromPlayerDat(p)
+	c.prof.Name = name
+}
+
+// writeProfileFile is 0x4C8810: the current profile goes to SAVE\<name>.dat
+// in the user save directory. The struct copy at the head of the file holds
+// zeros where the original leaves its heap pointers (the reader overwrites
+// them).
+func (fe *frontEnd) writeProfileFile() {
+	e := fe.e
+	if fe.carry == nil || e.Config.SaveDir == "" {
+		return
+	}
+	v := fe.carry.prof
+	if v.Name == "" {
+		return
+	}
+	p, err := savecompat.PlayerDatFromView(v)
+	var b []byte
+	if err == nil {
+		b, err = savecompat.MarshalPlayerDat(p)
+	}
+	if err == nil {
+		if err = os.MkdirAll(e.Config.SaveDir, 0o755); err == nil {
+			err = os.WriteFile(filepath.Join(e.Config.SaveDir, profileFileName(v.Name)), b, 0o644)
+		}
+	}
+	if err != nil {
+		e.Logger.Warn("profile file not written", "name", v.Name, "err", err)
+	}
 }
 
 func newCarryOver() *carryOver { return &carryOver{prof: savecompat.NewGameProfile("Player")} }
 
-// reset is 0x4C9F00 + DAT_00A58F95 = 0 (New Campaign).
-func (c *carryOver) reset() { *c = *newCarryOver() }
+// reset is 0x4C9F00 + DAT_00A58F95 = 0 (New Campaign) followed by the
+// 0x4C9CD0(0) that makes the current profile again under the same name; the
+// caller writes the old profile's file first (frontEnd.resetCarryOver).
+func (c *carryOver) reset() {
+	name, read := c.prof.Name, c.fileRead
+	*c = *newCarryOver()
+	if name != "" {
+		c.prof.Name = name
+	}
+	c.fileRead = read
+}
 
 // profile is the record a mission starts from: the carried one, else a new
 // game's (gold 100, nobody stored).
@@ -231,12 +323,14 @@ func (h *unitsHost) LoadUnit(code, nation string) int {
 	}
 	for _, r := range append([]int{rec}, team...) {
 		if u, ok := h.ents.Units.Get(int32(r)); ok {
+			h.dropFromNationLists(r) // 0x509250: 0x4B5CC0 on the old nation
 			u.NationID = int16(nid)
 			h.ents.AddNationMember(int32(nid))
 			if r == rec {
 				h.refillCarried(u)
 			}
 			u.SyncToRaw()
+			h.ents.RefreshNationLists(int32(r)) // ... 0x4B5E40 on the new one
 		}
 	}
 	return rec
@@ -283,7 +377,7 @@ func (h *unitsHost) noteDeadHero(code string, u *entities.Unit) {
 // unit record with ranking > 3 (recno high to low), 0x4CDBC0 the heroes copied
 // at their death, 0x4727B0 / 0x472B00 the id lists, gold B+0x734 -> P+0x38,
 // total play ms B+0x740 -> P+0x3C, command points -> P+0x40, then
-// DAT_00A58F95 = 1. Not modelled: the profile file write 0x4C8810 and the
+// the profile file write 0x4C8810, then DAT_00A58F95 = 1. Not modelled: the
 // class-0xF ground item deletion of 0x51FF00 (the world is torn down next).
 func (e *Engine) storeCarryOver() {
 	fe := e.fe
@@ -327,6 +421,7 @@ func (e *Engine) storeCarryOver() {
 	if ps != nil {
 		c.prof.CommandPoints = int32(ps.cmd.Cur)
 	}
+	fe.writeProfileFile() // 0x720CA0 l.87: 0x4C8810
 }
 
 // cloneProfile copies the lists and the character table of a profile view.

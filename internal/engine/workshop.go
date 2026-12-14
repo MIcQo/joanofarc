@@ -110,11 +110,18 @@ func (w *workshopQueue) cancel(typ int) bool {
 	return true
 }
 
+// workshopBuiltRow is the WORKSHOP text row of the "built" ticker line
+// (0x4DDFF0).
+const workshopBuiltRow = 0x11
+
 // update is 0x46A040: idle -> start the row with the smallest stamp (ties:
 // the last index) and play RTS_SIEGE_008 unless RTS_SIEGE_009 is sounding
-// (0x473140 is an is-playing test, playing(code); 009 is never started here
-// [C i42 2.3]); running -> at clock >= start + duration the unit is
-// created (spawn(type, group)), the row removed and the counter decremented.
+// (0x473140 is an is-playing test, playing(code)); running -> at clock >=
+// start + duration the unit is created (spawn(type, group)), the row removed
+// and the counter decremented. The completion also pushes WORKSHOP row 0x11
+// to the ticker and plays RTS_SIEGE_009 (0x46A040 l.139-143, 0x4CEEF0); the
+// engine's spawn callback does both (facility_play.go), since they follow the
+// unit getting its spot.
 // Clock-based, so the completion time differs between frame lengths by at
 // most one frame.
 func (w *workshopQueue) update(clock uint32, spawn func(typ, group int), voice func(string), playing func(string) bool) {

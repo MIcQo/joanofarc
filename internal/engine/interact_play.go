@@ -319,16 +319,12 @@ func (ps *playSession) interactItem(h interactHero) bool {
 		}
 		it := interactItem{Recno: s.ID, Pos: s.Pos, Class: s.Proto.Class, Nation: s.Nation,
 			HP: int(s.MaxHP), State: int(s.State), YawDeg: float32(float64(s.Yaw) * 180 / math.Pi)}
-		switch s.Proto.Class {
-		case structure.ClassGate:
-			it.Kind7E = 0x200 // +0x7E is 0x200 for every gate
-			if s.Proto.Struction == structure.StructWoodDoor {
-				it.TypeKind = 5
-			}
-		case structure.ClassBox:
-			if s.Proto.OpenWithInteract {
-				it.Kind7E = 0x200 // an OpenWithInteract box is interactable (0x489FB0) [C i53 r41, i57 row 28]
-			}
+		// +0x7E: 0x200 for every gate (0x48C360) and for an OpenWithInteract
+		// box (0x489FB0) [C i53 r41, i57 row 28], unless the .stg TriggerType
+		// key replaced it (0x4F3DF0; structure.Structure.Trigger).
+		it.Kind7E = int(s.Trigger)
+		if s.Proto.Class == structure.ClassGate && s.Proto.Struction == structure.StructWoodDoor {
+			it.TypeKind = 5
 		}
 		items = append(items, it)
 	}

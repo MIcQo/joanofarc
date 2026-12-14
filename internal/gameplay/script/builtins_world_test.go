@@ -414,3 +414,39 @@ func TestFacilityNameCaseInsensitive(t *testing.T) {
 		t.Fatalf("a = %d", v.I)
 	}
 }
+
+// TestAttentionSpeaker checks the second argument of 0x4AD710 per builtin
+// form: none, TMESS (non-zero flag, 0x65CEA0) and a display name (string
+// argument of attention_call_message_2, 0x65CF00).
+func TestAttentionSpeaker(t *testing.T) {
+	_, h, _ := runWorld(t, `{ FUNC("attention_call_message", "a")
+		FUNC("attention_call_message", "b", 0) FUNC("attention_call_message", "c", 1)
+		FUNC("attention_call_message_2", "d", "Charles VII", 0) FUNC("attention_call_message_2", "e", 5, 0)
+		FUNC("attention_call_message_2", "f", 1.5, 0) }`, 1000)
+	w := h.World()
+	want := []string{"", "", "TMESS", "Charles VII", ""}
+	if len(w.Attention) != len(want) { // "f": a float second argument raises nothing (dis 0x64DA41)
+		t.Fatalf("attention messages: %+v", w.Attention)
+	}
+	for i, s := range want {
+		if w.Attention[i].Speaker != s {
+			t.Errorf("message %q speaker %q, want %q", w.Attention[i].Text, w.Attention[i].Speaker, s)
+		}
+		// Only "e" is the unit form (integer argument, 0x65CF40 -> 0x4AD9A0).
+		if m := w.Attention[i]; m.ByUnit != (i == 4) || (i == 4 && m.Unit != 5) {
+			t.Errorf("message %q: ByUnit %v Unit %d", m.Text, m.ByUnit, m.Unit)
+		}
+	}
+}
+
+// TestKillInterfaceSlots checks the kill interface built-ins: a slot opens
+// only when closed (1 + type), slot 2 closes only when open.
+func TestKillInterfaceSlots(t *testing.T) {
+	_, h, _ := runWorld(t, `{ FUNC("set_kill_citizen_limit", 20) FUNC("set_kill_citizen_limit_2", 0)
+		FUNC("start_kill_interface", 4) FUNC("start_kill_interface", 2)
+		FUNC("start_kill_interface_2", 5) FUNC("end_kill_interface") }`, 1000)
+	w := h.World()
+	if w.KillIface != [2]int{0, 6} || w.KillLimit != 20 || w.KillLimit2 != 0 {
+		t.Fatalf("KillIface %v limits %d %d", w.KillIface, w.KillLimit, w.KillLimit2)
+	}
+}

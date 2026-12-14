@@ -41,6 +41,12 @@ type minimapState struct {
 
 	pings territoryPings
 	units []fogUnit // fill's per-frame scratch
+	// click is the minimap click test for a framebuffer cursor (the HUD's
+	// minimapClickAt); nil without a HUD.
+	click func(px, py float64) (x, y float32, hit, tile bool)
+	// hasMap is minimap +0xE: the loader 0x715D50 found the stage's map (the
+	// HUD's minimapLoaded); nil without a HUD, which has no minimap.
+	hasMap func() bool
 	// clock is the game clock of the play session (sum of the simulation
 	// tick lengths): the ping stamps and the fog rebuild cadence use it.
 	clock int64
@@ -416,4 +422,121 @@ func unitMarkerIcon(u fogUnit, k ui.MinimapUnitKind) string {
 		return rendering.MinimapModelName(rendering.MinimapPrefix(u.TypeCode), u.Task, u.TaskP1)
 	}
 	return ""
+}
+
+// minimapClickAt is the click geometry of 0x717650 / 0x717700 for the
+// framebuffer cursor: the canvas point against the minimap of this frame
+// (stage table, world size, bound hero, zoom +0xF, rotation +0x2B).
+func (h *hudRuntime) minimapClickAt(ps *playSession, px, py float64) (x, y float32, hit, tile bool) {
+	if h == nil || h.assets == nil || h.e == nil || h.e.Window == nil || ps == nil || ps.mp == nil || ps.mp.stage == nil {
+		return 0, 0, false, false
+	}
+	fw, fh := h.e.Window.FramebufferSize()
+	cx, cy, ok := ui.Default.WindowToCanvas(float32(px), float32(py), fw, fh, h.e.Rules.WidescreenUI)
+	if !ok {
+		return 0, 0, false, false
+	}
+	return h.minimapClickCanvas(ps, int(cx), int(cy))
+}
+
+// minimapClickCanvas is minimapClickAt for a canvas cursor.
+func (h *hudRuntime) minimapClickCanvas(ps *playSession, cx, cy int) (x, y float32, hit, tile bool) {
+	wx, wy := h.worldW, h.worldH
+	if wx == 0 || wy == 0 { // as hudRuntime.model
+		wx, wy = ps.mp.stage.Size[0], ps.mp.stage.Size[1]
+	}
+	mm := &ui.MinimapModel{Stage: h.stage, WorldW: wx, WorldH: wy, HeroX: ps.pos[0], HeroY: ps.pos[1], Zoom: ps.mm.zoom}
+	if sc := ps.scriptHost(); sc != nil {
+		mm.Rotation = ((sc.State().MinimapRotation % 4) + 4) % 4
+	}
+	return ui.MinimapClick(h.assets, ui.Default, mm, cx, cy)
+}
+
+// rtsMinimap is the minimap part of the RTS input [C: dq 0x440B30 l.213-232,
+// 517-735, dq 0x44AC60 l.127, dq / dis 0x717240, dq 0x70EB20]. With the
+// cursor in the minimap rectangle 0x717650:
+//   - the left click selects nothing (local_1b4) and the classifier 0x44AC60
+//     returns 0, so pick is emptied;
+//   - a right click (0x5945D0 button 1) orders the selection to the point of
+//     0x717700 when it lies on a tile: 0x44CFB0(x, y, 0, ctrl), which skips
+//     its 0x693580 refusal test over the minimap. No 0x44AC60 runs, so no
+//     facility kind either;
+//   - a left click (0x5945D0 button 0) runs the camera jump 0x717240.
+//
+// f's Click and RightClick are cleared so input.RTS.Update sees neither.
+func (ps *playSession) rtsMinimap(f *input.Frame, pick *input.Pick) {
+	if ps.mm.click == nil {
+		return
+	}
+	x, y, hit, tile := ps.mm.click(f.CursorX, f.CursorY)
+	if !hit {
+		return
+	}
+	left, right := f.Click, f.RightClick
+	f.Click, f.RightClick = false, false
+	*pick = input.Pick{}
+	if right && tile {
+		world := ps.rts.World // the minimap order never classifies (no 0x44AC60)
+		ps.rts.World = nil
+		o, ok := ps.rts.Order(input.Pick{Ground: [3]float32{x, y, 0}, OnMap: true}, f.Ctrl)
+		ps.rts.World = world
+		if ok && ps.IssueOrder(o) {
+			ps.Orders[o.Task]++
+		}
+	}
+	if left {
+		ps.minimapJump(x, y)
+	}
+}
+
+// minimapLoaded is minimap +0xE, set by the loader 0x715D50 for a stage that
+// has a map (setter 0x6E0DC0; i69 Q8): the stage's zoom-0 tile grid and a
+// world size exist, the test minimapWindow uses for the same byte.
+func (h *hudRuntime) minimapLoaded(ps *playSession) bool {
+	if h == nil || h.assets == nil || ps == nil || ps.mp == nil || ps.mp.stage == nil {
+		return false
+	}
+	wx, wy := h.worldW, h.worldH
+	if wx == 0 || wy == 0 { // as hudRuntime.model
+		wx, wy = ps.mp.stage.Size[0], ps.mp.stage.Size[1]
+	}
+	_, _, ok := ui.MinimapZoom0Extents(h.assets, h.stage, wx, wy)
+	return ok
+}
+
+// camTrackPlaying is 0x428AA0 on the camera track player DAT_00A5BA00: the
+// camera's own track (RTS entry / exit, a .cm track) or the cut scene's
+// track player, which the port keeps apart (cutCam, dropped at its end).
+func (ps *playSession) camTrackPlaying() bool {
+	return ps.cutCam != nil || ps.cam != nil && ps.cam.TrackPlaying()
+}
+
+// minimapJump is the tail of 0x717240 (dq l.37-47): only with the minimap's
+// map loaded (+0xE != 0), at zoom 0 (0x717220 == 0), in RTS
+// mode with no camera track playing (0x428AA0 == 0), and when the point box
+// (x, y, 0) overlaps a world node box (0x429090 -> 0x54AD90 / 0x60D6B0,
+// inclusive; the port's one stage is 0..Size, as shareOwnMesh). The current
+// slot's pose takes the point as its pivot x, y (z, angles and distance
+// kept); while the distance is above the follow distance DAT_00A0BBF0 the
+// probe 0x453930 is asked, an accepted pose is installed at once (0x423EC0
+// with from == to) and a refused one loses 200 (_DAT_009CFCA0). A pose no
+// distance validates is dropped.
+func (ps *playSession) minimapJump(x, y float32) bool {
+	if ps.mm.hasMap == nil || !ps.mm.hasMap() || ps.mm.zoom != 0 || ps.cam == nil || ps.cam.Mode != input.CameraRTS ||
+		ps.camTrackPlaying() || ps.mp == nil || ps.mp.stage == nil {
+		return false
+	}
+	if st := ps.mp.stage; x < 0 || y < 0 || x > st.Size[0] || y > st.Size[1] {
+		return false
+	}
+	p := ps.cam.Pose
+	p.X, p.Y = x, y
+	for p.Dist > ps.cam.Follow.Dist {
+		if ps.cam.Valid == nil || ps.cam.Valid(p) {
+			ps.cam.Pose = p
+			return true
+		}
+		p.Dist -= input.RTSEntryStepDist
+	}
+	return false
 }

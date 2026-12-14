@@ -58,6 +58,7 @@ func (w *World) Populate(ents *entities.WorldEntities, types *entities.UnitTypeT
 				up.Recno = int16(rec)
 				up.SyncToRaw()
 			}
+			ents.RefreshNationLists(rec) // 0x509250 -> 0x4B5E40
 			sp.Recno = rec
 			out = append(out, sp)
 		}
