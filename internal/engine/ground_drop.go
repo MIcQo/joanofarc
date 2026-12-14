@@ -39,10 +39,10 @@ const (
 // model's collision kind is cleared (+0xB8 = 0: the port's ground items
 // have no collision body, so nothing else changes).
 func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
-	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil || ps.mp.stage.Nav == nil || e.ID <= 0 {
+	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.playNav() == nil || e.ID <= 0 {
 		return false
 	}
-	nav := ps.mp.stage.Nav
+	nav := ps.mp.playNav()
 	o := ps.mp.stage.Origin
 	// The drop happens beside the unit the card shows (its feet position, stage-local).
 	cu := h.cardUnit(ps)

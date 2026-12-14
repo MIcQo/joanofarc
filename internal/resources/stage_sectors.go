@@ -26,6 +26,9 @@ import (
 // file: the stage loader runs the blocks in order, so an EnlargeSceneSector
 // object (0x4F3DF0) only sees the sectors created before it.
 type StageSceneCell struct {
+	// Name is the sector's scene_id (empty for a water sector): the name a
+	// CreateLight scene_name refers to.
+	Name    string
 	Water   bool
 	Member  [6]float32
 	Bounds  [6]float32
@@ -44,7 +47,7 @@ func ParseStageSceneCells(b []byte) ([]StageSceneCell, error) {
 	objects := 0
 	for i := range blocks {
 		blk := &blocks[i]
-		_, f32, num := blockGetter(blk)
+		str, f32, num := blockGetter(blk)
 		switch blk.Kind {
 		case "CreateObject":
 			objects++
@@ -53,6 +56,7 @@ func ParseStageSceneCells(b []byte) ([]StageSceneCell, error) {
 			y1, y2 := float32(num("Y1")), float32(num("Y2"))
 			z1, z2 := float32(num("Z1")), float32(num("Z2"))
 			out = append(out, StageSceneCell{
+				Name:    str("scene_id"),
 				Member:  [6]float32{x1, y1, z1, x2, y2, z2},
 				Bounds:  [6]float32{x1 - sceneSectorMargin, y1 - sceneSectorMargin, z1, x2 + sceneSectorMargin, y2 + sceneSectorMargin, z2},
 				Objects: objects,

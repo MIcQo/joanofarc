@@ -85,6 +85,7 @@ func lightFloats(st *ActiveLightState) []*float32 {
 	for i := range st.scRaw {
 		out = append(out, &st.scRaw[i])
 	}
+	v3(&st.LightDir) // +0x168, moved at weight 1 like the light direction
 	return out
 }
 
@@ -92,7 +93,8 @@ func lightFloats(st *ActiveLightState) []*float32 {
 // and scatter), which the day blend moves at weight 1 [C i63 Q2.7].
 func lightDirField(i int) bool {
 	const scatterDir = 3*5 + 5 + 3*7 // after the 5 vectors, 5 scalars and 7 scatter vectors
-	return i < 3 || (i >= scatterDir && i < scatterDir+3)
+	const lightDir = scatterDir + 3*2 + scRawN
+	return i < 3 || (i >= scatterDir && i < scatterDir+3) || (i >= lightDir && i < lightDir+3)
 }
 
 func lightVec(st ActiveLightState) []float32 {

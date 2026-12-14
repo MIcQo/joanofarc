@@ -202,6 +202,38 @@ func (b *Batch2D) Flush(state *StateCache, shaders *ShaderCache, winW, winH int,
 	return draws, nil
 }
 
+// flushCanvas draws the queued quads into the viewport vp with a canvas of
+// the given size, program key and blend factors (the lens flare pass).
+func (b *Batch2D) flushCanvas(state *StateCache, shaders *ShaderCache, vp ViewportRect, canvas [2]float32, key ShaderKey, src, dst platform.BlendFactor) (int, error) {
+	if len(b.indices) == 0 {
+		return 0, nil
+	}
+	prog, err := shaders.Get(key)
+	if err != nil {
+		return 0, err
+	}
+	dev := state.Device()
+	state.SetViewport(vp.X, vp.Y, vp.W, vp.H)
+	state.SetDepthState(false, false, platform.CompareAlways)
+	state.SetCullState(platform.CullNone)
+	state.SetBlendState(true, src, dst)
+	state.SetColorMask(true, true, true, true)
+	state.SetStencilState(platform.StencilState{Enabled: false})
+	state.UseProgram(prog)
+	dev.SetUniformVec2(prog, "uCanvasSize", canvas)
+	dev.SetUniformInt(prog, "uTex0", 0)
+	b.vbytes = appendFloatBytes(b.vbytes[:0], b.verts)
+	dev.UpdateMesh(b.mesh, b.vbytes, b.indices)
+	draws := 0
+	for _, run := range b.runs {
+		state.BindTexture(0, run.tex)
+		dev.DrawMeshRange(b.mesh, run.firstIndex, run.indexCount)
+		draws++
+	}
+	b.Reset()
+	return draws, nil
+}
+
 // Destroy releases GPU resources owned by Batch2D.
 func (b *Batch2D) Destroy(dev platform.RenderDevice) {
 	if b == nil {

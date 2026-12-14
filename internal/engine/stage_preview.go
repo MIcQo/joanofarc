@@ -40,12 +40,15 @@ type stagePreview struct {
 	// preview. lightOverride: -light-stage pins the scene's stage.
 	day           *dayClock
 	lightOverride bool
+	// fx is the frame's actor effect context (render_actor_fx.go).
+	fx actorFX
 }
 
 // refreshActors hands the populated units and the -actor to the scene, all
 // of them (captures and previews whose camera differs from the window's).
 func (pv *stagePreview) refreshActors() {
 	pv.cull.reset(false, rendering.Camera{}, 0, 0)
+	pv.syncActorFX(false)
 	pv.buildActors()
 }
 
@@ -53,6 +56,7 @@ func (pv *stagePreview) refreshActors() {
 // winW x winH target: actors outside its view frustum are not posed or drawn.
 func (pv *stagePreview) refreshActorsFor(cam rendering.Camera, winW, winH int) {
 	pv.cull.reset(true, cam, winW, winH)
+	pv.syncActorFX(true) // the frame's trail step
 	pv.buildActors()
 }
 
@@ -61,10 +65,13 @@ func (pv *stagePreview) buildActors() {
 	// scene reads it only while drawing that frame.
 	planes := pv.stage.Scene.Actors[:0]
 	if pv.mission != nil {
+		pv.mission.fx = &pv.fx
 		planes = pv.mission.culledPlanes(planes, &pv.cull)
 	}
 	if pv.actor != nil {
+		first := len(planes)
 		planes = pv.actor.planes(planes)
+		planes = pv.heroFX(planes, first)
 	}
 	planes = pv.objs.planes(planes)
 	pv.stage.Scene.Actors = planes
@@ -425,6 +432,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			}
 			pv.refreshActorsFor(cam, w, h) // the frame's cull, as in play
 			pv.syncWeather()
+			pv.syncSky(e)
 			rgba, stats, err := pv.stage.Scene.CaptureRGBA(cam, w, h, pv.renderMinute(), pv.weather, e.Rules)
 			if err != nil {
 				return fmt.Errorf("engine: capture %s: %w", opts.CaptureOut, err)
@@ -537,6 +545,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				}
 				cam := rendering.NewCamera(pv.pose, fbW, fbH)
 				pv.syncWeather()
+				pv.syncSky(e)
 				if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.renderMinute(), pv.weather, e.Rules); err != nil {
 					e.Logger.Error("stage render error", "err", err)
 				}

@@ -85,10 +85,11 @@ func (ps *playSession) installCameraLimits(e *Engine) {
 }
 
 func (cw *cameraWorld) ground(x, y float32) (float32, bool) {
-	if cw.ps.mp == nil || cw.ps.mp.stage == nil || cw.ps.mp.stage.Nav == nil || cw.ps.mp.stage.Nav.Grid == nil {
+	nav := cw.ps.mp.playNav()
+	if nav == nil || nav.Grid == nil {
 		return 0, false
 	}
-	return cw.ps.mp.stage.Nav.GridHeight(x, y), true
+	return nav.GridHeight(x, y), true
 }
 
 // vegetationProp reports props that do not block the camera [H: the original

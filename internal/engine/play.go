@@ -292,6 +292,7 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 		return nil, err
 	}
 	ps.cb = cb
+	ps.startStream() // 0x41C810: the mission-start node stream (node_stream.go)
 	if gp, err := resources.LoadGameplay(e.FS, false); err == nil {
 		b, c, g := e.configDat().Gamma()
 		ps.lightning = newLightningRT(gp, b, c, g) // render_lightning.go
@@ -460,6 +461,7 @@ func (ps *playSession) setAnim(a *animation.Action, loop bool) {
 	ps.hero.anim.Play(a.Library, a.Clip, clipStart(ps.hero.anim, a, loop, ps.rootClip, ps.simRand(), true))
 	ps.audio.actionSounds(int(ps.recno), ps.pos, a, false) // action change only (0x5124B0)
 	ps.mirrorAction(int(ps.recno), a)                      // 0x501190 -> 0x459970 (ai_play.go)
+	ps.startSlash(ps.recno, a)                             // 0x501190 -> 0x687500 (render_actor_fx.go)
 }
 
 func (ps *playSession) placeHero() {
@@ -692,6 +694,7 @@ func (ps *playSession) tick(dtMs int) {
 	ps.terrainFX()     // 0x416680 terrain emitter (particles_hooks.go)
 	ps.pickupScan()    // 0x49DA30 walk-over pick-up (ground_pickup.go)
 	ps.syncPose()
+	ps.streamFrame()          // 0x44C800: node stream around the camera pivot (node_stream.go)
 	ps.stepRTSTranslucency()  // 0x452D20 in camera slot 4 (camera_collide.go)
 	ps.stepGlows()            // 0x487960 glow fades (glow_play.go)
 	ps.updateHandArrows()     // shot arrow in the hand, 0x7C7AB0 (hero_shot_swap.go)
@@ -846,9 +849,15 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	}
 	if wk := ps.mp.walker; wk != nil && wk.moving {
 		if in.Forward == 0 && in.Strafe == 0 && in.TurnDeg == 0 {
-			nav := ps.mp.stage.Nav
+			nav := ps.mp.playNav()
 			bodyLess := ps.heroBodyOffWalk(wk, dtMs) // +0x3B8: the body-less walk to +0x3CD (body_off.go)
-			if !bodyLess && wk.mover.StepDT(func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }, dtMs) {
+			ground := func(x, y, z float32) (float32, bool) {
+				if nav == nil {
+					return 0, false // unloaded node: no mesh, the height stays
+				}
+				return nav.GroundHeight(x, y, z), true
+			}
+			if !bodyLess && wk.mover.StepDT(ground, dtMs) {
 				wk.moving = false
 			}
 			ps.pos, ps.heading = wk.mover.Pos, wk.mover.Heading
@@ -886,13 +895,27 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 		return
 	}
 	others := ps.nearbyCylinders()
-	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+	// An unloaded node has no mesh record (0x6AD450 cleared the body's mesh):
+	// the move runs without a world, not against the stale stage mesh.
+	var w *world.World
+	if ps.mp.playNav() != nil {
+		w = &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
+	}
+	body := ps.heroBody() // type 0: relocated on every substep (0x6AE610)
+	var saved physics.BodyPoly
+	if body != nil {
+		saved = *body
+	}
 	r := physics.DriveDT(w, ps.hero.unit, ps.navPos(), ps.heading,
-		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, Walk: in.Walk, DexFactor: ps.heroDexFactor()},
+		physics.DriveInput{Forward: in.Forward, Strafe: in.Strafe, Walk: in.Walk, DexFactor: ps.heroDexFactor(), Body: body},
 		world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, others, dtMs)
 	// Vertical: the hero rides the physics body (gravity + ground snap,
 	// 0x6A45A0); Drive's snapped height is the ground under the new xy.
 	r = ps.driveFixups(r) // blockers and the wall-slide turn (ride_play.go)
+	if body != nil && !r.Moving {
+		*body = saved // a refused move restores the saved polygon
+	}
+	ps.storeHeroBody(body)
 	ps.pos, ps.heading = r.Pos, r.Heading
 	ps.navZ = r.Pos[2]
 	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, dtMs)
@@ -1005,7 +1028,9 @@ func (ps *playSession) attackMotion(in input.Intent, prevMs, nowMs int) {
 	c, sn := float32(math.Cos(rad)), float32(math.Sin(rad))
 	step := [2]float32{dx*c - dy*sn, dx*sn + dy*c}
 	w := &world.World{Stages: []*world.Stage{localStage(ps.mp.stage)}}
-	r := physics.Displace(w, ps.navPos(), step, world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, ps.nearbyCylinders())
+	body := ps.heroBody()
+	r := physics.DisplaceBody(w, ps.navPos(), step, world.Cylinder{Radius: radiusOf(ps.hero.unit), Height: 78}, ps.nearbyCylinders(), body)
+	ps.storeHeroBody(body)
 	ps.pos = r.Pos
 	ps.navZ = r.Pos[2]
 	ps.stepBody(r.Pos[2]/physics.UnitsPerMetre, nowMs-prevMs)
@@ -1127,7 +1152,7 @@ func project(vp mgl32.Mat4, p mgl32.Vec3, w, h int) (float32, float32, bool) {
 
 // groundUnder marches the cursor ray against the stage's ground height.
 func (ps *playSession) groundUnder(cam rendering.Camera, x, y float32, w, h int) ([3]float32, bool) {
-	nav := ps.mp.stage.Nav
+	nav := ps.mp.playNav()
 	if nav == nil {
 		return [3]float32{}, false
 	}

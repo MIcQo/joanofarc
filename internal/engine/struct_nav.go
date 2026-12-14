@@ -148,10 +148,26 @@ func itemTypeRow(std *resources.STDSet, ty resources.ObjectType) int {
 
 // stageNav is the walk mesh of the stage in play (nil without one).
 func (cb *combatSim) stageNav() *world.NavMesh {
-	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.stage == nil {
+	if cb.ps == nil {
 		return nil
 	}
-	return cb.ps.mp.stage.Nav
+	return cb.ps.mp.playNav() // nil while the node is unloaded (node_stream.go)
+}
+
+// clearBodiesOn is 0x6AD450 for the mesh nav on the combat units (the main
+// character and the units without a mission actor): a body on that mesh
+// record loses its polygon and mesh (+0x20E, +0x212), so the hero's substep
+// check (heroBody, physics.DisplaceBody) runs off the mesh until stepBodies
+// places it again.
+func (cb *combatSim) clearBodiesOn(nav *world.NavMesh) {
+	if cb == nil || nav == nil {
+		return
+	}
+	for _, u := range cb.units {
+		if u != nil && u.bodyNav == nav {
+			u.bodyPoly, u.bodyNav, u.bodyFloor, u.bodyPlaced = nil, nil, 0, false
+		}
+	}
 }
 
 // Offset of the script collision switch 0x5102A0 (0x65D070): unit +0x3B8 =
@@ -174,7 +190,12 @@ const unitOffBodyOff = 0x3B8
 // Mission actors keep their polygon in missionActor.bodyPoly
 // (missionPreview.relocateBody); the main character and units without an
 // actor keep it here, relocated from the stored polygon (0x6AE8E0 rings,
-// world.NavMesh.Relocate).
+// world.NavMesh.Relocate). The main character's moves already relocate it on
+// every substep (physics.DisplaceBody, heroBody), so for a hero that moved
+// that way the frame-end call finds the same polygon at ring 0. [PORT] It
+// still relocates every frame, which covers the hero position writes the
+// port does not route through the position set 0x6AEE40 (which relocates
+// in the original).
 func (cb *combatSim) stepBodies() {
 	nav := cb.stageNav()
 	if nav == nil {
@@ -238,6 +259,70 @@ func (cb *combatSim) bodyFloorOf(rec int32) (float32, bool) {
 		return 0, false
 	}
 	return u.bodyFloor, true
+}
+
+// heroBody is the stored body polygon of the main character for the
+// substep check of its moves (physics.DisplaceBody): body type 0 relocates
+// from +0x20E on every substep of 0x6A45A0 (0x6AE610) [C i69 Q1]. The state
+// lives in the hero's combat unit (cunit.bodyPoly / bodyFloor), the one
+// stepBodies and bodyFloorOf read. nil without a combat sim or a stage mesh.
+func (ps *playSession) heroBody() *physics.BodyPoly {
+	cb := ps.cb
+	if cb == nil {
+		return nil
+	}
+	u, nav := cb.units[cb.hero], cb.stageNav()
+	if u == nil || nav == nil {
+		return nil
+	}
+	b := &physics.BodyPoly{Poly: cb.bodyPolygon(u, nav)}
+	if b.Poly != nil {
+		b.Floor = u.bodyFloor
+		// [PORT] Hero position writes outside the substep check (script
+		// placement, tests, ride and jump code) do not run the relocation
+		// of the position set 0x6AEE40; a stored polygon that no longer
+		// holds the hero is relocated from here first, as that set would.
+		z := ps.navZ // navPos without its write
+		if ps.body.OnGround {
+			z = ps.pos[2]
+		}
+		if !nav.Contains(b.Poly, ps.pos[0], ps.pos[1], 0, false) {
+			b.Poly, b.Floor = nav.Relocate(b.Poly, ps.pos[0], ps.pos[1], z)
+		}
+	}
+	return b
+}
+
+// storeHeroBody writes the polygon and floor the substep check left in b
+// back to the hero's combat unit (b from heroBody; nil is ignored).
+func (ps *playSession) storeHeroBody(b *physics.BodyPoly) {
+	cb := ps.cb
+	if b == nil || cb == nil {
+		return
+	}
+	u, nav := cb.units[cb.hero], cb.stageNav()
+	if u == nil || nav == nil {
+		return
+	}
+	u.bodyPoly, u.bodyFloor = b.Poly, b.Floor
+	u.bodyPlaced, u.bodyNav, u.bodyEpoch = true, nav, cb.bodyEpoch()
+}
+
+// heroBodyPoly is the main character's stored body polygon (+0x20E) and
+// floor (+0x218); poly is nil when the body stands off the mesh or was never
+// placed (floor 0 then: 0x6ADFD0 writes 0 for no polygon). While the node
+// is unloaded 0x6AD450 has cleared +0x20E/+0x212 but not +0x218, so the
+// stored floor of the combat unit is returned with no polygon [C dq 6AD450].
+func (ps *playSession) heroBodyPoly() (poly *world.NavPoly, floor float32) {
+	if b := ps.heroBody(); b != nil {
+		return b.Poly, b.Floor
+	}
+	if cb := ps.cb; cb != nil {
+		if u := cb.units[cb.hero]; u != nil {
+			return nil, u.bodyFloor
+		}
+	}
+	return nil, 0
 }
 
 // navOccupied is the body scan of 0x6AFB10 / 0x6AF710: a unit body of the

@@ -62,8 +62,10 @@ func (ps *playSession) swapControlled(target int32) bool {
 		}
 	}
 	if oh.weapon != nil {
-		oa.weapons = []unitWeapon{{mesh: oh.weapon, bone: oh.weaponBone}}
+		oa.weapons = []unitWeapon{{mesh: oh.weapon, bone: oh.weaponBone, blur: oh.weaponBlur, blurTex: oh.trailTex}}
+		oa.trails = newTrails(oa.weapons)
 	}
+	oa.shadow = oh.shadow
 	oa.place()
 	// 0x508B90(0, 1) unless 0x42D690() (the clip time left) != 0 [S: an
 	// attack or a hit reaction is the running clip with time left].
@@ -127,13 +129,23 @@ func (ps *playSession) takeBody(target int32, na *missionActor, anims map[string
 	na.drawn = false
 	nh := &actorPreview{unit: na.unit, char: na.char, mesh: na.mesh, anim: na.anim, model: na.model,
 		groundZ: na.pos[2], palette: na.palette, loop: true}
-	for _, w := range na.weapons {
+	for i, w := range na.weapons {
 		if !w.slotB && w.mesh != nil {
 			nh.weapon, nh.weaponBone = w.mesh, w.bone // the hero body draws slot A only
+			nh.weaponBlur, nh.trailTex = w.blur, w.blurTex
+			if i < len(na.trails) {
+				nh.trail = na.trails[i]
+			}
 			break
 		}
 	}
+	nh.shadow = na.shadow
 	ps.hero = nh
+	if ps.pv != nil {
+		// The drawn main character (buildActors, heroFX, the slash trail and
+		// the selection ring) is the controlled body.
+		ps.pv.actor = nh
+	}
 	if cb := ps.cb; cb != nil {
 		if cu := cb.units[int(target)]; cu != nil {
 			cu.act, cu.hero, cu.char, cu.anim = nil, true, nh.char, nh.anim

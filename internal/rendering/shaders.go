@@ -47,6 +47,9 @@ type ShaderKey struct {
 	// (0x1xxxx / 0x2xxxx) combine word (SimpleCombineCodes): 0 MOD(TEX,
 	// DIFF), 1 DIFF, 2 TEX, 3 MOD2X, 4 MOD4X.
 	ColorOp, AlphaOp uint8
+	// TexMatrix applies the stage-0 texture matrix of a texture-effect
+	// layer (0x5FA360, TTFLAGS COUNT2): uv * uTexMat.xy + uTexMat.zw.
+	TexMatrix bool
 }
 
 // combineKey returns the shader operation codes of a plane's combine word;
@@ -139,7 +142,7 @@ func skinBody(withNormals bool) string {
 func GenerateGLSL(key ShaderKey) (vertSrc, fragSrc string) {
 	switch key.Kind {
 	case ShaderUI2D:
-		return genUI2DShaders()
+		return genUI2DShaders(key.ColorOp == 3)
 	case ShaderShadowVolume:
 		return genShadowVolumeShaders(key.Skinned)
 	case ShaderShadowQuad:
@@ -184,6 +187,29 @@ float calcFogFactor(vec3 worldPos, float eyeDist) {
 	}
 }
 
+// glslPointLightFunc declares the point light uniforms (MaxPointLights
+// slots) and pointLights(n), the sum of the D3D point light terms (0x5C5C30
+// D3DLIGHT8): colour * max(N.L, 0) / (a0 + a1 d + a2 d^2) within Range, 0
+// beyond it.
+var glslPointLightFunc = fmt.Sprintf(`
+uniform int uPointCount;
+uniform vec3 uPointPos[%[1]d];
+uniform vec3 uPointColor[%[1]d];
+uniform vec3 uPointAtt[%[1]d];
+uniform float uPointRange[%[1]d];
+
+vec3 pointLights(vec3 n) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < uPointCount && i < %[1]d; i++) {
+        vec3 d = uPointPos[i] - vWorldPos;
+        float dist = length(d);
+        float att = dist > uPointRange[i] ? 0.0 : 1.0 / dot(uPointAtt[i], vec3(1.0, dist, dist * dist));
+        sum += uPointColor[i] * max(dot(n, d / max(dist, 1e-4)), 0.0) * att;
+    }
+    return sum;
+}
+`, MaxPointLights)
+
 func glslScatterFunc(enabled bool) string {
 	if !enabled {
 		return `
@@ -227,6 +253,7 @@ func genStandardShaders(key ShaderKey) (string, string) {
 uniform mat4 uModel;
 uniform mat4 uViewProj;
 uniform vec4 uClipPlane;
+uniform vec4 uTexMat;
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
@@ -241,11 +268,15 @@ void main() {
 	if key.Skinned {
 		vb.WriteString(skinBody(true))
 	}
+	uv := "aUV0"
+	if key.TexMatrix {
+		uv = "aUV0 * uTexMat.xy + uTexMat.zw"
+	}
 	vb.WriteString(`
     vec4 world = uModel * localPos;
     vWorldPos = world.xyz;
     vWorldNormal = normalize(mat3(uModel) * localNorm);
-    vUV0 = aUV0;
+    vUV0 = ` + uv + `;
     vColor = aColor;
     vClipDist = dot(world, uClipPlane);
     gl_Position = uViewProj * world;
@@ -270,11 +301,6 @@ uniform vec3 uEyePos;
 uniform vec3 uFogColor;
 uniform vec4 uFogParams;
 uniform float uAlphaRef;
-uniform int uPointCount;
-uniform vec3 uPointPos[4];
-uniform vec3 uPointColor[4];
-uniform vec3 uPointAtt[4];
-uniform float uPointRange[4];
 uniform vec3 uBeta1PlusBeta2;
 uniform vec3 uBetaDash1;
 uniform vec3 uBetaDash2;
@@ -288,6 +314,7 @@ out vec4 FragColor;
 `)
 	fb.WriteString(glslFogFunc(key.Fog))
 	fb.WriteString(glslScatterFunc(key.Scatter))
+	fb.WriteString(glslPointLightFunc)
 	fb.WriteString("\nvoid main() {\n")
 	if key.ClipPlane {
 		fb.WriteString("    if (vClipDist < 0.0) discard;\n")
@@ -300,13 +327,7 @@ out vec4 FragColor;
     vec3 n = normalize(vWorldNormal);
     float ndl = max(dot(n, normalize(uSunDir)), 0.0);
     vec3 lit = uAmbientColor + uSunColor * ndl;
-    for (int i = 0; i < uPointCount && i < 4; i++) {
-        vec3 d = uPointPos[i] - vWorldPos;
-        float dist = length(d);
-        // D3D point light (0x5C5C30 D3DLIGHT8): 1/(a0 + a1*d + a2*d^2), 0 beyond Range.
-        float att = dist > uPointRange[i] ? 0.0 : 1.0 / dot(uPointAtt[i], vec3(1.0, dist, dist * dist));
-        lit += uPointColor[i] * max(dot(n, d / max(dist, 1e-4)), 0.0) * att;
-    }
+    lit += pointLights(n);
     vec4 matCol = uMatDiffuse;
 `)
 	if key.VertexColor {
@@ -393,6 +414,7 @@ out vec4 FragColor;
 `)
 	fb.WriteString(glslFogFunc(key.Fog))
 	fb.WriteString(glslScatterFunc(key.Scatter))
+	fb.WriteString(glslPointLightFunc)
 	fb.WriteString("\nvoid main() {\n")
 	if key.ClipPlane {
 		fb.WriteString("    if (vClipDist < 0.0) discard;\n")
@@ -409,7 +431,7 @@ out vec4 FragColor;
     vec3 vtxRGB = mix(vec3(1.0), vColor.rgb, 0.65);
     vec3 n = normalize(vWorldNormal);
     float ndl = max(dot(n, normalize(uSunDir)), 0.0);
-    vec3 lit = uAmbientColor + uSunColor * ndl;
+    vec3 lit = uAmbientColor + uSunColor * ndl + pointLights(n);
     vec3 rgb = baseCol * vtxRGB * lit;
     rgb = applyScattering(rgb, vWorldPos, uEyePos);
     float eyeDist = length(vWorldPos - uEyePos);
@@ -421,6 +443,12 @@ out vec4 FragColor;
 	return vert, fb.String()
 }
 
+// genSkyShaders is the sky mesh program. The sky plane has +0x100 set
+// (0x5D6E20), so 0x5D5F60 gives it vertex-shader flag 0x40; the applier
+// 0x6014D0 keeps the flag for combine 0xF / 0x10 only (the shader sky of
+// 0x49AE00 is combine 0x10, SkyMaterial(true)) and the linker 0x618E40 then
+// emits the scattering fragments with no diffuse, no specular and no fog
+// fragment (i38 3.1): this program has no fog term.
 func genSkyShaders(clipPlane bool) (string, string) {
 	vert := `#version 330 core
 layout(location = 0) in vec3 aPos;
@@ -519,13 +547,18 @@ uniform vec3 uAmbientColor;
 uniform vec3 uFogColor;
 uniform vec4 uFogParams;
 uniform vec4 uMatDiffuse;
+uniform vec4 uTexMat;
 
 out vec4 FragColor;
 `)
 	fb.WriteString(glslFogFunc(key.Fog))
+	flow := "vUV0 + vec2(uWaterTime * 0.02, uWaterTime * 0.015)"
+	if key.TexMatrix {
+		flow = "vUV0 * uTexMat.xy + uTexMat.zw" // texture-effect layer 0 (0x5FA360)
+	}
 	fb.WriteString(`
 void main() {
-    vec2 flowUV = vUV0 + vec2(uWaterTime * 0.02, uWaterTime * 0.015);
+    vec2 flowUV = ` + flow + `;
     vec2 bumpOffset = vec2(0.0);
 `)
 	if key.WaterEMBM {
@@ -634,7 +667,9 @@ void main() {
 	return vert, frag
 }
 
-func genUI2DShaders() (string, string) {
+// genUI2DShaders is the 2D quad program; mod2x selects colour and alpha
+// MOD2X(TEX, DIFF) (en2d table index 3, the lens flare) instead of MOD.
+func genUI2DShaders(mod2x bool) (string, string) {
 	vert := `#version 330 core
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUV;
@@ -664,6 +699,9 @@ void main() {
     FragColor = texture(uTex0, vUV) * vColor;
 }
 `
+	if mod2x {
+		frag = strings.Replace(frag, "texture(uTex0, vUV) * vColor;", "min(texture(uTex0, vUV) * vColor * 2.0, vec4(1.0));", 1)
+	}
 	return vert, frag
 }
 

@@ -662,15 +662,13 @@ func (rt *aiRuntime) searchRoomExempt(me *aiEnt) bool {
 // played hero) that is not exempt rejects a candidate whose walk-mesh
 // polygon lies in another connected component (+0x70, NavMesh Room) of the
 // same mesh. Off-mesh bodies (polygon 0) skip the rule. The polygons are the
-// stored body polygons +0x20E (missionPreview.bodyPolygon) [C i69 Q2]; one
-// stage mesh is loaded, so +0x212 always matches. [PORT] The played hero
-// keeps no stored polygon in the port (physics/drive.go looks it up per
-// step), so a hero candidate falls back to FindPolygon at its position.
+// stored body polygons +0x20E (bodyPoly) [C i69 Q2]; one stage mesh is
+// loaded, so +0x212 always matches.
 func (rt *aiRuntime) searchRoomSplit(me, c *aiEnt) bool {
 	if me == nil || c == nil || rt.ps == nil || me.rec == int(rt.ps.recno) || rt.ps.mp == nil || rt.ps.mp.stage == nil {
 		return false // the directly controlled unit has +0x102 == 0
 	}
-	nav := rt.ps.mp.stage.Nav
+	nav := rt.ps.mp.playNav()
 	if nav == nil || rt.searchRoomExempt(me) {
 		return false
 	}
@@ -683,11 +681,19 @@ func (rt *aiRuntime) searchRoomSplit(me, c *aiEnt) bool {
 }
 
 // bodyPoly is the body polygon +0x20E of en: the stored one of a mission
-// actor, else (the played hero) FindPolygon at its position [PORT].
+// actor, else the one its combat unit keeps (the played hero: relocated by
+// its substep check, physics.DisplaceBody, 0x6A45A0 -> 0x6AE610) [C i69 Q1].
 func (rt *aiRuntime) bodyPoly(en *aiEnt) *world.NavPoly {
 	if en.act != nil {
 		return rt.ps.mp.bodyPolygon(en.act)
 	}
-	p := rt.stagePos(en)
-	return rt.ps.mp.stage.Nav.FindPolygon(p[0], p[1], p[2], 0)
+	cb := rt.ps.cb
+	if cb == nil {
+		return nil
+	}
+	u := cb.units[en.rec]
+	if u == nil {
+		return nil
+	}
+	return cb.bodyPolygon(u, cb.stageNav())
 }

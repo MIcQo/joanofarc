@@ -17,6 +17,18 @@ type DriveInput struct {
 	// DexFactor is the dexterity speed bonus (DexSpeedFactor) for the walk, run
 	// and diagonal gaits [C: 0x4F0B50]; 0 means no bonus (1).
 	DexFactor float32
+	// Body is the stored walk polygon of the driven body (DisplaceBody); nil
+	// keeps the stateless polygon lookup of Displace.
+	Body *BodyPoly
+}
+
+// BodyPoly is the stored walk polygon of a physics body that the substep of
+// 0x6A45A0 checks with 0x6AE610 -> 0x6AE8E0 (the hero, body type 0) [C i69
+// Q1]: Poly is +0x20E (nil = off the mesh), Floor is +0x218, the height of
+// Poly under the body at the last relocation (0 when off the mesh, 0x6ADFD0).
+type BodyPoly struct {
+	Poly  *world.NavPoly
+	Floor float32
 }
 
 // DriveResult reports what a drive step did.
@@ -71,7 +83,7 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 	if in.DexFactor > 0 && r.Gait != ShiftLeft && r.Gait != ShiftRight && r.Gait != ShiftBack {
 		speed *= float64(in.DexFactor) // not for actions 0x0E/0x0F/0x10 [C: 0x4F0B50]
 	}
-	d := Displace(w, pos, [2]float32{float32(dx / n * speed), float32(dy / n * speed)}, self, others)
+	d := DisplaceBody(w, pos, [2]float32{float32(dx / n * speed), float32(dy / n * speed)}, self, others, in.Body)
 	r.Pos, r.Moving, r.Blocked = d.Pos, d.Moving, d.Blocked
 	r.SlideTurn, r.SlideHeading = d.SlideTurn, d.SlideHeading
 	return r
@@ -87,6 +99,21 @@ func DriveDT(w *world.World, def resources.UnitDef, pos [3]float32, heading floa
 // inside its clearance band tests with radius 0 so it cannot get stuck].
 // self.Radius is only the cylinder push-out against others.
 func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cylinder, others []world.Cylinder) DriveResult {
+	return DisplaceBody(w, pos, step32, self, others, nil)
+}
+
+// DisplaceBody is Displace for a body that keeps its walk polygon (body !=
+// nil): every candidate of the step (the move, the wall-slide candidates and
+// the push-outs) is checked by relocating from the polygon the body held at
+// the start of the step, as the substep of 0x6A45A0 does with 0x6AE610 and
+// the wall slide 0x6A9570 does with the saved polygon (local_1ac / local_1b0,
+// 0x6A45A0 l.1072-1093) [C i69 Q1]. The relocation is NavMesh.Relocate (rings
+// 0..3 from the stored polygon, radius 0 for the hero; the global search
+// GlobalPolygon when the body holds none). The accepted candidate's polygon
+// and floor are stored in body; a rejected step leaves body unchanged, the
+// restore of the saved state (block copy +0xC -> +0x142, l.1096-1104).
+// Without a stored polygon the body moves as in Displace off the mesh.
+func DisplaceBody(w *world.World, pos [3]float32, step32 [2]float32, self world.Cylinder, others []world.Cylinder, body *BodyPoly) DriveResult {
 	r := DriveResult{Pos: pos}
 	step := [2]float64{float64(step32[0]), float64(step32[1])}
 	if step[0] == 0 && step[1] == 0 {
@@ -98,14 +125,16 @@ func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cyli
 	// freely over the terrain until it is back on a polygon, instead of being
 	// frozen in place.
 	offMesh := false
-	if w != nil {
+	if body != nil {
+		offMesh = body.Poly == nil
+	} else if w != nil {
 		if st := w.StageAt(pos[0], pos[1]); st != nil && st.Nav != nil {
 			lx, ly := st.ToLocal(pos[0], pos[1])
 			offMesh = st.Nav.FindPolygon(lx, ly, pos[2], 0) == nil
 		}
 	}
 
-	if w != nil && offMesh == false && clear > 0 {
+	if body == nil && w != nil && offMesh == false && clear > 0 {
 		if st := w.StageAt(pos[0], pos[1]); st != nil && st.Nav != nil {
 			lx, ly := st.ToLocal(pos[0], pos[1])
 			if st.Nav.FindPolygon(lx, ly, pos[2], clear) == nil {
@@ -113,6 +142,11 @@ func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cyli
 			}
 		}
 	}
+	var saved BodyPoly
+	if body != nil {
+		saved = *body
+	}
+	accepted := saved
 	try := func(sx, sy float64) ([3]float32, bool) {
 		c := [3]float32{pos[0] + float32(sx), pos[1] + float32(sy), pos[2]}
 		if w == nil {
@@ -123,15 +157,23 @@ func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cyli
 			return c, false
 		}
 		lx, ly := st.ToLocal(c[0], c[1])
-		p := st.Nav.FindPolygon(lx, ly, pos[2], clear)
+		var p *world.NavPoly
+		var floor float32
+		if body != nil {
+			p, floor = st.Nav.Relocate(saved.Poly, lx, ly, pos[2])
+		} else if p = st.Nav.FindPolygon(lx, ly, pos[2], clear); p != nil {
+			floor = st.Nav.PolyHeight(p, lx, ly)
+		}
 		if p == nil {
 			if offMesh {
 				c[2] = st.Nav.GridHeight(lx, ly)
+				accepted = BodyPoly{}
 				return c, true
 			}
 			return c, false
 		}
-		c[2] = st.Nav.PolyHeight(p, lx, ly)
+		c[2] = floor
+		accepted = BodyPoly{Poly: p, Floor: floor}
 		return c, true
 	}
 	next, ok := try(step[0], step[1])
@@ -153,6 +195,9 @@ func Displace(w *world.World, pos [3]float32, step32 [2]float32, self world.Cyli
 	}
 	r.Pos = next
 	r.Moving = next[0] != pos[0] || next[1] != pos[1]
+	if body != nil {
+		*body = accepted
+	}
 	return r
 }
 

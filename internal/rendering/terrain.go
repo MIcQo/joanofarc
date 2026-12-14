@@ -73,7 +73,10 @@ func terrainSectorSide(gri *resources.GRI) int {
 
 // TerrainBatch holds one GPU-ready terrain mesh grouped by sector and texture pair.
 type TerrainBatch struct {
-	SectorNum  uint8
+	SectorNum uint8
+	// SectorName is the .gri name of the sector (scene_sector_N), the scene
+	// sector whose point lights light the batch.
+	SectorName string
 	BaseTexIdx uint8
 	SecTexIdx  uint8
 	BaseTexID  platform.TextureID
@@ -266,9 +269,14 @@ func BuildTerrain(dev platform.RenderDevice, gri *resources.GRI, resolve Terrain
 				sectorMap = resolve(gri.SectorNames[k.sector-1], true)
 			}
 		}
+		var sectorName string
+		if k.sector > 0 && int(k.sector) <= len(gri.SectorNames) {
+			sectorName = gri.SectorNames[k.sector-1]
+		}
 
 		terrain.Batches = append(terrain.Batches, TerrainBatch{
 			SectorNum:  k.sector,
+			SectorName: sectorName,
 			BaseTexIdx: k.base,
 			SecTexIdx:  k.second,
 			BaseTexID:  baseTex,

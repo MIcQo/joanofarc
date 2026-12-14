@@ -472,6 +472,10 @@ func (h *hudRuntime) postNotice(n gscript.SMSNotice) {
 	} else {
 		text = ui.Format(text, n.Arg)
 	}
+	if n.Retext { // 0x6298C0 on the text widget: the shown line changes text
+		h.sms.SetHeadText(text)
+		return
+	}
 	kind := n.Kind
 	if n.KindFromHead {
 		kind = 0

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/go-gl/mathgl/mgl32"
 
@@ -15,13 +16,6 @@ import (
 )
 
 const (
-	// CloudLayer1VShift and CloudLayer2VShift are the texture-effect V shifts
-	// per second of cloud_layer_1 (sky01) and cloud_layer_2 (sky01a) in
-	// Resource\texteff.res; the U shift is 0. CL_SPD is dead in the original
-	// (i39 2.5).
-	CloudLayer1VShift float32 = -0.018
-	CloudLayer2VShift float32 = -0.012
-
 	// WaterReflectionSize is the Water Level 2 real-time reflection FBO size
 	// (doc 06 §2, §6: 1024x1024).
 	WaterReflectionSize = 1024
@@ -32,13 +26,40 @@ const (
 	SavePreviewHeight = 256
 )
 
-// AdvanceCloudScroll moves the two cloud layers' V offsets by dt seconds of
-// their texteff.res V shifts. Offsets wrap to [0,1) (the textures wrap) so
-// float32 precision does not decay over long sessions.
-func AdvanceCloudScroll(v [2]float32, dt float32) [2]float32 {
-	v[0] = wrapUnit(v[0] + dt*CloudLayer1VShift)
-	v[1] = wrapUnit(v[1] + dt*CloudLayer2VShift)
-	return v
+// cloudEffectNames are the texture-effect records the cloud layers 1 and 2
+// look up with 0x4DFF70 in their setup 0x458720 (strings 0x9D0344,
+// 0x9D0318); the shipped records scroll sky01 / sky01a by V -0.018 / -0.012
+// per second (i39 2.5).
+var cloudEffectNames = [2]string{"cloud_layer_1", "cloud_layer_2"}
+
+// cloudEffects is the first stage of each cloud layer's effect record (nil
+// when the record or its stage is missing: no texture matrix).
+func cloudEffects(te *resources.TexEffects) [2]*resources.TexEffectLayer {
+	var out [2]*resources.TexEffectLayer
+	for i, n := range cloudEffectNames {
+		e := te.ByID(te.Lookup(n))
+		if e == nil || len(e.Materials) == 0 || len(e.Materials[0].Layers) == 0 {
+			continue
+		}
+		out[i] = &e.Materials[0].Layers[0]
+	}
+	return out
+}
+
+// CloudScroll is the (U, V) offset of each cloud layer at game clock
+// clockMs: the shift part of the layer's texture-effect matrix 0x5FA360
+// (resources.TexEffectUV), wrapped to [0,1) as the textures wrap. It depends
+// on the clock only, so frame length does not matter. [PORT] The sky shader
+// takes an offset only, not the matrix scale; both shipped records have
+// scale 1.
+func CloudScroll(fx [2]*resources.TexEffectLayer, clockMs uint32) [2][2]float32 {
+	var out [2][2]float32
+	for i, l := range fx {
+		if m, ok := resources.TexEffectUV(l, clockMs); ok {
+			out[i] = [2]float32{wrapUnit(m[2]), wrapUnit(m[3])}
+		}
+	}
+	return out
 }
 
 func wrapUnit(x float32) float32 {
@@ -69,7 +90,6 @@ type RenderPlane struct {
 	Name        string
 	Type        PlaneType
 	Mesh        platform.MeshID
-	ShadowMesh  platform.MeshID // optional closed shadow-volume mesh for z-pass stencil shadows
 	Model       mgl32.Mat4
 	Diffuse     [4]float32
 	Tex0        platform.TextureID
@@ -114,6 +134,17 @@ type RenderPlane struct {
 	// Decor marks the planes of a class 6 decoration, faded with its sector
 	// batch (SectorFade).
 	Decor bool
+	// TexLayer is stage 0 of the texteff.res material that replaces this
+	// plane's material (combine 0x01000000 | id | block << 16, set by the
+	// model loader 0x4B0F40); its texture matrix scrolls with Scene.ClockMs.
+	TexLayer *resources.TexEffectLayer
+	// Shadow is the stencil shadow caster of an actor (#S / #V), set on
+	// the actor's first plane only; static sector planes never cast.
+	Shadow *ShadowCaster
+	// Sector is the scene sector the plane is drawn with: its point lights
+	// light the plane (0x5F07F0). Sector planes get their own; an actor
+	// plane gets the sector of the unit's link (nil: global lights only).
+	Sector *Sector
 }
 
 // Sector groups static and dynamic RenderPlanes within a 1024-unit map sector
@@ -131,6 +162,9 @@ type Sector struct {
 	// merged plane +0x40 / actor +0x3C of 0x4F3DF0); hasDecor false: none.
 	decorMin, decorMax [3]float32
 	hasDecor           bool
+	// Lights are the sector's point lights (stage CreateLight blocks naming
+	// this sector).
+	Lights []SectorLight
 }
 
 // addDecor grows the sector's decoration batch box.
@@ -212,6 +246,22 @@ func BMPointLight(pos [3]float32, red, green, blue uint8, intensity float32, att
 	}
 }
 
+// MaxPointLights is the point light slots of one draw: the scene's global
+// lights first, then the lights of the sector being drawn. [PORT] the
+// original enables every light of the sector (0x5F07F0 -> 0x5C6110, device
+// slots up to its MaxActiveLights); shipped stages list at most 7 lights in
+// one sector, so 8 slots keep all of them.
+const MaxPointLights = 8
+
+// SectorLight is one stage CreateLight of a scene sector (0x49B970 ->
+// 0x5F0040, sector +0xDA): a point light enabled only while that sector's
+// geometry and actors are drawn (0x5F07F0). Group is its light group id (-1:
+// none); the group's flicker writes ATT1 (Scene.SetLightGroupAtt1).
+type SectorLight struct {
+	PointLight
+	Group int
+}
+
 // FrameStats summarizes one RenderFrame execution for diagnostics and tests.
 type FrameStats struct {
 	PassOrder         []string
@@ -253,8 +303,15 @@ type Scene struct {
 	SkyMeshes []RenderPlane
 	CloudTex1 platform.TextureID
 	CloudTex2 platform.TextureID
-	CloudV    [2]float32 // V offsets of cloud layers 1 and 2, wrapped to [0,1)
+	// CloudFX are the texture-effect stages of cloud layers 1 and 2
+	// (texteff.res cloud_layer_1 / cloud_layer_2); they scroll with ClockMs.
+	CloudFX   [2]*resources.TexEffectLayer
 	WaterTime float32
+	// ClockMs is the game clock DAT_00A500BA of the frame (set by the
+	// caller): the time base of the texture-effect matrices (0x5FA360).
+	ClockMs uint32
+	// Sky is the moon billboard and the sun lens flare (sky_bodies.go).
+	Sky SkyBodies
 
 	// World geometry & visibility.
 	Terrain     *Terrain
@@ -275,7 +332,9 @@ type Scene struct {
 	// Graphics options.
 	Water   WaterOptions
 	Shadows ShadowOptions
-	FogMode FogMode
+	// ShadowFrame is the frame's caster state (RTS mode, cut-scene override).
+	ShadowFrame ShadowFrame
+	FogMode     FogMode
 	// Fog, when set, drives fog start/end and the far clip per frame
 	// (FUN_005634E0, h7 section 1.3). Nil keeps the light stage's fog.
 	Fog *FogDistance
@@ -283,6 +342,12 @@ type Scene struct {
 	// Internal resources lazily created on demand.
 	whiteTex       platform.TextureID
 	shadowQuadMesh platform.MeshID
+	shadowDyn      []platform.MeshID // pooled dynamic #S volume meshes
+	// litSector is the sector whose point lights the current draw adds
+	// (nil: global lights only).
+	litSector      *Sector
+	sectorIdx      map[string]*Sector
+	shadowVerts    []float32
 	waterReflRT    platform.RenderTarget
 	rampRT         platform.RenderTarget // frame target of the gamma ramp pass
 	rampLast       GammaRamp             // last ramp tested by Identity
@@ -411,7 +476,6 @@ func (s *Scene) renderToTarget(
 	}
 	cam.Aspect = float32(winW) / float32(winH)
 
-	s.CloudV = AdvanceCloudScroll(s.CloudV, dt)
 	s.WaterTime += dt
 
 	dev := s.State.Device()
@@ -461,9 +525,26 @@ func (s *Scene) renderToTarget(
 	if err := s.renderSkybox(cam, light, false, clipOff); err != nil {
 		return stats, err
 	}
+	// Moon billboard (pass key 1, after the sky mesh) and the sun flare
+	// test (0x4A7980 / 0x4A7BA0).
+	flareW, flareH := flareCanvas(winW, winH)
+	s.updateSkyBodies(cam, light, flareW, flareH)
+	if err := s.renderMoon(cam, vp, eye, light); err != nil {
+		return stats, err
+	}
 
 	// Pass 2: Light stage marker (exact doc 06 §3 order).
 	stats.PassOrder = append(stats.PassOrder, "lights")
+
+	// 0x5EBAC0 (0x5EC6C4..0x5EC77A): before the sector draw the stencil is
+	// enabled with FUNC ALWAYS and PASS REPLACE, so every drawn scene pixel
+	// gets the shadow reference; the sky behind nothing keeps the clear 0.
+	// [PORT] the original leaves REF at the last frame's quad value (the
+	// same 128 from the second frame on); the port writes 128 from the first.
+	stencilShadows := s.Shadows.Level >= 2 && !r.ShadowMaps
+	if stencilShadows {
+		s.State.SetStencilState(shadowBaseStencil())
+	}
 
 	// Pass 3: Sort sectors & anti-portal cull (.por).
 	stats.PassOrder = append(stats.PassOrder, "sort_cull_sectors")
@@ -493,6 +574,7 @@ func (s *Scene) renderToTarget(
 				if p.Type != pt {
 					continue
 				}
+				p.Sector = sec
 				if p.Decor {
 					if !decorOn {
 						continue // beyond 3072: the batch is not drawn
@@ -505,9 +587,6 @@ func (s *Scene) renderToTarget(
 				}
 				if p.Prop > 0 && int(p.Prop) <= len(s.TranslucentProps) && s.TranslucentProps[p.Prop-1] {
 					applyTranslucent(&p)
-				}
-				if p.ShadowMesh != 0 {
-					shadowCasters = append(shadowCasters, p)
 				}
 				if p.Cull[3] > 0 && !frustum.IntersectsSphere([3]float32{p.Cull[0], p.Cull[1], p.Cull[2]}, p.Cull[3]) {
 					stats.PlanesCulled++
@@ -537,7 +616,7 @@ func (s *Scene) renderToTarget(
 	// plane's palette before the frame.
 	stats.PassOrder = append(stats.PassOrder, "actors")
 	for _, p := range s.Actors {
-		if p.ShadowMesh != 0 {
+		if p.Shadow != nil {
 			shadowCasters = append(shadowCasters, p)
 		}
 		if p.Transparent {
@@ -553,12 +632,13 @@ func (s *Scene) renderToTarget(
 	// Pass 5a: Z-pass stencil shadow volumes (doc 06 §7, Q5.3). h7 5.2 / 0.1: FUN_005EBAC0 runs
 	// the volumes and tint quad in the opaque pass, before transparents and grass.
 	stats.PassOrder = append(stats.PassOrder, "stencil_shadows")
-	if s.Shadows.Level >= 2 && !r.ShadowMaps && len(shadowCasters) > 0 {
-		draws, err := s.renderStencilShadows(shadowCasters, vp, light)
+	if stencilShadows {
+		draws, err := s.renderStencilShadows(shadowCasters, cam, vp, light)
 		if err != nil {
 			return stats, err
 		}
 		stats.ShadowVolumeDraws = draws
+		s.State.SetStencilState(platform.StencilState{Enabled: false})
 	}
 
 	// Pass 5: Render transparent geometry back-to-front + dynamic grass with distance alpha.
@@ -606,13 +686,21 @@ func (s *Scene) renderToTarget(
 	}
 
 	// Pass 8: 2D UI batcher on 1024x768 virtual canvas (doc 06 §3, §8).
+	// The sun flare sprites (0x6628A0, layer 9) go first.
 	stats.PassOrder = append(stats.PassOrder, "ui_2d")
+	if includeUI {
+		n, err := s.renderFlare(winW, winH, flareW, flareH)
+		if err != nil {
+			return stats, err
+		}
+		stats.UI2DDraws += n
+	}
 	if includeUI && s.UI2D != nil {
 		n, err := s.UI2D.Flush(s.State, s.Shaders, winW, winH, r.WidescreenUI)
 		if err != nil {
 			return stats, err
 		}
-		stats.UI2DDraws = n
+		stats.UI2DDraws += n
 	}
 	if ramp {
 		if err := s.renderGammaRamp(target, winW, winH); err != nil {
@@ -753,8 +841,9 @@ func (s *Scene) renderSkybox(cam Camera, light ActiveLightState, clip bool, clip
 		s.State.BindTexture(2, s.whiteTex)
 	}
 	dev.SetUniformInt(prog, "uHasClouds", hasClouds)
-	dev.SetUniformVec2(prog, "uCloudOffset1", [2]float32{0, s.CloudV[0]})
-	dev.SetUniformVec2(prog, "uCloudOffset2", [2]float32{0, s.CloudV[1]})
+	cloud := CloudScroll(s.CloudFX, s.ClockMs)
+	dev.SetUniformVec2(prog, "uCloudOffset1", cloud[0])
+	dev.SetUniformVec2(prog, "uCloudOffset2", cloud[1])
 
 	// Center sky dome on the camera eye so it surrounds the viewer.
 	skyModel := mgl32.Translate3D(eye[0], eye[1], eye[2])
@@ -827,6 +916,13 @@ func (s *Scene) renderTerrain(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightSt
 			dev.SetUniformInt(prog, "uHasLayer2", 0)
 		}
 
+		// 0x5F07F0: the sector's point lights light its terrain mesh.
+		var sec *Sector
+		if b.SectorName != "" {
+			sec = s.SectorByName(b.SectorName)
+		}
+		s.uploadPointLights(prog, sec)
+
 		if b.SectorMap != 0 {
 			s.State.BindTexture(2, b.SectorMap)
 			dev.SetUniformInt(prog, "uHasSectorMap", 1)
@@ -858,6 +954,8 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 		Unlit:       p.Unlit,
 	}
 	key.ColorOp, key.AlphaOp = combineKey(p.Combine)
+	texMat, hasTexMat := resources.TexEffectUV(p.TexLayer, s.ClockMs)
+	key.TexMatrix = hasTexMat
 	prog, err := s.Shaders.Get(key)
 	if err != nil {
 		return err
@@ -889,6 +987,9 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 	dev.SetUniformMat4(prog, "uModel", model)
 	dev.SetUniformMat4(prog, "uViewProj", vp)
 	dev.SetUniformVec4(prog, "uClipPlane", clipPlane)
+	if hasTexMat {
+		dev.SetUniformVec4(prog, "uTexMat", texMat)
+	}
 	diff := p.Diffuse
 	if diff == ([4]float32{}) {
 		diff = [4]float32{1, 1, 1, 1}
@@ -902,7 +1003,9 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 	if len(p.Bones) > 0 {
 		s.bindBones(prog, p.Bones)
 	}
+	s.litSector = p.Sector
 	s.uploadLightUniforms(prog, eye, light)
+	s.litSector = nil
 	dev.SetUniformInt(prog, "uTex0", 0)
 	tex := p.Tex0
 	if tex == 0 {
@@ -924,11 +1027,13 @@ func (s *Scene) renderWaterPlane(p RenderPlane, vp mgl32.Mat4, eye mgl32.Vec3, l
 	if level == 2 && !s.hasWaterRefl {
 		level = 1
 	}
+	texMat, hasTexMat := resources.TexEffectUV(p.TexLayer, s.ClockMs)
 	key := ShaderKey{
 		Kind:       ShaderWater,
 		Fog:        s.FogMode,
 		WaterLevel: uint8(level),
 		WaterEMBM:  s.Water.BumpEMBM && s.Water.BumpTex != 0,
+		TexMatrix:  hasTexMat,
 	}
 	prog, err := s.Shaders.Get(key)
 	if err != nil {
@@ -943,6 +1048,9 @@ func (s *Scene) renderWaterPlane(p RenderPlane, vp mgl32.Mat4, eye mgl32.Vec3, l
 	dev.SetUniformMat4(prog, "uModel", p.Model)
 	dev.SetUniformMat4(prog, "uViewProj", vp)
 	dev.SetUniformFloat(prog, "uWaterTime", s.WaterTime)
+	if hasTexMat {
+		dev.SetUniformVec4(prog, "uTexMat", texMat)
+	}
 	diff := p.Diffuse
 	if diff == ([4]float32{}) {
 		diff = [4]float32{0.6, 0.75, 0.85, 0.78}
@@ -1073,95 +1181,136 @@ func (s *Scene) renderGrass(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightStat
 	return nil
 }
 
-// renderStencilShadows executes the z-pass stencil shadow volume algorithm
-// (doc 06 §7, Q5.3: 0x5EE1D0, 0x5F1CC0):
-//  1. Color writes off, depth write off, stencil enabled.
-//  2. Per caster: draw front faces (CullBack) with StencilIncr, then back faces
-//     (CullFront) with StencilDecr.
-//  3. Color writes back on, draw fullscreen dark quad (alpha = light.ShadowAlpha)
-//     where stencil > 0, resetting stencil to 0.
-func (s *Scene) renderStencilShadows(casters []RenderPlane, vp mgl32.Mat4, light ActiveLightState) (int, error) {
+// shadowBaseStencil is the stencil state of the scene draw (0x5EBAC0):
+// FUNC ALWAYS, PASS REPLACE with ShadowStencilRef, FAIL / ZFAIL KEEP.
+func shadowBaseStencil() platform.StencilState {
+	return platform.StencilState{
+		Enabled:   true,
+		Func:      platform.CompareAlways,
+		Ref:       ShadowStencilRef,
+		FuncMask:  0xFFFFFFFF,
+		WriteMask: 0xFFFFFFFF,
+		SFail:     platform.StencilKeep,
+		DPFail:    platform.StencilKeep,
+		DPPass:    platform.StencilReplace,
+	}
+}
+
+// renderStencilShadows is the global light pass of 0x5EE1D0 for the
+// directional weather light (the only caster light, i70 Q1): colour writes
+// off, depth test on without writes, ZBIAS 1; per caster (0x5F1CC0) the
+// dynamic #S volume (built by BuildShadowVolume from the skinned silhouette)
+// or the static #V volume, drawn with the normal cull and STENCILPASS INCRSAT,
+// then the opposite cull and DECRSAT. When a caster drew, the full-screen
+// quad (black, alpha 0x80) shades the pixels whose stencil exceeds
+// ShadowStencilRef (D3D LESS: ref < stencil) and REPLACE puts the reference
+// back. The scene pixels hold ShadowStencilRef from the scene draw
+// (shadowBaseStencil).
+func (s *Scene) renderStencilShadows(casters []RenderPlane, cam Camera, vp mgl32.Mat4, light ActiveLightState) (int, error) {
+	dir, ok := shadowLightDir(light)
+	if !ok || len(casters) == 0 {
+		return 0, nil
+	}
 	dev := s.State.Device()
+	pivot := mgl32.Vec3{cam.Pose.PivotX, cam.Pose.PivotY, cam.Pose.PivotZ}
+	frustum := ExtractFrustum(vp)
+	prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowVolume})
+	if err != nil {
+		return 0, err
+	}
+	// The volume draw state is the #V material (RS 0xD: Z test without
+	// writes, blend ZERO / ONE); the colour mask off matches the ZERO / ONE
+	// blend and keeps the stencil-only pass cheap.
+	vst, _ := DecodeRS(ShadowVolumeMaterial(0).RS)
 	s.State.SetColorMask(false, false, false, false)
-	s.State.SetDepthState(true, false, platform.CompareLess)
-	s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
+	s.State.SetDepthState(vst.ZEnable, vst.ZWrite, platform.CompareLess)
+	s.State.SetBlendState(vst.Blend, GLBlendFactor(vst.SrcBlend), GLBlendFactor(vst.DstBlend))
+	s.State.SetZBias(ShadowZBias) // 0x5F1D05
+	s.State.UseProgram(prog)
+	dev.SetUniformMat4(prog, "uViewProj", vp)
 
-	draws := 0
-	for _, c := range casters {
-		if c.ShadowMesh == 0 {
-			continue
+	volume := func(op platform.StencilOp) platform.StencilState {
+		return platform.StencilState{
+			Enabled:   true,
+			Func:      platform.CompareAlways,
+			Ref:       1,
+			FuncMask:  0xFFFFFFFF,
+			WriteMask: 0xFFFFFFFF,
+			SFail:     platform.StencilKeep,
+			DPFail:    platform.StencilKeep,
+			DPPass:    op,
 		}
-		prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowVolume, Skinned: len(c.Bones) > 0})
-		if err != nil {
-			return draws, err
-		}
-		s.State.UseProgram(prog)
-		dev.SetUniformMat4(prog, "uModel", c.Model)
-		dev.SetUniformMat4(prog, "uViewProj", vp)
-		if len(c.Bones) > 0 {
-			s.bindBones(prog, c.Bones)
-		}
-
-		// ZBIAS 1 (0x5F1D05) -> glPolygonOffset(-1,-1) on volume draws.
-		s.State.SetZBias(ShadowZBias)
-		// Front faces (D3D CULL CW): INCRSAT on depth pass.
+	}
+	draw := func(meshes ...platform.MeshID) {
+		// D3D CULL CW (the game's normal cull) + INCRSAT, then CCW + DECRSAT.
 		s.State.SetCullState(platform.CullBack)
-		s.State.SetStencilState(platform.StencilState{
-			Enabled:   true,
-			Func:      platform.CompareAlways,
-			Ref:       1,
-			FuncMask:  0xFFFFFFFF,
-			WriteMask: 0xFFFFFFFF,
-			SFail:     platform.StencilKeep,
-			DPFail:    platform.StencilKeep,
-			DPPass:    platform.StencilIncr,
-		})
-		dev.DrawMesh(c.ShadowMesh)
-		draws++
-
-		// Back faces: decrement-saturate stencil on depth pass.
+		s.State.SetStencilState(volume(platform.StencilIncr))
+		for _, m := range meshes {
+			dev.DrawMesh(m)
+		}
 		s.State.SetCullState(platform.CullFront)
-		s.State.SetStencilState(platform.StencilState{
-			Enabled:   true,
-			Func:      platform.CompareAlways,
-			Ref:       1,
-			FuncMask:  0xFFFFFFFF,
-			WriteMask: 0xFFFFFFFF,
-			SFail:     platform.StencilKeep,
-			DPFail:    platform.StencilKeep,
-			DPPass:    platform.StencilDecr,
-		})
-		dev.DrawMesh(c.ShadowMesh)
-		draws++
+		s.State.SetStencilState(volume(platform.StencilDecr))
+		for _, m := range meshes {
+			dev.DrawMesh(m)
+		}
 	}
 
+	draws, dyn := 0, 0
+	for i := range casters {
+		p := &casters[i]
+		c := p.Shadow
+		if c == nil || !shadowCasterVisible(frustum, c) {
+			continue
+		}
+		actor := mgl32.Vec3{p.Model[12], p.Model[13], p.Model[14]}
+		switch selectShadowMode(c, s.Shadows.Level, s.ShadowFrame, actor, pivot) {
+		case shadowDynamic:
+			sm := c.Silhouette
+			pos := sm.skin(p.Bones)
+			BuildShadowVolume(pos, sm.tris, lightDirLocal(p.Model, dir), ShadowExtrude, &sm.vol)
+			if len(sm.vol.Indices) == 0 {
+				continue
+			}
+			mesh := s.dynamicShadowMesh(dyn, &sm.vol, &s.shadowVerts)
+			dyn++
+			dev.SetUniformMat4(prog, "uModel", p.Model)
+			draw(mesh)
+			draws += 2
+		case shadowStatic:
+			dev.SetUniformMat4(prog, "uModel", p.Model)
+			draw(c.Volume...)
+			draws += 2 * len(c.Volume)
+		}
+	}
 	s.State.SetZBias(0)
-	// Fullscreen shadow tint quad where stencil != 0 (i.e., > 0), resetting stencil.
+	s.State.SetCullState(platform.CullBack)
+	s.State.SetColorMask(true, true, true, true)
+	if draws == 0 {
+		return 0, nil
+	}
+
 	quadProg, err := s.Shaders.Get(ShaderKey{Kind: ShaderShadowQuad})
 	if err != nil {
 		return draws, err
 	}
-	s.State.SetColorMask(true, true, true, true)
 	s.State.SetDepthState(false, false, platform.CompareAlways)
 	s.State.SetCullState(platform.CullNone)
 	s.State.SetBlendState(true, platform.BlendSrcAlpha, platform.BlendOneMinusSrcAlpha)
 	s.State.SetStencilState(platform.StencilState{
 		Enabled:   true,
-		Func:      platform.CompareLess, // D3D LESS: Ref < Stencil (0x5F1CC0)
-		Ref:       0,
+		Func:      platform.CompareLess, // D3D LESS: ref < stencil
+		Ref:       ShadowStencilRef,     // 1 << (bits-1) - count, count always 0 (0x5E3040)
 		FuncMask:  0xFFFFFFFF,
 		WriteMask: 0xFFFFFFFF,
-		SFail:     platform.StencilReplace, // pass/fail/zfail = REPLACE(ref) clears the count
+		SFail:     platform.StencilReplace,
 		DPFail:    platform.StencilReplace,
 		DPPass:    platform.StencilReplace,
 	})
 	s.State.UseProgram(quadProg)
-	dev.SetUniformVec4(quadProg, "uShadowColor", [4]float32{0, 0, 0, ShadowQuadAlpha / 255.0}) // quad alpha is a fixed 0x80 (RS 0xE, combine 0x20011)
-	_ = light
+	// The quad alpha is a fixed 0x80 in the global pass (0x5EE751/0x5EE754).
+	dev.SetUniformVec4(quadProg, "uShadowColor", [4]float32{0, 0, 0, ShadowQuadAlpha / 255.0})
 	dev.DrawMesh(s.shadowQuadMesh)
 	draws++
-
-	s.State.SetStencilState(platform.StencilState{Enabled: false})
 	return draws, nil
 }
 
@@ -1179,18 +1328,7 @@ func (s *Scene) uploadLightUniforms(prog platform.ProgramID, eye mgl32.Vec3, lig
 		light.HeightFogDens,
 	})
 
-	ptCount := len(s.PointLights)
-	if ptCount > 4 {
-		ptCount = 4
-	}
-	dev.SetUniformInt(prog, "uPointCount", int32(ptCount))
-	for i := 0; i < ptCount; i++ {
-		pl := s.PointLights[i]
-		dev.SetUniformVec3(prog, fmt.Sprintf("uPointPos[%d]", i), pl.Position)
-		dev.SetUniformVec3(prog, fmt.Sprintf("uPointColor[%d]", i), pl.Color)
-		dev.SetUniformVec3(prog, fmt.Sprintf("uPointAtt[%d]", i), pl.Att)
-		dev.SetUniformFloat(prog, fmt.Sprintf("uPointRange[%d]", i), pl.Range)
-	}
+	s.uploadPointLights(prog, s.litSector)
 
 	sc := light.Scatter
 	dev.SetUniformVec3(prog, "uBeta1PlusBeta2", sc.Beta1PlusBeta2)
@@ -1201,6 +1339,77 @@ func (s *Scene) uploadLightUniforms(prog platform.ProgramID, eye mgl32.Vec3, lig
 	dev.SetUniformVec3(prog, "uScatterTerm", sc.TermMultipliers)
 	dev.SetUniformVec3(prog, "uScatterSunColor", sc.SunColor)
 	dev.SetUniformVec3(prog, "uTerrainReflectance", sc.TerrainReflectance)
+}
+
+// pointUniformNames are the uniform names of the point light slots.
+var pointUniformNames = func() (n [MaxPointLights][4]string) {
+	for i := range n {
+		n[i] = [4]string{
+			fmt.Sprintf("uPointPos[%d]", i), fmt.Sprintf("uPointColor[%d]", i),
+			fmt.Sprintf("uPointAtt[%d]", i), fmt.Sprintf("uPointRange[%d]", i),
+		}
+	}
+	return n
+}()
+
+// uploadPointLights sets the point light slots of prog: the scene's global
+// PointLights, then the lights of sector sec (0x5F07F0 enables them for the
+// sector's draw only), up to MaxPointLights.
+func (s *Scene) uploadPointLights(prog platform.ProgramID, sec *Sector) {
+	dev := s.State.Device()
+	n := 0
+	put := func(pl PointLight) {
+		if n >= MaxPointLights {
+			return
+		}
+		nm := &pointUniformNames[n]
+		dev.SetUniformVec3(prog, nm[0], pl.Position)
+		dev.SetUniformVec3(prog, nm[1], pl.Color)
+		dev.SetUniformVec3(prog, nm[2], pl.Att)
+		dev.SetUniformFloat(prog, nm[3], pl.Range)
+		n++
+	}
+	for _, pl := range s.PointLights {
+		put(pl)
+	}
+	if sec != nil {
+		for i := range sec.Lights {
+			put(sec.Lights[i].PointLight)
+		}
+	}
+	dev.SetUniformInt(prog, "uPointCount", int32(n))
+}
+
+// SectorByName returns the scene sector called name (case-insensitive), nil
+// when there is none.
+func (s *Scene) SectorByName(name string) *Sector {
+	if s.sectorIdx == nil || len(s.sectorIdx) == 0 && len(s.Sectors) > 0 {
+		s.sectorIdx = make(map[string]*Sector, len(s.Sectors))
+		for _, sec := range s.Sectors {
+			k := strings.ToLower(sec.Name)
+			if _, ok := s.sectorIdx[k]; !ok {
+				s.sectorIdx[k] = sec
+			}
+		}
+	}
+	return s.sectorIdx[strings.ToLower(name)]
+}
+
+// SetLightGroupAtt1 writes the flicker value v into ATT1 (light +0x4C) of
+// every sector light of group id (0x4AFD60 mode 1 for each light of the
+// group); the next draw that enables the light uses it (0x5C5C00 dirty, refilled
+// by 0x5C5C30).
+func (s *Scene) SetLightGroupAtt1(id int, v float32) {
+	if id < 0 {
+		return
+	}
+	for _, sec := range s.Sectors {
+		for i := range sec.Lights {
+			if sec.Lights[i].Group == id {
+				sec.Lights[i].Att[1] = v
+			}
+		}
+	}
 }
 
 func (s *Scene) cullAndSortSectors(cam Camera, stats *FrameStats) []*Sector {
@@ -1353,6 +1562,10 @@ func (s *Scene) Close() {
 	}
 	if s.UI2D != nil {
 		s.UI2D.Destroy(dev)
+	}
+	if s.Sky.batch != nil {
+		s.Sky.batch.Destroy(dev)
+		s.Sky.batch = nil
 	}
 	if s.Shaders != nil {
 		s.Shaders.Close()

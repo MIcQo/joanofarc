@@ -171,10 +171,10 @@ func (rt *aiRuntime) afterStep(a *missionActor, dtMs int) {
 func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	plan := st.d.Plan(rt.Rand, a.pos, st.travel, a.heading)
 	mp := rt.ps.mp
-	if mp == nil || mp.stage == nil || mp.stage.Nav == nil {
+	nav := mp.playNav()
+	if nav == nil {
 		return
 	}
-	nav := mp.stage.Nav
 	if nav.FindPolygon(plan.Target[0], plan.Target[1], plan.Target[2], 0) == nil {
 		return
 	}

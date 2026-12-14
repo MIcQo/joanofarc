@@ -35,6 +35,7 @@ func TestSwitchToSwapsBodiesAndCamera(t *testing.T) {
 	h.State().Main[1] = int(ps.recno)
 
 	ps.hero = &actorPreview{unit: resources.UnitDef{Code: "JOAN_OF_ARC"}, char: switchChar(), anim: old.anim}
+	ps.pv = &stagePreview{actor: ps.hero}
 	ps.pos, ps.heading = [3]float32{10, 20, 0}, 45
 	v.act.char, v.act.anim = switchChar(), v.anim
 	v.act.unit = resources.UnitDef{Code: "LAHIRE"}
@@ -51,6 +52,9 @@ func TestSwitchToSwapsBodiesAndCamera(t *testing.T) {
 	}
 	if ps.hero.anim != v.anim || ps.hero.unit.Code != "LAHIRE" || ps.current != ps.anims["IDLE"] {
 		t.Fatal("the new hero's body and idle drive the controller")
+	}
+	if ps.pv.actor != ps.hero {
+		t.Fatal("the drawn main character (trail, shadow, blur, selection) is not the switched hero")
 	}
 	if !v.hero || v.act != nil || !slices.Contains(ps.mp.actors, a.act) {
 		t.Fatal("new hero combat entry is the controlled one")
@@ -78,7 +82,7 @@ func TestSwitchToSwapsBodiesAndCamera(t *testing.T) {
 
 	// Switching back reuses the old hero's body.
 	ps.switchTo(int(oldRec))
-	if ps.recno != oldRec || ps.hero.anim != oldAnim || old.act != nil || v.act == nil || v.act.anim != v.anim {
+	if ps.recno != oldRec || ps.hero.anim != oldAnim || ps.pv.actor != ps.hero || old.act != nil || v.act == nil || v.act.anim != v.anim {
 		t.Fatal("switch back")
 	}
 }

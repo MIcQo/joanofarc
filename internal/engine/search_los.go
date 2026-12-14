@@ -91,10 +91,10 @@ func (rt *aiRuntime) losQuads() []losQuad {
 			rt.losSet = append(rt.losSet, newLOSQuad([4][3]float32{t[0], t[1], t[3], t[2]}, nil))
 		}
 	}
-	if rt.cb == nil || rt.cb.structs == nil || ps.mp == nil || ps.mp.stage == nil || ps.mp.stage.Nav == nil {
+	nav := ps.mp.playNav()
+	if rt.cb == nil || rt.cb.structs == nil || nav == nil {
 		return rt.losSet
 	}
-	nav := ps.mp.stage.Nav
 	for _, s := range rt.cb.structs.All() {
 		if s.Proto == nil || s.Proto.Class != structure.ClassGate || s.Proto.NotBlock || s.Proto.HasBox {
 			continue

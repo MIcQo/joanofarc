@@ -177,6 +177,10 @@ type SMSNotice struct {
 	// being shown has kind 1 (0x6E6010), else 0.
 	Kind, Flag   int
 	KindFromHead bool
+	// Retext replaces the text of the line being shown instead of queueing
+	// one: 0x6298C0 on the ticker's text widget (0xA48AF0), as the stream
+	// step 0x44C800 does with "Map loaded." (SMS row 14).
+	Retext bool
 }
 
 // CutScene is the cut-scene object behind the predicates (0x6CA170 layout:

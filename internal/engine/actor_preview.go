@@ -36,6 +36,17 @@ type actorPreview struct {
 	// hidden skips the draw: the hero's render node +0x10A = 0 in the bow
 	// range mode (0x42CF20(0), first person) [C i45 sec 4].
 	hidden bool
+
+	// Render effects (render_actor_fx.go): the #S / #V shadow meshes and
+	// the frame's caster, the slot A weapon trail with its type's blur
+	// points and texture, and the weapon matrix of the last planes call.
+	shadow     *shadowAssets
+	caster     rendering.ShadowCaster
+	trail      *rendering.SlashTrail
+	weaponBlur [][3]float32
+	trailTex   string
+	weaponMat  mgl32.Mat4
+	weaponOK   bool
 }
 
 // parseActionChain splits "MOVEMENT[/COMBO]" or "POSITION/MOVEMENT/COMBO"
@@ -106,6 +117,7 @@ func (e *Engine) loadActorPreview(ss *rendering.StaticStage, opts BootOptions, p
 		}
 		ap.chain = append(ap.chain, a)
 	}
+	ap.shadow = e.weaponsFor(ss).shadow(ch.Model.Path)
 	ap.loop = len(ap.chain) == 1 && animation.LoopsForMovement(ap.chain[0].Row.Movement)
 	ap.start(0)
 
@@ -115,6 +127,8 @@ func (e *Engine) loadActorPreview(ss *rendering.StaticStage, opts BootOptions, p
 			if bone, name, ok := attachedModel(it); ok {
 				if ap.weapon = e.weaponsFor(ss).load(name); ap.weapon != nil {
 					ap.weaponBone = bone
+					ap.weaponBlur, ap.trailTex = it.BlurVertices, it.BlurTexture
+					ap.trail = rendering.NewSlashTrail(it.BlurVertices)
 				}
 			}
 		}
@@ -184,9 +198,11 @@ func (ap *actorPreview) planes(out []rendering.RenderPlane) []rendering.RenderPl
 	pose := ap.anim.Pose()
 	ap.palette = animation.Palette(pose, ap.palette)
 	out = append(out, ap.mesh.Planes("actor", ap.model, ap.palette)...)
+	ap.weaponOK = false
 	if ap.weapon != nil {
 		if m, ok := animation.Attachment(ap.char.Rig, pose, ap.weaponBone); ok {
-			out = append(out, ap.weapon.planes("weapon", ap.model.Mul4(mgl32.Mat4(m.Mat4())))...)
+			ap.weaponMat, ap.weaponOK = ap.model.Mul4(mgl32.Mat4(m.Mat4())), true
+			out = append(out, ap.weapon.planes("weapon", ap.weaponMat)...)
 		}
 	}
 	if ap.hand != nil {

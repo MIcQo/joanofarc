@@ -133,14 +133,21 @@ func TestTerrainBodySkipsI55(t *testing.T) {
 		},
 	}
 	nav := world.NewNavMesh(pfd)
-	if terrainBodySkips(nav, [3]float32{50, 50, 0}) || terrainBodySkips(nav, [3]float32{50, 50, 23}) {
+	skips := func(pos [3]float32) bool {
+		p, floor := nav.Relocate(nil, pos[0], pos[1], pos[2]) // the stored body polygon and floor
+		return terrainBodySkips(p, floor, pos)
+	}
+	if skips([3]float32{50, 50, 0}) || skips([3]float32{50, 50, 23}) {
 		t.Fatal("standing unit skipped")
 	}
-	if !terrainBodySkips(nav, [3]float32{50, 50, 24}) {
+	if !skips([3]float32{50, 50, 24}) {
 		t.Fatal("airborne unit (> 0.5 m) not skipped")
 	}
-	if !terrainBodySkips(nav, [3]float32{150, 50, 0}) {
+	if !skips([3]float32{150, 50, 0}) {
 		t.Fatal("building polygon not skipped")
+	}
+	if terrainBodySkips(nil, 0, [3]float32{150, 50, 0}) {
+		t.Fatal("off-mesh body on its floor skipped")
 	}
 }
 

@@ -12,10 +12,8 @@ import (
 // on each. Mode 1 (RANDOM_ATTENUATION) draws from the gameplay generator
 // 0xA45FA8 once per update, plus once per phase change; a group without
 // lights draws nothing. The value is the linear attenuation ATT1 (light
-// +0x4C) of every light of the group.
-//
-// [H] (i57 r57) Not visible yet: the port does not draw the stage point lights, so
-// the values feed nothing but the shared random stream.
+// +0x4C) of every light of the group: the sector point lights take it at
+// their next draw (Scene.SetLightGroupAtt1, i70 Q3).
 
 // lightGroup is one group record and its light count.
 type lightGroup struct {
@@ -48,6 +46,8 @@ func (ps *playSession) stepLightFlicker(now uint32, dtMs int) {
 		if ls[i].lights == 0 {
 			continue // 0x4B01E0 == 0: no step, no draw
 		}
-		ls[i].f.Step(now, int32(dtMs), ps.cb.rng)
+		if ls[i].f.Step(now, int32(dtMs), ps.cb.rng) && ps.pv.stage != nil {
+			ps.pv.stage.Scene.SetLightGroupAtt1(ls[i].src.ID, ls[i].f.Value)
+		}
 	}
 }

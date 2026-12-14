@@ -366,12 +366,19 @@ func TestScenePassOrderWaterStencilAndSavePreview(t *testing.T) {
 			Min:  [3]float32{0, 0, -50},
 			Max:  [3]float32{200, 200, 150},
 			Planes: []RenderPlane{
-				{Name: "wall", Type: PlaneWall, Mesh: triMesh, ShadowMesh: triMesh, Model: mgl32.Translate3D(100, 100, 0)},
+				{Name: "wall", Type: PlaneWall, Mesh: triMesh, Model: mgl32.Translate3D(100, 100, 0)},
 				{Name: "water", Type: PlaneWater, Mesh: triMesh, Model: mgl32.Translate3D(100, 100, 0)},
 				{Name: "smoke", Type: PlaneParticles, Mesh: triMesh, Transparent: true, Billboard: true, Model: mgl32.Translate3D(120, 100, 20)},
 			},
 		},
 	}
+	// One actor with a static #V volume under the stage's directional light.
+	scene.Lights.CommonLights = &resources.LightSet{ByStage: map[string][]resources.LightEntry{"Noon": {
+		{IsOn: true, StageName: "Noon", Type: resources.LightDirectional, Red: 1, Green: 1, Blue: 1, VDir: 60},
+	}}}
+	scene.ForcedLightStage = "Noon"
+	scene.Actors = []RenderPlane{{Name: "unit", Type: PlaneActor, Mesh: triMesh, Model: mgl32.Translate3D(100, 100, 0),
+		Shadow: &ShadowCaster{Volume: []platform.MeshID{triMesh}, HeightGate: ShadowHeightGate}}}
 	scene.AddOrdered(RenderPlane{Name: "late", Type: PlaneOther, Mesh: triMesh, Transparent: true, OrderKey: 5, Model: mgl32.Translate3D(110, 100, 10)})
 	scene.UI2D.DrawRect(10, 10, 200, 40, [4]float32{1, 1, 1, 0.8})
 
@@ -403,7 +410,7 @@ func TestScenePassOrderWaterStencilAndSavePreview(t *testing.T) {
 	if !stats.WaterReflected {
 		t.Fatalf("expected Water Level 2 reflection pass to run")
 	}
-	if stats.OpaqueDraws != 2 || stats.TransparentDraws != 1 || stats.OrderedDraws != 1 || stats.UI2DDraws != 1 {
+	if stats.OpaqueDraws != 2 || stats.ActorDraws != 1 || stats.TransparentDraws != 1 || stats.OrderedDraws != 1 || stats.UI2DDraws != 1 {
 		t.Fatalf("unexpected draw stats: %+v", stats)
 	}
 	// 1 shadow caster -> front + back + fullscreen shadow quad = 3 draws.

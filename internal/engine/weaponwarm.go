@@ -74,6 +74,9 @@ type weaponCache struct {
 	e  *Engine
 	ss *rendering.StaticStage
 	m  map[string]*weaponModel
+	// sh caches the #S / #V shadow meshes by unit model path
+	// (render_actor_fx.go).
+	sh map[string]*shadowAssets
 }
 
 // weaponsFor returns the weapon cache of the stage (replaced when the stage

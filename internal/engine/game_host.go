@@ -120,6 +120,7 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 		},
 	}
 	ps.cb.switchHero = func(*cunit) { ps.switchHero(0) } // 0x7C6240: the dead non-JOAN main character
+	ps.wireStreamTicker(sc, hud)                         // the deferred node stream waits for the SMS ticker (node_stream.go)
 	if hud != nil {
 		ps.onMap = func(p [3]float32) bool { return hud.minimapWindow(ps, p) }
 	}
@@ -145,8 +146,9 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 //  10. RTS returns here; 11-13 outside RTS: the task save, the squad clear
 //     and the old task restore (rebindState).
 //
-// Not modelled: the stream focus world+0x339 (+0x60) (the port streams no
-// nodes) and the direct path's DAT_00A48CE2 / DAT_00A48CE0 hotkey block.
+// Step 3 also points the camera set of the new unit's node (+0x339 -> +0x60)
+// at it (streamSwitchFocus). Not modelled: the direct path's DAT_00A48CE2 /
+// DAT_00A48CE0 hotkey block.
 func (ps *playSession) switchHero(arg int) int {
 	ps.SwitchRequests++
 	sc := ps.mp.script
@@ -176,6 +178,7 @@ func (ps *playSession) switchTo(target int) {
 	if !swapped {
 		return
 	}
+	ps.streamSwitchFocus(int32(target)) // 0x42F9C0: node +0x60 focus = the new unit
 	if ps.cam != nil {
 		// Step 8 runs only for ctl[4] == 3 (FPS): not in RTS, nor inside the
 		// RTS exit, where ctl[4] is still 4.

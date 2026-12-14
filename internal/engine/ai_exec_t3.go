@@ -116,13 +116,18 @@ func (rt *aiRuntime) moveTo(a *missionActor, goal [3]float32) bool {
 		rt.tuneMover(a)
 		rt.moveRequested(a, true) // 0x505DD0 after a path clear (path_block.go)
 	}
-	// The walker 0x52DAA0 puts a unit on a path into WALK 0x0A / RUN 0x0B
-	// (WK_DIST, i52 2); the port's walk is action 0 with a mover, so an idle
-	// request's action (setIdle) gives way and 0x508AB0 reads "not ready".
+	rt.walkStarted(a)
+	return true
+}
+
+// walkStarted is the action side of a started walk: the walker 0x52DAA0 puts
+// a unit on a path into WALK 0x0A / RUN 0x0B (WK_DIST, i52 2); the port's
+// walk is action 0 with a mover, so an idle request's action (setIdle) gives
+// way and 0x508AB0 reads "not ready".
+func (rt *aiRuntime) walkStarted(a *missionActor) {
 	if en := rt.ents[int(a.recno)]; en != nil && en.action != aiActionAttack && readyAction(en.action) {
 		en.action = aiActionIdle
 	}
-	return true
 }
 
 // local converts a world position to the stage-local frame.
@@ -188,7 +193,7 @@ func (rt *aiRuntime) slide(en *aiEnt, deg, spd float32) {
 	np[0] += float32(math.Cos(rad)) * spd
 	np[1] += float32(math.Sin(rad)) * spd
 	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
-		if nav := rt.ps.mp.stage.Nav; nav != nil {
+		if nav := rt.ps.mp.playNav(); nav != nil {
 			rt.ShiftSteps++
 			np[2] = nav.GroundHeight(np[0], np[1], np[2])
 		}

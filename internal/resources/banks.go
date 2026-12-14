@@ -2,6 +2,7 @@ package resources
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"joanofarc/internal/format/res"
@@ -37,15 +38,20 @@ type ItemDef struct {
 
 	// Remaining 0x4A0160 flags (i33 6). HasAntiPortal / AntiPortalPercentage
 	// are dead (no reader found) and kept only in Raw.
-	ItemUsage                 int  // ItemUsage: ItemUsageBoth / AI / Main (blocker filter)
-	NeedCollision             bool // projectiles hit the object
-	SkipIntersectWithItem     bool // projectiles pass through
-	CanTransparent            bool // may turn translucent instead of blocking the camera
-	ModifyCamera              bool // takes part in the pivot-to-eye ray test
-	EnlargeSceneSector        bool // grows the bounds of the sectors that hold it
-	HasPath                   int  // 0, 1 (ground click), 2 (camera track)
-	HasEmitter                bool // item effect emitter slots
-	BlurVertexCtr             int  // weapon slash-trail control point count
+	ItemUsage             int  // ItemUsage: ItemUsageBoth / AI / Main (blocker filter)
+	NeedCollision         bool // projectiles hit the object
+	SkipIntersectWithItem bool // projectiles pass through
+	CanTransparent        bool // may turn translucent instead of blocking the camera
+	ModifyCamera          bool // takes part in the pivot-to-eye ray test
+	EnlargeSceneSector    bool // grows the bounds of the sectors that hold it
+	HasPath               int  // 0, 1 (ground click), 2 (camera track)
+	HasEmitter            bool // item effect emitter slots
+	BlurVertexCtr         int  // weapon slash-trail control point count
+	// BlurVertices are the BlurVertexCtr blade points BlurVertexX/Y/Z<i>
+	// (type +0xE6 + 12*i, i33 6) in the item model's frame, and
+	// BlurTexture the BlurTextureName (type +0xC5; empty: SLASH_02).
+	BlurVertices              [][3]float32
+	BlurTexture               string
 	UsableUnit                string
 	RequiredLevel             int
 	AttachBoneName            string
@@ -196,6 +202,8 @@ func ParseItemDef(fallbackCode string, b []byte) (ItemDef, error) {
 		HasPath:                   kvInt(doc, "HasPath"),
 		HasEmitter:                kvBool(doc, "HasEmitter"),
 		BlurVertexCtr:             kvInt(doc, "BlurVertexCtr"),
+		BlurVertices:              blurVertices(doc, kvInt(doc, "BlurVertexCtr")),
+		BlurTexture:               strings.TrimSpace(kvStr(doc, "BlurTextureName")),
 		UsableUnit:                kvStr(doc, "UsableUnit"),
 		RequiredLevel:             kvInt(doc, "RequiredLevel"),
 		AttachBoneName:            kvStr(doc, "AttachBoneName"),
@@ -671,4 +679,18 @@ func kvBool(doc *text.KeyValueDoc, key string) bool {
 	}
 	low := strings.ToLower(strings.TrimSpace(v))
 	return low == "1" || low == "true" || low == "yes" || low == "y"
+}
+
+// blurVertices reads the n BlurVertexX/Y/Z<i> (1-based) points of an item
+// type (atof, so the "f" suffix of the shipped values is ignored).
+func blurVertices(doc *text.KeyValueDoc, n int) [][3]float32 {
+	if n <= 0 {
+		return nil
+	}
+	out := make([][3]float32, n)
+	for i := range out {
+		k := strconv.Itoa(i + 1)
+		out[i] = [3]float32{kvFloat32(doc, "BlurVertexX"+k), kvFloat32(doc, "BlurVertexY"+k), kvFloat32(doc, "BlurVertexZ"+k)}
+	}
+	return out
 }

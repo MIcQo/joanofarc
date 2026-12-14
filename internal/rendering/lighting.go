@@ -64,6 +64,19 @@ type ActiveLightState struct {
 	HeightFogDens float32
 	ShadowAlpha   float32 // 0.5 default (0x80) modulated by light magnitude (doc 06 §7)
 	Scatter       ScatterUniforms
+	// LightDir is the light system's direction +0x168..+0x170: the .sca
+	// stage DirectionX/Y/Z (stage +0x15C, normalised by the loader
+	// 0x4A5BF0), moved linearly toward the next stage by 0x4A7F70 without
+	// renormalising. It points the way the light travels (z < 0 by day); the
+	// moon billboard sits along it, the sun opposite (0x4A7980 / 0x4A7BA0).
+	// Zero when no scatter stage is loaded.
+	LightDir [3]float32
+	// ShadowLight is set when the stage has a directional light: the stage
+	// weather builder 0x4A5020 gives every directional (type 1) entry the
+	// cast-shadow flag +0x54, and only such lights cast the stencil shadow
+	// volumes (i70 Q1). Their direction is SunDirection reversed. Every
+	// shipped .lgt directional entry is IsOn 1.
+	ShadowLight bool
 	// scRaw are the .sca stage parameters the weather blend moves (i63 Q2):
 	// colour R, G, B, Rayleigh, Mie, Inscattering, G, DistanceModifier;
 	// scHave marks a stage that has a scatter record.
@@ -344,6 +357,7 @@ func (lc *LightController) resolveStage(name string, preferSpecial bool) (Active
 		case resources.LightDirectional:
 			st.SunColor = c
 			st.SunDirection = sunDirFromAngles(l.HDir, l.VDir)
+			st.ShadowLight = true
 		}
 	}
 
@@ -357,6 +371,10 @@ func (lc *LightController) resolveStage(name string, preferSpecial bool) (Active
 	st.ShadowAlpha = clampF32(0.25+0.35*mag, 0.15, 0.55)
 
 	if foundScatter {
+		if v := mgl32.Vec3(scatter.Direction); v.Len() > 0 {
+			v = v.Normalize()
+			st.LightDir = [3]float32{v[0], v[1], v[2]}
+		}
 		st.scHave = true
 		st.scRaw = [scRawN]float32{scatter.Red, scatter.Green, scatter.Blue, scatter.Rayleigh, scatter.Mie,
 			scatter.Inscattering, scatter.G, scatter.DistanceModifier}
@@ -520,7 +538,9 @@ func lerpLightState(a, b ActiveLightState, t float32) ActiveLightState {
 			SunDirection:       sunDir,
 			TerrainReflectance: lerp3(a.Scatter.TerrainReflectance, b.Scatter.TerrainReflectance),
 		},
-		scHave: a.scHave || b.scHave,
+		LightDir:    lerp3(a.LightDir, b.LightDir),
+		ShadowLight: a.ShadowLight || b.ShadowLight,
+		scHave:      a.scHave || b.scHave,
 	}
 	for i := range out.scRaw {
 		out.scRaw[i] = lerp1(a.scRaw[i], b.scRaw[i])

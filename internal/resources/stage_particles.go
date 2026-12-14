@@ -141,3 +141,66 @@ func LoadStageLightGroups(fsys *vfs.FS, prefix string) []StageLightGroup {
 
 // ParseParticleSystem parses one script\pscript\*.txt particle script.
 func ParseParticleSystem(b []byte) (*ParticleSystem, error) { return text.ParseParticleSystem(b) }
+
+// StageLight is one CreateLight block of a stage .stg (parser 0x49B970)
+// that names a scene sector: the light goes into that sector's list
+// (0x54E6A0, 0x5F0040). Red, Green, Blue are the colour bytes (+0x34..),
+// X, Y, Z the position in the stage frame (+0x0C..+0x14; the parser adds the
+// stage part origin, which the stage-local scene leaves out), Att ATT0..ATT2
+// (+0x48..+0x50) and Radius the range (+0x2C). Group is the light group id,
+// -1 without a Group key.
+type StageLight struct {
+	Sector           string
+	Type             int
+	Red, Green, Blue uint8
+	X, Y, Z          float32
+	Att              [3]float32
+	Radius           float32
+	Group            int
+}
+
+// LoadStageLights returns the CreateLight blocks of <prefix>.stg in file
+// order. A light whose scene_name is "Main scene" is skipped: 0x49B970 adds
+// it to the global list and deletes it again before returning (0x5EB700,
+// dis 0x49BF2A..0x49BF57). Shipped stages have 827 such blocks, all
+// light_type 3 (point) in scene_sector_N sectors.
+func LoadStageLights(fsys *vfs.FS, prefix string) []StageLight {
+	p := prefix
+	if !strings.EqualFold(path.Ext(p), ".stg") {
+		p += ".stg"
+	}
+	b, err := fsys.ReadFile(p)
+	if err != nil {
+		return nil
+	}
+	blocks, err := text.ParseCreateBlocks(b)
+	if err != nil {
+		return nil
+	}
+	var out []StageLight
+	for i := range blocks {
+		blk := &blocks[i]
+		if !strings.EqualFold(blk.Kind, "CreateLight") {
+			continue
+		}
+		str, f, n := blockGetter(blk)
+		sec := str("scene_name")
+		if sec == "" || sec == "Main scene" {
+			continue
+		}
+		l := StageLight{
+			Sector: sec,
+			Type:   n("light_type"),
+			Red:    uint8(n("Red")), Green: uint8(n("Green")), Blue: uint8(n("Blue")),
+			X: f("X"), Y: f("Y"), Z: f("Z"),
+			Att:    [3]float32{f("ATT0"), f("ATT1"), f("ATT2")},
+			Radius: f("Radius"),
+			Group:  -1,
+		}
+		if g, err := strconv.Atoi(str("Group")); err == nil && g >= 0 {
+			l.Group = g
+		}
+		out = append(out, l)
+	}
+	return out
+}

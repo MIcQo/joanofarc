@@ -46,6 +46,12 @@ type missionActor struct {
 	// weapons are the rigid item meshes (item.res ModelName .SMO) attached to
 	// bones of the rig, drawn with the bone pose.
 	weapons []unitWeapon
+	// trails are the weapon slash trails, one per weapons entry (nil when
+	// the type has fewer than two blur points); shadow the model's #S / #V
+	// meshes and caster this frame's shadow caster (render_actor_fx.go).
+	trails []*rendering.SlashTrail
+	shadow *shadowAssets
+	caster rendering.ShadowCaster
 	// hand is the shot arrow in the hand (slot A during a shot, 0x7C7AB0;
 	// hero_shot_swap.go), nil when none.
 	hand *unitWeapon
@@ -84,10 +90,10 @@ type missionActor struct {
 // Q1], so mid-frame readers see the stored polygon like the original's
 // readers of +0x20E.
 func (mp *missionPreview) bodyPolygon(a *missionActor) *world.NavPoly {
-	if mp == nil || mp.stage == nil || mp.stage.Nav == nil {
+	nav := mp.playNav()
+	if nav == nil {
 		return nil
 	}
-	nav := mp.stage.Nav
 	if !a.bodySeeded || a.bodyNav != nav {
 		a.bodyPoly, a.bodyFloor = nil, 0
 		if p := nav.GlobalPolygon(a.pos[0], a.pos[1], a.pos[2]); p != nil {
@@ -96,6 +102,39 @@ func (mp *missionPreview) bodyPolygon(a *missionActor) *world.NavPoly {
 		a.bodySeeded, a.bodyNav, a.bodyAt = true, nav, a.pos
 	}
 	return a.bodyPoly
+}
+
+// playNav is the walk mesh of the stage in play while its world node is
+// loaded (+0x43 != 0): an unloaded node's mesh record is removed (0x6AD450)
+// and the global search 0x6AAE70 no longer finds it. nil without a stage or
+// mesh.
+func (mp *missionPreview) playNav() *world.NavMesh {
+	if mp == nil || mp.stage == nil {
+		return nil
+	}
+	if mp.stream != nil && !mp.stream.loaded(mp.stage) {
+		return nil
+	}
+	return mp.stage.Nav
+}
+
+// worldPoint converts a point of the stage in play to world coordinates.
+func (mp *missionPreview) worldPoint(p [3]float32) [3]float32 {
+	return [3]float32{p[0] + mp.stage.Origin[0], p[1] + mp.stage.Origin[1], p[2]}
+}
+
+// clearBodiesOn is 0x6AD450 for the mesh nav on the actors: every body
+// whose mesh record (+0x212) is nav loses it and its polygon (+0x20E); the
+// next read places it again (bodyPolygon, 0x6ADFD0 with poly == 0).
+func (mp *missionPreview) clearBodiesOn(nav *world.NavMesh) {
+	if mp == nil || nav == nil {
+		return
+	}
+	for _, a := range mp.actors {
+		if a.bodyNav == nav {
+			a.bodyPoly, a.bodyNav, a.bodyFloor, a.bodySeeded = nil, nil, 0, false
+		}
+	}
 }
 
 // setPosGate is the body side of a position set 0x4FEDF0 -> 0x6AEE40 at the
@@ -112,9 +151,10 @@ func (mp *missionPreview) bodyPolygon(a *missionActor) *world.NavPoly {
 // 2..4 unless the action is a move / fight action, and the state field
 // (+0x22) is not identified. [PORT] 0x68DE40 (building collision) is not
 // ported and passes. Units without an actor (not on the stage) and the
-// played hero (no stored polygon, physics/drive.go) are not gated.
+// played hero (its polygon lives in its combat unit, playSession.heroBody)
+// are not gated.
 func (mp *missionPreview) setPosGate(recno int32, x, y, z float32) bool {
-	if mp.stage == nil || mp.stage.Nav == nil {
+	if mp.playNav() == nil {
 		return true
 	}
 	a := mp.actorByRecno(recno)
@@ -143,11 +183,11 @@ func (mp *missionPreview) setPosGate(recno int32, x, y, z float32) bool {
 // vehicle bodies (types 6/7, 9-0x11, 0x13), which the original checks every
 // substep, take the same frame-end cadence here.
 func (mp *missionPreview) relocateBody(a *missionActor) {
-	if mp == nil || mp.stage == nil || mp.stage.Nav == nil {
+	nav := mp.playNav()
+	if nav == nil {
 		return
 	}
 	mp.bodyPolygon(a) // seed
-	nav := mp.stage.Nav
 	moved := int32(a.pos[0]) != int32(a.bodyAt[0]) || int32(a.pos[1]) != int32(a.bodyAt[1]) || int32(a.pos[2]) != int32(a.bodyAt[2])
 	if moved || a.bodyPoly == nil {
 		a.bodyPoly, a.bodyFloor = nav.Relocate(a.bodyPoly, a.pos[0], a.pos[1], a.pos[2])
@@ -179,6 +219,10 @@ type unitWeapon struct {
 	// slotB: the item sits in hand slot B (+0x1BF: shield or bow), else in
 	// slot A (+0x1BD: the primary weapon) [C i43].
 	slotB bool
+	// blur / blurTex are the item type's slash trail points and texture
+	// (BlurVertexCtr points, BlurTextureName).
+	blur    [][3]float32
+	blurTex string
 }
 
 // loadUnitWeapons uploads the default equipment of def: primary weapon and
@@ -200,7 +244,7 @@ func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.Item
 			continue
 		}
 		if wm := cache.load(name); wm != nil {
-			out = append(out, unitWeapon{mesh: wm, bone: bone, slotB: key != "pweaponid"})
+			out = append(out, unitWeapon{mesh: wm, bone: bone, slotB: key != "pweaponid", blur: it.BlurVertices, blurTex: it.BlurTexture})
 		}
 	}
 	return out
@@ -215,11 +259,18 @@ func (a *missionActor) place() {
 // from their .uni files on the rendered stage, plus an optional -actor that
 // walks a path-found route (-walk-to).
 type missionPreview struct {
+	// fx is the frame's actor effect context (render_actor_fx.go), nil
+	// outside a stage preview refresh.
+	fx *actorFX
 	// music is the STD.SET MUSIC table (the headless directors read it,
 	// audio_play.go).
-	music  []resources.MusicRow
-	world  *world.World
-	stage  *world.Stage
+	music []resources.MusicRow
+	world *world.World
+	stage *world.Stage
+	// stream is the node stream state of the world (node_stream.go); nil
+	// without a play session, where the stage in play counts as the only
+	// loaded node.
+	stream *nodeStream
 	ents   *entities.WorldEntities
 	actors []*missionActor
 	env    *world.Environment
@@ -277,6 +328,7 @@ type walker struct {
 
 type unitAssets struct {
 	weapons []unitWeapon
+	shadow  *shadowAssets
 	def     resources.UnitDef
 	char    *animation.Character
 	mesh    *rendering.SkinnedMesh
@@ -389,6 +441,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 				} else {
 					ua.mesh = rendering.UploadSkinnedModel(ss.Scene.State.Device(), ss.Scene, ua.char.Model, ss.ResolveTexture)
 					ua.weapons = loadUnitWeapons(e, ss, items, def)
+					ua.shadow = e.weaponsFor(ss).shadow(ua.char.Model.Path)
 				}
 			}
 		}
@@ -415,6 +468,8 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 			char:    ua.char,
 			mesh:    ua.mesh,
 			weapons: ua.weapons,
+			trails:  newTrails(ua.weapons),
+			shadow:  ua.shadow,
 			anim:    animation.NewAnimator(ua.char.Rig),
 			pos:     [3]float32{lx, ly, u.Z},
 			heading: u.Heading,
@@ -563,7 +618,13 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 		body := len(out) - first
 		a.mats = a.anim.MaterialColours(a.mats) // 0x5B5E40 material tracks [C i65 3]
 		applyMaterialColours(out[first:first+body], a.mats)
-		out = a.appendWeapons(out, pose, ownHandAHidden(mp.ents, a.recno))
+		if a.shadow != nil && body > 0 {
+			if rad, ok := a.actorRadius(); ok {
+				out[first].Shadow = a.shadow.fill(&a.caster, a.model, rad, false, shadowGate(mp.bodyPolygon(a)))
+			}
+		}
+		out = a.appendWeapons(out, pose, ownHandAHidden(mp.ents, a.recno), mp.fx)
+		mp.fx.setSector(out[first:], a.recno)
 		if mp.ghost != nil {
 			if on, ghosted := mp.ghost(int(a.recno)); ghosted {
 				applyGhost(out[first:], body, on)
@@ -592,7 +653,7 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 // appendWeapons adds the attached weapon planes at the bone pose (the
 // actor's current Animator.Pose). hideA leaves out the unit's own slot A
 // weapon (crew_weapons.go ownHandAHidden).
-func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animation.Affine, hideA bool) []rendering.RenderPlane {
+func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animation.Affine, hideA bool, fx *actorFX) []rendering.RenderPlane {
 	ws := a.weapons
 	if a.hand != nil {
 		ws = append(ws[:len(ws):len(ws)], *a.hand)
@@ -605,7 +666,11 @@ func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animati
 			continue
 		}
 		if m, ok := animation.Attachment(a.char.Rig, pose, w.bone); ok {
-			out = w.mesh.appendPlanes(out, "weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))
+			wm := a.model.Mul4(mgl32.Mat4(m.Mat4()))
+			out = w.mesh.appendPlanes(out, "weapon", wm)
+			if i < len(a.trails) {
+				out = fx.trailPlane(out, a.trails[i], wm, w.blurTex)
+			}
 		}
 	}
 	return out
@@ -719,8 +784,30 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 // orderPath starts actor a on the node list pts (the tail of orderMove, also
 // the issue of a share-mode path copy, 0x6AC050).
 func (mp *missionPreview) orderPath(a *missionActor, pts [][3]float32) bool {
+	return mp.startPath(a, pts, physics.PathLength3D(pts))
+}
+
+// orderList starts actor a on a planned list: start is the list header
+// (index 0, +0x1D) and nodes are indices 1..count in walk order. The mover
+// walks the nodes from the unit's position and records start as the list
+// start; the walk length that picks the gait (+0x40E) sums |node(i-1) -
+// node(i)| for i = 1..count from the header, as 0x505DD0 does [C i56].
+func (mp *missionPreview) orderList(a *missionActor, start [3]float32, nodes [][3]float32) bool {
+	if len(nodes) == 0 {
+		return false
+	}
+	length := physics.PathLength3D(append([][3]float32{start}, nodes...))
+	if !mp.startPath(a, append([][3]float32{a.pos}, nodes...), length) {
+		return false
+	}
+	a.mover.SetPlanStart(start)
+	return true
+}
+
+// startPath is orderPath with the walk length that picks the gait.
+func (mp *missionPreview) startPath(a *missionActor, pts [][3]float32, length float32) bool {
 	gait, clip := physics.Run, a.run
-	if mp.walkGait != nil && mp.walkGait(a, physics.PathLength3D(pts)) {
+	if mp.walkGait != nil && mp.walkGait(a, length) {
 		if w := clipFor(a, animation.ActionKey{Movement: "WALK"}); w != nil {
 			gait, clip = physics.Walk, w
 		}

@@ -64,6 +64,7 @@ type sceneCell struct {
 	member [6]float32 // sector +0x20
 	bounds [6]float32 // sector +8
 	stage  int        // index of the owning stage (node)
+	name   string     // scene_id (CreateLight scene_name)
 }
 
 // sceneCells is the scene sector list with its query tree.
@@ -218,7 +219,7 @@ func buildSceneCells(vf *vfs.FS, w *world.World) *sceneCells {
 		objs, _ := resources.LoadStageObjects(vf, rel)
 		ox, oy := float32(int32(st.Origin[0])), float32(int32(st.Origin[1]))
 		add := func(c resources.StageSceneCell) {
-			n := sceneCell{member: c.Member, bounds: c.Bounds, stage: si}
+			n := sceneCell{member: c.Member, bounds: c.Bounds, stage: si, name: c.Name}
 			for _, a := range [2]int{0, 3} {
 				n.bounds[a] += ox
 				n.bounds[a+1] += oy

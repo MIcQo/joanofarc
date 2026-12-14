@@ -175,7 +175,7 @@ func ParseSTG(b []byte) (*Stage, error) {
 			var sec SceneSector
 			for _, kv := range blk.items {
 				switch strings.ToLower(kv[0]) {
-				case "name", "sectorname":
+				case "name", "sectorname", "scene_id":
 					sec.Name = kv[1]
 				case "index_x":
 					sec.IndexX = parseIntStr(kv[1])

@@ -231,7 +231,10 @@ func (e *Engine) newAIRuntime(ps *playSession) *aiRuntime {
 			}
 		}
 	}
-	ps.mp.onAction = func(a *missionActor, act *animation.Action) { ps.mirrorAction(int(a.recno), act) }
+	ps.mp.onAction = func(a *missionActor, act *animation.Action) {
+		ps.mirrorAction(int(a.recno), act)
+		ps.startSlash(a.recno, act) // 0x501190 -> 0x687500 (render_actor_fx.go)
+	}
 	ps.mp.simRand, ps.mp.isMain = rt.Rand, ps.isMain
 	rt.handModel = func(name string) *weaponModel { // shot arrow models (hero_shot_swap.go)
 		if ps.pv == nil || ps.pv.stage == nil {
@@ -1043,6 +1046,7 @@ func (rt *aiRuntime) playClipOpts(en *aiEnt, act *animation.Action, loop, pin bo
 	en.act.anim.Play(act.Library, act.Clip, clipStart(en.act.anim, act, loop, pin, rt.Rand, rt.ps.isMain(en.act.recno)))
 	en.Effects = effectsOf(act)
 	rt.ps.fx().clipEffects(en.act, en.Effects, loop) // 0x5ABE30 effect list (particles.go)
+	rt.ps.startSlash(en.act.recno, act)              // 0x501190 -> 0x687500 (render_actor_fx.go)
 	rt.ps.audio.actionSounds(en.rec, en.act.pos, act, false)
 }
 
@@ -1296,7 +1300,7 @@ func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 	// is knocked back, and the executor 0x4BF780 has no mesh test [C i69 Q1];
 	// its polygon is re-derived at frame end (relocateBody).
 	rt.ShiftSteps++
-	if nav := rt.ps.mp.stage.Nav; nav != nil {
+	if nav := rt.ps.mp.playNav(); nav != nil {
 		np[2] = nav.GroundHeight(np[0], np[1], np[2])
 	}
 	a.pos = np

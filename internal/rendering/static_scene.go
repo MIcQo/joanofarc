@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"log/slog"
 	"math"
 	"os"
 	"path"
@@ -179,6 +180,15 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 		}
 	}
 
+	// Texture effects (texteff.res, loader 0x4DEB70): the cloud layers' scroll
+	// and the object models' effects. The original opens the file without an
+	// absence check, so a load failure is reported.
+	texEff, err := resources.LoadTexEffects(fsys)
+	if err != nil {
+		slog.Warn("rendering: texteff.res not loaded", "err", err)
+	}
+	scene.CloudFX = cloudEffects(texEff)
+
 	// 4. Sky mesh + 2 scrolling cloud layers from .day.
 	if sched := scene.Lights.Schedule; sched != nil {
 		if sched.CloudTexture1 != "" {
@@ -191,6 +201,32 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 			if smo, _, err := resources.LoadSMO(fsys, sched.SkyMesh); err == nil {
 				planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), PlaneOther, resolveTex)
 				scene.SkyMeshes = append(scene.SkyMeshes, planes...)
+			}
+		}
+	}
+
+	// 4b. Moon billboard and sun flare art (0x4A7980 "moon01"; 0x6628A0
+	// LFLARE sprites of the "lflare" atlas).
+	// RS 4 addresses stage 0 with CLAMP.
+	if dec, _, err := texLoader.Load("moon01", "texture/misc", "TEXTURE"); err == nil {
+		scene.Sky.MoonTex = UploadTexture(dev, dec, true, false)
+		scene.TrackTexture(scene.Sky.MoonTex)
+	}
+	if set, err := resources.LoadInterfacSet(fsys); err == nil {
+		sprites := map[string]FlareSprite{}
+		atlas := ""
+		for _, e := range SunFlareElements {
+			if row, ok := set.Sprite("LFLARE", e.Sprite); ok {
+				sprites[e.Sprite] = FlareSprite{SX1: row.SrcX1, SY1: row.SrcY1, SX2: row.SrcX2, SY2: row.SrcY2}
+				atlas = row.Texture
+			}
+		}
+		if atlas != "" {
+			if dec, _, err := texLoader.Load(atlas, "texture/misc", "TEXTURE"); err == nil {
+				id := UploadTexture(dev, dec, true, false)
+				scene.TrackTexture(id)
+				scene.Sky.FlareTex, scene.Sky.FlareW, scene.Sky.FlareH = id, dec.Width, dec.Height
+				scene.Sky.FlareSprites = sprites
 			}
 		}
 	}
@@ -240,6 +276,23 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 				Max:  scene.Terrain.Max,
 			})
 		}
+
+		// Stage point lights: each CreateLight joins the list of the sector it
+		// names and lights only that sector's draw (i70 Q3).
+		for _, l := range resources.LoadStageLights(fsys, prefix) {
+			if l.Type != stageLightPoint {
+				continue
+			}
+			if sec := scene.SectorByName(l.Sector); sec != nil {
+				sec.Lights = append(sec.Lights, SectorLight{
+					PointLight: BMPointLight([3]float32{l.X, l.Y, l.Z}, l.Red, l.Green, l.Blue, 1.0, l.Att, l.Radius),
+					Group:      l.Group,
+				})
+			}
+		}
+
+		// Texture effects (texEff above) of the object models: matched by
+		// model file name in the model loader 0x4B0F40.
 
 		// Cache uploaded SMO submeshes by normalized filename so repeated props share GPU VBOs.
 		type cachedSMO struct {
@@ -297,6 +350,7 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 				for i := range planes {
 					planes[i].Cull[3] = smoObjectRadius(smo, i)
 				}
+				applyTexEffect(planes, smo, texEff, fileRef, resolveTex)
 				entry = &cachedSMO{planes: planes, radius: smo.Sphere[3]}
 				smoCache[cacheKey] = entry
 			}
@@ -340,6 +394,10 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 
 	return ss, nil
 }
+
+// stageLightPoint is the CreateLight light_type of a point light (the
+// only type the shipped stages use; 0x5C5C30 maps it to D3DLIGHT_POINT).
+const stageLightPoint = 3
 
 // DefaultPose returns a sensible starting camera pose for the stage: the first
 // keyframe of the first .cm camera track if present, otherwise an elevated
@@ -498,6 +556,49 @@ func uploadSMOPlanes(
 		})
 	}
 	return planes
+}
+
+// applyTexEffect is the texture-effect pass of the model loader 0x4B0F40
+// for one .SMO: the model table name (the file name without directory and
+// extension; 0x5AFDD0 appends ".SMO") is looked up in texteff.res
+// (0x4DFF70, _stricmp on ModelName); for every model material k (1-based,
+// one per .SMO object) the first of the effect's six blocks with MaterialID
+// k replaces the material: its stage textures are loaded from the block's
+// first LayerTextureName (+0x3C1 + 0x84*block, the same name for every
+// layer), flags |= 0x100 (alpha reference 4) and combine = id | 0x01000000
+// | block << 16. Stage 0 of the block then drives the plane's texture
+// matrix (0x5FA360). planes are uploadSMOPlanes' planes of smo.
+func applyTexEffect(planes []RenderPlane, smo *resources.SMO, te *resources.TexEffects, file string,
+	resolveTex func(name string, extraDirs ...string) platform.TextureID) {
+	base := path.Base(strings.ReplaceAll(file, "\\", "/"))
+	base = strings.TrimSuffix(base, path.Ext(base))
+	id := te.Lookup(base)
+	if id == 0 {
+		return
+	}
+	eff := te.ByID(id)
+	pi := 0
+	for oi := range smo.Objects {
+		obj := &smo.Objects[oi]
+		if len(obj.Vertices) == 0 || len(obj.Triangles) == 0 {
+			continue // uploadSMOPlanes made no plane for it
+		}
+		p := &planes[pi]
+		pi++
+		j, ok := eff.Material(oi + 1)
+		if !ok || len(eff.Materials[j].Layers) == 0 {
+			continue
+		}
+		blk := &eff.Materials[j]
+		if resolveTex != nil {
+			if t := resolveTex(blk.Layers[0].Texture, "TEXTURE", "TEXTURE/OBJECT", "TEXTURE/ITEM", "model", "Object"); t != 0 {
+				p.Tex0 = t
+			}
+		}
+		p.AlphaRef = AlphaRef(FlagSoftAlpha)
+		p.Combine = CombineTexEffectBase | uint32(id) | uint32(j)<<16
+		p.TexLayer = &blk.Layers[0]
+	}
 }
 
 func classifyPropType(kind, file string) PlaneType {

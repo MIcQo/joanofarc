@@ -15,9 +15,9 @@ func TestParseStageSceneCells(t *testing.T) {
 		t.Fatalf("parse: %v, %d cells", err, len(cells))
 	}
 	want := []StageSceneCell{
-		{Member: [6]float32{0, 2048, -1000, 1024, 3072, 2000}, Bounds: [6]float32{-128, 1920, -1000, 1152, 3200, 2000}},
+		{Name: "a", Member: [6]float32{0, 2048, -1000, 1024, 3072, 2000}, Bounds: [6]float32{-128, 1920, -1000, 1152, 3200, 2000}},
 		{Water: true, Bounds: [6]float32{75.5, 190, 7.25, 125.5, 210, 7.25}, Objects: 1},
-		{Member: [6]float32{1024, 0, -1000, 2048, 1024, 2000}, Bounds: [6]float32{896, -128, -1000, 2176, 1152, 2000}, Objects: 2},
+		{Name: "b", Member: [6]float32{1024, 0, -1000, 2048, 1024, 2000}, Bounds: [6]float32{896, -128, -1000, 2176, 1152, 2000}, Objects: 2},
 	}
 	for i := range want {
 		if cells[i] != want[i] {

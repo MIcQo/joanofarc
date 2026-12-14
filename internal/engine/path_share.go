@@ -80,30 +80,39 @@ func (rt *aiRuntime) stageLoaded() bool {
 	return rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil
 }
 
-// sectorOf is the world node of a unit (unit +0x339) [C i67 Q1]. The original
-// keeps the last node of a unit that leaves every node box (sticky), so it is
-// nil only for a unit never linked. The port has one loaded stage, so every
-// unit with a body is on mp.stage [S].
+// sectorOf is the world node of a unit (unit +0x339) [C i67 Q1]: the node
+// lookup 0x54A2C0 of the position commit 0x4FEE60 at the unit's world point
+// (nodeStream.nodeAt; the commit itself is nodeStream.link in streamFrame). The original keeps the last node of a unit that leaves
+// every node box (sticky), so it is nil only for a unit never linked. Without
+// a node stream (no play session world) every unit with a body is on the
+// stage in play.
 func (rt *aiRuntime) sectorOf(en *aiEnt) *world.Stage {
 	if !rt.stageLoaded() || en.act == nil {
 		return nil
 	}
-	return rt.ps.mp.stage
+	mp := rt.ps.mp
+	if mp.stream == nil {
+		return mp.stage
+	}
+	// A read of +0x339: the lookup without the relink, which only the
+	// position commit (streamFrame) performs.
+	if n := mp.stream.nodeAt(en.act.recno, mp.worldPoint(en.act.pos)); n != nil {
+		return n.stage
+	}
+	return nil
 }
 
 // shareOwnMesh is the sector gate of the 0x6AC050 branch [C i67 Q1]: the
-// unit's node is loaded (stream state +0x43 == 1) and the goal lies inside its
-// box, inclusive on both ends and 3-D (z fixed at -5000..+5000, 0x60D5F0).
-// Port: loaded <=> stage == mp.stage, the stage-local box is 0..Size [S]. With
-// no stage (tests, no mission) the gate is false and the request plans to the
-// goal [H].
+// unit's node is loaded (stream state +0x43 == 1, nodeLoaded) and the goal
+// lies inside its box, inclusive on both ends and 3-D (z fixed at
+// -5000..+5000, 0x60D5F0, nodeBoxHas). Without a stage (tests, no mission)
+// there is no node and the gate is false.
 func (rt *aiRuntime) shareOwnMesh(en *aiEnt, goal [3]float32) bool {
 	n := rt.sectorOf(en)
-	if n == nil || n != rt.ps.mp.stage {
+	if !rt.nodeLoaded(n) {
 		return false
 	}
-	return goal[0] >= 0 && goal[0] <= n.Size[0] && goal[1] >= 0 && goal[1] <= n.Size[1] &&
-		goal[2] >= -5000 && goal[2] <= 5000
+	return nodeBoxHas(n, rt.ps.mp.worldPoint(goal))
 }
 
 // pathRequest is 0x505DD0 for the executor of order o: in share mode toward
@@ -138,10 +147,14 @@ func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan
 				rt.moveRequested(en.act, true) // the +0x3F2 detour flag reset; wait +0x3F6 = +0x3FA (l.453)
 			}
 			var st ai.PathStatus
-			if rt.shareOwnMesh(en, sg) && !rt.onTrack(en) {
+			switch {
+			case rt.shareOwnMesh(en, sg) && !rt.onTrack(en):
 				st = rt.copyShare(en, o.Issuer)
-			} else {
-				st = rt.plan(en, sg)
+			case rt.sectorOf(en) != nil && !rt.ps.mp.bodyOff(en.act):
+				// Step 7: the coarse plan, status 2 - (n != 0) (path_coarse.go).
+				st = rt.coarsePlan(en, sg)
+			default:
+				st = rt.plan(en, sg) // no stage (tests) or body off (+0x3B8)
 			}
 			rt.standAfterClear(en, dropped)
 			return st
@@ -154,8 +167,12 @@ func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan
 }
 
 // plan issues the walk to goal: PathReady when a route runs, PathNoRoute when
-// the planner found none.
+// the planner found none. A goal outside the unit's node box or on an
+// unloaded node takes the coarse plan (wantsCoarse, path_coarse.go).
 func (rt *aiRuntime) plan(en *aiEnt, goal [3]float32) ai.PathStatus {
+	if rt.wantsCoarse(en, goal) {
+		return rt.coarsePlan(en, goal)
+	}
 	if !rt.moveTo(en.act, goal) {
 		return ai.PathNoRoute
 	}
@@ -207,7 +224,7 @@ func (rt *aiRuntime) onMesh(en *aiEnt) bool {
 	if rt.ps == nil || rt.ps.mp == nil || rt.ps.mp.stage == nil || rt.ps.mp.stage.Nav == nil {
 		return true
 	}
-	if rt.sectorOf(en) != rt.ps.mp.stage { // node unloaded: polygon cleared
+	if !rt.nodeLoaded(rt.sectorOf(en)) { // node unloaded: polygon cleared
 		return false
 	}
 	return rt.ps.mp.bodyPolygon(en.act) != nil
@@ -248,8 +265,8 @@ func (rt *aiRuntime) trackRouteRuns(en *aiEnt) bool {
 // 0x66CB40 runs on (x/32, y/32, 0), its header is the truncated start, and
 // 0x66FAA0(32, 1) / 0x66FA00(16, 16, 0) scale and shift it, so the list
 // start is (32*trunc(x/32)+16, 32*trunc(y/32)+16, 0) in world coordinates
-// for the unit position at plan time [C i69 Q4]. Not wired: the port has no
-// coarse (/32 grid) planner yet; convert to stage-local when one exists.
+// for the unit position at plan time [C i69 Q4]. It is the header of the
+// coarse list (coarseList, path_coarse.go); the mover keeps it stage-local.
 func leggedPlanStart(wx, wy float32) [3]float32 {
 	return [3]float32{float32(32*int32(wx/32) + 16), float32(32*int32(wy/32) + 16), 0}
 }
@@ -283,8 +300,9 @@ func (rt *aiRuntime) copyShare(en *aiEnt, guide int) ai.PathStatus {
 	var nav *world.NavMesh
 	var poly *world.NavPoly
 	if rt.stageLoaded() {
-		nav = rt.ps.mp.stage.Nav
-		poly = rt.ps.mp.bodyPolygon(en.act)
+		if nav = rt.ps.mp.playNav(); nav != nil {
+			poly = rt.ps.mp.bodyPolygon(en.act)
+		}
 	}
 	pts := copyGuidePath(nav, poly, u, gp, nodes)
 	if len(pts) < 2 || rt.ps == nil || rt.ps.mp == nil || !rt.ps.mp.orderPath(en.act, pts[1:]) {

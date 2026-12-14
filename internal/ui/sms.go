@@ -182,6 +182,21 @@ func (t *SMSTicker) HeadKind() int {
 	return t.Nodes[0].Kind
 }
 
+// Holding reports the state +0x176 == 3 (DAT_00A48C5E for the mission
+// ticker 0xA48AE8): the shown line has slid in and is held.
+func (t *SMSTicker) Holding() bool {
+	return len(t.Nodes) > 0 && t.started && t.state == smsHold
+}
+
+// SetHeadText is 0x6298C0 on the text widget W1: the shown line takes text;
+// the measured width (+0x180) and the state are kept. Nothing happens on an
+// empty queue.
+func (t *SMSTicker) SetHeadText(text string) {
+	if len(t.Nodes) > 0 {
+		t.Nodes[0].Text = text
+	}
+}
+
 // Head is the line currently shown, "" when empty.
 func (t *SMSTicker) Head() string {
 	if len(t.Nodes) == 0 {
