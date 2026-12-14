@@ -17,6 +17,7 @@ import (
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/savecompat"
+	"joanofarc/internal/ui"
 	"joanofarc/internal/world"
 )
 
@@ -543,9 +544,9 @@ func (ps *playSession) tick(dtMs int) {
 	f := ps.sampler.Tick()
 	ps.mm.zoomKey(&f, ps.rts.Active, ps.audio.playCode) // 0x70EB20, action 0x2D
 	if f.IsPressed(input.ActCloseMessage) {
-		ps.attn.dismiss() // 0x49AB70, action 0x2B (nits.go)
+		ps.attn.dismiss() // 0x49AB70, action 0x2B (attention.go)
 	}
-	ps.attn.update(dtMs, ps.attentionVoice, ps.playAttentionVoice) // 0x46E8D0 -> 0x4ACE90
+	ps.attn.update(uint32(ps.mm.clock), dtMs, ui.Default.H, ps.attnHooks()) // 0x46E8D0 -> 0x4ACE90 (attention.go)
 	// 0x42E1A0 action 0x2E (IN GAME OBJECTIVE): the banner key, logged for the
 	// section 17 replay (ObjectiveList.Key) [C i63 Q3.4]. [H] of the usual
 	// hotkey gates only the cut-scene lock is applied.

@@ -18,7 +18,7 @@ func TestSubViewPass(t *testing.T) {
 	s := NewScene(dev)
 	defer s.Close()
 	s.FogMode = FogLinear
-	world := []PointLight{{Radius: 5}}
+	world := []PointLight{{Att: [3]float32{1, 0, 0}, Range: 5}}
 	s.PointLights = world
 	s.SubViews = []SubView{{
 		X1: 0x68, Y1: 0xC5, X2: 0x1BB, Y2: 0x22C,

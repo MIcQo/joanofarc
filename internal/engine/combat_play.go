@@ -227,7 +227,8 @@ type cunit struct {
 	bodyPlaced bool
 	bodyNav    *world.NavMesh
 	bodyPoly   *world.NavPoly
-	bodyEpoch  uint32 // combatSim.bodyEpoch at the placement
+	bodyFloor  float32 // +0x218: the floor of bodyPoly at the relocation
+	bodyEpoch  uint32  // combatSim.bodyEpoch at the placement
 	// ghost is the translucent mode of a mount after H_DROP (+0x1EC), until
 	// ghostAt (+0x1ED) and a free place; ghosted stays set once it has been
 	// (unit_ghost.go).

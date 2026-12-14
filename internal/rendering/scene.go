@@ -184,11 +184,32 @@ type ShadowOptions struct {
 	Level int // 0 = off, 1 = blob/simple, 2-3 = z-pass stencil shadow volumes
 }
 
-// PointLight is a dynamic point light submitted for the current frame.
+// PointLight is a D3D fixed-function point light submitted for the current
+// frame: the D3DLIGHT8 that 0x5C5C30 fills for a light of type 3 (point,
+// D3DLIGHT_POINT 1). Color is the diffuse colour, Att the attenuation
+// factors dvAttenuation0..2 (light +0x48, +0x4C, +0x50) and Range dvRange
+// (light +0x2C, the CreateLight "Radius" key). The fragment shader applies the
+// D3D point attenuation 1 / (a0 + a1*d + a2*d*d) within Range, 0 beyond it.
 type PointLight struct {
 	Position [3]float32
 	Color    [3]float32
-	Radius   float32
+	Att      [3]float32
+	Range    float32
+}
+
+// BMPointLight is the PointLight of one point CreateLight record of a .BM
+// scene (0x731B00): position X, Y, Z (+0x0C..+0x14), the Red, Green, Blue
+// bytes (+0x34..+0x36) scaled by 1/255 and the light intensity (+0x30, 1.0
+// from the ctor 0x5C58A0; 0x5E9130), ATT0..ATT2 (+0x48..+0x50) and Radius
+// (+0x2C) as the D3D range, all copied unchanged by 0x5C5C30.
+func BMPointLight(pos [3]float32, red, green, blue uint8, intensity float32, att [3]float32, radius float32) PointLight {
+	k := intensity * (1.0 / 255.0)
+	return PointLight{
+		Position: pos,
+		Color:    [3]float32{float32(red) * k, float32(green) * k, float32(blue) * k},
+		Att:      att,
+		Range:    radius,
+	}
 }
 
 // FrameStats summarizes one RenderFrame execution for diagnostics and tests.
@@ -1167,7 +1188,8 @@ func (s *Scene) uploadLightUniforms(prog platform.ProgramID, eye mgl32.Vec3, lig
 		pl := s.PointLights[i]
 		dev.SetUniformVec3(prog, fmt.Sprintf("uPointPos[%d]", i), pl.Position)
 		dev.SetUniformVec3(prog, fmt.Sprintf("uPointColor[%d]", i), pl.Color)
-		dev.SetUniformFloat(prog, fmt.Sprintf("uPointRadius[%d]", i), pl.Radius)
+		dev.SetUniformVec3(prog, fmt.Sprintf("uPointAtt[%d]", i), pl.Att)
+		dev.SetUniformFloat(prog, fmt.Sprintf("uPointRange[%d]", i), pl.Range)
 	}
 
 	sc := light.Scatter

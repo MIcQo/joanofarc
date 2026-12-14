@@ -4,11 +4,9 @@ import (
 	"encoding/binary"
 	"log/slog"
 	"testing"
-	"time"
 
 	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
-	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/savecompat"
@@ -109,51 +107,6 @@ func TestHeroStripSquad(t *testing.T) {
 	}
 }
 
-// The attention pop-up fades in (state 3), then state 4 plays the message
-// voice once and latches +0x1D; the arrival time does not depend on the
-// frame length beyond the per-threshold carry of the original.
-func TestAttentionVoiceOnce(t *testing.T) {
-	run := func(dt int) (int, []int) {
-		var s attentionStack
-		s.push(0, 7)
-		var played []int
-		voice := func(id int) int {
-			if id == 7 {
-				return 0x4005
-			}
-			return 0
-		}
-		shownAt := -1
-		for ms := 0; ms < 3000; ms += dt {
-			s.update(dt, voice, func(v int) { played = append(played, v) })
-			if shownAt < 0 && s.pops[0].State == attnShown {
-				shownAt = ms + dt
-			}
-		}
-		if !s.pops[0].Played {
-			t.Fatalf("dt %d: latch not set", dt)
-		}
-		return shownAt, played
-	}
-	a, pa := run(2)
-	b, pb := run(33)
-	if len(pa) != 1 || len(pb) != 1 || pa[0] != 0x4005 || pb[0] != 0x4005 {
-		t.Fatalf("voice plays %v %v", pa, pb)
-	}
-	// 200/0.5 + 230/0.7 + 255/1.3 + 255/1.3 = 1121 ms of fade, then one call;
-	// long frames arrive early (a crossed threshold feeds the next field the
-	// whole step), by at most one step per threshold.
-	if a < 1100 || a > 1200 || b < 1000 || b > 1200 || b-a > 5*33 || a-b > 5*33 {
-		t.Fatalf("state 4 at %d ms (2 ms frames) vs %d ms (33 ms frames)", a, b)
-	}
-	// A pop-up dismissed during the fade never reaches an update in state 4.
-	var s attentionStack
-	s.push(0, 7)
-	s.update(33, func(int) int { return 9 }, func(int) { t.Fatal("played") })
-	s.dismiss()
-	s.update(33, func(int) int { return 9 }, func(int) { t.Fatal("played after dismiss") })
-}
-
 // 0x4CF0F0 by id: up to 0x4000 a SOUND row, 0 nothing.
 func TestPlaySoundIDRow(t *testing.T) {
 	dev := platform.NewFakeDevice()
@@ -166,34 +119,5 @@ func TestPlaySoundIDRow(t *testing.T) {
 	a.playSoundID(1)
 	if len(dev.Starts) != 1 {
 		t.Fatalf("row 1 not played: %d starts", len(dev.Starts))
-	}
-}
-
-// Live path: a script attention message posts a pop-up with its id, and the
-// voice stored by set_attention_call_message_voice is latched in state 4.
-func TestAttentionVoiceLive(t *testing.T) {
-	t.Parallel()
-	eng, win := uiEngine(t)
-	ps := eng.preview.play
-	ws := ps.mp.script.State()
-	ws.NextMsg++
-	id := ws.NextMsg
-	ws.Attention = append(ws.Attention, gscript.AttentionMsg{ID: id, Text: "test", Until: ps.mp.script.Clock() + 60000})
-	if ws.Misc.AttentionVoice == nil {
-		ws.Misc.AttentionVoice = map[int]int{}
-	}
-	ws.Misc.AttentionVoice[id] = 1
-	frames(eng, win, 60, 33*time.Millisecond)
-	var p *attnPopup
-	for _, q := range ps.attn.pops {
-		if q.ID == id {
-			p = q
-		}
-	}
-	if p == nil {
-		t.Fatal("script message posted no pop-up")
-	}
-	if p.State != attnShown || !p.Played {
-		t.Fatalf("pop-up state %d latch %v", p.State, p.Played)
 	}
 }

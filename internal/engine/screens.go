@@ -77,6 +77,9 @@ type screens struct {
 	// siegeSeen is the siege page's +0x1AD row flags: set when a unit of the
 	// row's type exists, never cleared during the mission (brief_siege.go).
 	siegeSeen [6]bool
+	// mapScene is the map page's scene +0x1C8 and camera +0x1CC, loaded on
+	// the first menu open and kept for the mission (brief_map.go).
+	mapScene *briefMap
 	// editRep is the held-key repeat of the save description box.
 	editRep editRepeat
 }
@@ -814,7 +817,8 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			} else {
 				s.brief = &ui.BriefModel{}
 			}
-			h.briefOpen() // F12 opens the objective menu hub (brief_nav.go)
+			h.briefOpen()      // F12 opens the objective menu hub (brief_nav.go)
+			h.mapSceneLoad(sc) // 0x71EFC0 -> 0x72D6F0: the map page scene (brief_map.go)
 		}
 	}
 	x, y, ok := h.canvasMouse(in)

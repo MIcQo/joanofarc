@@ -125,6 +125,9 @@ func (cb *combatSim) attachDrops() {
 		return
 	}
 	o := cb.ps.mp.stage.Origin
+	// 0x50AFE0's floor z for every drop (combat kill and script delete):
+	// the hero's stored body polygon lives in the combat sim.
+	sc.bodyFloor = cb.bodyFloorOf
 	cb.dropTreasure = func(v *cunit, id, level int, pos [3]float32) {
 		if sc.scenarioMode() == scenarioTrainingMode {
 			return // 0x50AFE0: no drop in scenario mode 2 (0x4CD510)

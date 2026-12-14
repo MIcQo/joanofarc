@@ -202,7 +202,7 @@ func (cb *combatSim) stepBodies() {
 				u.bodyPoly = nil
 			}
 			at := cb.pos(u)
-			u.bodyPoly, _ = nav.Relocate(u.bodyPoly, at[0], at[1], at[2])
+			u.bodyPoly, u.bodyFloor = nav.Relocate(u.bodyPoly, at[0], at[1], at[2])
 		}
 		u.bodyPlaced, u.bodyNav, u.bodyEpoch = true, nav, cb.bodyEpoch()
 	}
@@ -221,6 +221,23 @@ func (cb *combatSim) bodyPolygon(u *cunit, nav *world.NavMesh) *world.NavPoly {
 		return u.act.bodyPoly
 	}
 	return u.bodyPoly
+}
+
+// bodyFloorOf is the body floor +0x218 that the unique death drop 0x50AFE0
+// reads for unit rec when its body has a stored polygon (+0x20E != 0). The
+// main character's body (type 0) keeps its polygon and floor from the
+// relocation of every physics substep (0x6A45A0 -> 0x6AE610) [C i69 Q1], so
+// it is read here (stepBodies) like the bodies of units without a mission
+// actor; a mission actor's comes from missionPreview.bodyFloorOf.
+func (cb *combatSim) bodyFloorOf(rec int32) (float32, bool) {
+	u := cb.units[int(rec)]
+	if u == nil || (u.act != nil && !u.hero) {
+		return cb.ps.mp.bodyFloorOf(rec)
+	}
+	if cb.bodyPolygon(u, cb.stageNav()) == nil {
+		return 0, false
+	}
+	return u.bodyFloor, true
 }
 
 // navOccupied is the body scan of 0x6AFB10 / 0x6AF710: a unit body of the

@@ -273,7 +273,8 @@ uniform float uAlphaRef;
 uniform int uPointCount;
 uniform vec3 uPointPos[4];
 uniform vec3 uPointColor[4];
-uniform float uPointRadius[4];
+uniform vec3 uPointAtt[4];
+uniform float uPointRange[4];
 uniform vec3 uBeta1PlusBeta2;
 uniform vec3 uBetaDash1;
 uniform vec3 uBetaDash2;
@@ -302,8 +303,9 @@ out vec4 FragColor;
     for (int i = 0; i < uPointCount && i < 4; i++) {
         vec3 d = uPointPos[i] - vWorldPos;
         float dist = length(d);
-        float att = clamp(1.0 - dist / max(uPointRadius[i], 1.0), 0.0, 1.0);
-        lit += uPointColor[i] * max(dot(n, d / max(dist, 1e-4)), 0.0) * (att * att);
+        // D3D point light (0x5C5C30 D3DLIGHT8): 1/(a0 + a1*d + a2*d^2), 0 beyond Range.
+        float att = dist > uPointRange[i] ? 0.0 : 1.0 / dot(uPointAtt[i], vec3(1.0, dist, dist * dist));
+        lit += uPointColor[i] * max(dot(n, d / max(dist, 1e-4)), 0.0) * att;
     }
     vec4 matCol = uMatDiffuse;
 `)

@@ -125,7 +125,10 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 		y0 += (c.VBoxH - block) / 2
 	}
 	col, marks := c.Color, 0 // `_text_` highlight state (0x626320, flag 16)
+	skip := max(c.FirstLine-1, 0)
+	drawn := 0 // 0x626320 local_34 - 1: glyphs of the visible lines so far
 	for li, line := range lines {
+		visible := li >= skip
 		x := c.X
 		switch c.Align {
 		case AlignCenter:
@@ -133,7 +136,10 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 		case AlignRight:
 			x += c.BoxW - measure(f, line, c.Highlight)
 		}
-		y := y0 + li*lineStep(f, c.LineGap)
+		y := y0 + (li-skip)*lineStep(f, c.LineGap)
+		if visible && c.BoxY2 > 0 && y-1+f.LineHeight() > c.BoxY2 {
+			break
+		}
 		for _, ch := range []byte(encode1252(line)) {
 			if c.Highlight && ch == '_' { // not drawn; advances by the spacing; the first switches to red
 				marks++
@@ -146,7 +152,12 @@ func textQuads(a Assets, c Cmd) ([]Quad, bool) {
 			if marks >= 2 { // the first character after the closing marker restores the colour
 				col, marks = c.Color, 0
 			}
-			if g, ok := f.Glyph(int(ch)); ok && ch != ' ' {
+			if g, ok := f.Glyph(int(ch)); ok && ch != ' ' && visible {
+				drawn++
+				if c.GlyphCap && drawn > c.Glyphs {
+					x += f.Advance(int(ch))
+					continue
+				}
 				out = append(out, Quad{Atlas: f.Atlas, SX1: g.X1, SY1: g.Y1, SX2: g.X2, SY2: g.Y2,
 					X: x, Y: y + g.YOffset, W: g.Width, H: g.Height, Color: col})
 			}

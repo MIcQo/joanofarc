@@ -439,10 +439,7 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 				portrait = ui.AttentionPortrait(a.Speaker, sc.heroArmour)
 				text = ui.AttentionText(a.Speaker, text)
 			}
-			h.post(ui.LogAttention, portrait, text)
-			if h.ps != nil {
-				h.ps.attn.push(int(h.e.Clock.GameTimeMS), a.ID) // the script's pop-up (0x4AD710)
-			}
+			h.postAttention(a.ID, portrait, text) // the script's pop-up (0x4AD710 / 0x4AD9A0)
 		}
 	}
 	// SMS ticker lines raised by built-ins (give_item_to_unit: SMS 4).
@@ -499,10 +496,21 @@ func (h *hudRuntime) attentionMessage(n int, arg string) {
 	if arg != "" {
 		text = ui.Format(text, arg)
 	}
-	h.post(ui.LogAttention, "", text)
-	if h.ps != nil {
-		h.ps.attn.push(int(h.e.Clock.GameTimeMS), 0) // nits.go
+	h.postAttention(0, "", text)
+}
+
+// postAttention is the tail of 0x4AD710 / 0x4AD9A0: the record joins the
+// pop-up list (attention.go; a text equal to a live pop-up's is dropped) and
+// only then is logged (0x4B2D30, kind 1), M0000 logged as M0009. Without a
+// play session there is no pop-up list and the line is only logged.
+func (h *hudRuntime) postAttention(id int, portrait, text string) {
+	if portrait == "" {
+		portrait = "M0000" // no speaker / invalid unit (0x4AA3C0, 0x4AB330)
 	}
+	if h.ps != nil && !h.ps.attn.push(uint32(h.ps.mm.clock), ui.Default.H, id, portrait, text) {
+		return
+	}
+	h.post(ui.LogAttention, logPortrait(portrait), text)
 }
 
 // missionNumber is the campaign step the log groups its entries under.
@@ -763,6 +771,9 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	m := h.model(ps, dtMs)
 	m.Show = ws == nil || !ws.Cut.Active
 	h.renderer.Draw(ui.BuildHUD(h.assets, ui.Default, m))
+	if !h.attentionHidden(ps, sc) { // 0x4D48F0 -> 0x4AE390 -> 0x4D8C10 (attention.go)
+		h.renderer.Draw(ui.BuildAttention(h.assets, ui.Default, ps.attn.views()))
+	}
 	if m.Show && !ps.rts.Active {
 		h.renderer.Draw(ui.BuildCrosshair(h.assets, ui.Default, ps.crosshair())) // 0x42A8A0 (bow_aim.go)
 	}

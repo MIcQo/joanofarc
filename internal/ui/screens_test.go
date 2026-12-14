@@ -879,3 +879,28 @@ func TestOptionSliderHold(t *testing.T) {
 		t.Errorf("20-step slider: got %v, want 0.3", got)
 	}
 }
+
+// The delete confirmation (0x74F230 sub-state 1) shows CONFIRM and CANCEL
+// only: no SAVEMENU 7 text is drawn (0x74E170 has no sub-state 1 branch).
+func TestSaveDeleteConfirmNoText(t *testing.T) {
+	a := newFake()
+	a.strs["SAVEMENU/7"] = "Are you sure that you want to delete this saved game?"
+	a.strs["SAVEMENU/4"], a.strs["SAVEMENU/5"] = "CONFIRM", "CANCEL"
+	m := NewSaveLoad(true, MissionShift, testSaves())
+	SaveClick(m, saveRow+"1")
+	SaveClick(m, SaveDelete)
+	if !m.Confirm {
+		t.Fatal("DELETE did not open the confirmation")
+	}
+	s := BuildSaveLoad(a, Default, m).String()
+	if strings.Contains(s, "Are you sure") {
+		t.Fatal("the delete confirmation draws SAVEMENU 7")
+	}
+	ids := map[string]bool{}
+	for _, b := range SaveButtons(a, m) {
+		ids[b.ID] = true
+	}
+	if !ids[SaveConfirm] || !ids[SaveCancel] || len(ids) != 2 {
+		t.Fatalf("buttons %v", ids)
+	}
+}

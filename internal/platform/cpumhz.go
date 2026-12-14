@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"joanofarc/internal/platform/cpuclock"
 )
 
 // CPUMHz returns the processor clock in whole MHz the way the original's
@@ -15,8 +17,12 @@ import (
 // (unsigned divide). The value is measured once per process.
 //
 // On amd64 the time-stamp counter is read directly. Other architectures have
-// no user-readable cycle counter, so the operating system's reported maximum
-// clock is used (Linux cpufreq), else 0.
+// no user-readable cycle counter, so the operating system's reported clock is
+// used (Linux cpufreq maximum, darwin hw.cpufrequency); where neither exists
+// (Apple Silicon has no frequency sysctl) arm64 times a chain of dependent
+// ADDs (cpuclock.ChainHz). An Apple Silicon core (3.2-4.5 GHz) then lands in the top
+// CONFIG tier of 0x45A010 (mhz >= 2000; shadows 3 from mhz > 1500), as the
+// fastest machines of the original's day did.
 func CPUMHz() int {
 	mhzOnce.Do(func() { mhzVal = measureCPUMHz() })
 	return mhzVal
@@ -31,7 +37,13 @@ func measureCPUMHz() int {
 	if hz := tscHz(); hz > 0 {
 		return int(hz / 1000000)
 	}
-	return osCPUMHz()
+	if mhz := osCPUMHz(); mhz > 0 {
+		return mhz
+	}
+	if hz := sysctlCPUHz(); hz > 0 {
+		return int(hz / 1000000)
+	}
+	return int(cpuclock.ChainHz() / 1000000)
 }
 
 // tscHz measures time-stamp counter ticks per second over a 100 ms sleep

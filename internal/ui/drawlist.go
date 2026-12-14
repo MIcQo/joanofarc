@@ -64,6 +64,20 @@ type Cmd struct {
 	// between them is red (255,51,51) with the caller's alpha.
 	Highlight bool
 
+	// FirstLine, when > 1, is the first-line argument of the wrapped text
+	// draw 0x626320: the wrapped lines before it are not drawn and take no
+	// space (their `_` markers still switch the colour).
+	FirstLine int
+	// BoxY2, when > 0, is the inclusive bottom of the 0x626320 box: a line is
+	// drawn only while y-1+lineHeight <= BoxY2, and drawing stops at the
+	// first line that does not fit.
+	BoxY2 int
+	// Glyphs, when GlyphCap is set, is the glyph limit of 0x626320 (its last
+	// argument): drawn glyphs of the visible lines are counted from 1 and only
+	// those with count <= Glyphs are drawn (a typewriter).
+	Glyphs   int
+	GlyphCap bool
+
 	Color color.NRGBA
 	// Turn is the number of clockwise quarter turns a CmdSprite is drawn with
 	// (the rotation argument of 0x633500); CropW/CropH/SrcX/SrcY stay in source

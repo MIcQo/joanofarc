@@ -155,14 +155,8 @@ By domain (worker sums): combat 536, ai 468, script 263, ui 669, render 312, aud
 | script | `change_camera_in_cut_scene` aimed at a stage that is not loaded | `engine/cutscene_camera.go:206` [PORT] | The original renders the neighbouring streamed stage. Needs multi-node streaming. |
 | script | `end_cut_scene` camera restore | `engine/cutscene_camera.go:234-240` | Always hands back to the follow slot [H]. The original restores the camera slot +0x30 that was active at `start_cut_scene` (i46 §2). |
 | ui | Page hotkeys as DEFAULTK actions 0x22..0x29 (main menu, F1 details, combo window, F7, F8, F9, F12, M) | `engine/hud.go:495-496`; `engine/screens.go:680-684`; actions `input/bindings.go:45-52` never consumed | Hard-coded platform keys, so remaps do not apply. The combo window action 0x24 has no page. Route through `input.Frame` actions. |
-| ui | Attention pop-up renderer 0x4D8C10 (PANEL (12,548), CORN_*, ICON_1/2, portrait (28,564), typewriter rect (104,H-204)-(W-28,H-132), last 4 lines) and fade / state durations | `engine/nits.go:78-80` | Manager only; drawing not ported [H]. Fade-alpha `__ftol` arguments are unresolved in the doc (section 5). |
-| ui | In-game menu map page 5 (2D VIEW) 3-D scene: scene +0x1C8 / camera +0x1CC (0x72D380), `.BM` load 0x72D6F0 -> 0x731A60 (CreateLight / CreateMapActor), `.SMO` hero and minimap markers 0x730BE0 with combine 0x20022, page 3 pan 0x738340 | `engine/brief_nav.go:76` (page 5 branch shows the shell only) | Not ported; the page draws the 2D shell. |
-| render | `.BM` point lights: D3D attenuation ATT0..2 (light +0x48..+0x50) and Radius +0x2C (0x731B00) | `rendering/shaders.go` point-light loop | Go uses (1 - d/r)^2 for every point light. |
-| world | Hero unique drop floor z | `engine/mission_preview.go:742` | The hero has no stored body polygon (+0x20E) in the port, so a hero drop keeps the unit z instead of body floor +0x218 + 0.2. |
-| render | AM2 effect bone remap entry -999 | `animation/effects.go:123` | The -999 (0xFFFFFC19) remap entry fallback is not confirmed against the original's lookup. |
-| other: platform | CPU MHz on Apple Silicon | `platform/cpumhz.go:55` | No TSC and no cpufreq: MHz is 0 (lowest CONFIG tier) unless `[engine] cpu_mhz` is set. |
-| ui | Save delete confirm text SAVEMENU 7 | `ui/saveload.go:657` | Its accessor 0x4DC730 has no reference (like SAVEMENU 8, FACTS audit line); the original's delete-confirm text source is unread. |
-| render | Missing F_IDLE pose | `engine/brief_siege.go:116` | 0x5B4A60 leaves clip 0 and nothing guards it (FACTS audit line): the original's pose then comes from the bytes before the clip table; the port shows the bind pose. |
+| ui | In-game menu map page 5 remainder: type-0 map records (zone origin +0x44 / +0x48 not mapped; only the current stage .MAP is loaded), directional / spot CreateLight types (none shipped), interactive camera 0x730150, 2D VIEW toggle / draw 0x72E480, page 3 pan 0x738340 | `engine/brief_map.go` | The 3-D scene, .BM parser, camera fit 0x72D6F0, point lights and hero / record markers 0x730BE0 are ported. |
+| ui | Attention pop-up voice pause / resume at game speed 0 (0x4ACE90 head: 0x470C90 / 0x4CED90) | `engine/attention.go` `step` | The mixer has no per-slot pause; the renderer 0x4D8C10 and the state machine are ported. |
 | ui | Options label art S_OT (MENU_B) and DIAMOND hover marks; brief tab hover DIAMONDs of 0x722990 | `ui/options.go:330-334`; `ui/brief_hub.go:58` (not opened) | Sprites not drawn (i37 §6, §3). |
 | ui | Armory 3-D item preview, viewport (512,192)-(991,671) (0x6BA4B0, 0x6BB420) | `ui/armory.go:12-16` | Not ported. |
 | ui | Overhead name label (0x520E80 / 0x5215F0): class-0 hide via label +0x52, font size, empty-name fallback | `engine/overhead_bars.go:29-31`; `engine/overhead_names.go:33,59` [H] | Hide not ported; the 2 % smaller font and the fallback are guesses. |
@@ -199,6 +193,8 @@ By domain (worker sums): combat 536, ai 468, script 263, ui 669, render 312, aud
 |---|---|---|---|
 | combat | Dead unit stops the body through 0x501190(0x2A) | `engine/combat_play.go:1125-1128` [H] | Explicit mover clear instead of the action change. |
 | world | Wall slide 0x6A9570 repeat-step scaling (n = 2..99 for steps shorter than eps 0.0217) | `physics/drive.go:175-182` | One step, frame-time independent on purpose. |
+| render | AM2 effect bone remap entry -999 | `animation/effects.go:123` | The original (0x5ABE30, dis 0x5AC0A3) indexes the node array at -999 x 0xA0 with no range check: an undefined read. The port uses the actor root. |
+| render | Missing F_IDLE pose for clip 0 | `engine/brief_siege.go:116` | The original (0x5AD060 via 0x5B5DD0(0)) reads the heap bytes before the clip table: undefined. The port shows the bind pose; every shipped siege type has F_IDLE. |
 | world | FindPolygon 0x66C020 z box +-17 | `world/nav.go:429` [PORT] | z not boxed; callers rely on the NearestPolygon fallback. |
 | world | Hero on-foot movement via the velocity servo 0x6A45A0 | `engine/play.go:824` (`physics.DriveDT`) | Kinematic drive; AI movers use the servo-equivalent. Out of scope per REMAINING.md. |
 | other | Main loop dt: raw whole-ms dt, no pacer in the original | `engine/loop_pace.go:31,44-52` | Vsync averaging pacer [PORT]. |
@@ -299,7 +295,7 @@ Taken from the Go-side pass without rechecking. None of these has an address cit
 | ui | MAINMENU\|10 "Version 1.3 ..." draw site; main-menu decor slide pairing (1200 / 1600 / 7680 px/s); main menu widget 2 (+0xD51); reward amount alignment; nation +0x10 dead-count rule of the grade | `docs/ghidra/i15-frontend.md:81,83`; `docs/ghidra/i37-ui-remainder.md:564-574` | Not located or [S]. |
 | ui | game_over: 0x62B660 effect, whether 0x6B8AF0 / 0x42B6E0 pause, load-screen +0x8E | `docs/ghidra/i15-frontend.md:108,114,121` | Doc [?]. |
 | ui | Raw interfaces not interpreted: upgrade_interface 0x6E6080, kill panel raw rows, military_balance_interface 0x4AF530, help_box 0x6B8D50, scenario start / end interfaces 0x75F580 / 0x755840 | doc 10 Q4.13, Q4.26; `docs/ui-flow-audit.md:94` row 18; S11:13-14,128 | Interpret the h5 appendix rows before porting. |
-| ui | Alpha / scale maths of the CRITICAL banner; attention pop-up fade alpha (hidden __ftol args) | `docs/ghidra/i33-string-features.md:297-299`; i35:113; i30b §G5 | Unread arguments (`ui/critical.go:14` has the timeline only). |
+| ui | Alpha / scale maths of the CRITICAL banner (hidden __ftol args) | `docs/ghidra/i33-string-features.md:297-299`; i35:113; i30b §G5 | Unread arguments (`ui/critical.go:14` has the timeline only). |
 | ui | ST<n>_<k> sprites for all 16 strategic entries; other callers of 0x626320 (highlight flag); item +0x10A and unit +0x114 meaning | `docs/ghidra/i41-ui-leftovers.md:498-502`; doc 10 Q4.45 | `ui/strategic.go:170` highlight is Go-only [H]. |
 | ui | 0x72CA30 / 0x73B160 strategy-panel slide start (6.0, 200 ms); 0x43A740 item click type 0x1E; 0x4D1B60 speech state | `docs/ghidra/i42-tiny-functions.md:52,54,57` | Not located in Go by address or keyword. |
 | ui | RTS exit trigger +0xF5 = 2, 0x4404C0 rts_aim, minimap order mouse-button gate in 0x440B30 | FACTS.md:851; i38:390-395 | Unresolved. |
@@ -418,19 +414,19 @@ Then partials to finish (the rule is in the docs):
 - [x] Victory open 0x6E7900 side effects (3.1 script). `engine/victory_open.go`. Per disassembly 0x4E4520(7, 0x7F, 1..) fills the IDLE task block stored by 0x527FB0 (not a director cue); mission 5 skips only the order cancel and task store, 0x508B90(0,1) still runs for every unit.
 - [x] Script stubs: `drop_item_on_floor`, `get_default_weapon`, `can_rush_attack` / `can_energy_attack`, the garrison count in `enemy_exist_in_place`, the `enable_unit_physic` reader, the `change_camera` unit form, and the `end_cut_scene` slot restore (3.1 script). `engine/drop_floor.go`, `engine/attack_gates.go`, `engine/body_off.go`, `engine/cutscene_camera.go`. Per disassembly: the energy gate is HP +0x135 > 3 * costHP and EP >= costEP; 0x4AB020 returns a running count, not 0/1; +0x3B8 is a body-less straight walk to +0x3CD, not a freeze. Open: a hero slot-B item has no drawn model, so `drop_item_on_floor` places it at the unit position (`engine/drop_floor.go:116-118`).
 - [x] Crew cascade weapon re-draw and DismissCrew re-equip (3.1 combat). `engine/crew_weapons.go`; `ReleaseSlot` is link-only per 0x535020. The dead script `attachweapon:` side key is removed.
-- [x] UI partials: save-name edit box (63 chars, width, caret), dialog portrait FLINF and armour, objectives hover panel, siege page rows (use `ui.SiegeUnits`), RTS right-click kind 10 barrack / workshop, HUD hold voice, attention pop-up renderer 0x4D8C10 (3.1 ui).
+- [x] UI partials: save-name edit box (63 chars, width, caret), dialog portrait FLINF and armour, objectives hover panel, siege page rows (use `ui.SiegeUnits`), RTS right-click kind 10 barrack / workshop, HUD hold voice (3.1 ui).
 - [x] Render partials: MaterialColours in play draws, IsSmo particle combine and yaw, minimap hero .SMO markers, level-up quiet flag, AM2 bone remap, unique death drop extras (3.1 render / world).
 - [x] Clear-ground shape tests 0x6A31D0 and the walk-polygon blocked state via `NavMesh.SetBlocked`, plus the wall nav box +0xE4 (3.1 combat / world). `physics/overlap.go`, `world/navbox.go`, `engine/struct_nav.go`. Open: NeedCollision without CollisionType has no default sphere (0x41E850); `dismountSpotAt` (`engine/mount_play.go:228`) still passes the CollisionType radius; the second 0x693170 site in 0x52C490, the 0x5102A0 writer and hidden units (0x41FCC0) are not ported; no per-sector show / hide.
 - [x] Model footprints 0x4A2B20 from the stage loader (writer 0x6AD270), so `wallPasses` can be true (3.1 world).
 - [x] CPU-dependent CONFIG defaults: pass a measured MHz to `DefaultConfig` / `LoadConfig` (3.1 ui). Front end, in-mission options Default and the audio CONFIG.DAT load all use `Engine.cpuMHz` (measured once, cached).
-- [ ] Attention pop-up renderer 0x4D8C10 (3.1 ui), left open by the UI partials pass.
-- [ ] In-game menu map page 5 3-D scene: 0x72D380 / 0x72D6F0, `.BM` loader 0x731A60, `.SMO` markers 0x730BE0 with combine 0x20022 (`engine/brief_nav.go:76` page 5 branch) (3.1 ui).
-- [ ] `.BM` point-light D3D attenuation (ATT0..2, Radius) instead of Go's (1 - d/r)^2 (3.1 render).
-- [ ] Hero unique drop z: the hero has no stored body polygon, so its drop keeps the unit z (`engine/mission_preview.go:742`) (3.1 world).
-- [ ] AM2 bone remap -999 entry fallback (`animation/effects.go:123`) (3.1 render).
-- [ ] CPU MHz on Apple Silicon is 0 unless `[engine] cpu_mhz` is set (`platform/cpumhz.go:55`).
-- [ ] SAVEMENU 7 delete-confirm text has an unreferenced accessor 0x4DC730: find the original's text source (`ui/saveload.go:657`).
-- [ ] Missing F_IDLE: the original's pose for clip 0 is undefined by code (`engine/brief_siege.go:116`).
+- [x] Attention pop-up renderer 0x4D8C10 and its 0x4ACE90 state machine (3.1 ui). The voice pause at game speed 0 is still open (3.1 ui).
+- [x] In-game menu map page 5 3-D scene: 0x72D380 / 0x72D6F0, `.BM` loader 0x731A60, `.SMO` markers 0x730BE0 with combine 0x20022 (`engine/brief_map.go`). Type-0 records, the interactive camera and 2D VIEW are still open (3.1 ui).
+- [x] `.BM` point-light D3D attenuation: 1 / (a0 + a1 d + a2 d^2) within Radius (0x5C5C30) (3.1 render).
+- [x] Hero unique drop z: the combat sim stores the hero body floor, so the drop uses floor +0x218 + 0.2 (0x50AFE0 has no other fallback) (3.1 world).
+- [ ] AM2 bone remap -999 entry: no exact behaviour to port, because the original reads out of range (moved to 3.2).
+- [x] CPU MHz on Apple Silicon: measured with a dependent-ADD chain (`platform/cpuclock`), so it is no longer 0.
+- [x] SAVEMENU 7 delete confirm: the original draws no text (0x74E170), so the port no longer draws it.
+- [ ] Missing F_IDLE for clip 0: no exact behaviour to port, because the original reads heap bytes before the clip table (moved to 3.2).
 
 Then missing features with a complete spec:
 - [x] Quick save / quick load F5 / F6 with the QSAVE|1 popup (4 ui). 0x6E50C0 is the SMS reset, not a quick-save notice.

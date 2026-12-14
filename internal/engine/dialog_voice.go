@@ -8,6 +8,7 @@ import (
 	"joanofarc/internal/audio"
 	"joanofarc/internal/format/wave"
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 )
 
@@ -149,6 +150,20 @@ func (a *AudioRuntime) playSoundID(id int) {
 	default:
 		a.playVoiceRecord(id&0xFFFF, a.log)
 	}
+}
+
+// soundIDPlaying is 0x4CFEE0: one of the 12 SFX slots holds sound id id and
+// is not stopped; id 0 is never playing.
+func (a *AudioRuntime) soundIDPlaying(id int) bool {
+	if a == nil || a.Sys == nil || id == 0 {
+		return false
+	}
+	for slot := 1; slot <= platform.SFXSlots; slot++ {
+		if a.Sys.VoicePlaying(audio.Voice{Slot: slot, ID: id}) {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *dialogVoice) close() {

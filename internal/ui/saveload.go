@@ -653,9 +653,10 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 	if m.Err != "" {
 		out.TextBox(1, FontScreenSmall, m.Err, saveInfoX, 280+sh, 300, AlignLeft, White)
 	}
-	if m.Confirm {
-		out.TextBoxEx(2, FontScreenBody, a.String("SAVEMENU", 7), 262, 330+sh, 500, AlignCenter, White, 2, 0)
-	}
+	// The delete confirmation (sub-state +0x4B04 = 1) draws no text: DELETE
+	// (dis 0x75089E-0x75092A) only shows CONFIRM +0x3C12 and CANCEL +0x3F58
+	// and hides +0x2EFA, +0x3240, +0x3586; the draw 0x74E170 has no sub-state
+	// 1 branch and SAVEMENU 7 is read only by the unreferenced 0x4DC730.
 	for _, b := range SaveButtons(a, m) {
 		if b.Label == "" {
 			continue

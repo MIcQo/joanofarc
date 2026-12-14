@@ -12,7 +12,8 @@ import (
 // briefNav is the objective menu's page switch (0x721A60) behind the F12 page:
 // the hub (page 0) opens the sub pages; Esc or BACK on a sub page returns to
 // the hub (0x721A60(0)), on the hub it closes the menu. Implemented pages:
-// 1 / 2 / 5 (background, objectives, battleground: the BriefModel tabs), 8
+// 1 / 2 / 5 (background, objectives, battleground: the BriefModel tabs; page
+// 5 also draws the 3-D map scene with its markers, brief_map.go), 8
 // (strategic command) and 9 (siege weapons: the shell with HELP and the help
 // popup, the six unit rows, the stat panel and the 3-D preview,
 // brief_siege.go) and 3 (townships: the territory list of 0x738920 with its
@@ -106,7 +107,8 @@ func (h *hudRuntime) briefTextClose() {
 
 // briefLeave is the leave half of the sub page switch 0x721A60 (the switch on
 // the current sub page +0x80 before the new one is stored): page 1 stops the
-// brief voice (0x724BF0) and page 9 drops the siege preview (0x73B1C0). Every
+// brief voice (0x724BF0), page 5 removes the map markers (0x731930) and page
+// 9 drops the siege preview (0x73B1C0). Every
 // way out of a sub page goes through it: BACK (0x721A60(0)), and the close of
 // the whole menu 0x722950 -> 0x721A60(6), which the brief input 0x720CA0
 // calls for Esc on the hub and for a page key that 0x6F5A70 accepted (l.160:
@@ -117,6 +119,8 @@ func (h *hudRuntime) briefLeave() {
 	switch n.page {
 	case 1:
 		h.briefTextClose()
+	case 5:
+		h.mapMarkersClose() // 0x731930
 	case 9:
 		n.siegeRows, n.siegeView = nil, nil
 	}
@@ -169,6 +173,9 @@ func (h *hudRuntime) openBriefPage(page int, sc *missionScript) bool {
 		s.brief.Tab = map[int]ui.BriefTab{1: ui.TabBackground, 2: ui.TabObjectives, 5: ui.TabBattleground}[page]
 		if page == 1 {
 			h.briefTextOpen()
+		}
+		if page == 5 {
+			h.mapMarkersOpen(sc) // 0x730BE0 (brief_map.go)
 		}
 	case 3:
 		n.towns = &ui.TownshipsModel{Towns: h.townships(sc)} // 0x738B50 -> 0x738920(0)
@@ -306,6 +313,9 @@ func (h *hudRuntime) briefDraw() {
 			h.addSubView(p.subView()) // camera +0x179, drawn under the popup too
 		}
 	default:
+		if m := s.mapScene; n.page == 5 && m != nil && len(m.actors) != 0 {
+			h.addSubView(m.subView()) // camera +0x1CC (0x720BC0, +0x1E0 set)
+		}
 		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.brief))
 	}
 	if n.popup != nil {
