@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"strings"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -138,6 +139,7 @@ type playSession struct {
 	target         hudTarget               // HUD target panel state (hud_target.go)
 	alert          hudAlert                // hero-strip hit alert (hud_alert.go)
 	mm             minimapState            // minimap zoom, fog and territory pings (minimap_play.go)
+	shot           screenCapture           // action 0x37 capture queued for the next frame (screen_capture.go)
 
 	// switchRTS: the switch runs inside the RTS exit 0x4404C0, where ctl[4]
 	// is still 4, so 0x432300 takes its RTS branch (rebindState).
@@ -217,6 +219,13 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	}
 	ps.applyLookOptions(cfg) // ctl+0xE1 (0x7435E0 at start-up) and the invert option
 	ps.rts.World = ps        // the 0x44AC60 unit kinds (rts_world.go)
+	// 0x603B20 capture folder and output_bmp.sys (screen_capture.go).
+	ps.shot.cfg = func() (string, bool) {
+		if e.Config.SaveDir == "" {
+			return "", false
+		}
+		return filepath.Join(e.Config.SaveDir, screenshotDir), e.Config.DevFlags.OutputBMP
+	}
 	ps.cutTpl = loadCutTemplate(e.FS)
 	if ps.mp != nil && ps.mp.world != nil && ps.mp.stage != nil { // stage .cm (0x4F2F80 -> 0x428E90)
 		ps.stageCam, _ = resources.LoadCM(e.FS, "map/"+ps.mp.world.MapDir+"/"+ps.mp.stage.Node.Name+".cm")
@@ -542,6 +551,9 @@ func (ps *playSession) tick(dtMs int) {
 		ps.stepCutCamera(sc, dtMs)
 	}
 	f := ps.sampler.Tick()
+	if f.IsPressed(input.ActCaptureScreen) {
+		ps.captureScreenKey() // 0x52F930 action 0x37: 0x603B20, SYSDET 1 (screen_capture.go)
+	}
 	ps.mm.zoomKey(&f, ps.rts.Active, ps.audio.playCode) // 0x70EB20, action 0x2D
 	if f.IsPressed(input.ActCloseMessage) {
 		ps.attn.dismiss() // 0x49AB70, action 0x2B (attention.go)

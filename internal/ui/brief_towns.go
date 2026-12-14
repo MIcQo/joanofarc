@@ -23,7 +23,7 @@ type Township struct {
 	// row's type unset (the switch of 0x738920 has six cases).
 	Terrain int
 	Side    TownSide
-	Pic     string // ScrName +0x3C
+	Pic     string // ScrName +0x3C, "" when its atlas is not loaded (BriefScrPic)
 }
 
 // TownshipsModel is the page state: every live territory, the scroll

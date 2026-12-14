@@ -550,6 +550,7 @@ func (h *hudRuntime) briefModel(ws *gscript.WorldState, debrief bool) *ui.BriefM
 		o := ui.Objective{Text: h.text(ws, e.Desc), Gold: e.GoldAward, Exp: e.ExpAward, Paid: e.Paid}
 		if e.TerritoryLink != "" {
 			o.PlacePic, o.Place = h.territoryPic(e.TerritoryLink)
+			o.PlacePic = h.scrPic(o.PlacePic) // S<n>_SCR atlas gate, 0x71EFC0
 		}
 		switch e.Type {
 		case gscript.EndBonus:
@@ -796,7 +797,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			s.menu = &ui.MenuModel{}
 		case ui.PageOptions:
 			h.config()
-			s.opt = &ui.OptionsModel{Shift: ui.MissionShift, Store: s.store, Remap: h.e.remapStore(h.ps)}
+			s.opt = &ui.OptionsModel{Shift: ui.MissionShift, Store: s.store, Remap: h.e.remapStore(h.ps), Widgets: &h.e.fe.optWidgets}
 		case ui.PageSave, ui.PageLoad:
 			s.saves = newSaveDirBackend(h.e.Config.SaveDir)
 			if ss := h.saveSess(sc, h.ps); ss != nil {

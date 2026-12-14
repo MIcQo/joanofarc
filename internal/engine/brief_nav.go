@@ -69,7 +69,7 @@ func (h *hudRuntime) briefObjText() (text string, ok bool) {
 
 // briefVoice is the voice code of the mission ("" beyond mission 8).
 func (h *hudRuntime) briefVoice() string {
-	if h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil {
+	if h.assets == nil || h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil {
 		return ""
 	}
 	if m := h.ps.mp.world.Mission; m >= 1 && m <= briefVoiceMax {
@@ -150,6 +150,15 @@ func (h *hudRuntime) openHelpPopup(p *ui.Popup) { h.sc.nav.popup = p }
 func (h *hudRuntime) briefOpen() {
 	n := &h.sc.nav
 	*n = briefNav{hub: &ui.BriefHubModel{}} // no mode-9 shift in the objective menu
+}
+
+// scrPic keeps a territory picture only when its atlas is the S<n>_SCR
+// texture the menu load 0x71EFC0 brought in for this mission (ui/brief_scr.go).
+func (h *hudRuntime) scrPic(pic string) string {
+	if h.assets == nil || h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil {
+		return ""
+	}
+	return ui.BriefScrPic(h.assets, h.ps.mp.world.Mission, pic)
 }
 
 // strategicKeys are the bound key names an entry substitutes: entry 0 action
@@ -351,7 +360,7 @@ func (h *hudRuntime) townships(sc *missionScript) []ui.Township {
 		if len(pic) > 8 {
 			pic = pic[:8]
 		}
-		out = append(out, ui.Township{Name: d.Name, Terrain: int(territoryType[strings.ToLower(d.Type)]), Side: side, Pic: pic})
+		out = append(out, ui.Township{Name: d.Name, Terrain: int(territoryType[strings.ToLower(d.Type)]), Side: side, Pic: h.scrPic(pic)})
 	}
 	return out
 }

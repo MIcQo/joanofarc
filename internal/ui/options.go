@@ -191,19 +191,22 @@ type OptionsModel struct {
 	Hover   string
 	Pressed bool
 
-	// hold is the per-slider auto-repeat state of 0x760DF0, keyed by page and
-	// row; holdArrow is the arrow button whose pressed flag (+0x8A) is set
-	// ("sl<row>" plus "l" or "r"), "" when none.
-	hold      map[[2]int]*sliderHold
+	// Widgets is the state the option menu's widget objects keep between
+	// openings: they are built once by the ctor 0x73BA80, whose only caller
+	// is the start-up init list 0x46F3A0, so the slider timers of 0x760DF0
+	// and the remap category spinner +0x100 (0x745B10 never resets it)
+	// outlive a menu opening. The engine passes one shared OptionWidgets to
+	// every model; nil gives the model its own. holdArrow is the arrow
+	// button whose pressed flag (+0x8A) is set ("sl<row>" plus "l" or "r"),
+	// "" when none.
+	Widgets   *OptionWidgets
 	holdArrow string
 
 	// Remap is the key table behind the REMAP KEYS page; without one the
-	// REMAP KEYS button stays inert. remapSel is the category spinner
-	// selection +0x100 (1-based, 0 = the ctor's 1), remapIDs the listed row
-	// ids +0x110 and capture the row waiting for an input, 1-based (+0x114
-	// plus one, 0 = none).
+	// REMAP KEYS button stays inert. remapIDs are the listed row ids +0x110
+	// and capture the row waiting for an input, 1-based (+0x114 plus one,
+	// 0 = none); the category spinner selection lives in Widgets.
 	Remap    RemapStore
-	remapSel int
 	remapIDs []int
 	capture  int
 }
@@ -213,6 +216,23 @@ type OptionsModel struct {
 // once a slider's arrows were held for 300 ms in total every later hold
 // repeats at once.
 type sliderHold struct{ held, carry int }
+
+// OptionWidgets is the persistent widget state of the option menu: the
+// sliderHold of every slider, keyed by page and row, and the remap category
+// spinner selection +0x100 (1-based, 0 = the ctor's 1). The zero value is
+// ready to use.
+type OptionWidgets struct {
+	hold     map[[2]int]*sliderHold
+	remapSel int
+}
+
+// widgets returns the model's persistent widget state.
+func (m *OptionsModel) widgets() *OptionWidgets {
+	if m.Widgets == nil {
+		m.Widgets = &OptionWidgets{}
+	}
+	return m.Widgets
+}
 
 // Slider arrow auto-repeat [C 0x760DF0: cmp 0x12C at 0x760EF8, doubles
 // 0x9DF8A0 = 2000.0 and 0x9DF8B0 = 0.4 at 0x760F38].
@@ -236,14 +256,15 @@ func sliderArrow(x float32) int {
 }
 
 func (m *OptionsModel) sliderHold(row int) *sliderHold {
-	if m.hold == nil {
-		m.hold = map[[2]int]*sliderHold{}
+	w := m.widgets()
+	if w.hold == nil {
+		w.hold = map[[2]int]*sliderHold{}
 	}
 	k := [2]int{m.Page, row}
-	if m.hold[k] == nil {
-		m.hold[k] = &sliderHold{}
+	if w.hold[k] == nil {
+		w.hold[k] = &sliderHold{}
 	}
-	return m.hold[k]
+	return w.hold[k]
 }
 
 // OptionHold is the held-arrow branch of the slider input 0x760DF0, run once

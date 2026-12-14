@@ -166,7 +166,7 @@ type SMSNotice struct {
 	Row int
 	Arg string
 	// Table is the text table of Row, "" = "SMS" (the workshop notice is
-	// WORKSHOP row 0x11, the RTS toggle SYSDET row 1).
+	// WORKSHOP row 0x11, the screen capture of action 0x37 SYSDET row 1).
 	Table string
 	// Num replaces Arg as the %1d argument when HasNum is set (barrels of gold).
 	Num    int

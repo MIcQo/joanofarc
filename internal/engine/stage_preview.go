@@ -537,6 +537,21 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				if _, err := pv.stage.Scene.RenderFrame(cam, fbW, fbH, e.RenderDT(), pv.renderMinute(), pv.weather, e.Rules); err != nil {
 					e.Logger.Error("stage render error", "err", err)
 				}
+				if pv.play != nil && pv.play.shot.pending {
+					// 0x603B20: the queued capture of action 0x37 (screen_capture.go).
+					dev := w.RenderDevice()
+					if p, err := pv.play.flushScreenshot(func() (int, int, []byte) {
+						if dev == nil {
+							return 0, 0, nil
+						}
+						dev.BindFramebuffer(0)
+						return fbW, fbH, dev.ReadPixelsRGBA(0, 0, fbW, fbH)
+					}); err != nil {
+						e.Logger.Warn("screen capture failed", "err", err)
+					} else if p != "" {
+						e.Logger.Info("screen captured", "file", p)
+					}
+				}
 			},
 		})
 		if request {

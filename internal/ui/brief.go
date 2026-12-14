@@ -51,7 +51,8 @@ type Objective struct {
 	// Place is true when the record's territory link (+0x05,
 	// set_end_condition_territory_link) names a live territory (0x4E4B20 on
 	// the territory array 0xA52940); PlacePic is that territory's ScrName
-	// picture (+0x3C, 8 chars, "" none) [C: 0x732C70].
+	// picture (+0x3C, 8 chars, "" none or not in the mission's atlas,
+	// BriefScrPic) [C: 0x732C70].
 	Place    bool
 	PlacePic string
 }

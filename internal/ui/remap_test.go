@@ -122,7 +122,7 @@ func TestRemapCapture(t *testing.T) {
 	a := newFake()
 	open := func(method float64, cat int) (*OptionsModel, *fakeRemap) {
 		m, r := remapModel(method)
-		m.remapSel = cat
+		m.widgets().remapSel = cat
 		OptionClick(a, m, OptRemap, 0)
 		OptionClick(a, m, "rk1", 0)
 		if !RemapCapturing(m) {

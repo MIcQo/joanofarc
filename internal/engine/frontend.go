@@ -63,6 +63,12 @@ type frontEnd struct {
 	keys      *input.KeyTable
 	remapMods uint16
 
+	// optWidgets is the option menu's widget state that outlives an opening
+	// (slider hold timers, remap category spinner): the original builds the
+	// menu once at start-up (0x73BA80 from 0x46F3A0) and both the main-menu
+	// and the in-mission options use it.
+	optWidgets ui.OptionWidgets
+
 	// carry is the campaign profile the missions share (carry_over.go).
 	carry *carryOver
 }
@@ -616,7 +622,7 @@ func (mm *menuMode) act(r ui.MainMenuResult) {
 		fe.startQuit(ui.QuitToWindows) // no confirm: the fade only [C Q9]
 	case ui.MMOptions:
 		e.configDat()
-		mm.opt = &ui.OptionsModel{Shift: 0, Store: &configStore{c: fe.cfg, mhz: e.cpuMHz()}, Remap: e.remapStore(nil)}
+		mm.opt = &ui.OptionsModel{Shift: 0, Store: &configStore{c: fe.cfg, mhz: e.cpuMHz()}, Remap: e.remapStore(nil), Widgets: &fe.optWidgets}
 		mm.page = ui.PageOptions
 	case ui.MMLoad:
 		b := &menuSaves{saveDirBackend: newSaveDirBackend(e.Config.SaveDir), fe: fe}

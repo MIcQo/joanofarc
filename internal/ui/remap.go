@@ -101,10 +101,11 @@ func remapMethod(m *OptionsModel) int {
 
 // remapCat is the category spinner selection, 1-based (the ctor selects 1).
 func (m *OptionsModel) remapCat() int {
-	if m.remapSel < 1 || m.remapSel > len(remapCategories) {
+	sel := m.widgets().remapSel
+	if sel < 1 || sel > len(remapCategories) {
 		return 1
 	}
-	return m.remapSel
+	return sel
 }
 
 // remapRebuild is the 0x7478A0 call of the handlers: the visible row list
@@ -147,7 +148,7 @@ func remapClick(m *OptionsModel, id string) {
 			m.capture = i + 1
 		}
 	case id == optRemapCat+"_l", id == optRemapCat+"_r":
-		m.remapSel = spinStep(m.remapCat(), len(remapCategories), id == optRemapCat+"_l")
+		m.widgets().remapSel = spinStep(m.remapCat(), len(remapCategories), id == optRemapCat+"_l")
 		remapRebuild(m)
 	case id == OptConfirm:
 		m.Remap.Confirm()
