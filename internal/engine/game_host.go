@@ -106,8 +106,8 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 // resolves the target hero unit and then runs the success order of
 // dis 0x4324AD..0x4326D0 [C i63 Q7.2]:
 //  1. 0x42B6E0(1): the old hero leaves the bow range mode;
-//  2. ctl+0x31 = mounted(new): the port derives the mounted state from the
-//     controlled unit's record (mountOf), so it follows ctl[0];
+//  2. ctl+0xC4 = mounted(new): the new hero's +0x1E2 != 0 (0x430190 with
+//     ECX = the new unit, dis 0x4324B7 / 0x4327A4), setCtlMounted;
 //  3. 0x42F9C0(new): ctl[0] and the bodies (swapControlled), the record
 //     flags (rebindState); the HUD snapshot 0x703750 (steps 3 and 5) and the
 //     minimap hero 0x70FB70 (step 6) read the controlled unit live, so they
@@ -141,7 +141,8 @@ func (ps *playSession) switchHero(arg int) int {
 // switchTo is the success order of 0x432300 for a resolved target (see
 // switchHero).
 func (ps *playSession) switchTo(target int) {
-	ps.bowLeaveFor() // 0x432300 -> 0x42B6E0 (bow_aim.go)
+	ps.bowLeaveFor()                          // 0x432300 -> 0x42B6E0 (bow_aim.go)
+	ps.setCtlMounted(ps.mountOf(target) != 0) // 0x432300 -> 0x430190(new)
 	if ps.rebind != nil {
 		ps.rebind(target)
 		return

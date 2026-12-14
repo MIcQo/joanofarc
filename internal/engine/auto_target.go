@@ -75,8 +75,8 @@ func (ps *playSession) pickAutoTarget() int {
 	if ps.auto.target != 0 && ps.autoTargetValid(ps.auto.target) {
 		return ps.auto.target
 	}
-	if ps.mountOf(int(ps.recno)) != 0 {
-		return 0 // ctl+0xC4: mounted
+	if ps.ctlMounted {
+		return 0 // 0x433C20 needs ctl+0xC4 == 0 (the controller's mounted flag)
 	}
 	hero := cb.get(int(ps.recno))
 	if hero == nil {

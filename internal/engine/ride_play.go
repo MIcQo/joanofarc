@@ -22,9 +22,19 @@ import (
 // H_RUN / H_BACK replace the foot clips; INTERACT mounts and dismounts
 // (mount_play.go).
 
-// rideSubMs is the servo substep [H: the original integrates once per frame;
-// a fixed 2 ms step (the original's limiter period) keeps the friction decay
-// independent of the frame length].
+// rideSubMs is the port's servo step. The original's character integrator
+// 0x6A45A0 (once per frame from the physics driver 0x6AD660, dt = game
+// clock - body +0x586) splits a frame with local_c4 = 0.001 s (l.408) and,
+// for the hero's body or a type 7 mount whose rider has +0x102 == 0
+// (0x6B1DD0, which 0x42F9C0 writes for the controlled hero outside RTS), a
+// step limit local_188 = 20.0 (l.489-500): up to 20 ms it runs dtMs steps
+// of 1 ms, above it 20 steps of dtMs/20 ms (param_5 -= 1.0 per step,
+// l.1172). [PORT] The port integrates the frame in fixed 2 ms steps with the
+// remainder carried to the next frame, so the travel does not depend on the
+// frame length (the original's 1.65 ms steps at 33 ms frames travel 0.2 %
+// less than its 1 ms steps). The scheme-3 steering, the issue and its body
+// turner run once per frame (rideLocomote); the K/J strafe turn below is
+// still stepped with the integration.
 const rideSubMs = 2
 
 // stopCC is STOP_CC (DAT_00A3CCE4, 0.3 in gameplay.res) [C: i34 2.2].
@@ -41,7 +51,7 @@ const (
 type rideState struct {
 	move    physics.HorseMove
 	vel     [3]float32 // horse body velocity, m/s
-	carryMs int
+	carryMs int        // integration time not yet stepped (rideSubMs)
 	moving  bool
 	back    bool
 	gallop  bool
@@ -49,11 +59,25 @@ type rideState struct {
 	Stops int
 }
 
-// heroMounted is the controlled hero's mount link (+0x1E2 != 0). It stands for
-// both the controller's MOUNTED flag ctl+0xC4 (Sampler.Scoped, the doubled
-// mouse look of 0x431790) and the follow camera's 0x430190 test
-// (Camera.Mounted, 15 deg pitch in 0x563A20), as in auto_target.go [H: ctl+0xC4
-// and +0x1E2 differ only after H_DROP, which leaves the rider's +0x1E2 set].
+// heroMounted is the controlled hero's mount link (+0x1E2 != 0), the test
+// 0x430190 the follow camera 0x563A20 makes for its 15 deg pitch
+// (Camera.Mounted). The controller's own MOUNTED flag ctl+0xC4 is a separate
+// byte (playSession.ctlMounted, ride_fps.go): Sampler.Scoped and the mounted
+// controller branch of 0x430480 follow it. Mount 0x43C7D0 and dismount
+// 0x43C920 / 0x43C500 write both, the switch 0x432300 copies +0x1E2 != 0 into
+// ctl+0xC4, and H_DROP (0x48B460, action 0x4E, and its clip end in 0x7C7AB0,
+// which stands the rider up with 0x501190(0x3C)) clears neither. The script
+// built-in set_unit_ride_horse (0x655930 -> 0x4FC220, sets +0x1E2) and the
+// deletion of the ridden horse (0x461F10 -> rider 0x4FC220(0), clears
+// +0x1E2) change the link without the controller; the one shipped
+// set_unit_ride_horse call (S6L1_tactic.sce, Charles VII) is on a unit the
+// switch refuses (0x42FF90). A load (0x41EA60) restores the two from
+// separate sections: the reset 0x42DE70 -> 0x42DF50(0) -> 0x43C500 acts on
+// the pre-load hero before the read 0x477E80, the unit section (13, reader
+// 0x47DE30, which keeps +0x1E2) brings back the link and the controller
+// block of section 15 (0x485930; 0x485990 leaves +0xC4/+0xC5/+0xC9 alone)
+// brings back ctl+0xC4, and 0x42F9C0 does not touch either, so after a load
+// they agree exactly when they agreed at the save (savegame.go).
 func (ps *playSession) heroMounted() bool { return ps.mountOf(int(ps.recno)) != 0 }
 
 // rideLocomote moves a mounted hero; false when the hero is on foot.
@@ -64,6 +88,7 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 		return false
 	}
 	st := &ps.ride
+	issued := st.moving // the mount's action is the previous issue's
 	back := in.Forward < 0
 	moving := in.Forward > 0 || back
 	if st.moving && !moving {
@@ -89,14 +114,35 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 		st.move = physics.HorseMove{} // the walk slot restarts in the new direction (+0x1F1 cleared) [S i56 row 21]
 	}
 	st.moving, st.back = moving, back
+	// One original frame per call (the port tick: one rendered frame of the
+	// loop 0x499960, or its deterministic 33 ms frame, DAT_00A3A30C): the
+	// controller 0x42E1A0 runs once per frame (h1 0.5) and the unit loop
+	// 0x51E280 turns the body once per frame before the physics driver
+	// 0x6AD660 integrates it (update order 0x4E5FC0).
+	if ps.rideCtl.call != nil {
+		// The FPS mounted step 0x43C5C0: the steering 0x43DAB0 sees the
+		// mount's action of the previous issue, then 0x43D7A0 issues the
+		// ride and stores the desired heading in ctl+0xC9.
+		ps.rideSteerFPS(st, !issued, dtMs)
+		if moving {
+			ps.rideCtl.c9 = ps.rideCtl.want
+		}
+	}
+	if in.Walk && in.Forward > 0 {
+		// 0x470430(1) (walk key held in K/FPS, stick class 1-2 in J): the
+		// walk cap, and the gallop stamp +0x1F1 is cleared on every issue
+		// (once per frame), so the gallop never starts.
+		st.move = physics.HorseMove{}
+	}
 	var disp [2]float32
 	st.carryMs += dtMs
 	for st.carryMs >= rideSubMs {
 		st.carryMs -= rideSubMs
-		// Strafe keys on the horse turn the rider's desired heading to that
-		// side (0x43DAB0 key angle 0 / 180 -> heading -+ 90) and the body
-		// turner 0x4F2190 follows at the rider's rate [H: the horse turns at
-		// the default shape rate, 20 deg per 33 ms].
+		// K/J strafe keys on the horse turn the rider's desired heading to
+		// that side (0x43DAB0 key angle 0 / 180 -> heading -+ 90) and the
+		// body turner 0x4F2190 follows at the rider's rate [H: the horse
+		// turns at the default shape rate, 20 deg per 33 ms, stepped with
+		// the servo].
 		if in.Strafe != 0 {
 			h, _ := physics.BodyTurn(ps.heading, ps.heading-float32(in.Strafe)*90, rideSubMs, physics.TurnRateForShape(0), physics.TurnCap(0))
 			ps.setBodyHeading(int(ps.recno), h, func(d float32) { ps.heading = d })
@@ -106,6 +152,10 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 		if back {
 			dir = [2]float32{-dir[0], -dir[1]}
 		}
+		// 0x43D7A0 -> 0x470430 -> 0x6B1D80 sets the slot once per frame and
+		// the gallop compares the time since the +0x1F1 stamp; [PORT] the
+		// port advances the stamp per rideSubMs step with the servo so the
+		// gallop starts at the same held time at any frame length.
 		capMS, accel, ok := st.move.Step(moving, rideSubMs)
 		if !ok {
 			capMS, accel = 0, 0 // no slot push: the horse coasts on friction

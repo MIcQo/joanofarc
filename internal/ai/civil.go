@@ -203,28 +203,63 @@ func rtsMoveTo(w World, u int) int {
 
 // rtsAttack is RTS_ATTACK_UNIT (13, 0x535870) / RTS_ATTACK_ITEM (17, 0x535A20).
 func rtsAttack(w World, aiID, u, task int) int {
-	item := task == TaskRTSAttackItem
+	if task == TaskRTSAttackItem {
+		return rtsAttackItem(w, aiID, u)
+	}
 	t := w.TaskPara(u, 1)
-	if w.InHitAction(u) || w.TargetGone(t, item) {
+	if w.InHitAction(u) || w.TargetGone(t, false) {
 		w.EndTask(u)
 		return 1
 	}
-	d := w.Dist(u, t)
-	far := d >= 200
-	if item {
-		far = d > 149
-	}
-	if far {
-		if item {
-			order(w, u, OrderApproachItem, 1, t, 100, 50, 0, 30000)
-		} else {
-			order(w, u, OrderApproachEnemy, 1, t, 100, 100, 0, 30000)
-		}
+	if w.Dist(u, t) >= 200 {
+		order(w, u, OrderApproachEnemy, 1, t, 100, 100, 0, 30000)
 		return 1
 	}
 	w.SetMode(u, ModeAttack)
 	turn(w, u, t, 4)
 	return Attack(w, aiID, u, t)
+}
+
+// isBoxItem is 0x65B6A0: the item exists (0x425D50) and its class +0x4E is
+// 10 (BOX).
+func isBoxItem(w World, i int) bool { return !w.TargetGone(i, true) && w.ItemClass(i) == 10 }
+
+// rtsAttackItem is RTS_ATTACK_ITEM of the melee types: 0x535A20 (type 1),
+// 0x538140 (type 2) and 0x53A9D0 (type 3) end the task on a hit action
+// (0x6512D0) or unless the item is an existing BOX (0x65B6A0, 0x425D50);
+// 0x53C960 (type 4) and 0x53F4C0 (type 5) skip that test. Then all five:
+// ItemDist (0x653060) > 149 -> APPROACH_ITEM(13) prio 1 (item, 100, 50)
+// 30000 ms; else mode ATTACK (0x6515D0) and, in ATTACK (0x651590), end the
+// task unless the item is a BOX, else TURN(10) prio 4 to the item (0x653000)
+// and the type's attack 0x546970 (0x535C20, 0x538340, 0x53ABD0, 0x53CB10,
+// 0x53F670); not in ATTACK, a mode > ATTACK (0x651550) re-posts the approach.
+func rtsAttackItem(w World, aiID, u int) int {
+	i := w.TaskPara(u, 1)
+	if w.InHitAction(u) {
+		w.EndTask(u)
+		return 1
+	}
+	if aiID <= AISpecialGeneral && !isBoxItem(w, i) {
+		w.EndTask(u)
+		return 1
+	}
+	if w.ItemDist(u, i) > 149 {
+		order(w, u, OrderApproachItem, 1, i, 100, 50, 0, 30000)
+		return 1
+	}
+	w.SetMode(u, ModeAttack)
+	if isAttack(w, u) {
+		if !isBoxItem(w, i) {
+			w.EndTask(u)
+			return 1
+		}
+		turnItem(w, u, i, 4)
+		return Attack(w, aiID, u, i)
+	}
+	if isIdle(w, u) {
+		order(w, u, OrderApproachItem, 1, i, 100, 50, 0, 30000)
+	}
+	return 1
 }
 
 // ftol is __ftol: truncation toward zero, 0x80000000 (MinInt32) for NaN or

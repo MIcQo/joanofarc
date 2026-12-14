@@ -75,6 +75,10 @@ type saveSession struct {
 	camera func() (input.Pose, bool)
 	rts    func() bool
 	scheme int32
+	// ride reads and setRide restores the controller's mounted bytes
+	// (ctl+0xC4 MOUNTED, +0xC5 radians, +0xC9 degrees); nil headless.
+	ride    func() savecompat.ControllerView
+	setRide func(savecompat.ControllerView)
 
 	profile   savecompat.ProfileView
 	listB     []uint16               // profile list B copied into B at mission start (list A: unitsHost.UniqueGot)
@@ -144,7 +148,7 @@ func (s *saveSession) heroesAvailable() bool {
 // a save-completeness report (and the save writer's own gap list) would use it.
 func missingSaveState() []string {
 	return []string{
-		"section 15: only mode, main character, command points, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4] and the banner key (action 0x2E, pin) follows 0x42E1A0)",
+		"section 15: only mode, main character, command points, the mounted bytes +0xC4/+0xC5/+0xC9, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4] and the banner key (action 0x2E, pin) follows 0x42E1A0)",
 		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; a node unload keeps its triggers [C i63 Q3.6] and a load appends the re-stream of the nodes around the loaded hero (no dedupe, 0x41EA60 -> 0x547630); the port plays one stage, so the per-frame stream-in / unload while walking (0x44C800 -> 0x547630) and its re-posts are not modelled",
 		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 4, 10, 17, 20; WALL base bytes other than category, ITEMTYPE and level copy the class 3 template [H]; LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state plus the live barrack_set_recruit_list lists, link, level and pending list, i64 F5) and WORKSHOP (16, 0x2E9B record from RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE, i63 Q3.1) from the .pla, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
 		"B: profile list B changes (carried from the load only)",
@@ -699,8 +703,9 @@ func (s *saveSession) lightView(minute float32, playMs int64) savecompat.LightVi
 
 // controllerView is section 15 from the live controller: the main character,
 // the command points, the mode (the control scheme, 4 while the RTS view is
-// open with the scheme as the previous mode), +0xED = 700.0 from the reset and
-// the camera slot of the play session.
+// open with the scheme as the previous mode), the mounted bytes +0xC4 /
+// +0xC5 / +0xC9, +0xED = 700.0 from the reset and the camera slot of the play
+// session.
 func (s *saveSession) controllerView() savecompat.ControllerView {
 	ws := s.m.State()
 	v := savecompat.ControllerView{MainChar: int32(ws.Main[1]), CommandPoints: int32(s.cmd.Cur),
@@ -710,6 +715,10 @@ func (s *saveSession) controllerView() savecompat.ControllerView {
 	}
 	if s.rts != nil && s.rts() {
 		v.PrevMode, v.Mode = v.Mode, controllerModeRTS
+	}
+	if s.ride != nil {
+		r := s.ride()
+		v.Mounted, v.RideDesired, v.RideHeading = r.Mounted, r.RideDesired, r.RideHeading
 	}
 	if s.camera != nil {
 		if p, ok := s.camera(); ok {
@@ -848,7 +857,15 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	ws.Main[1] = int(hero)
 	m.main, m.playHero = int(hero), hero
 	if c := sf.Sections[14].FixedRecs; len(c) > 0 {
-		s.cmd.Cur = int(savecompat.ViewFromController(c).CommandPoints)
+		cv := savecompat.ViewFromController(c)
+		s.cmd.Cur = int(cv.CommandPoints)
+		// 0x41EA60: the reset 0x42DE70 -> 0x43C500 clears ctl+0xC4 before the
+		// read, then section 15 (0x485930) copies the saved controller back,
+		// MOUNTED and the ride headings included; the unit section restores
+		// the hero's +0x1E2 on its own.
+		if s.setRide != nil {
+			s.setRide(cv)
+		}
 	}
 
 	// message log, profile, territory owners, shadows.

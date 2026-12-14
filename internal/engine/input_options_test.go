@@ -84,8 +84,11 @@ func TestApplyInputOptions(t *testing.T) {
 	}
 }
 
-// ctl+0xC4 (here the hero's mount link) doubles the FPS look scale of the
-// polls fed while mounted, and the follow camera takes the mounted pitch.
+// Sampler.Scoped is the controller's ctl+0xC4, not the mount link: a link
+// alone (set_unit_ride_horse, 0x655930) leaves the on-foot look running, and
+// with ctl+0xC4 set the FPS tick drops the on-foot look 0x431790 (its only
+// call 0x43118D is on the ctl+0xC4 == 0 side) and the mouse turns only the
+// camera (0x43F000), never the hero.
 func TestMountedLookScaleAndCamera(t *testing.T) {
 	ps, _ := inputTestSession(t, input.SchemeFPS)
 	look := func() float32 {
@@ -96,32 +99,55 @@ func TestMountedLookScaleAndCamera(t *testing.T) {
 	foot := look()
 	hr, _ := ps.mp.ents.Units.Get(ps.recno)
 	binary.LittleEndian.PutUint16(hr.Raw[unitOffMount:], 9)
-	mounted := look()
-	if !ps.sampler.Scoped || math.Abs(float64(mounted-2*foot)) > 1e-5 || foot == 0 {
-		t.Fatalf("foot %v mounted %v", foot, mounted)
+	if linked := look(); ps.sampler.Scoped || linked != foot || foot == 0 {
+		t.Fatalf("link only: scoped %v look %v, want the on-foot %v", ps.sampler.Scoped, linked, foot)
 	}
+	ps.setCtlMounted(true)
+	ps.feed(platform.InputSnapshot{MouseDX: 40})
+	if !ps.sampler.Scoped {
+		t.Fatal("ctl+0xC4 set: Scoped")
+	}
+	f := ps.sampler.Tick()
+	h0, off0 := ps.heading, ps.cam.YawOffset
+	in := ps.mountedFPS(&f, 33)
+	if f.LookDeg != 0 || f.LookPitchDeg != 0 || in.TurnDeg != 0 || in.FaceCamera {
+		t.Fatalf("mounted FPS keeps the on-foot look: %+v %+v", f.LookDeg, in)
+	}
+	// 0x43F000 at sens 0: k = 0.9*0.005*33 = 0.1485, yaw = ftol(40*k) = 5.
+	if ps.heading != h0 || wrap180(ps.cam.YawOffset-off0) != -5 {
+		t.Fatalf("heading %v -> %v, camera offset %v -> %v", h0, ps.heading, off0, ps.cam.YawOffset)
+	}
+	ps.setCtlMounted(false)
 	binary.LittleEndian.PutUint16(hr.Raw[unitOffMount:], 0)
 	if look() != foot || ps.sampler.Scoped {
-		t.Fatal("dismounted: on-foot scale")
+		t.Fatal("dismounted: on-foot look")
 	}
 }
 
-// The live tick sets Camera.Mounted from the hero's mount link.
+// The live tick sets Camera.Mounted from the hero's mount link (0x430190 in
+// 0x563A20) and Sampler.Scoped from ctl+0xC4 only.
 func TestCameraMountedFromRideState(t *testing.T) {
 	ps := bootPlayTest(t, BootOptions{FixedTick: true, NoMissionScript: true})
 	hr, _ := ps.mp.ents.Units.Get(ps.recno)
 	old := binary.LittleEndian.Uint16(hr.Raw[unitOffMount:])
 	binary.LittleEndian.PutUint16(hr.Raw[unitOffMount:], 0)
 	ps.tick(33)
-	if ps.cam.Mounted {
+	if ps.cam.Mounted || ps.ctlMounted {
 		t.Fatal("on foot")
 	}
 	binary.LittleEndian.PutUint16(hr.Raw[unitOffMount:], uint16(ps.recno)+1)
 	ps.feed(platform.InputSnapshot{})
 	ps.tick(33)
-	if !ps.sampler.Scoped || !ps.cam.Mounted || ps.cam.Follow.MountedPitch == ps.cam.Follow.Pitch {
-		t.Fatal("mounted: Scoped and the 15 deg follow pitch")
+	if ps.sampler.Scoped || !ps.cam.Mounted || ps.cam.Follow.MountedPitch == ps.cam.Follow.Pitch {
+		t.Fatal("link without ctl+0xC4: the 15 deg follow pitch, not Scoped")
 	}
+	ps.setCtlMounted(true)
+	ps.feed(platform.InputSnapshot{})
+	ps.tick(33)
+	if !ps.sampler.Scoped || !ps.cam.Mounted {
+		t.Fatal("ctl+0xC4 and the link: Scoped and the mounted pitch")
+	}
+	ps.setCtlMounted(false)
 	binary.LittleEndian.PutUint16(hr.Raw[unitOffMount:], old)
 }
 

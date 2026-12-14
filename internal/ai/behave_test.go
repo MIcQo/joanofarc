@@ -622,9 +622,11 @@ func TestSharedHandlers(t *testing.T) {
 	if !foundTurn {
 		t.Error("TURN prio 4")
 	}
+	// RTS_ATTACK_ITEM 0x53A9D0: an existing BOX (0x65B6A0) at ItemDist
+	// (0x653060) 150 -> APPROACH_ITEM (100, 50).
 	w = newFake()
 	u = w.add(1, &fu{task: TaskRTSAttackItem, para: [4]int{0, 7}})
-	w.dist = 150
+	w.itemDist, w.itClass = 150, 10
 	Dispatch(w, AISpecialGeneral, 1)
 	if o := first(u); o.ID != OrderApproachItem || o.P != [4]int{7, 100, 50, 0} {
 		t.Errorf("item >149 approach: %+v", o)

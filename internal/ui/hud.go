@@ -60,10 +60,14 @@ type PlayerStats struct {
 
 // HeroSlot is one entry of the right-aligned hero strip.
 type HeroSlot struct {
-	Portrait   string // MAINGAME sprite, e.g. "JOANC1"
-	HP, MaxHP  int
-	Morale     int  // squad mean morale 0x6FFB40 (hero + valid members): floor(morale*6/100) pips
-	Squad      int  // team member count byte (+0x33 -> +2): the small box and CMBASE / pips (0 hides them)
+	Portrait  string // MAINGAME sprite, e.g. "JOANC1"
+	HP, MaxHP int
+	Morale    int // squad mean morale 0x6FFB40 (hero + valid members): floor(morale*6/100) pips
+	Squad     int // team member count byte (+0x33 -> +2), signed: CMBASE / pips / MHIT when > 0, count box when != 0
+	// SquadClass is the majority member class 0x6FFC40. The strip draw
+	// 0x6F9B60 computes it (calls 0x6FC7B8, 0x6FC987) but no sprite, frame or
+	// text depends on it, so BuildHUD does not read it.
+	SquadClass int
 	Controlled bool // the hero being played: no frame / hold button outside RTS mode
 	Active     bool // tint: unit +0x2F == 0 && prisoner +0x2E1 == 0 && view test 0x717A90, else 0x80FFFFFF (dead heroes are not in the list) [C i66]
 	// OnHold selects the HOLD sprite set over RESUME: the unit has no task and a
@@ -390,8 +394,11 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 			out.SpriteTint(LayerHUD, TableMainGame, "HR_FRAME", x, H-0x5A, tint)
 			out.SpriteTint(LayerHUD, TableMainGame, holdSprite(s.OnHold, s.Button), x, H-90, tint)
 		}
-		// CMBASE and the squad morale pips: any slot whose team object has
-		// members (0x6F9B60, team +2 > 0), the controlled hero's too.
+		// CMBASE and the squad morale pips: team +0x33 != 0 (0x6FBE81) and the
+		// signed count byte +2 > 0 (movsbl, jle at 0x6FBE9A), then 0x6FFB40 at
+		// 0x6FBEAD. The test sits at slot level, after the HR_FRAME branch
+		// (0x6FB024..0x6FB043 skips only to 0x6FB2B6), so the controlled
+		// hero's slot draws them too.
 		if s.Squad > 0 {
 			out.SpriteTint(LayerHUD, TableMainGame, "CMBASE", x-0x31E+800, H-0x19, tint)
 			for pip := 0; pip < s.Morale*6/100 && pip < len(tbl6CC); pip++ {
@@ -408,7 +415,7 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 			out.SpriteTint(LayerHUD, TableMainGame, "DSWORD"+strconv.Itoa(s.Alert), x+20, H-140, tint)
 			if s.Alert <= 3 {
 				out.SpriteTint(LayerHUD, TableMainGame, "CHIT"+strconv.Itoa(s.Alert), x, H-100, tint)
-				if s.Squad > 0 {
+				if s.Squad > 0 { // team count > 0: jle at 0x6FB5F4 / 0x6FBAAF
 					out.SpriteTint(LayerHUD, TableMainGame, "MHIT"+strconv.Itoa(s.Alert), x+6, H-21, tint)
 				}
 			}
@@ -425,7 +432,9 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 		if s.Portrait != "" {
 			out.SpriteTint(LayerHUD, TableMainGame, s.Portrait, tbl64C(i)+shift, H-0x78, tint)
 		}
-		if s.Squad > 0 {
+		// Count box: team +0x33 != 0 and count byte != 0 (je at 0x6FC99D /
+		// 0x6FC9B2), so a negative count is boxed too.
+		if s.Squad != 0 {
 			out.TextBox(LayerHUD, FontHUDGold, strconv.Itoa(s.Squad), tbl6E4(i)+shift, H-0x23, 0x10, AlignCenter, tint)
 		}
 	}

@@ -411,16 +411,16 @@ Reclassified rather than dropped:
 ## 6. Prioritized Execution Order
 
 Pure call-site hookups first. The code exists; only the wiring is missing.
-- [ ] Input options plumbing: copy CONFIG +0x6B / +0x6F / +0x73 / +0x74 / +0x76 into `Sampler.Sens` / `InvertPitch` and the scheme in `newPlay`. See 2.1 other: input, rows 1-2; this also fixes the bow look in `bow_aim.go:303-306`. **Unverified (partial, 2026-12-13):** +0x6B / +0x6F / +0x73 wired (`engine/play.go:203-220`, `engine/input_options.go`); +0x74 `RidingMode` and +0x76 `RidingCameraAngle` still have no reader (mounted lock 0x43F000 / 0x43DAB0 not ported). Two `[H:` markers remain at `engine/input_options.go:54,91` (joypad fallback, CLI / joa.toml override).
-- [ ] Set `Sampler.Scoped` and `Camera.Mounted` from the hero ride state each tick (2.1 other: input). **Unverified (2026-12-13):** wired (`engine/play.go:489,342,641`, `engine/ride_play.go:57`), but an `[H:` marker remains at `engine/ride_play.go:55`: mount link +0x1E2 stands in for ctl+0xC4.
+- [x] Input options plumbing: copy CONFIG +0x6B / +0x6F / +0x73 / +0x74 / +0x76 into `Sampler.Sens` / `InvertPitch` and the scheme in `newPlay`. See 2.1 other: input, rows 1-2; this also fixes the bow look in `bow_aim.go:303-306`. +0x74 / +0x76 act in scheme 3 only (`engine/ride_fps.go`).
+- [x] Set `Sampler.Scoped` and `Camera.Mounted` from the hero ride state each tick (2.1 other: input).
 - [x] Apply CONFIG shadow / water levels to `Scene.Shadows.Level` / `Water.Level` in play (2.1 render, shadow-volume row, level half). Note: applied at stage load only, not on a mid-mission options change.
 - [x] Wire `structure.PostLoad` after the section-10 restore (2.2 save). Write and restore the gate and wall tails at the same time.
 - [x] Call `physics.ClbIdleExpired` from the unit tick (2.2 combat).
-- [ ] Fill `HeroSlot.Squad`, morale and class in `heroStrip` (2.1 ui). **Unverified (partial, 2026-12-13):** `Squad` and mean morale wired (`engine/hud_strip.go:58`); majority class 0x6FFC40 not ported. The new `s.Squad > 0` gate at `ui/hud.go:393` and the changed HUD goldens have no cited doc.
+- [x] Fill `HeroSlot.Squad`, morale and class in `heroStrip` (2.1 ui). The 0x6FFC40 result is carried on `HeroSlot.SquadClass` and not drawn: both callers in 0x6F9B60 (0x6FC7B8, 0x6FC987) discard it.
 - [x] Play the attention voice from `AttentionVoice` when a pop-up opens (2.1 script / audio).
-- [ ] Use `TooltipLevelAt` in the UI tooltips; use `D3DMipFilter` for the GL sampler (2.2 save). **Unverified (partial, 2026-12-13):** `D3DMipFilter` wired at boot (`engine/boot.go:209`), not re-applied on options change; `TooltipLevelAt` still has no caller (only +0x37 readers sit in dead 0x488F00, i65 §4; row 2.2 may be stale).
+- [x] Use `TooltipLevelAt` in the UI tooltips; use `D3DMipFilter` for the GL sampler (2.2 save). `TooltipLevelAt` stays uncalled by proof: the only CONFIG +0x37 readers sit under 0x488F00, which has no reference in the retail binary (`savecompat/config.go:361-381`).
 - [x] Call `audio.System.SetLoading` on loading-screen enter / exit (2.2 audio).
-- [ ] Bind the existing slot helpers to `World.HasSlot` / `EngineItemClass`, and implement `ItemSize` from item type +0x24 (3.1 ai). **Unverified (partial, 2026-12-13):** `HasSlot` (`engine/siege_push.go:125`) and `ItemSize` (`engine/ai_search.go:565`, structures only, Width = +0x24 uncited) wired; `EngineItemClass` (`engine/ai_play.go:751`) still returns 0 because the docs conflict on +0x309.
+- [x] Bind the existing slot helpers to `World.HasSlot` / `EngineItemClass`, and implement `ItemSize` from item type +0x24 (3.1 ai). `ItemSize` covers structure items, the only ids task 17 can carry; the non-structure stage item array (getter 0x425D20, array 0xA460A0) is not ported.
 - [x] Add the RTS_SIEGE_009 `VoicePlaying` test in the workshop tick (3.1 ai).
 - [x] Hook `RenderSavePreviewBMP` into `saveDirBackend` and honour `DevFlags.NoSavePreviewPict` (3.1 save).
 - [x] Add the Flags & 0x80 reject to the runtime save-load paths (3.1 save).
@@ -430,7 +430,7 @@ Pure call-site hookups first. The code exists; only the wiring is missing.
 Then partials to finish (the rule is in the docs):
 - [ ] AI world stubs: `TerrainBlocked` (0x5130A0 grid LOS), `NearestHostileProjectile` (0x467C30), `AimError` (0x652F80), `BigReach` / `HeroGateRecno114` (3.1 ai).
 - [ ] Unit +0x3C9 on-track writers and clears (3.1 ai).
-- [ ] Mounted turning 0x43DAB0 with the TURN_ANG clamp and the scheme-3 +-15 deg window (3.1 combat).
+- [ ] Mounted turning 0x43DAB0 with the TURN_ANG clamp and the scheme-3 +-15 deg window (3.1 combat). The K/J strafe turn at `engine/ride_play.go:137-145` still runs per 2 ms substep at the default shape rate [H]; scheme 3 is done (`engine/ride_fps.go`).
 - [ ] Critical counters +0x1B5 / +0x1B7 (3.1 combat).
 - [ ] AI seed 16-bit wrap (3.1 combat).
 - [ ] Garrison skill auto-upgrade 0x4A95A0, which also fixes the RNG stream order (3.1 ai).

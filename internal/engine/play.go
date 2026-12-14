@@ -145,6 +145,10 @@ type playSession struct {
 	moveAngle float32
 
 	ride rideState // mounted hero movement (ride_play.go)
+	// ctlMounted is the controller's MOUNTED flag ctl+0xC4 (ride_fps.go);
+	// rideCtl holds ctl+0xC9 / ctl+0xC5 and this tick's mounted FPS call.
+	ctlMounted bool
+	rideCtl    rideCtl
 	// overhead holds the F11 flags of the overhead bars / names (0xA48CC0
 	// +0x23/+0x27/+0x2B, on at every mission start; overhead_bars.go).
 	overhead overheadFlags
@@ -195,20 +199,9 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	// The scheme is CONFIG.DAT +0x6B (0x42DE70 -> 0x42E040, input_options.go);
 	// -scheme and joa.toml [controls] scheme are developer overrides, not in the original.
 	cfg := e.configDat()
-	schemeName := opts.Scheme
-	if schemeName == "" {
-		schemeName = e.Config.Controls.Scheme
-	}
-	scheme, fromCfg := input.SchemeFPS, schemeName == ""
-	if fromCfg {
-		// A value the options page never writes keeps keyboard + mouse, the
-		// options default 3.
-		scheme, _ = schemeFromConfig(cfg.InputMethod())
-	} else {
-		var ok bool
-		if scheme, ok = input.SchemeByName(schemeName); !ok {
-			return nil, fmt.Errorf("engine: unknown control scheme %q (K, J or FPS)", schemeName)
-		}
+	scheme, fromCfg, err := resolveScheme(opts.Scheme, e.Config.Controls.Scheme, cfg)
+	if err != nil {
+		return nil, err
 	}
 	ps := &playSession{
 		pv: pv, mp: pv.mission, hero: pv.actor, scheme: scheme, bindings: bind,
@@ -485,8 +478,7 @@ func (ps *playSession) feed(in platform.InputSnapshot) {
 	// A press the UI took this frame (a dialog line's click) is not also a
 	// play press: no attack or jump starts from it.
 	ps.joypadFallback(in, ps.inputCfg) // 0x42DE70: J without a joystick -> K
-	// ctl+0xC4 (mounted) doubles the look scale of this poll (0x431790).
-	ps.sampler.Scoped = ps.heroMounted()
+	ps.sampler.Scoped = ps.ctlMounted  // ctl+0xC4 (ride_fps.go)
 	ps.sampler.FeedTaken(in, ps.uiTakenButtons, ps.uiTakenKeys)
 	if in.IsKeyPressed(platform.KeyF11) {
 		ps.overhead.toggle() // 0x562F40: scan 0x57 -> 0x5700, before the cheat gate
@@ -601,7 +593,14 @@ func (ps *playSession) tick(dtMs int) {
 		}
 		ps.locomote(input.Intent{}, dtMs)
 	} else if ps.cam.Mode != input.CameraTrack && !ps.cutActive() { // the cut scene takes the controls (ctl+0x744)
-		ps.locomote(input.MoveIntent(&f, ps.scheme), dtMs)
+		var in input.Intent
+		if ps.scheme == input.SchemeFPS && ps.ctlMounted && ps.bow.phase == bowOff {
+			in = ps.mountedFPS(&f, dtMs) // 0x430480 ctl+0xC4 branch (ride_fps.go)
+		} else {
+			in = input.MoveIntent(&f, ps.scheme)
+		}
+		ps.locomote(in, dtMs)
+		ps.rideCtl.call = nil
 		if !ps.climbing() && !ps.cb.heroLocked() && !ps.cb.dead(int(ps.recno)) {
 			consumed := ps.heroControls(&f, dtMs)
 			if !consumed && f.IsPressed(input.ActInteract) {
@@ -639,6 +638,10 @@ func (ps *playSession) tick(dtMs int) {
 	}
 	ps.cam.StrafeDrift, ps.cam.MoveAngle = ps.drift, ps.moveAngle
 	ps.cam.Mounted = ps.heroMounted() // 0x563A20: hero +0x1E2 != 0 -> 15 deg pitch
+	if eq1, _ := ps.ridingMode(); eq1 && ps.scheme == input.SchemeFPS && ps.ctlMounted &&
+		ps.cam.Mode == input.CameraFollow && !ps.cutActive() {
+		ps.cam.LockToHero() // 0x4384E0: scheme 3, ctl+0xC4, CONFIG +0x74 == 1
+	}
 	ps.cam.Update(&f, ps.pos, ps.heading, dtMs)
 	ps.bowCamera() // range mode: first-person slot 1 (bow_aim.go)
 	ps.drift = false

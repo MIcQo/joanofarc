@@ -356,10 +356,23 @@ func (c *ConfigDat) MeleeAutoTarget() bool { return c.Raw[ConfigOffMeleeAuto] ==
 
 // TooltipMode is CONFIG +0x37 (readers 0x488C00, 0x489400): 0 off, 1 level 1
 // after 200 ms hover, 2 level 1 after 200 ms and level 2 after 800 ms.
+//
+// No live reader: the retail image has exactly three references to 0xA57FEF
+// (VA 0x488C0F and 0x488D56 in the gate 0x488C00, 0x489434 in 0x489400).
+// 0x488C00 is reached only through thunk 0x401857 and 0x489400 only through
+// thunk 0x40A033, both called only from the HELP.RES tooltip draw 0x488F00.
+// 0x488F00's only reference is its thunk 0x405C72, and no E8/E9 call or jump,
+// 0F 8x conditional jump or absolute pointer in the image targets 0x405C72
+// or 0x488F00, so HELP.RES tooltips never show (i65 4). The CONFIG.DAT
+// methods called with ECX = 0xA57FB8 (0x45A010 defaults write 2, 0x45ADC0 /
+// 0x45A4D0 copy the byte) never test it. The tooltips that do show (item
+// card 0x6B8DB0, character card 0x6F6280) use a fixed 250 ms delay and do not
+// read +0x37, so the port's UI does not call TooltipLevelAt either.
 func (c *ConfigDat) TooltipMode() uint8 { return c.Raw[ConfigOffTooltip] }
 
-// TooltipLevelAt is the tooltip level shown after hoverMs of hovering under
-// the current mode: 0 none, 1 after 200 ms, 2 after 800 ms (mode 2 only).
+// TooltipLevelAt is the tooltip level 0x488C00 would report after hoverMs of
+// hovering under the current mode: 0 none, 1 after 200 ms, 2 after 800 ms
+// (mode 2 only). The original has no live caller (see TooltipMode).
 func (c *ConfigDat) TooltipLevelAt(hoverMs int) int {
 	switch c.TooltipMode() {
 	case 0:

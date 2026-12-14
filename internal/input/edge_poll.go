@@ -23,7 +23,7 @@ func (p *EdgePoll) Poll(b *Bindings, s Scheme, in platform.InputSnapshot) Frame 
 		if b == nil {
 			return
 		}
-		if a, ok := b.ActionFor(s, bind); ok {
+		for _, a := range b.ActionsFor(s, bind) {
 			f.Pressed[a] = true
 		}
 	}

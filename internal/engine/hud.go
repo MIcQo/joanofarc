@@ -84,6 +84,10 @@ type hudRuntime struct {
 	save         *saveSession
 	ps           *playSession
 	autoSaveDone bool
+
+	// scene is the mission scene the HUD draws on; the options page re-applies
+	// the CONFIG shadow level to it live (render_config.go).
+	scene *rendering.Scene
 }
 
 // saveSess returns the mission's save binding (nil outside a campaign mission).
@@ -114,6 +118,7 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 		if ps.rts != nil {
 			s.rts = func() bool { return ps.rts.Active }
 		}
+		s.ride, s.setRide = ps.ctlRideView, ps.restoreCtlRide
 	}
 	h.save = s
 	return s
@@ -145,7 +150,7 @@ func newHUD(e *Engine, scene *rendering.Scene, mp *missionPreview) (*hudRuntime,
 		return nil, err
 	}
 	h := &hudRuntime{assets: assets, renderer: ui.NewRenderer(scene, assets), log: e.Logger, e: e,
-		levels: e.LevelTable(), seenDialog: map[int]bool{}, seenAttn: map[int]bool{}}
+		levels: e.LevelTable(), seenDialog: map[int]bool{}, seenAttn: map[int]bool{}, scene: scene}
 	if _, headless := e.Window.(*platform.HeadlessWindow); !headless {
 		h.playerCuts = true
 	}

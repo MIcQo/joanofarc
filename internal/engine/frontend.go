@@ -547,6 +547,7 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 		e.Audio.optionPageCues(prev, mm.opt.Page, closed) // audio_runtime.go
 		if closed {
 			e.saveConfigDat()
+			e.applyMipFilter() // +0x96 is read live by 0x5FEC90 (render_config.go)
 			mm.closePage()
 		}
 	case ui.PageLoad:

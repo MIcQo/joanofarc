@@ -59,6 +59,7 @@ func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl 
 		out = append(out, ui.HeroSlot{
 			Portrait: ui.StripPortrait(cf, armour(recs[i], utype[i])),
 			HP:       int(u.HP), MaxHP: int(u.BaseMaxHP), Morale: morale, Squad: squad,
+			SquadClass: squadMajorityClass(ents, types, u),
 			Controlled: recs[i] == ctl,
 			Active:     u.Raw[0x2F] == 0 && u.Raw[unitOffPrisoner] == 0 && (onMap == nil || onMap(recs[i])),
 			OnHold:     unitOnHold(u.Raw[:]),
@@ -72,8 +73,7 @@ func heroStrip(ents *entities.WorldEntities, types *entities.UnitTypeTable, ctl 
 // box drawn when non-zero, 0x58FCA0), and the CMBASE / CMORAL pips need a
 // team with count > 0 and use 0x6FFB40: the integer mean of morale +0x163
 // over the hero and every valid member record [C i36 3.7]. The majority class
-// 0x6FFC40 is computed there too, but its result is never drawn or stored,
-// so it has no port.
+// 0x6FFC40 is squadMajorityClass.
 func stripSquad(ents *entities.WorldEntities, u *entities.Unit) (count, morale int) {
 	if u.Sub33 == nil {
 		return 0, 0
@@ -90,6 +90,46 @@ func stripSquad(ents *entities.WorldEntities, u *entities.Unit) (count, morale i
 		}
 	}
 	return count, sum / n
+}
+
+// squadMajorityClass is 0x6FFC40: the type class (type record 0x42D0A0 +2,
+// unitClassID, FACTS g5#Q4.5, h3 sec 1) held by most valid members of the
+// unit's team (+0x33, count +2, i16 recnos from +3; invalid recnos skipped
+// like 0x428B70). The leader itself is not counted. The running best starts
+// at class 0 and moves to a member's class right after its bucket is
+// incremented, only when that bucket strictly exceeds the best one, so a tie
+// stays with the class that reached the count first ([3,5,5,3] gives 5). No
+// team, an empty team or a negative count byte give 0.
+//
+// The strip draw 0x6F9B60 calls it twice and draws nothing from it: at
+// 0x6FC7B8 the result (stored to a local at 0x6FC7BD) only drives a member
+// search 0x6FC7D4..0x6FC866 that breaks on the first member of that class
+// and then continues the slot loop at 0x6FAF45 with the hit unused; at
+// 0x6FC987 the result is stored to a local at 0x6FC98C that is never read
+// before the return at 0x6FCA80. It is carried as HeroSlot.SquadClass.
+func squadMajorityClass(ents *entities.WorldEntities, types *entities.UnitTypeTable, u *entities.Unit) int {
+	if u.Sub33 == nil {
+		return 0
+	}
+	var buckets [10]int
+	best := 0
+	for _, m := range teamList(u.Sub33[:]) {
+		mr, ok := ents.Units.Get(int32(m))
+		if !ok || m == 0 {
+			continue
+		}
+		// Every original unit has a type record; a Go record without a loaded
+		// type takes class 1 as memberClassPos (ai_teams.go) and unitClassID do.
+		c := 1
+		if ut, ok := types.ByID(unitTypeID(mr)); ok {
+			c = unitClassID(ut.Def.Raw["unitclass"])
+		}
+		buckets[c]++
+		if buckets[best] < buckets[c] {
+			best = c
+		}
+	}
+	return best
 }
 
 // armourCode returns the strip's armour lookup: unit +0x15F is the armour item

@@ -74,7 +74,7 @@ type World interface {
 
 	PlaceReached(place, u int) bool   // 0x653F30 (RETREAT arrival)
 	SetUnitDead(u int)                // 0x656410 (RETREAT end)
-	TargetGone(t int, item bool) bool // 0x428B70 / 0x65C8D0 (RTS attack targets)
+	TargetGone(t int, item bool) bool // unit: 0x428B70 / 0x65C8D0; item: 0x425D50 (no item record)
 	BigReach(u int) bool              // 0x430190 hero/mounted, or unit +0x22 > 1 (RTS_MOVE_TO x5 radius)
 
 	// Cut scene.
@@ -94,7 +94,7 @@ type World interface {
 
 	// Siege.
 	HasSlot(u int, kind string) int // 0x656BB0: -1 gone, 0 not crewed, 1 crewed
-	EngineItemClass(u int) int      // weapon item class (+0x309)
+	EngineItemClass(u int) int      // body type 0x6AF310(unit+0x309 model +0x5C)+4 (0xB CROSSBOW), 0x543800
 	PushHost
 }
 

@@ -113,6 +113,12 @@ func (h *hudRuntime) persistConfig() {
 	if h.sc.cfg != nil {
 		h.e.saveConfigDat()
 		h.e.applyAudioConfig()
+		// +0x96 is read live by 0x5FEC90 and +0x9C live by 0x5F1CC0 (written
+		// at once by the options page 0x74A700): re-apply both (render_config.go).
+		h.e.applyMipFilter()
+		if h.ps != nil {
+			applyLiveShadowLevel(h.scene, h.sc.cfg)
+		}
 		if h.ps != nil {
 			// 0x73D830 -> 0x73CA80 (scheme) and 0x745B10 -> 0x432250 (sens)
 			// apply the input page live.

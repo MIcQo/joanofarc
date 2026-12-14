@@ -22,4 +22,27 @@ func TestHUDSquadBaseAndPips(t *testing.T) {
 	if strings.Count(s, "CMBASE") != 1 || strings.Count(s, "CMORAL") != 3 {
 		t.Fatalf("controlled hero with a squad: one base, 3 pips:\n%s", s)
 	}
+	box := func(l *DrawList, text string) int {
+		n := 0
+		for _, c := range l.Cmds {
+			if c.Kind == CmdText && c.Font == FontHUDGold && c.Text == text {
+				n++
+			}
+		}
+		return n
+	}
+	// The count box tests count != 0 (0x6FC9B2), the base count > 0
+	// (0x6FBE9A): a negative count byte is boxed without a base.
+	neg := BuildHUD(a, Default, &HUDModel{Show: true, Slots: []HeroSlot{{Active: true, Squad: -1, Morale: 90}}})
+	if box(neg, "-1") != 1 || strings.Contains(neg.String(), "CMBASE") {
+		t.Fatalf("negative count: box, no base:\n%s", neg.String())
+	}
+	if l := BuildHUD(a, Default, &HUDModel{Show: true, Slots: []HeroSlot{{Active: true, Squad: 3}}}); box(l, "3") != 1 {
+		t.Fatalf("count box missing:\n%s", l.String())
+	}
+	// SquadClass (0x6FFC40) selects nothing in the strip draw.
+	p, q := HeroSlot{Active: true, Squad: 2, Morale: 50}, HeroSlot{Active: true, Squad: 2, Morale: 50, SquadClass: 7}
+	if build(p) != build(q) {
+		t.Fatal("SquadClass changed the strip")
+	}
 }

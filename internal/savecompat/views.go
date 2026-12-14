@@ -144,7 +144,9 @@ const EndingProgressDefault uint32 = 0x0A
 // ---------------------------------------------------------------- 15/16/17
 
 // ControllerView is the part of section 15 (controller object 0xA5B9E8, then
-// the 0x28-byte camera slot copy 0x423FE0) that survives a load: the reader
+// the 0x28-byte camera slot copy 0x423FE0) that survives a load (the whole
+// 0x126E block is copied back over the controller after the reset 0x42DE70
+// of the load 0x41EA60, so +0xC4/+0xC5/+0xC9 come back as saved): the reader
 // 0x485930 post-processes the block with 0x485990, which zeroes +0x18, +0x7C,
 // +0x82, +0x86, +0x8E..+0x91, +0x9B, +0x1261, +0x1265, +0x126A, forces
 // +0x92..+0x95 = 1 and +0xAC = 1 (modes other than 2 and 4), so those bytes are
@@ -156,6 +158,9 @@ type ControllerView struct {
 	Mode          int32   // +0x10 current mode = 0x42E040 argument (control scheme 0 K, 1 J, 3 FPS; 4 RTS)
 	PrevMode      int32   // +0x14 mode before the last switch (0 after the reset)
 	ComboLevel    uint8   // +0x9D
+	Mounted       uint8   // +0xC4 MOUNTED (0x43C7D0 sets, 0x43C920 / 0x43C500 clear)
+	RideDesired   float32 // +0xC5 last moving-horse desired heading, radians (0x43DAB0, read by 0x43EF30)
+	RideHeading   float32 // +0xC9 ride heading in degrees (0x43C480 at mount, 0x43D7A0 per issue)
 	RTSDistance   float32 // +0xED remembered RTS camera distance (700.0 after the reset 0x42DE70)
 	// Camera is the 0x28 camera slot copy: dword 0 unknown, 1..3 pivot x y z,
 	// 4 heading and 5 pitch in radians, 6 roll, 7 distance, 8 and 9 = 1.0.
@@ -173,6 +178,9 @@ func ControllerRecs(v ControllerView) [][]byte {
 	put32(a, 0x10, uint32(v.Mode))
 	put32(a, 0x14, uint32(v.PrevMode))
 	a[0x9D] = v.ComboLevel
+	a[0xC4] = v.Mounted
+	putF32(a, 0xC5, v.RideDesired)
+	putF32(a, 0xC9, v.RideHeading)
 	putF32(a, 0xED, v.RTSDistance)
 	c := make([]byte, 0x28)
 	for i, f := range v.Camera {
@@ -184,7 +192,9 @@ func ControllerRecs(v ControllerView) [][]byte {
 // ViewFromController decodes the understood part of section 15.
 func ViewFromController(r [][]byte) ControllerView {
 	v := ControllerView{MainChar: int32(get32(r[0], 0)), CommandPoints: int32(get32(r[0], 8)), Mode: int32(get32(r[0], 0x10)),
-		PrevMode: int32(get32(r[0], 0x14)), ComboLevel: r[0][0x9D], RTSDistance: math.Float32frombits(get32(r[0], 0xED))}
+		PrevMode: int32(get32(r[0], 0x14)), ComboLevel: r[0][0x9D], Mounted: r[0][0xC4],
+		RideDesired: math.Float32frombits(get32(r[0], 0xC5)), RideHeading: math.Float32frombits(get32(r[0], 0xC9)),
+		RTSDistance: math.Float32frombits(get32(r[0], 0xED))}
 	if len(r) > 1 && len(r[1]) >= 0x28 {
 		for i := range v.Camera {
 			v.Camera[i] = math.Float32frombits(get32(r[1], 4*i))

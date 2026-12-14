@@ -14,10 +14,33 @@ import (
 // ridden horse is 7 (0x482930), which has the same radius as 6, so the rider
 // link does not change the result.
 const (
-	bodyOther = 1    // every other unit (+0x102 = 1)
-	bodyHorse = 6    // HORSE without a rider; a cart whose driver left
-	bodyCart  = 0x13 // CART as shown (radius 0)
+	bodyMain        = 0    // the main character (+0x102 = 0)
+	bodyOther       = 1    // every other unit (+0x102 = 1)
+	bodyHorse       = 6    // HORSE without a rider; a cart whose driver left
+	bodyHorseRidden = 7    // HORSE with a rider (0x482930: +0x1E6 set)
+	bodyCart        = 0x13 // CART as shown (radius 0)
 )
+
+// bodyTypeOf is the current physics body type body+4 of a unit: the creation
+// type from +0x102 (0x6ADBF0: 0 main character, 1 other), overwritten by the
+// unit show 0x442820 from the unit kind (specialBodyType), then re-registered
+// through 0x6AF370 by the horse rider link 0x482930 (rider attached 7, removed
+// 6) and the cart driver removal 0x51A8A0 (6) [C i65 6]. It only reads its
+// inputs; cartFreed is the actor's latch kept by bodyWallRadius.
+func bodyTypeOf(special string, hero, ridden, cartFreed bool) int {
+	bt, ok := specialBodyType(special)
+	switch {
+	case !ok && hero:
+		return bodyMain
+	case !ok:
+		return bodyOther
+	case bt == bodyHorse && ridden:
+		return bodyHorseRidden
+	case bt == bodyCart && cartFreed:
+		return bodyHorse
+	}
+	return bt
+}
 
 // specialBodyType is the unit show 0x442820 overwrite of body +4 from the
 // unit kind (type +0x118, unit.res Special) [C i65 6]; ok is false for
@@ -101,9 +124,7 @@ func (ps *playSession) bodyWallRadius(a *missionActor) float32 {
 		case a.cartDriven:
 			a.cartFreed = true // 0x51A8A0: driver removed -> 6, kept on a new driver
 		}
-		if a.cartFreed {
-			bt = bodyHorse
-		}
+		bt = bodyTypeOf(a.unit.Raw["special"], false, false, a.cartFreed)
 	}
 	ex, ey := bodyExtents(a.unit)
 	return world.MoveRadius(bt, ex, ey)

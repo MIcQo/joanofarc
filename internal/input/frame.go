@@ -109,8 +109,11 @@ type Sampler struct {
 	// FUN_004322d0 returns ctl+0xE1]. h5's "*0.08" is the RANGE-mode look
 	// (FUN_0042bcd0, _DAT_009cf9e8 = 0.08), not this one.
 	Sens float32
-	// Scoped is the original's MOUNTED flag (ctl+0xC4, not a scope): k uses 0.4
-	// instead of 0.2.
+	// Scoped is the controller's MOUNTED flag ctl+0xC4 (not a scope). 0x431790
+	// would scale k by 0.4 instead of 0.2 with it, but its only call
+	// (0x43118D in 0x430480) sits on the ctl+0xC4 == 0 side, so the doubled
+	// look never takes effect: while Scoped the engine drops the tick's
+	// on-foot look and runs the mounted look 0x43F000 (MountedLook).
 	Scoped bool
 	// StateClamp applies the +-45 degree per-frame yaw clamp of hero state 0x1c.
 	StateClamp bool
@@ -164,7 +167,7 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 			sp.cur.Digit = int(k-platform.Key1) + 1
 		}
 		if sc, ok := ScancodeOf(k); ok {
-			if a, ok := sp.Bindings.ActionFor(sp.Scheme, Binding{DeviceKeyboard, int(sc)}); ok {
+			for _, a := range sp.Bindings.ActionsFor(sp.Scheme, Binding{DeviceKeyboard, int(sc)}) {
 				sp.cur.Pressed[a] = true
 			}
 		}
@@ -172,7 +175,7 @@ func (sp *Sampler) Feed(in platform.InputSnapshot) {
 	prev := sp.buttons
 	sp.buttons = map[platform.MouseButton]bool{}
 	press := func(b platform.MouseButton) {
-		if a, ok := sp.Bindings.ActionFor(sp.Scheme, Binding{DeviceMouse, mouseCode(b)}); ok {
+		for _, a := range sp.Bindings.ActionsFor(sp.Scheme, Binding{DeviceMouse, mouseCode(b)}) {
 			sp.cur.Pressed[a] = true
 		}
 		switch b {
@@ -230,7 +233,7 @@ func (sp *Sampler) feedPad(p platform.PadState) {
 	for i, down := range p.Buttons {
 		was := i < len(sp.pad.Buttons) && sp.pad.Buttons[i]
 		if down && !was {
-			if a, ok := sp.Bindings.ActionFor(sp.Scheme, Binding{DeviceJoypad, i + 1}); ok {
+			for _, a := range sp.Bindings.ActionsFor(sp.Scheme, Binding{DeviceJoypad, i + 1}) {
 				sp.cur.Pressed[a] = true
 			}
 		}

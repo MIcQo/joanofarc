@@ -94,3 +94,62 @@ func TestCopyGuidePath(t *testing.T) {
 		t.Fatalf("zero-length %v", got)
 	}
 }
+
+// Majority class 0x6FFC40: member type class buckets, best moved only on a
+// strict increase right after each increment (a tie stays with the class that
+// reached the count first), invalid members skipped, the leader not counted,
+// 0 for no team, an empty team or a negative count. heroStrip carries it on
+// HeroSlot.SquadClass.
+func TestSquadMajorityClass(t *testing.T) {
+	mk := func(id int, code, class string) entities.UnitType {
+		ut := entities.UnitType{Code: code, Def: resources.UnitDef{Code: code, Raw: map[string]string{"unitclass": class, "cfilename": code}}}
+		ut.ID = id
+		return ut
+	}
+	types := &entities.UnitTypeTable{Types: []entities.UnitType{
+		mk(1, "JOAN_OF_ARC", "CAVALRY"), mk(2, "ARCHERS", "ARCHER"), mk(3, "XBOW", "CROSSBOW_MAN"), mk(4, "PIKE", "POLEMAN"),
+	}}
+	ents := entities.NewWorldEntities()
+	joan := ents.Units.Add(stripUnit(1, 1, 80, 4))
+	add := func(typeID int) int32 { return ents.Units.Add(stripUnit(typeID, 1, 10, 0)) }
+	ju, _ := ents.Units.Get(joan)
+	setTeam := func(count int8, recs ...int32) {
+		ju.Sub33 = &[0x58]byte{}
+		ju.Sub33[teamOffCount] = byte(count)
+		for i, r := range recs {
+			binary.LittleEndian.PutUint16(ju.Sub33[3+2*i:], uint16(r))
+		}
+	}
+	none := func(int32, entities.UnitType) string { return "" }
+	if got := squadMajorityClass(ents, types, ju); got != 0 {
+		t.Fatalf("no team: %d", got)
+	}
+	setTeam(0)
+	if got := squadMajorityClass(ents, types, ju); got != 0 {
+		t.Fatalf("empty team: %d", got)
+	}
+	a1, a2, x1, x2, p1 := add(2), add(2), add(3), add(3), add(4)
+	setTeam(-1, a1)
+	if got := squadMajorityClass(ents, types, ju); got != 0 {
+		t.Fatalf("negative count: %d", got)
+	}
+	// [archer, crossbow]: 1-1 tie, archer reached 1 first.
+	setTeam(2, a1, x1)
+	if got := squadMajorityClass(ents, types, ju); got != 5 {
+		t.Fatalf("tie [5,6]: %d", got)
+	}
+	// [archer, crossbow, crossbow, archer]: crossbow reached 2 first.
+	setTeam(4, a1, x1, x2, a2)
+	if got := squadMajorityClass(ents, types, ju); got != 6 {
+		t.Fatalf("tie [5,6,6,5]: %d", got)
+	}
+	// Invalid recnos (0, no record) are skipped; the cavalry leader is not a member.
+	setTeam(4, 0, 999, p1, a1)
+	if got := squadMajorityClass(ents, types, ju); got != 3 {
+		t.Fatalf("invalid members: %d", got)
+	}
+	setTeam(3, a1, a2, x1)
+	if got := heroStrip(ents, types, joan, none, nil); got[0].SquadClass != 5 || got[0].Squad != 3 {
+		t.Fatalf("strip slot %+v", got[0])
+	}
+}

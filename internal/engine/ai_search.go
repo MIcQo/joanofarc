@@ -559,9 +559,17 @@ func (rt *aiRuntime) ItemHP(i int) int {
 	return 0
 }
 
-// ItemSize is short(item type +0x24), the item width [C i52 #5]: the .pro
-// Width the footprint test 0x41C5E0 reads too (Proto.Width); 0 when the
-// item is not a live structure.
+// ItemSize is short(item type +0x24) of task 17 0x544690 (dis 0x5447E3 and
+// 0x54496D: movswl 0x24(T), T = 0x425CE0(item +0xA) in the type table
+// 0xA58F50). The .pro parser 0x4A0160 (l.364) stores +0x24 for every item
+// class at the same place: the first value after the class block, followed by
+// +0x26 (l.368) and +0x28. In all 819 shipped item .pro files that key is
+// Width, followed by Height and Weight, so +0x24 is the .pro Width
+// (Proto.Width, also read by the footprint test 0x41C5E0). The AI's item ids
+// are the structure set (the SearchItemEx scan and the RTS kind 2 pick
+// 0x44AC60: gate, wall, keg, box; the only shipped script poster of task 17,
+// S4L1_tactic.sce, gives a gate recno), so every item the task can hold is
+// covered; 0 when the item is not a live structure.
 func (rt *aiRuntime) ItemSize(i int) int {
 	if s := rt.structByID(i); s != nil && s.Proto != nil {
 		return int(int16(s.Proto.Width))

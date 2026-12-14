@@ -136,7 +136,8 @@ func TestAutoTargetRules(t *testing.T) {
 	if n, _ := try(140, 60, nil); n != 0 { // 152 units
 		t.Fatal("target beyond 150")
 	}
-	if n, _ := try(60, 80, func(cb *combatSim) { mountHero(t, cb, 99) }); n != 0 {
+	// 0x433C20 tests ctl+0xC4; a mounted hero has it with the +0x1E2 link.
+	if n, _ := try(60, 80, func(cb *combatSim) { mountHero(t, cb, 99); cb.ps.setCtlMounted(true) }); n != 0 {
 		t.Fatal("mounted hero picked a target")
 	}
 	if n, _ := try(60, 80, func(cb *combatSim) { cb.ps.auto.enabled = func() bool { return false } }); n != 0 {

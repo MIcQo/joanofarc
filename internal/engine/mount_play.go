@@ -137,6 +137,8 @@ func (ps *playSession) mountInteract() bool {
 	}
 	ps.mountClip(act)
 	ps.ride = rideState{}
+	ps.setCtlMounted(true)     // 0x43C7D0: ctl+0xC4 = 1
+	ps.rideCtl.c9 = ps.heading // 0x43C480: ctl+0xC9 = hero +0x1A in degrees
 	ps.mstats.Mounts++
 	ps.placeHeroSafe()
 	return true
@@ -183,7 +185,8 @@ func (ps *playSession) dismount() bool {
 		putU16(mu.Raw[:], unitOffRider, 0)
 	}
 	ps.linkMount(int(ps.recno), 0)
-	ps.ride = rideState{} // the rider stays on the horse's spot (0x4FC220 l.171)
+	ps.setCtlMounted(false) // 0x43C920: ctl+0xC4 = 0 once 0x4FC220(0) succeeds
+	ps.ride = rideState{}   // the rider stays on the horse's spot (0x4FC220 l.171)
 	if !ps.mountClip(act) {
 		ps.dismountEnd(act) // no H_DMNT clip: the clip end comes at once [PORT]
 		if cu := ps.cb.get(int(ps.recno)); cu != nil {

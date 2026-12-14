@@ -293,16 +293,37 @@ func (b *Bindings) Reset() {
 // Get returns the bindings of action a in scheme s.
 func (b *Bindings) Get(s Scheme, a Action) []Binding { return b.m[s][a] }
 
-// ActionFor returns the action bound to binding in scheme s.
+// ActionFor returns the lowest-numbered action bound to binding in scheme s
+// (actions are scanned in ascending id order, so the result does not depend
+// on map iteration). The shipped DEFAULTK binds no input to two actions of
+// one scheme; Set keeps it that way. Press edges use ActionsFor.
 func (b *Bindings) ActionFor(s Scheme, bind Binding) (Action, bool) {
-	for a, bs := range b.m[s] {
-		for _, x := range bs {
+	for a := Action(1); a < actionCount; a++ {
+		for _, x := range b.m[s][a] {
 			if x == bind {
 				return a, true
 			}
 		}
 	}
 	return ActNone, false
+}
+
+// ActionsFor returns every action bound to binding in scheme s, in ascending
+// id order. The original has no reverse lookup: the press test 0x4CB820(dev,
+// id) reads the key, joypad and mouse fields of DEFAULTK row id itself
+// (0x30-byte rows at +0x24 key, +0x22 / +0x28 joypad and J key, +0x2C / +0x23
+// FPS key and mouse), so an input bound to two rows presses both actions.
+func (b *Bindings) ActionsFor(s Scheme, bind Binding) []Action {
+	var out []Action
+	for a := Action(1); a < actionCount; a++ {
+		for _, x := range b.m[s][a] {
+			if x == bind {
+				out = append(out, a)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // Set remaps action a in scheme s to the single binding bind. A binding can

@@ -748,16 +748,48 @@ func (rt *aiRuntime) CanProcessInCutScene(u int) bool {
 	r := rt.rec(u)
 	return r != nil && r.CanProcessInCutScene()
 }
-func (rt *aiRuntime) EngineItemClass(u int) int { return 0 }
+
+// EngineItemClass is the class test of the cannon dispatcher 0x543800 (l.41-45):
+// unit +0x309 is the unit's own model instance (built by 0x52B970, whose only
+// caller is the unit show 0x442820, and copied to the active model +0x2F5),
+// model +0x5C its physics body handle and 0x6AF310(handle)+4 the body type.
+// 0x543800 gives range 2500 for body type 0xB (CROSSBOW, unit kind 6), else
+// 1600. So this is the unit's current body type (bodyTypeOf); 0 when the unit
+// record is gone (no model, +0x309 == 0).
+func (rt *aiRuntime) EngineItemClass(u int) int {
+	r := rt.rec(u)
+	if r == nil {
+		return 0
+	}
+	special := ""
+	if rt.ps.mp.script != nil {
+		if d, ok := rt.engineDef(u); ok {
+			special = d.Raw["special"]
+		}
+	}
+	freed := false
+	if a := rt.ps.mp.actorByRecno(int32(u)); a != nil {
+		freed = a.cartFreed
+	}
+	return bodyTypeOf(special, u == rt.hero, rdI16(r.Raw[:], unitOffRider) != 0, freed)
+}
 
 func (rt *aiRuntime) HostileToHero(u int) bool { return rt.hostile(rt.get(u), rt.get(rt.hero)) }
 func (rt *aiRuntime) HeroAlive(u int) bool     { return u != rt.hero && !rt.get(rt.hero).dead }
 func (rt *aiRuntime) EnemyAttackingMe(u, e int) bool {
 	return rt.get(e).attacking && rt.get(e).target == u
 }
+
+// TargetGone is the target test of the RTS attack tasks. For an item it is
+// 0x425D50(item) = (0x41B3F0(item) == 0), the item record does not exist
+// (0x544690 l.28, 0x5450B0 l.11, 0x535A20 l.26): the port's AI item ids are
+// the structure set, so an item is gone when it has no live structure.
 func (rt *aiRuntime) TargetGone(t int, item bool) bool {
+	if item {
+		return rt.structByID(t) == nil
+	}
 	en, ok := rt.ents[t]
-	return item || !ok || en.dead
+	return !ok || en.dead
 }
 
 // RotationTo is the signed turn in whole degrees from u's heading to face t.
