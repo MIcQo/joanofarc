@@ -202,18 +202,37 @@ By domain (worker sums): combat 536, ai 468, script 263, ui 669, render 312, aud
 | formats | `.map` S2L1w.map: the original reader mis-parses the 162-byte stride (record 0 flag0 = 0x40, record 1 empty) | `format/mapmarker/mapmarker.go:29,111` | Go accepts stride 162. Reproduce only if the zone must stay unloaded. |
 | script | Script grammar keywords ID / RESET / SPEAKER / UNIT / OBJECT / CHOICE / GOTO / EVENTSYSTEM | `format/script/parser.go:209-212` | Documented omission; 0 of 353 shipped scripts use them. |
 
+### 3.3 Settled by the i71 / i72 static pass (port work, 2026-12-15)
+
+The Go side was not changed in this pass. Each row names the [C] FACTS line (tag `i71#` / `i72#`) and the Go code to compare or fix.
+
+| Domain | Settled rule | Source | Go location / action |
+|---|---|---|---|
+| combat | Item default shape 0x41E850: ammo types 0x0D..0x12 get sphere r 10 at the origin, every other item gets the mesh-bounds sphere unless .pro CollisionType is set; box spawns 0x48A1F0 / 0x48BA70 always use the mesh-bounds sphere | i71 §Q1 | `engine/destructible.go:286` (arrow-vs-structure shape test, now unblocked), `engine/ground_pickup.go`, `engine/ground_drop.go`. |
+| combat | Stuck arrows do not exist: ARW_ATH / ARW_TIME are written by 0x51C680 and never read | i71 §Q2 | Nothing to port. Doc 03 §8 and S07:111 are wrong; `resources/gameplay.go:143-144` can keep parsing them. |
+| combat | Death 0x7C6240, ranking > 3: drops every MISSION-class (15) item from both containers (0x512830, 10 tries) and appends a 0x4B4 copy of the unit to the battle state (0x4CDA10); not stuck projectiles | i71 §Q3b | Compare `engine/combat_kill.go`, `engine/units_host.go`. |
+| combat | Siege death: Special {4,5,6,9,0xA,0xB,0xC} -> 0x511060(1) model swap to unit.res ModelLevel 1 (wreck), any nation; the "French" test only gates SMS row 15 "The %1s has been destroyed." | i71 §Q3a | Check the siege death path (`engine/combat_kill.go`); the actor rebuild rule is in FACTS 0x511060. |
+| combat | PEFF_R is the water-wake emission spacing in 0x501190 (spacing x Run/Walk speed, plus actions 0x1A / 0x18), not a hit-particle threshold | i71 §Q3d | No Go wake emitter found (grep PEFF_R: only the parser). Add it to the unit particle step. |
+| combat | Aim pick 0x42C260: full formula (camera h wrap, AIM_HA gate, perp <= \|d\|/100 + AIM_R, start AIM_MXD 2500, recno descending, strict) | i71 §Q3e | Compare `rules/aim.go`, `engine/bow_aim.go`. |
+| world | Hidden (parked) units keep ticking in the original (0x51E280 / 0x52C490 never read +0x2ED); model-dependent sub-steps go dormant because 0x4F07F0 frees the actor | i71 §Q4b | `engine/node_stream.go:611` freezes parked units; tick them without an actor. How far a model-less unit moves is UNDECIDABLE-STATIC (watchpoint in i71 §Q4b). |
+| world | Node BVH 0x44A260 / 0x548880 / 0x429090 fully specified | i71 §Q4a | Loads / unloads use node-list order, as the port does. No change needed. |
+| render | Fog colour 0x614760 full formula; S+0x48 = 100.0; .sca positional keys; defaults 0x617EE0; interpolation 0x4A7F70 | i72 §Q5 | `rendering/lighting.go:382-406` uses invented colour and betas: replace with the FACTS formula. |
+| ui | Attention pop-up 0x4D8C10 / 0x4ACE90 alpha ramps and the CRITICAL banner: every `__ftol` is a float-field load | i72 §Q6 | Go already matches (per i72); the 5.1 rows were stale. |
+| ai | FOLLOW_UNIT 0x4BED40 acts only while the unit is in an idle-family action (0x508AB0) and not in 0x510F80; otherwise it keeps the order | i72 §7a | Compare `engine/ai_exec_t3.go:635-636`. |
+| ai | 0x505DD0: returns 0 without planning while the unit path +0x432 is non-empty or position == goal; 2 when +0x339 == 0 or empty plan; 3 share failures; src[0] = guide list start (+0x1D); budget = A* expansion cap per call, with a partial path to min h + g/16 | i72 §7b-7d | `engine/path_share.go`, `engine/path_coarse.go` (the budget is currently the think interval). |
+| audio | Action sounds: cull radius = base row MAX_DIST, source params = variant row (Go correct); footstep events post radius 0 (never range-culled) | i72 §Q8a | `audio/system.go:447` passes `row.MaxDist` for footsteps: pass 0. |
+
 ## 4. Researched in Docs/Ghidra but Completely Missing in Go
 
 | Domain | Subsystem/Symbol/Offset | Source Doc | Expected Go Package/Location |
 |---|---|---|---|
-| combat | Stuck arrows: ARW_ATH (10 arrows stay attached to a body), ARW_TIME (3000 / 30000 ms) | `docs/03-game-systems.md` §8; S07:111 | `engine/shot_hits.go` / projectile code; the keys are parsed at `resources/gameplay.go:143-144`. The attach and expiry rule is only in doc 03 (not in FACTS), so confirm with Ghidra first. |
 | combat | Control scheme 2 ("none" 0x438B30) and scheme-2 click-move 0x43A580 / 0x43A650 / 0x43A9E0 / 0x43A3B0 (ctl+0xDD / +0xD7 / +0xD3) | `docs/ghidra/FACTS.md:110,167` | `input/bindings.go:148-152` (only K / J / FPS). Unreachable from the options UI (sel maps to 0, 3, 1; FACTS.md:633): low. |
 | ui | Residual of the townships / commanders pages (both pages are live on hub rows 3 / 4): commanders 3-D preview 0x729200 / 0x729590 (actor build, weapon attach, bone-1 camera) and page slides / fades; townships 3-D map pan 0x738340 and widget fades | `docs/ghidra/i37-ui-remainder.md:189-190` (§3); FACTS `ui leftovers` lines | `engine/brief_cmdr.go:11`, `ui/brief_cmdr.go:22,231`, `ui/brief_towns.go`. The preview needs a 2-D flush ahead of the sub views (`rendering/scene.go:580-590`), so it belongs with the render features. |
 | ui | Residual of the RTS minimap click (order on the right button and camera jump on the left are live): the jump's target probe 0x453930 needs a pick-ray port, `camera.Valid` is never set so every target is accepted | FACTS line 226 | `input/camera.go:178`, `engine/minimap_play.go`. |
 | ui | Objective menu per-mission backdrop S<n>_SCR (n 1..8, 0x71EFC0) | `docs/ghidra/i30d-gaps-690000-760000.md` §G9 | `ui/brief.go` backdrop. |
 | ui | Message log page-turn render to texture Page2 (0x6E1C60 / 0x6E1EA0) | `docs/ghidra/i30d-gaps-690000-760000.md` §G9 | `ui/msglog.go` (cosmetic). |
 | save | ThrowItem typed accessors (+0x24 i16 finished, +0x26 i32 hit target, +0x6A i16 impact posted, +0x56..0x65 padding) and NewsSnapshot typed record (kind, nation colours, day stamp, name char[21] at +0x2C, xyz) | `docs/ghidra/i40-gameplay-leftovers.md:278` (§5.1); `docs/ghidra/i39-saves-render-leftovers.md:121` (§1.4) | `savecompat/sections_h6.go:31,208`. No consumer needs them (news count 0 in all samples): low. |
-| world | Residual of multi-node stage streaming. Resolved in Batch 11: loaded neighbour nodes are drawn (`rendering/node_offset.go`, `engine/node_scene.go`) and simulated; walk-mesh readers skip unloaded nodes; focus reader 0x425FC0, scene sectors 0x54A2C0 and park / unpark on unload 0x42AC40 / 0x41FCC0 are ported; 0x63C6D0 is [C] a same-frame pause and resume (no-op). Still open: the candidate order comes from the node list, but the original builds a tree in 0x54AD90 (not traced); the SAMPLE-zone camera 0x4271F0 / 0x426450 / 0x429860 is not ported (no shipped .cm data uses it); hidden units are frozen while parked, but the original keeps updating them | FACTS 0x42AC40, 0x425FC0, 0x54A2C0, 0x63C6D0 | `engine/node_stream.go:431,611` [PORT], `engine/node_camera.go:36`. |
+| world | Residual of multi-node stage streaming. Resolved in Batch 11: loaded neighbour nodes are drawn (`rendering/node_offset.go`, `engine/node_scene.go`) and simulated; walk-mesh readers skip unloaded nodes; focus reader 0x425FC0, scene sectors 0x54A2C0 and park / unpark on unload 0x42AC40 / 0x41FCC0 are ported; 0x63C6D0 is [C] a same-frame pause and resume (no-op). Still open: the SAMPLE-zone camera 0x4271F0 / 0x426450 / 0x429860 is not ported (no shipped .cm data uses it); hidden units are frozen while parked, but the original keeps ticking them ([C] i71#Q4b; see 3.3); the load / unload order is node-list order in the original too ([C] i71#Q4a), so the port matches | FACTS 0x42AC40, 0x425FC0, 0x54A2C0, 0x63C6D0 | `engine/node_stream.go:431,611` [PORT], `engine/node_camera.go:36`. |
 | render | Residual of the render features. Resolved in Batch 11: item lights 0x49B7A0, structure sector lights, selection of up to 8 point lights (globals first, then sector lights; skinned meshes get 1 light, 0x61C390), the +0x1E6 rider shadow check, the shadow extrusion extra term, slash trails on thrown shots, texteff colour / alpha stage ops with TFACTOR, and the flare radius > 200 gate. Still open: the 0x61C390 compare against the global light DAT_00A48CD0, which is never filled; item light types 0-2 (no shipped item uses them); texteff ops in the water shader; the flare RS-mode-1 material exception and skinned collision shapes | `docs/ghidra/i70-render-residue.md`; FACTS Batch 11 [C] lines | `rendering/scene.go` SelectPointLights, `engine/render_flicker.go` loadItemLights, `rendering/shaders.go`, `engine/render_sky.go` segmentBlocked. |
 | world | Residual of the runtime trigger tick 0x4EF090 (PLAY_ANIMATION records, TriggerType -> +0x7E, accept mask +0x11C, scene-cell scope, class 13 SWITCH / TriggerItemName are live; the THROW gate is settled [C] as unreachable, no starter of action 0x3A in the exe): the unit +0x215 mirror is live for path walkers (0x501190 0x0B run / 0x0A walk, `missionActor.walkAct`); rider gait (0x466D50 -> 0x44) and idle units sharing a clip still derive the action id from the playing clip; scene-cell node-tree order 0x54AD90 and the .WOR water / 0x4D4340 / 0x631850 cells are not ported; the PLAY_ANIMATION clip is state only (no prop animation in the renderer); no class 13 save tail | `docs/ghidra/i33-string-features.md:76-100` (§2); FACTS `gaps4:` / `gaps5` lines | `engine/trigger_tick.go:162-205`, `engine/ai_play.go:1513`, `engine/scene_cells.go`. |
 | world | Hero (type 0) per-substep relocation from the stored body polygon (0x6A45A0 -> 0x6AE610); restore the saved polygon on reject | i69 Q1, Q2 | `physics/drive.go:100-106` uses the stateless `FindPolygon`. Add a stored polygon plus Relocate per substep in Displace. |
@@ -246,12 +265,8 @@ Taken from the Go-side pass without rechecking. None of these has an address cit
 
 | Domain | Item | Source | What is unknown |
 |---|---|---|---|
-| combat | French-mission special: type class 8 -> SMS 0x6E5700(0x4DD980); Special in {4,5,6,9,10,0xB,0xC} -> 0x511060(1) reveal / alarm | `docs/ghidra/i14-kill-handler.md:125` | Doc [S]; effect of 0x511060 unread. |
-| combat | Tier >= 4 stuck-projectile detach (type 0xF owner match 0x512830) and 0x4CDA10 on the victim | `docs/ghidra/i14-kill-handler.md:100` | Purpose [S]. |
-| combat | THROW (action 0x3A posts event 0x10, radius 50) / THROWN (0x75D540, damage d = row+0x1C*(atk+100)/100, +pi heading, +60 move, action 0x3B) | `docs/ghidra/i41-ui-leftovers.md:456,497` (§G3, §5); REMAINING.md:44 item 26 | Nothing known starts action 0x3A; owner of the heading in step 5. |
-| combat | PEFF_R = 7 hit-particle threshold (0x501190:1046, weaponRec +0x9C / +0xA0, always for actions 0x1A / 0x18) | `docs/ghidra/i33-string-features.md:264` | The compared quantity is [S]. |
+| combat | THROW / THROWN: settled [C] unreachable from code (no starter of action 0x3A; order 22 operands in code are 0xB / 0xD / 1; THROWN heading owner = attacker, FACTS i71#Q3c). Residual: whether shipped script data issues order 22 with operand -49 | `docs/ghidra/i71-combat-world-residue.md` §Q3c | UNDECIDABLE-STATIC: break at 0x4C2680 during each mission script run. |
 | combat | Mouse / RTS command-object energy attack 0x43A7D0 / 0x43ACB0 (state +0xDD, raw EGATK_MP 40) | S09:81 | [S] only; no FACTS entry. |
-| combat | Aim-assist cone math 0x42BCD0 / 0x42C260 (AIM_MXD / AIM_HA) | `docs/ghidra/i16-teams-hero-items.md:240` | Doc [U]. |
 | combat | Item spawn internals 0x456CD0 / 0x464030 (unique_random_list) and corpse fade alpha scale | `docs/ghidra/i14-kill-handler.md:190-192` | [S]. |
 | combat | MAX_HIT_POINT ring recursion guard (0x523320 -> 0x497E10 -> 0x4A42F0) | `docs/ghidra/i16-teams-hero-items.md:8` | Go `engine/enhance.go:123` is [H]; shipped data avoids it. |
 | combat | Jump impulse duration D and unit +0x237 take-off delay | `docs/ghidra/h2-physics.md:99-100`; `physics/timers.go:19` TODO | Impulse-to-velocity conversion unread. |
@@ -263,11 +278,7 @@ Taken from the Go-side pass without rechecking. None of these has an address cit
 | combat | __ftol targets of 0x4BB950 (barrack order), 0x432B90, 0x594360 (buy predicate), 0x46CA50 (AddModelName clip test); wall +0xE4 / 0x478B40 internals; relation status 4 | `docs/10-unresolved-questions.md:136` (Q4.38); REMAINING.md:173 | Read with `dis.sh`. |
 | ai | Stand-up trigger after knock-down (unit +0x1D1) | `docs/ghidra/h3-ai.md:251-253` | Approximate until a runtime capture (Go models it as clip end). |
 | ai | LARGE_WEAPON_PUSH slot geometry key names (+0x1AD..+0x1BD) | `docs/ghidra/h3-ai.md:238` | unit.res key names unresolved; also MaxCom think-interval / AI-id keys (`rules/combat.go:221`, g5 Q4.10). |
-| ai | 0x505DD0 return-code semantics (3 lock-step, 2 no route, 0 / 1) | `docs/ghidra/i16-teams-hero-items.md:112` | Go substitutes its own path request (`engine/path_share.go`). |
 | ai | Action after a cleared path with no new one (original seems to keep the walk; port idles in `standAfterClear`, `engine/path_share.go:228`) | REMAINING.md:91; i69 Q6 | Watch 0x4BEBE9 (AL == 3, walking follower, guide list non-empty) for 60 frames. |
-| ai | FOLLOW_UNIT predicate 0x508AB0() == 0 wait | REMAINING.md:81 item 63 | 0x508AB0 unidentified (`engine/ai_exec_t3.go:635-636`). |
-| ai | Which node is src[0] of the guide list in 0x6AC050 (0x66E8D0 indexing) | REMAINING.md:171 (B.0) | Read 0x66E8D0. |
-| ai | Path budget = think interval [H] | REMAINING.md:89 | Read the original planner budget. |
 | ai | Grid-walk order of the enemy search 0x5EF610 (port uses recno order: `engine/ai_play.go:409-411`, `ai_search.go:209`); interact search cell order 0x46C1F0 (`engine/interact_search.go:66`) | REMAINING.md:168,212,221; FACTS.md:913-914,1092; i51 | Log the visited sequence in the original. |
 | ai | SHOOT order held while the shot chain runs; DOWN clip on leaving 0x1A; JUMP_B speed applied twice; 0x501190 missing-row path; IDLE2 / IDLE3 missing-row fallback; jump horizontal force 0x437B60; mounted AI skid 0x4533E0 | REMAINING.md:168,214-217; i50 / i51 rows | Runtime or unread (`engine/ai_play.go:835,892,1171,1185`; `ai_shoot.go:40`). |
 | ai | AI horse velocity and horse action as the mount's; horse steady speeds 4.53 / 6.23 m/s (derived); variable key id at 0x430480:96 | REMAINING.md:168,172,245,295; doc 10 Q2.35, Q4.44 | Speed capture. |
@@ -283,7 +294,6 @@ Taken from the Go-side pass without rechecking. None of these has an address cit
 | ui | MAINMENU\|10 "Version 1.3 ..." draw site; main-menu decor slide pairing (1200 / 1600 / 7680 px/s); main menu widget 2 (+0xD51); reward amount alignment; nation +0x10 dead-count rule of the grade | `docs/ghidra/i15-frontend.md:81,83`; `docs/ghidra/i37-ui-remainder.md:564-574` | Not located or [S]. |
 | ui | game_over: 0x62B660 effect, whether 0x6B8AF0 / 0x42B6E0 pause, load-screen +0x8E | `docs/ghidra/i15-frontend.md:108,114,121` | Doc [?]. |
 | ui | Raw interfaces not interpreted: upgrade_interface 0x6E6080, kill panel raw rows, military_balance_interface 0x4AF530, help_box 0x6B8D50, scenario start / end interfaces 0x75F580 / 0x755840 | doc 10 Q4.13, Q4.26; `docs/ui-flow-audit.md:94` row 18; S11:13-14,128 | Interpret the h5 appendix rows before porting. |
-| ui | Alpha / scale maths of the CRITICAL banner (hidden __ftol args) | `docs/ghidra/i33-string-features.md:297-299`; i35:113; i30b §G5 | Unread arguments (`ui/critical.go:14` has the timeline only). |
 | ui | ST<n>_<k> sprites for all 16 strategic entries; other callers of 0x626320 (highlight flag); item +0x10A and unit +0x114 meaning | `docs/ghidra/i41-ui-leftovers.md:498-502`; doc 10 Q4.45 | `ui/strategic.go:170` highlight is Go-only [H]. |
 | ui | 0x72CA30 / 0x73B160 strategy-panel slide start (6.0, 200 ms); 0x43A740 item click type 0x1E; 0x4D1B60 speech state | `docs/ghidra/i42-tiny-functions.md:52,54,57` | Not located in Go by address or keyword. |
 | ui | RTS exit trigger +0xF5 = 2, 0x4404C0 rts_aim, minimap order mouse-button gate in 0x440B30 | FACTS.md:851; i38:390-395 | Unresolved. |
@@ -291,7 +301,6 @@ Taken from the Go-side pass without rechecking. None of these has an address cit
 | ui | Credits mask blend (combine 0x11, two textures) look; zero-length frame after the ending Fin fade-in; ending cFaded first-frame gate | REMAINING.md:168,178; doc 10 Q4.45 | Frame capture (`ui/credits.go`, `ui/ending.go:478`). |
 | ui | Hardware / non-RTS cursor presentation (POINT00 etc.) | S11:180 | Not traced whether menu and in-mission cursors are drawn outside RTS. |
 | ui | Playtest checks: footsteps after the second dialogue of mission 1, target bar scale 78 (was 94), rain blend, pad axis range and button numbering, digital strafe | REMAINING.md:84,131; FACTS.md:850 | Hardware or playtest. |
-| render | Fog-colour per-term constants (k_i, stage vectors S+0x48..0x5C) | `docs/ghidra/h7-render-passes.md:48,150` | Not all decoded; blocks the exact formula in section 3. |
 | render | Per-pass states of particles, billboards, sky, lens flares and UI (alpha ref left at 0.15); far-plane rewrite only when it moves >= 1 | `docs/ghidra/g7-render.md:133`; `docs/ghidra/g4-camera-input.md:52` | `rendering/scene.go:1021` TODO g7 Q5.4; `rendering/passes.go:271` TODO h7 1.3. |
 | render | .AM3 "Mother" bone on attack-clip root keys (0x417F20); animres pair list "a,b;c,d" (0x4185F0, animres +600); baked per-frame mesh branch (clip +0x34 == 1, 0x5AD060) | `docs/ghidra/i25-hero-control.md` §2; `docs/ghidra/i30a-gaps-401000-4a0000.md` row 4185f0; `docs/ghidra/i30c-gaps-560000-690000.md` §Other notes | [H] / not decoded; no FACTS settlement found by grep. |
 | render | Selection model materials model\select*.SMO per-pass state; select-ring attach matrix 0x51DCC0 (+0x70..+0x7C); draw-time owner of select..select4 | `docs/ghidra/h7-render-passes.md:154`; REMAINING.md:165,168,300; i35 §2.8 | Trace 0x51DCC0 (`engine/render_select.go:16`). |
@@ -316,7 +325,7 @@ Taken from the Go-side pass without rechecking. None of these has an address cit
 | formats | HasAntiPortal (+0x1E2) reader; AntiPortalPercentage | `docs/ghidra/i33-string-features.md:207,224` | No reader found; dead by design (dropped as NA). |
 | formats | .AM2 trailer grammar 0x5B5350 (tag loop, effect list stride 0x3C); .trk A* tie order / cost functions 0x4EE2E0 / 0x4EDA90; search LOS gate quads and anti-portal corner order 0,1,3,2 | `docs/ghidra/i38-weak-facts-remainder.md:38`; i53 Unit tracks; i56 Q2 | Not checked against `internal/format/mesh`, `world/unit_track.go`, `engine/search_los.go:19` within budget. |
 | world | Animated item event 0x100 handler 0x433670; world-script record parser 0x4749C0 | `docs/ghidra/i30a-gaps-401000-4a0000.md` rows 433670, 4749c0 | Not decoded; no FACTS or REMAINING entry. |
-| world | Hero z per C_UP_AB ladder step and the missing climb clip (0x4D6320); world item script offsets rotated by item yaw (0x41A740); writer of model +0xC8 (0x41E850) for the pickup sphere | REMAINING.md:168,262,272-274,324 | Read or trace (`engine/ladder_play.go:32`, `world_objects.go:437`, `ground_pickup.go:246`). |
+| world | Hero z per C_UP_AB ladder step and the missing climb clip (0x4D6320); world item script offsets rotated by item yaw (0x41A740) | REMAINING.md:168,262,272-274,324 | Read or trace (`engine/ladder_play.go:32`, `world_objects.go:437`, `ground_pickup.go:246`). |
 | world | Place slot count +0xC2 of the shipped .map Sec8 records (is the APPROACH_PLACE slot branch reachable?) | i51 rows ai_exec_t3.go:364, ai_teams.go:276 | Data read pending. |
 | world | Item SWITCH (13, 0x107 B, ctor 0x434040) / PATH (14, ctor 0x4352B0) bodies; reach test 0x49A010 internals | `docs/ghidra/i31-gameplay-systems.md:418` | `gameplay/structure/reach.go:25` implements reach as [S]. |
 | other: input | RTSTuning.Dist initial value (this +0xED before the first RTS entry) | `docs/ghidra/h4-rts.md:191` | Go assumes 700 (`input/camera.go:109-111`). |
@@ -345,8 +354,7 @@ Still open:
 
 | Domain | Claim | Go evidence | Status |
 |---|---|---|---|
-| audio | PostActionSound passes the base row MaxDist instead of the variant's | `audio/system.go:429` (`s.post(v, a.Pos, row.MaxDist, ...)`) | Code still matches the claim; check i7 before changing. |
-| save | `BuggyStr2` works on Go string bytes, not Windows-1252 | `savecompat/sections_misc.go:199-203` | Depends on whether callers pass 1252-encoded strings; not traced. |
+| save | `BuggyStr2`: strings are raw CP1252 bytes (set_scenario_name / _description 0x4CDE30 / 0x4CDF00, shipped "Orl\xE9ans"; FACTS i72#Q8b), so the port must work byte-wise | `savecompat/sections_misc.go:199-203` | Encoding settled [C]; open: whether the stored text is the raw `[nnnnN]` literal or the EX.res replacement (watchpoint at 0x4CDE30 / 0x4CDF00 entry). |
 | other: input | `Sampler.Tick` keeps clamped excess yaw beyond +-45 deg | `input/frame.go:200-203` (code now truncates per poll, no carry) | Probably fixed; not proven against i25. |
 | ui | Options / save / brief font mismatches | goldens updated in a75c53e (`ui/testdata/options_*.golden`, `menu_*.golden`) | Probably fixed; not compared with i22. |
 | all | The remaining ~30 claims that neither D3 nor I listed one by one | see the doc | Not individually re-checked. |
@@ -440,12 +448,12 @@ Then missing features with a complete spec:
 - [ ] Optional: SWITCH / PATH item classes, scheme 2 click-move, ThrowItem / News typed accessors (4 world / combat / save).
 
 Then items that need another Ghidra pass or a runtime capture before coding:
-- [ ] Stuck arrows ARW_ATH / ARW_TIME: confirm the attach and expiry rule in Ghidra (4 combat, flagged).
-- [ ] Arrow-structure shape test: read 0x41E850 for the default sphere (3.1 combat, 5.1 world).
-- [ ] Fog-colour per-term constants, then replace the heuristic fog (5.1 render, 3.1 render).
-- [ ] Attention pop-up and CRITICAL banner `__ftol` arguments (5.1 ui).
-- [ ] THROW starter, PEFF_R compared quantity, French-mission special, aim-assist cone (5.1 combat).
+- [x] Stuck arrows ARW_ATH / ARW_TIME: dead keys, no feature (i71 §Q2; 3.3).
+- [x] Arrow-structure shape test: 0x41E850 default sphere read (i71 §Q1); the Go port is in 3.3.
+- [x] Fog-colour per-term constants (i72 §Q5). Replacing the heuristic fog is in 3.3.
+- [x] Attention pop-up and CRITICAL banner `__ftol` arguments (i72 §Q6; Go already matches).
+- [x] THROW starter, PEFF_R compared quantity, French-mission special, aim-assist cone (i71 §Q3; port rows in 3.3). Only the THROW script-data watchpoint remains (5.1).
 - [ ] Raw interfaces: military balance, upgrade, help box, scenario start / end (5.1 ui).
-- [ ] 0x508AB0, 0x66E8D0 indexing, the path budget, the 0x505DD0 return codes and the step-5 clear watchpoint (5.1 ai).
+- [x] 0x508AB0, 0x66E8D0 indexing, the path budget and the 0x505DD0 return codes (i72 §Q7; port rows in 3.3). The step-5 clear watchpoint is still open (5.1 ai, `standAfterClear`).
 - [ ] Runtime captures: grid search order, lightning, particle POSITION, camera boom constants, horse speeds, music and ambience timing, save acceptance by the original (5.1).
-- [ ] Parity-audit residue: PostActionSound MaxDist, BuggyStr2 encoding and the unlisted claims (5.2).
+- [ ] Parity-audit residue: PostActionSound MaxDist settled (i72 §Q8a; footstep fix in 3.3), BuggyStr2 encoding settled as CP1252 (raw-literal question open, 5.2); the unlisted claims remain (5.2).
