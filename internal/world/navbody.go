@@ -66,7 +66,13 @@ func (m *NavMesh) Relocate(prev *NavPoly, x, y, z float32) (*NavPoly, float32) {
 // is less than 4.0 above z and closer than below (dis 0x6AB04A..0x6AB090).
 // It is not FindPolygon (0x66C020, the planner's +-17 box), which stays the
 // planner-side lookup.
-func (m *NavMesh) GlobalPolygon(x, y, z float32) *NavPoly {
+func (m *NavMesh) GlobalPolygon(x, y, z float32) *NavPoly { return m.globalPolygon(x, y, z, false) }
+
+// globalPolygon is 0x6731D0 with its last argument, which reaches the
+// polygon test 0x6718C0 as "blocked polygons count too": the body
+// relocation 0x6AE8E0 passes 0, the clear-ground probe 0x693170 and the
+// point state writer 0x6AF710 pass 1 (dis 0x6931B0: push 1; dq 0x6AF710).
+func (m *NavMesh) globalPolygon(x, y, z float32, includeBlocked bool) *NavPoly {
 	x64, y64 := float64(x), float64(y)
 	cand := m.spatialIndex().candidates(
 		[3]int32{int32(x64 - 1.0), int32(y64 - 1.0), math.MinInt32},
@@ -75,7 +81,7 @@ func (m *NavMesh) GlobalPolygon(x, y, z float32) *NavPoly {
 	var hb, ha float32
 	for i := len(cand) - 1; i >= 0; i-- {
 		p := &m.Polys[cand[i]]
-		if !m.Contains(p, x, y, 0, false) {
+		if !m.Contains(p, x, y, 0, includeBlocked) {
 			continue
 		}
 		h := m.PolyHeight(p, x, y)

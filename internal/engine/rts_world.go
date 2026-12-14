@@ -211,7 +211,7 @@ func (ps *playSession) rtsCrew(rec int32, engine int32) bool {
 		return false
 	}
 	if ps.ai != nil {
-		ps.ai.ReleaseSlot(int(rec))
+		ps.ai.releaseSlotLink(int(rec))
 	}
 	gscript.JoinTeam(sc.unitsHost, int(rec), 0)
 	p2 := 0

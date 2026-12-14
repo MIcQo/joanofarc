@@ -677,6 +677,11 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	if ps.crit != nil && ps.crit.armed && !ps.rts.Active && (ws == nil || !ws.Cut.Active) && ps.critSwitchOn() {
 		h.renderer.Draw(ui.BuildCriticalStrip(ui.Default, ps.crit.seq, ps.crit.progress)) // 0x45FAE0 input strip
 	}
+	if ps.crit != nil && ps.crit.killBanner && h.e.Clock.GameTimeMS-ps.crit.banner.Start > ui.CriticalDurationMS {
+		// 0x45FAE0 l.423-428: the CK variant ends on the same five timers as
+		// CA, counted from the last completion (+0x2F), and clears +0x1B.
+		ps.crit.killBanner = false
+	}
 	if ps.crit != nil && ps.crit.banner.Active && (ws == nil || !ws.Cut.Active) {
 		h.renderer.Draw(ui.BuildCritical(h.assets, ui.Default, &ps.crit.banner, h.e.Clock.GameTimeMS))
 	}

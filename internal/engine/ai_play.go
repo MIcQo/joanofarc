@@ -560,7 +560,7 @@ func (rt *aiRuntime) bumpAtk(v *cunit, bump int, gate bool) {
 	if ev == nil || (gate && !rt.aiRun(v.rec)) {
 		return
 	}
-	ev.seed += bump
+	ev.seed = rules.BumpAtkSeed(ev.seed, bump)
 }
 
 // ScenarioIndex is DAT_00A58FA7, the campaign mission number [C i34 1.5].
@@ -669,7 +669,7 @@ func (rt *aiRuntime) SetState(u int, s string)     { rt.get(u).state = s }
 func (rt *aiRuntime) Range(u, kind int) int        { return rules.UnitRange(rt.get(u).class, kind) }
 func (rt *aiRuntime) AtkChance(u int) int          { return rules.AtkChance(rt.get(u).seed, rt.cb.AIDifficul) }
 func (rt *aiRuntime) AtkSeed(u int) int            { return rt.get(u).seed }
-func (rt *aiRuntime) SetAtkSeed(u, v int)          { rt.get(u).seed = v }
+func (rt *aiRuntime) SetAtkSeed(u, v int)          { rt.get(u).seed = rules.AtkSeed16(v) }
 func (rt *aiRuntime) DefChance(u int) int          { return rt.cb.DefChance }
 func (rt *aiRuntime) CanDownAttack(u int) bool {
 	cu := rt.cb.get(u)

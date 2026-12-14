@@ -132,6 +132,12 @@ func (t *hudTarget) step(ps *playSession, dtMs int) {
 // controlled hero -> the victim becomes the HUD target (before the damage
 // lands, so the bar snapshot is the pre-hit HP).
 func (cb *combatSim) targetHit(a, v *cunit) {
+	// A melee hit of the controlled hero (noteHeroHit) reaches here right
+	// after its HP write: the counter tail of 0x509950 runs first.
+	if cb.ps != nil && cb.ps.crit != nil && cb.ps.crit.meleeHit {
+		cb.ps.crit.meleeHit = false
+		cb.critTally(a, v)
+	}
 	if a != nil && v != nil && a.hero {
 		cb.ps.target.set(cb.ps, int32(v.rec))
 	}

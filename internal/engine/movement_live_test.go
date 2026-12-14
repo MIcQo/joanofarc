@@ -10,6 +10,7 @@ import (
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
 )
 
 // TestLiveMovementHooksWired: in a booted play session the mission mover loop
@@ -131,28 +132,93 @@ func walkStage(t *testing.T) *playSession {
 	return eng.preview.play
 }
 
-// TestLiveGateStopsHero: a closed gate across the hero's path stops her
-// drive step (driveFixups in locomote).
+// TestLiveGateStopsHero: a closed gate blocks the walk polygon under it
+// (0x48D4B0 -> 0x6AF710) and the hero's drive step never enters it
+// (driveFixups in locomote); without the gate the same walk crosses it.
 func TestLiveGateStopsHero(t *testing.T) {
 	t.Parallel()
-	ps := walkStage(t)
-	ps.feed(keys(platform.KeyUp))
-	ps.tick(33)
-	h := float64(ps.heading) * math.Pi / 180
-	fx, fy := float32(math.Cos(h)), float32(math.Sin(h))
-	o := ps.mp.stage.Origin
-	p := &structure.Proto{Class: structure.ClassGate, HP: 1500, Width: 10, Height: 240,
-		Levels: []resources.ObjectLevel{{Margin: 0, Kind: 1}}}
-	g := structure.New(9999, p, [3]float32{ps.pos[0] + 40*fx + o[0], ps.pos[1] + 40*fy + o[1], ps.pos[2]}, float32(h), 0)
-	ps.cb.structs.Add(g)
-	start := ps.pos
-	for i := 0; i < 30; i++ {
+	walk := func(gate bool) (entered bool, blocked bool) {
+		ps := walkStage(t)
 		ps.feed(keys(platform.KeyUp))
 		ps.tick(33)
+		nav := ps.mp.stage.Nav
+		own := nav.GlobalPolygon(ps.pos[0], ps.pos[1], ps.pos[2])
+		if own == nil {
+			t.Fatal("hero off the walk mesh")
+		}
+		// The first camera-relative direction (camera heading 0) with
+		// another polygon within reach, and a point 3 units into it.
+		var target *world.NavPoly
+		var at [3]float32
+		var h float64
+		var fx, fy float32
+		key := platform.KeyUp
+		dirs := []struct {
+			deg float32
+			key platform.Key
+		}{{0, platform.KeyUp}, {180, platform.KeyDown}, {90, platform.KeyLeft}, {270, platform.KeyRight}}
+		for _, dir := range dirs {
+			deg := dir.deg
+			h = float64(deg) * math.Pi / 180
+			fx, fy = float32(math.Cos(h)), float32(math.Sin(h))
+			for d := float32(10); d < 400 && target == nil; d += 2 {
+				at = [3]float32{ps.pos[0] + d*fx, ps.pos[1] + d*fy, ps.pos[2]}
+				if q := nav.GlobalPolygon(at[0], at[1], at[2]+200); q != nil && q != own {
+					target = q
+					at = [3]float32{at[0] + 3*fx, at[1] + 3*fy, at[2]}
+				}
+			}
+			if target != nil {
+				key = dir.key
+				break
+			}
+		}
+		if target == nil {
+			t.Fatal("no other polygon ahead of the hero")
+		}
+		// A polygon a unit body stands on cannot be blocked (0x6AF710): the
+		// units on it step behind the hero, and the frame end relocates
+		// their bodies.
+		n := 0
+		for _, rec := range ps.cb.order {
+			if u := ps.cb.units[rec]; u != nil && !u.hero && u.act != nil && ps.cb.bodyPolygon(u, nav) == target {
+				n++
+				back := 60 + 40*float32(n)
+				u.act.pos = [3]float32{ps.pos[0] - back*fx, ps.pos[1] - back*fy, ps.pos[2]}
+			}
+		}
+		ps.feed(keys())
+		ps.tick(33)
+		if ps.cb.navOccupied(target, 0) || ps.cb.navOccupied(target, 1) {
+			t.Fatal("fixture: the polygon ahead is still occupied")
+		}
+		if gate {
+			o := ps.mp.stage.Origin
+			p := &structure.Proto{Class: structure.ClassGate, HP: 1500, Width: 10, Height: 240,
+				Levels: []resources.ObjectLevel{{Margin: 0, Kind: 1}}}
+			g := structure.New(9999, p, [3]float32{at[0] + o[0], at[1] + o[1], at[2]}, float32(h), 0)
+			ps.cb.structs.Add(g)
+			ps.cb.structs.SyncNav() // show path of the new item
+			blocked = target.State == world.PolyBlocked && g.Blockers
+		}
+		for i := 0; i < 120; i++ {
+			ps.feed(keys(key))
+			ps.tick(33)
+			if nav.GroundProbe(ps.pos[0]+ps.mp.stage.Origin[0], ps.pos[1]+ps.mp.stage.Origin[1], ps.pos[2]+200) == target {
+				entered = true
+			}
+		}
+		return entered, blocked
 	}
-	along := (ps.pos[0]-start[0])*fx + (ps.pos[1]-start[1])*fy
-	if along > 40-5-radiusOf(ps.hero.unit)+1 {
-		t.Fatalf("hero crossed the closed gate: %.1f units along", along)
+	if entered, _ := walk(false); !entered {
+		t.Fatal("control walk never reached the polygon ahead")
+	}
+	entered, blocked := walk(true)
+	if !blocked {
+		t.Fatal("closed gate did not block its walk polygon")
+	}
+	if entered {
+		t.Fatal("hero walked onto the closed gate's polygon")
 	}
 }
 

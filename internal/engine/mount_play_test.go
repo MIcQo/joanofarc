@@ -71,8 +71,8 @@ func TestMountRideDismountLive(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		ps.rideLocomote(input.Intent{Strafe: 1}, 33)
 	}
-	if d := wrap180(ps.heading - hd); d > -59 || d < -61 { // 20 deg per 33 ms
-		t.Fatalf("strafe right did not turn right: %v", d)
+	if ps.heading != hd { // only the mounted step's 0x43DAB0 turns the horse (ride_kj_test.go)
+		t.Fatalf("a strafe intent turned the horse: %v", wrap180(ps.heading-hd))
 	}
 	for i := 0; i < 60; i++ {
 		ps.rideLocomote(input.Intent{}, 33)
@@ -82,9 +82,9 @@ func TestMountRideDismountLive(t *testing.T) {
 	}
 }
 
-// The ride servo, back and strafe are frame-length independent: the same
+// The ride servo and the back issue are frame-length independent: the same
 // 990 ms with 2 ms and 33 ms frames ends at the same pose.
-func TestRideBackStrafeFrameIndependent(t *testing.T) {
+func TestRideBackFrameIndependent(t *testing.T) {
 	t.Parallel()
 	eng, win := uiEngine(t)
 	ps := eng.preview.play
@@ -95,7 +95,7 @@ func TestRideBackStrafeFrameIndependent(t *testing.T) {
 	run := func(dt int) ([3]float32, float32) {
 		ps.pos, ps.heading, ps.ride = start, hd, rideState{}
 		for t := 0; t < 990; t += dt {
-			ps.rideLocomote(input.Intent{Forward: -1, Strafe: 1}, dt)
+			ps.rideLocomote(input.Intent{Forward: -1}, dt)
 		}
 		return ps.pos, ps.heading
 	}

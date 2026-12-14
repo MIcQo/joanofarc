@@ -117,7 +117,40 @@ func (cb *combatSim) noteHeroHit(a *cunit) {
 	if a.rec == cb.hero {
 		cb.hitCombo++
 		cb.combo.Hit(cb.hitCombo, cb.clock)
+		if cb.ps != nil {
+			cb.ps.critical().meleeHit = true // 0x509950 runs: critTally follows its HP write
+		}
 	}
+}
+
+// critTally is the tail of the melee damage function 0x509950 (dis
+// 0x509C6F..0x509CD1), right after its HP write 0x4FE510 [C: i38 2.7]: when
+// the attacker is the controlled hero (*attacker == DAT_00A5B9E8) and its
+// critical flag +0x1B4 is set, the critical-attack counter +0x1B5 goes up;
+// when in addition the victim's HP +0x135 and Life +0x120 are both 0 after
+// the write, the cue CRITKILL plays (0x492C40, 2D like CRITATT), the call
+// 0x509D70 raises the critical-kill banner byte (criticalStrip.killBanner)
+// and the critical-kill counter +0x1B7 goes up. 0x509950 is the only writer
+// of the two counters and its only caller is the melee hit 0x5048B0: shots
+// (0x5051E0 -> 0x509E90) and the 0x4000 damage path (0x505650) do not
+// count. The F1 card reads both counters (hud.go).
+func (cb *combatSim) critTally(a, v *cunit) {
+	if a == nil || v == nil || a.rec != cb.hero {
+		return
+	}
+	r := cb.record(a)
+	if r == nil || r.Raw[entities.UnitOffCritFlag] == 0 {
+		return
+	}
+	r.CritCount++
+	binary.LittleEndian.PutUint16(r.Raw[entities.UnitOffCritCount:], uint16(r.CritCount))
+	if v.hp != 0 || v.flag != 0 {
+		return
+	}
+	cb.ps.audio.playCode("CRITKILL")
+	cb.ps.critical().killBanner = true // 0x509D70 (dis 0x509CB6, ECX = 0xA4F820): +0x1B = 1
+	r.CritKills++
+	binary.LittleEndian.PutUint16(r.Raw[entities.UnitOffCritKills:], uint16(r.CritKills))
 }
 
 // stepCombo runs the hit-combo widget 0x702740 on the game clock: it zeroes
@@ -254,12 +287,13 @@ const (
 )
 
 // siegeKindRam is the Special kind (type +0x118) 0xB of the battering ram
-// [H: i14 reads "0xB siege/engine class"].
+// (0x7C6240 dis 0x7C6762: movswl 0x118, cmpl $0xb).
 const siegeKindRam = 11
 
-// releaseCrewSlot frees the slot V held on its engine (the original reads the
-// host from V +0x1C2/+0x1C4; the port keeps the crew link at +0x384/+0x388,
-// where the attach built-ins write it [PORT]).
+// releaseCrewSlot frees the slot V held on its engine: host V +0x384, index
+// V +0x388 (dis 0x7C657C..0x7C6623; the decompiler's "+0x1C2 / +0x1C4" are
+// word-pointer offsets of the same fields); when host +0x378[index] is V both
+// host arrays are zeroed at that index.
 func (cb *combatSim) releaseCrewSlot(v *cunit, vr *entities.Unit) {
 	w, i := rdI32(vr.Raw[:], unitOffAttEngine), rdI32(vr.Raw[:], unitOffAttIndex)
 	if w == 0 || cb.ps.mp.script == nil {
@@ -270,9 +304,19 @@ func (cb *combatSim) releaseCrewSlot(v *cunit, vr *entities.Unit) {
 	}
 }
 
-// crewCascade: the units crewing a dying engine are released (cached slot,
-// attach link and pose cleared, orders cancelled, back to idle); on a
-// battering ram the operators (slot role flag & 2) that are alive die with it.
+// crewCascade is the slot loop of the kill handler 0x7C6240 for a dying
+// engine V (dis 0x7C6630..0x7C6C80): slots from the last (type +0x1AD - 1)
+// down to 0; in each the unit reserved for the slot (V +0x37C[i]) is released
+// first, then the seated unit (V +0x378[i]), both through cascadeCrew.
+//
+// The two branches differ in one place: for the reserved unit the +0x21D
+// clear and the idle request 0x508B90(0, 1) address that unit (dis 0x7C6747:
+// -0x3C(%ebp)), for the seated unit they address the killer's record (dis
+// 0x7C6A5D..0x7C6A70: -0x8(%ebp), the 0x41B3C0(killer) of the function
+// entry), so the seated unit keeps its crew pose +0x21D and its action, and
+// the killer returns to idle. Both branches end by zeroing V +0x37C[i]; the
+// original never zeroes V +0x378[i]. [PORT] the port clears the occupant
+// entry too: its slot arrays are keyed by recno and outlive the record.
 func (cb *combatSim) crewCascade(v *cunit, vr *entities.Unit, killer *cunit) {
 	sc := cb.ps.mp.script
 	if sc == nil {
@@ -282,42 +326,28 @@ func (cb *combatSim) crewCascade(v *cunit, vr *entities.Unit, killer *cunit) {
 	if arr == nil {
 		return
 	}
-	kind, roles := 0, []string(nil)
+	ram, roles := false, []string(nil)
 	if t, ok := sc.utypes.ByID(rdI16(vr.Raw[:], entities.UnitOffType)); ok {
-		kind = specialKind(t.Def.Raw["special"])
+		ram = specialKind(t.Def.Raw["special"]) == siegeKindRam
 		for _, ap := range t.Def.AttachPoints {
 			roles = append(roles, ap.Usage)
 		}
 	}
-	for i := range arr.Occ {
-		c := arr.Occ[i]
-		arr.Occ[i], arr.Res[i] = 0, 0
-		cr, ok := cb.ps.mp.ents.Units.Get(int32(c))
-		if c < 1 || !ok {
-			continue
+	krec := 0
+	if killer != nil {
+		krec = killer.rec
+	}
+	for i := len(arr.Occ) - 1; i >= 0; i-- {
+		if i < len(arr.Res) {
+			if c := arr.Res[i]; c != 0 {
+				cb.cascadeCrew(c, i, c, ram, roles, killer)
+			}
+			arr.Res[i] = 0
 		}
-		wrI32(cr.Raw[:], unitOffAttCache, -1)
-		wrI32(cr.Raw[:], unitOffAttEngine, 0)
-		wrI32(cr.Raw[:], unitOffAttIndex, 0)
-		wrI32(cr.Raw[:], unitOffAnimSpec, 0)
-		if cb.ps != nil && cb.ps.ai != nil {
-			cb.ps.ai.interruptOrders(c) // 0x528300, then 0x4BB660 on a running order (0x7C6240 l.172-175, 254-257)
-		} else if cb.cancelOrders != nil {
-			cb.cancelOrders(c)
+		if c := arr.Occ[i]; c != 0 {
+			cb.cascadeCrew(c, i, krec, ram, roles, killer)
 		}
-		cu := cb.units[c]
-		if cu == nil {
-			continue
-		}
-		if cb.alive(cu) {
-			cb.toIdle(cu)
-		}
-		if kind == siegeKindRam && i < len(roles) && slotKind(roles[i])&2 != 0 && cb.alive(cu) {
-			cu.flag, cu.hp = 0, 0 // 0x4FE510(0) and +0x120 = 0: the crew dies with it
-			cb.syncRecord(cu)
-			cb.onDeath(cu, killer)
-			cb.die(cu)
-		}
+		arr.Occ[i] = 0
 	}
 }
 

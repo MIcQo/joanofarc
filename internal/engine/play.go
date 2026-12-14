@@ -595,8 +595,13 @@ func (ps *playSession) tick(dtMs int) {
 		ps.locomote(input.Intent{}, dtMs)
 	} else if ps.cam.Mode != input.CameraTrack && !ps.cutActive() { // the cut scene takes the controls (ctl+0x744)
 		var in input.Intent
+		// The controllers test range mode (ctl+0x2B -> 0x42A810) before
+		// ctl+0xC4, and 0x42A810 never calls the mounted step; range mode
+		// cannot start on a horse (heroBow) and mounting ends it.
 		if ps.scheme == input.SchemeFPS && ps.ctlMounted && ps.bow.phase == bowOff {
 			in = ps.mountedFPS(&f, dtMs) // 0x430480 ctl+0xC4 branch (ride_fps.go)
+		} else if ps.ctlMounted && ps.bow.phase == bowOff {
+			in = ps.mountedKJ(&f) // 0x4343E0 / 0x432D30 ctl+0xC4 branch (ride_fps.go)
 		} else {
 			in = input.MoveIntent(&f, ps.scheme)
 		}

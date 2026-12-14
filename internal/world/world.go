@@ -86,6 +86,9 @@ func LoadWorld(fsys *vfs.FS, name string) (*World, error) {
 				return nil, fmt.Errorf("world: %s: %w", node.Name, err)
 			}
 			st.Nav = NewNavMesh(pfd)
+			// 0x4F2F80: the stage's footprint record (0x6AD270), with the
+			// mesh as both ids (no "m" .PFD ships).
+			st.Nav.RegisterFootprint(StageFootprint(node, int32(len(w.Stages)+1)))
 		}
 		if st.Units, err = resources.LoadUnitPlacements(fsys, w.MapDir, node.Name); err != nil {
 			return nil, fmt.Errorf("world: %s.uni: %w", node.Name, err)

@@ -30,7 +30,7 @@ func (m *NavMesh) BlockingSide(fx, fy, tx, ty, radius float32) (a, b [2]float32,
 				continue
 			}
 			sa, sb := m.side(p, k)
-			if m.wallPasses(p, sa, sb) {
+			if m.wallPasses(sa, sb) {
 				continue
 			}
 			if r > 0 {

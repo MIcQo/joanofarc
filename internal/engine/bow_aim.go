@@ -257,7 +257,9 @@ func (ps *playSession) heroBow(f *input.Frame, light bool) bool {
 		return false
 	}
 	if ps.bow.phase == bowOff {
-		if f.IsPressed(input.ActRangeToggle) && ps.heroCanAct() && !ps.jumpPhase {
+		// The toggle 0x42B3C0 is called only on the ctl+0xC4 == 0 side of the
+		// three controllers: range mode cannot start on a horse.
+		if f.IsPressed(input.ActRangeToggle) && ps.heroCanAct() && !ps.jumpPhase && !ps.ctlMounted {
 			ps.bowEnter(cu) // no bow check on entry (0x42B3C0); draw and fire need one
 			return true
 		}

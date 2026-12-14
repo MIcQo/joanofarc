@@ -355,6 +355,10 @@ func TestWallPassThroughFootprint(t *testing.T) {
 		t.Fatal("FindModel on empty")
 	}
 	m.Footprints = []ModelRec{{IDA: 1, IDB: 7, BBox: [6]float32{0, 0, 0, 400, 400, 0}}}
+	if m.Contains(&m.Polys[0], 200, 5, 10, false) {
+		t.Fatal("the record is found by the mesh id (polygon +0x6C = nav object, 0x670980), not the file's model ref")
+	}
+	m.Ref = 7
 	if FindModel(m.Footprints, 7) == nil {
 		t.Fatal("match on id B")
 	}

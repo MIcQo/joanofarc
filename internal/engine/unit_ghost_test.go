@@ -10,12 +10,14 @@ import (
 // ghostRig adds a horse (body shape 2) at x for rider v and links them.
 func ghostRig(t *testing.T, x float32) (*combatSim, *cunit, *cunit) {
 	t.Helper()
-	cb, _, v := synthetic(t)
+	cb, a, v := synthetic(t)
+	a.act.pos = [3]float32{1500, 0, 0} // clear of the horse's box
 	hr := cb.ps.mp.ents.Units.Add(entities.Unit{NationID: 2})
 	horse := &cunit{rec: int(hr), nation: 2, hp: 50, maxH: 50, radius: 15, stability: 100, special: "HORSE",
-		anim: v.anim, act: &missionActor{recno: hr, pos: [3]float32{x, 0, 0}}}
+		anim: v.anim, act: &missionActor{recno: hr, pos: [3]float32{x, 0, 0}}, shape: horseBoxShape()}
 	cb.units[int(hr)] = horse
 	cb.order = append(cb.order, int(hr))
+	groundRig(cb) // walk mesh under the units and the shipped foot cylinder
 	putU16(cb.record(v).Raw[:], unitOffMount, uint16(hr))
 	return cb, v, horse
 }
@@ -32,7 +34,7 @@ func TestHDropGhostsMount(t *testing.T) {
 	// Another body on the horse's spot blocks; its own rider does not.
 	br := cb.ps.mp.ents.Units.Add(entities.Unit{NationID: 2})
 	blk := &cunit{rec: int(br), nation: 2, hp: 50, maxH: 50, radius: 15, stability: 100,
-		anim: v.anim, act: &missionActor{recno: br, pos: [3]float32{80, 0, 0}}}
+		anim: v.anim, act: &missionActor{recno: br, pos: [3]float32{80, 0, 0}}, shape: footCylShape()}
 	cb.units[int(br)] = blk
 	cb.order = append(cb.order, int(br))
 	for i := 0; i < 150; i++ { // 4950 ms, still overlapping

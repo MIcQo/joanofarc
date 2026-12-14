@@ -215,9 +215,24 @@ func ParseItemDef(fallbackCode string, b []byte) (ItemDef, error) {
 	}, nil
 }
 
+// index is the position of a code in Items. A catalogue that ParseItems did
+// not build has no code map and is searched in order.
+func (c *ItemCatalogue) index(code string) (int, bool) {
+	if c.byCode != nil {
+		idx, ok := c.byCode[strings.ToUpper(code)]
+		return idx, ok
+	}
+	for i := range c.Items {
+		if strings.EqualFold(c.Items[i].Code, code) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
 // ByCode looks up an ItemDef by code (case-insensitive).
 func (c *ItemCatalogue) ByCode(code string) (ItemDef, bool) {
-	idx, ok := c.byCode[strings.ToUpper(code)]
+	idx, ok := c.index(code)
 	if !ok {
 		return ItemDef{}, false
 	}
@@ -226,7 +241,7 @@ func (c *ItemCatalogue) ByCode(code string) (ItemDef, bool) {
 
 // IDByCode returns the 1-based item type ID (matching item_code_to_id) or 0 if not found.
 func (c *ItemCatalogue) IDByCode(code string) int {
-	idx, ok := c.byCode[strings.ToUpper(code)]
+	idx, ok := c.index(code)
 	if !ok {
 		return 0
 	}

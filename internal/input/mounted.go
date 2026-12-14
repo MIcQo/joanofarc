@@ -20,7 +20,8 @@ const RideLockHalfDeg float32 = 15
 // MountedKeys is one call of 0x430480's mounted branch: the key angle a
 // (0x431570 table or the horse-locked rebuild, -1 none), the move code g
 // (0x431680), whether any movement key is held (local_58 = 3, the moving
-// argument of 0x43DAB0) and the walk key (id 10, 0x43D7A0's second argument).
+// argument of 0x43DAB0) and the walk key (id 10, 0x43D7A0's second argument;
+// for K / J the centre-camera key, MountedKJKeys).
 type MountedKeys struct {
 	Angle  float32
 	Code   int
@@ -210,6 +211,102 @@ func SteerFPS(s RideSteer) (desired float32, wrote bool, camDeg float32) {
 }
 
 func wrap360(d float32) float32 { return frac360(d) }
+
+// Hero tasks of 0x4350F0 for a mounted hero.
+const (
+	RideTaskIdle = 0x43 // J, stick class 0
+	RideTaskWalk = 0x44 // J, stick class 1 or 2
+	RideTaskRun  = 0x46 // K and FPS always; J, stick class 3
+)
+
+// MountedKJKeys is the argument set the K controller 0x4343E0 and the J
+// controller 0x432D30 pass to the mounted step 0x43C5C0, and the task of
+// 0x4350F0. In the returned keys Walk is the step's fifth argument: the
+// centre-camera key held (K: 0x4CB6D0(0, 3); J: 0x4CB6D0(1, 2)), which the
+// step hands to the Shift-centre 0x436190, to 0x43DAB0 as its skip flag and
+// to 0x43D7A0 as its second argument.
+//
+//   - K: the key angle is 0x431570(forward, back, left, right); the move code
+//     is 0x25 when forward, left or right is held, else 0x14 for back, else
+//     0; moving = any of the four; the task is H_RUN.
+//   - J (stick outside its dead zone): the angle is the stick angle 0x433AF0,
+//     the code the 8-way digital code 0x598040 (the 0x431680 table on the
+//     digital direction), moving = the stick class 0x433930, and the task
+//     H_WALK for classes 1 and 2, H_RUN for class 3.
+func MountedKJKeys(f *Frame, s Scheme) (k MountedKeys, task int) {
+	k.Walk = f.IsDown(ActCenterCamera)
+	if s == SchemeJ {
+		if c := f.PadClass(); c > 0 {
+			dx, dy := f.PadDigital()
+			k.Angle, k.Moving = f.PadAngle(), true
+			k.Code = MoveCode(dy < 0, dy > 0, dx < 0, dx > 0)
+			if c < 3 {
+				return k, RideTaskWalk
+			}
+			return k, RideTaskRun
+		}
+	}
+	fwd, back := f.IsDown(ActMoveForward), f.IsDown(ActMoveBack)
+	left, right := f.IsDown(ActTurnLeft), f.IsDown(ActTurnRight)
+	k.Angle = ScreenAngle(fwd, back, left, right)
+	k.Moving = fwd || back || left || right
+	switch {
+	case fwd || left || right:
+		k.Code = 0x25
+	case back:
+		k.Code = 0x14
+	}
+	return k, RideTaskRun
+}
+
+// RideMoveKJ is the K / J issue of 0x43D7A0(g, hold) for a mounted hero
+// (ctl+0x10 != 3). Code 0 or the task H_IDLE issue nothing (0, the stop
+// test). Without the centre key every code runs the task forward: H_WALK is
+// 0x470430(1) (walkCap), H_RUN is 0x466D50, so the K back key (code 0x14,
+// key angle 270) rides forward while 0x43DAB0 turns the horse towards the
+// camera. With the centre key held the back codes 0x14 / 0x0C / 0x0D give -1
+// (H_BACK, 0x470430(0)), the pure side codes 0x1C / 0x22 issue nothing and
+// every other code walks forward at the walk cap (0x470430(1)).
+func RideMoveKJ(task, g int, hold bool) (fwd int, walkCap bool) {
+	if g == 0 || task == RideTaskIdle {
+		return 0, false
+	}
+	if !hold {
+		return 1, task == RideTaskWalk
+	}
+	switch g {
+	case 0x1C, 0x22:
+		return 0, false
+	case 0x14, 0x0C, 0x0D:
+		return -1, false
+	}
+	return 1, true
+}
+
+// SteerKJ is one K / J call of 0x43DAB0 (ctl+0x10 != 3; the caller has left
+// out the call with the centre key held, a mount in the stop clips 0x3E /
+// 0x3F and a rider in 0x4F..0x52). On a standing horse (action 1 / 2 / 3)
+// these schemes do nothing. On a moving horse with a movement input and
+// a != -1 the target is T = 0x42FE30(camera, a) and the desired heading moves
+// from the body heading by min(|gap|, TURN_ANG) toward it (dis
+// 0x43E4DB..0x43E685). The camera term (dis 0x43E6F0..0x43E78A) is
+// dtMs * 3.4906585e-5 * (a - 90 for a < 180, else 270 - a) radians, clamped
+// to +-TURN_ANG * 0.017453292 by 0x590B00; it is returned in degrees and is
+// applied by the caller only when the desired heading changed (0x43EF30).
+func SteerKJ(heading, camHDir, a float32, moving, horseIdle bool, dtMs int) (desired float32, wrote bool, camDeg float32) {
+	if horseIdle || !moving || a == -1 {
+		return heading, false, 0
+	}
+	n := wrap360(rideTurnToward(heading, CamHeadingFor(camHDir, a)))
+	d := 270 - a
+	if a < 180 {
+		d = a - 90
+	}
+	r := float64(float32(dtMs) * FollowStrafeYawPerMs * d)
+	lim := float64(RideTurnAngDeg * 0.017453292)
+	r = max(-lim, min(lim, r))
+	return n, true, float32(r * 180 / math.Pi)
+}
 
 // MountedLookDeg is the per-call look of 0x43F000: k = ((sens+1)*0.7 + 0.2)
 // * 0.005 * dtMs (floats 0x9CFC7C, 0x9CFBB4, 0x9CFC78; dt = DAT_00A500B6, the

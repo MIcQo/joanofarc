@@ -153,8 +153,8 @@ func TestSiegeCrewSlotsReserveOccupyRelease(t *testing.T) {
 	if crew[0].act.heading != 90+0 {
 		t.Fatalf("crew faces the engine: %v", crew[0].act.heading)
 	}
-	rt.ReleaseSlot(u)
-	if arr.Occ[1] != 0 || rt.EngineOf(u) != 0 || rt.CachedSlot(u) != -1 {
+	rt.ReleaseSlot(u) // 0x535020: the unit's link only, the engine's arrays stay
+	if arr.Occ[1] != u || rt.EngineOf(u) != 0 || rt.CachedSlot(u) != -1 {
 		t.Fatalf("release: %+v", arr)
 	}
 	if !rt.EngineValid(eng.rec) {

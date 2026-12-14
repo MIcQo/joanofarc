@@ -824,6 +824,13 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	}
 	// Section 10 reader 0x4820D0: gate and wall tails with their fix-ups.
 	restoreStructureTails(sf.Sections[9].Items, s.m.structs)
+	// The load deletes and re-reads every unit and item, so the models and
+	// physics bodies are rebuilt asleep (0x41EA60) and the structures' show
+	// path re-applies the walk-mesh blockers (0x48C670, 0x4289B0, 0x4386B0):
+	// structure.Set.Reshow, with one room relabel per mesh.
+	if m.structs != nil {
+		batchNavStates(m.world, m.structs.Reshow)
+	}
 	loaded := ImportEntitySnapshots(EntitySnapshots{Nations: sf.Sections[6].Nations, Facilities: sf.Sections[8].Facilities,
 		Items: sf.Sections[9].Items, Units: sf.Sections[12].Units})
 	if p := sf.Sections[7].Places; p != nil {

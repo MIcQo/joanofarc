@@ -31,6 +31,15 @@ type criticalStrip struct {
 	stampMs int64
 	// Arms counts 0x462970 calls that copied a sequence (tests).
 	Arms int
+	// meleeHit marks a landed melee hit of the controlled hero between the
+	// damage of 0x509950 and its counter tail (combatSim.critTally).
+	meleeHit bool
+	// killBanner is byte +0x1B, set by 0x509D70 on a critical kill: while it
+	// is set 0x45FAE0 draws the CK / CKGLOW0n sprites in place of CA on the
+	// timeline of the last completion (+0x2F is not restarted) and clears
+	// the byte at the timeline's end (hud.go). [PORT] ui.BuildCritical has
+	// the CA variant only, so the CA sprites stay on screen meanwhile.
+	killBanner bool
 }
 
 // Arm displays a combo sequence ('A' light, 'B' heavy letters) and arms the strip.

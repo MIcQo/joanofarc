@@ -24,8 +24,7 @@ import (
 // built-ins read and write the same structures through the script host.
 //
 // Not wired yet: the model swap, clips and fades are state only (the stage
-// renderer draws the .stg models), gate blockers and the obstacle navigation
-// box do not reach the nav mesh, box contents are counted but not spawned
+// renderer draws the .stg models), box contents are counted but not spawned
 // (no item spawn path) and the unit half of a keg blast is counted only. The
 // gate and wall save tails (section 10) are written and restored through
 // snapshot_entities.go (exportStructureTails / restoreStructureTails). The
@@ -61,6 +60,7 @@ func buildStructures(vf *vfs.FS, w *world.World) *structure.Set {
 		p := structure.NewProto(o.ty, cls)
 		s := structure.New(o.build, p, [3]float32{o.spec.X, o.spec.Y, o.spec.Z}, float32(o.spec.HD*math.Pi/180), int(o.spec.Nation))
 		s.Name = o.spec.Name
+		s.Scale = o.obj.Scale // item +0x6E -> model +0x28
 		if cls == structure.ClassBox {
 			s.Content, s.ContentLevel = o.spec.Treasure, o.spec.Level
 		}
@@ -116,7 +116,8 @@ func (cb *combatSim) attachStructures(vf *vfs.FS) {
 		}
 		cb.kegUnitBlast(cb.structLocal(pos), r, dmg)
 	}
-	cb.attachDrops() // treasure and box content to the floor (ground_pickup.go)
+	cb.attachDrops()        // treasure and box content to the floor (ground_pickup.go)
+	cb.attachStructNav(set) // blockers on the walk mesh (struct_nav.go)
 	if sc != nil {
 		sc.unitsHost.structs = set
 	}

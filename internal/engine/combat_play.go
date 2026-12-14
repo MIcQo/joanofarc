@@ -111,6 +111,9 @@ type combatSim struct {
 	// StructHits counts damaging structure events, BoxDrops opened box
 	// contents and KegBlasts the unit halves of keg explosions.
 	structs *structure.Set
+	// itemBodies are the physics bodies of the NeedCollision stage objects
+	// outside the structure set (stageItemBodies, struct_nav.go).
+	itemBodies []physics.Solid
 	// vf / bounds: the data the item aim reads model bounds from (shot_aim.go).
 	vf                              *vfs.FS
 	bounds                          map[string]float32
@@ -201,11 +204,19 @@ type cunit struct {
 	diedAt uint32
 	// noColl, noShadow: collision kind none (+0xB8 = 0) and the stencil shadow
 	// caster flag cleared (+0xFD = 0) by set_unit_dead 0x656410 [C i59 Q2].
-	// [H] no reader yet: dead units are already skipped by every overlap test
-	// and the port draws no per-actor stencil shadow.
+	// noColl is read by unitSolid (the model overlap 0x6A31D0); the port
+	// draws no per-actor stencil shadow.
 	noColl, noShadow bool
 	// shape is the type's CollisionType block (shot_hits.go), read once.
 	shape *unitShape
+	// bodyPlaced: the unit's physics body has been awake and holds a walk
+	// polygon (+0x20E) on mesh bodyNav (+0x212); bodyPoly is that polygon for
+	// the main character and units without a mission actor (stepBodies,
+	// struct_nav.go).
+	bodyPlaced bool
+	bodyNav    *world.NavMesh
+	bodyPoly   *world.NavPoly
+	bodyEpoch  uint32 // combatSim.bodyEpoch at the placement
 	// ghost is the translucent mode of a mount after H_DROP (+0x1EC), until
 	// ghostAt (+0x1ED) and a free place; ghosted stays set once it has been
 	// (unit_ghost.go).
@@ -751,30 +762,15 @@ func (cb *combatSim) hDrop(v *cunit) {
 	cb.ghostMount(v) // 0x48B460 action 0x4E: the mount turns translucent (unit_ghost.go)
 }
 
-// clearGround is the probe 0x693170: a ground polygon under the model (the
-// port's actors always stand on ground [H: the nav probe 0x6AAE70 is not
-// run]) and no other model whose body overlaps (0x6A31D0 by collision kind
-// +0xB8 against the object list 0xA570AA, with no alive filter). A model of
-// collision kind 0 never overlaps: a ghosted horse does not block. [H] (i57
-// r42: the overlap half is WRONG, not ported: 0x6A31D0 dispatches on both
-// kinds to nine pair tests 0x69D540 / 0x69D5D0 / 0x69D210 / 0x69E4E0 ...;
-// the ground half is undecidable) The
-// overlap is the 2-D cylinder test with the unit radii for every other kind
-// (the sphere / box / cylinder shapes of 0x6A31D0 are not modelled); the
-// list's contents are not resolved, so the port tests the living units only.
+// clearGround is the probe 0x693170(model, unit +0x102) [C: dq.py f /
+// dis.sh 0x693170, 0x6A31D0]: a walk polygon under the model's truncated
+// position (0x6AAE70, groundUnder) and no other entry of the physics body
+// list overlapping it (0x6A31D0 by the two collision kinds +0xB8: 1 sphere,
+// 2 box, 3 cylinder through the pair tests of physics.Overlap; no alive
+// filter). A model of kind 0 never overlaps, on either side: a ghosted mount
+// and a killed unit do not block (struct_nav.go).
 func (cb *combatSim) clearGround(v *cunit) bool {
-	p := cb.pos(v)
-	for _, o := range cb.units {
-		if o == v || o.ghost || !cb.alive(o) {
-			continue
-		}
-		q := cb.pos(o)
-		dx, dy := p[0]-q[0], p[1]-q[1]
-		if r := v.radius + o.radius; dx*dx+dy*dy < r*r {
-			return false
-		}
-	}
-	return true
+	return cb.groundUnder(v) && !cb.bodiesOverlap(v, cb.unitSolid(v, false), nil)
 }
 
 // explosiveReaction is the 0x2000 branch of 0x75D540 [C i24 s5]: a mounted
@@ -1354,6 +1350,7 @@ func (cb *combatSim) tick(dt int) {
 		cb.resolveSwing(a)
 	}
 	cb.stepShots(dt)
+	cb.stepBodies() // awake bodies take their walk polygon (struct_nav.go)
 	cb.tickStructures()
 	cb.stepKnock(dt)
 	cb.stepHops(dt)

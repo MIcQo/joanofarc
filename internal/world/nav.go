@@ -33,9 +33,11 @@ const SameFloorTolerance = 16
 
 // NavPoly is one navigation polygon with its search scratch state.
 type NavPoly struct {
-	ID       int32 // 1-based, as in the file
-	Flag     int32 // 1 = on a model surface (height from the polygon plane)
-	BBox     [6]int32
+	ID   int32 // 1-based, as in the file
+	Flag int32 // 1 = on a model surface (height from the polygon plane)
+	BBox [6]int32
+	// ModelRef is the eighth header int of the .pfd polygon (a 1-based index
+	// into Models); the original loader 0x670980 reads and drops it.
 	ModelRef int32
 	Verts    []int32 // 0-based indices into NavMesh.Points, counter-clockwise
 	// Neighbors[k] is the polygon across side k (Verts[k] → Verts[k+1 mod n]),
@@ -63,9 +65,13 @@ type NavPoly struct {
 	classMax   int16
 }
 
-// ModelRec is a placed-model footprint record [C: 0x4A2B20, stride 0x34, Ghidra
-// h2 Q3.25]: ids at +0 and +4, integer local origin at +8/+0xC, float origin
-// at +0x10/+0x14, world bbox min/max at +0x1C..+0x30.
+// ModelRec is a footprint record of the physics world [C: array world+0x58E,
+// stride 0x34, count world+0xB0A; writer 0x6AD270, lookup 0x4A2B20]: the two
+// nav object ids at +0 / +4 (the stage's .PFD mesh and its "m" variant, the
+// same object when no m.PFD exists, as in every shipped stage), the integer
+// origin at +8 / +0xC, the same origin as floats at +0x10 / +0x14 and the
+// world bounding box min / max at +0x1C..+0x30. One record is written per
+// loaded stage (0x4F2F80); see StageFootprint.
 type ModelRec struct {
 	IDA, IDB int32
 	OffI     [2]int32
@@ -87,11 +93,15 @@ func FindModel(recs []ModelRec, id int32) *ModelRec {
 	return nil
 }
 
-// wallPasses is the wall-side pass-through rule [C: 0x6718C0/0x671CB0]: a wall
-// side within the radius is tolerated only when it is an axis-aligned edge on
-// its own model's footprint rectangle (bbox minus the integer origin).
-func (m *NavMesh) wallPasses(p *NavPoly, a, b [3]int32) bool {
-	r := FindModel(m.Footprints, p.ModelRef)
+// wallPasses is the wall-side pass-through rule [C: 0x6718C0 l.81-104 /
+// 0x671CB0]: a wall side within the radius is tolerated only when it is an
+// axis-aligned edge on the footprint rectangle (bbox minus the integer
+// origin) of the record found for polygon +0x6C. The .pfd loader 0x670980
+// stores the owning nav object there (l.105, piVar6[0x1b] = this) and reads
+// the file's eighth header int without keeping it, so the record is the
+// mesh's own (Ref): the sides that pass are those on the stage rectangle.
+func (m *NavMesh) wallPasses(a, b [3]int32) bool {
+	r := FindModel(m.Footprints, m.Ref)
 	if r == nil {
 		return false
 	}
@@ -112,13 +122,21 @@ type NavMesh struct {
 	Polys  []NavPoly
 	Models []string
 	Grid   *resources.PFDGrid
-	// Footprints are the placed-model records the wall pass-through rule reads.
-	// TODO(ghidra h2 Q3.25): the original writes them at instance registration
-	// (world+0x58E); no Go loader supplies them yet, so with none every wall
-	// within the radius blocks.
+	// Ref is the mesh's id in the footprint records (the nav object pointer
+	// the original stores in polygon +0x6C and record +0 / +4); 0 = not
+	// registered. Footprints are the records the wall pass-through rule, the
+	// box state writer and the ground probe read; LoadWorld registers the
+	// stage's record (RegisterFootprint), so an unregistered mesh has none
+	// and every wall within the radius blocks.
+	Ref        int32
 	Footprints []ModelRec
 
 	generation uint32
+
+	// roomBatch > 0 holds back the room relabel of the state writers
+	// (BatchStates); roomsStale marks that one is due.
+	roomBatch  int
+	roomsStale bool
 
 	tree     *navTree // lazily built spatial index (navtree.go)
 	treeOnce sync.Once
@@ -271,7 +289,7 @@ func (m *NavMesh) Contains(p *NavPoly, x, y, radius float32, includeBlocked bool
 			}
 			continue
 		}
-		if m.wallPasses(p, a, b) {
+		if m.wallPasses(a, b) {
 			continue
 		}
 		return false
@@ -299,7 +317,7 @@ func (m *NavMesh) clearance(p *NavPoly, x, y, radius float32, visited map[int32]
 			}
 			continue
 		}
-		if m.wallPasses(p, a, b) {
+		if m.wallPasses(a, b) {
 			continue
 		}
 		return false
@@ -523,30 +541,86 @@ func (m *NavMesh) GroundHeight(x, y, z float32) float32 {
 	return m.GridHeight(x, y)
 }
 
-// SetBlocked opens or blocks a polygon (gates, scripted barriers).
+// SetBlocked writes a polygon's state +0x20 as the two run-time writers do
+// (0x6AF710 for the polygon under a point, 0x6AFB10 for the polygons in a
+// box): 1 for blocked, 0 for open, then the room labels are rebuilt
+// (0x675660). Opening writes 0 even on a polygon the loader had marked
+// narrow: neither writer recomputes that mark [C: dq 0x6AF710 l.53/59/91,
+// 0x6AFB10 "*(poly + 0x20) = state"].
 func (m *NavMesh) SetBlocked(id int32, blocked bool) {
 	p := m.Poly(id)
 	if p == nil {
 		return
 	}
-	defer m.RecomputeRooms() // 0x6AF710 / 0x6AFB10 re-label after the state write
 	if blocked {
 		p.State = PolyBlocked
+	} else {
+		p.State = PolyOpen
+	}
+	m.statesWritten()
+}
+
+// statesWritten is the 0x675660 call that ends both state writers; inside
+// BatchStates it is held back to the end of the batch.
+func (m *NavMesh) statesWritten() {
+	if m.roomBatch > 0 {
+		m.roomsStale = true
 		return
 	}
-	p.State = PolyOpen
-	var sum float32
-	n := 0
+	m.RecomputeRooms()
+}
+
+// BatchStates runs fn and relabels the rooms once at its end when a state
+// writer (SetBlocked, SetBoxState, SetPointState) wrote inside it. The
+// original relabels after every write (0x6AF710 / 0x6AFB10 end with
+// 0x675660); the labels are a pure function of the polygon states and no
+// writer reads them, so one relabel after a run of writes gives the same
+// labels [PORT: a stage show writes once per structure].
+func (m *NavMesh) BatchStates(fn func()) {
+	m.roomBatch++
+	fn()
+	m.roomBatch--
+	if m.roomBatch == 0 && m.roomsStale {
+		m.roomsStale = false
+		m.RecomputeRooms()
+	}
+}
+
+// BlockedWithin is the wall part of the polygon test 0x6718C0 (step 4) and
+// its neighbour walk 0x671CB0 for a body of wall clearance radius standing
+// at (x, y) on the open polygon p: it reports the blocked polygons behind
+// the sides closer than radius, walking through open neighbours (each
+// polygon once). hit is called with each such polygon's id and stops the
+// walk by returning true; the result is whether it did.
+func (m *NavMesh) BlockedWithin(p *NavPoly, x, y, radius float32, hit func(id int32) bool) bool {
+	if p == nil || radius <= 0 {
+		return false
+	}
+	return m.blockedWithin(p, x, y, radius, map[int32]bool{}, hit)
+}
+
+func (m *NavMesh) blockedWithin(p *NavPoly, x, y, radius float32, visited map[int32]bool, hit func(id int32) bool) bool {
+	if visited[p.ID-1] {
+		return false
+	}
+	visited[p.ID-1] = true
+	r2 := radius * radius
 	for k := range p.Verts {
-		if p.Neighbors[k] < 0 {
+		a, b := m.side(p, k)
+		if segDist2(x, y, a, b) >= r2 {
 			continue
 		}
-		a, b := m.side(p, k)
-		dx, dy := float64(b[0]-a[0]), float64(b[1]-a[1])
-		sum += float32(math.Sqrt(dx*dx + dy*dy))
-		n++
+		nb := p.Neighbors[k]
+		if nb < 0 {
+			continue
+		}
+		if q := &m.Polys[nb]; q.State != PolyBlocked {
+			if m.blockedWithin(q, x, y, radius, visited, hit) {
+				return true
+			}
+		} else if hit(q.ID) {
+			return true
+		}
 	}
-	if sum < float32(n*NarrowSideLength) {
-		p.State = PolyNarrow
-	}
+	return false
 }

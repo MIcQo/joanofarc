@@ -45,6 +45,7 @@ func TestStructureTailsRoundTrip(t *testing.T) {
 	g, w := set.Get(2), set.Get(3)
 	g.HP, g.State, g.Attacked, g.Invulnerable, g.FinalState = 150, structure.GateOpening, true, true, structure.GateOpen
 	w.HP, w.Level, w.Invulnerable, w.GhostLevel = 333, 2, true, 3
+	w.NavApplied = true // +0xE4, inside the raw wall tail
 
 	out := exportStructureTails(fresh, set)
 	if hp, _ := fresh.Slots[0].Item.GateHP(); hp != 400 {
@@ -81,8 +82,15 @@ func TestStructureTailsRoundTrip(t *testing.T) {
 	if g2.State != structure.GateOpen || g2.Clip != "f_opened" || g2.Blockers {
 		t.Fatalf("opening gate must load open: state %d clip %q blockers %v", g2.State, g2.Clip, g2.Blockers)
 	}
-	if w2.HP != 333 || w2.MaxHP != 900 || w2.Level != 2 || !w2.Invulnerable {
+	if w2.HP != 333 || w2.MaxHP != 900 || w2.Level != 2 || !w2.Invulnerable || !w2.NavApplied {
 		t.Fatalf("wall restore %+v", w2)
+	}
+	if e := out.Slots[1].Item.Extra; e[wallTailNav] != 1 || e[wallTailNav+1] != 0 {
+		t.Fatalf("wall +0xE4 word % x", e[wallTailNav:wallTailNav+2])
+	}
+	w.NavApplied = false
+	if e := exportStructureTails(fresh, set).Slots[1].Item.Extra; e[wallTailNav] != 0 {
+		t.Fatal("cleared +0xE4 saved as set")
 	}
 	if w2.GhostLevel != -1 || w2.AddLevel != -1 || w2.Ghost != (structure.Fade{}) || w2.Clip != "" || w2.Blockers {
 		t.Fatalf("wall fix-up: ghost %d add %d clip %q blockers %v", w2.GhostLevel, w2.AddLevel, w2.Clip, w2.Blockers)
@@ -114,5 +122,21 @@ func TestStructureTailsMatchRetail(t *testing.T) {
 			}
 		}
 		t.Logf("%s: %d gates / walls, %d unmatched", c.file, n, miss)
+		// The retail tail carries the navigation flag +0xE4 as a 0 / 1 word.
+		walls, set := 0, 0
+		for _, sl := range sf.Sections[9].Items.Slots {
+			if !sl.Live || sl.Item.Class != savecompat.ItemClassWall || len(sl.Item.Extra) != wallTailSize {
+				continue
+			}
+			walls++
+			switch v := uint16(sl.Item.Extra[wallTailNav]) | uint16(sl.Item.Extra[wallTailNav+1])<<8; v {
+			case 0:
+			case 1:
+				set++
+			default:
+				t.Errorf("%s: wall +0xE4 = %d", c.file, v)
+			}
+		}
+		t.Logf("%s: %d walls, +0xE4 set on %d", c.file, walls, set)
 	}
 }

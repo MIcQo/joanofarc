@@ -13,6 +13,7 @@ import (
 	"math"
 	"strings"
 
+	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 )
 
@@ -124,16 +125,25 @@ type Proto struct {
 	TypeID int
 	// Dir is the VFS directory of the .pro (item\<dir of T+0x10>), where the
 	// level models are loaded from (0x4A3F20).
-	Dir              string
-	Class            int
-	Struction        int
-	HP               int32 // T+0x5E
-	NotBlock         bool
-	NeedKey          int
-	Levels           []resources.ObjectLevel // entry i = level i+1
-	Model            string
-	Width, Height    int
-	HasBox           bool  // T+0x1C5 HasBoundingBox (gates: a nav box, no sight quads)
+	Dir           string
+	Class         int
+	Struction     int
+	HP            int32 // T+0x5E
+	NotBlock      bool
+	NeedKey       int
+	Levels        []resources.ObjectLevel // entry i = level i+1
+	Model         string
+	Width, Height int
+	HasBox        bool // T+0x1C5 HasBoundingBox (gates: a nav box, no sight quads)
+	// NavBox is the navigation box T+0x1C7 (min, max) and ItemUsage the
+	// T+0x1E7 byte (BOTH 0, AI 1, MAIN 2) that picks the walk-mesh layer.
+	NavBox    [6]float32
+	ItemUsage int
+	// NeedCollision is T+0x1C2 (the item owns a physics body); Shape the
+	// CollisionType block T+0x1E9, HasShape false without one.
+	NeedCollision    bool
+	Shape            physics.Shape
+	HasShape         bool
 	Damage           int32 // item +0x72 (.pro Damage): the d of a keg blast
 	OpenWithInteract bool  // T+0x25E (BOX)
 	ModifyCamera     bool  // T+0x1E0: blocks the camera boom (0x424010)
@@ -153,6 +163,10 @@ func NewProto(t resources.ObjectType, class int) *Proto {
 		Levels: t.Proto.Levels, Model: t.Proto.Model, Width: t.Proto.Width, Height: t.Proto.Height, HasBox: t.Proto.HasBoundingBox != 0,
 		Damage: int32(t.Damage), OpenWithInteract: t.OpenWithInteract, ModifyCamera: t.ModifyCamera,
 		Sound: t.Proto.Sound, Sound2: t.Proto.Sound2, Sound3: t.Proto.Sound3,
+	}
+	p.NavBox, p.ItemUsage, p.NeedCollision = t.Proto.NavBox, t.Proto.ItemUsage, t.Proto.NeedCollision
+	if t.Proto.Collision != nil {
+		p.Shape, p.HasShape = physics.ShapeFromRaw(t.Proto.Collision)
 	}
 	if len(t.Proto.Emitters) > 2 {
 		p.Effect1 = t.Proto.Emitters[2]
@@ -198,6 +212,8 @@ type Structure struct {
 	Proto *Proto
 	Pos   [3]float32 // item +0x56 (world)
 	Yaw   float32    // item +0x62, radians
+	// Scale is item +0x6E (.stg Scale), the model scale +0x28.
+	Scale float32
 	// Nation is item +8 (0 none).
 	Nation int
 
@@ -233,6 +249,12 @@ type Structure struct {
 	CollisionOff bool
 	// NavRemoved: the obstacle's navigation box was removed (0x493060(0)).
 	NavRemoved bool
+	// NavApplied is wall +0xE4: the navigation box was requested (0x4A9180).
+	NavApplied bool
+	// NavPolys are the walk polygons this structure holds blocked [PORT
+	// bookkeeping for BlocksMoveAt; the original keeps only the polygon
+	// state].
+	NavPolys []int32
 
 	// Content / ContentLevel are the BOX content type and level (+0xC2/+0xC4).
 	Content, ContentLevel int
@@ -256,7 +278,7 @@ type Structure struct {
 // 0x43D730, 0x48EB80, 0x449A30, 0x489FB0): full HP, level ModelLevel, gate
 // closed with its blockers in place (model creation 0x48C670).
 func New(id int, p *Proto, pos [3]float32, yawRad float32, nation int) *Structure {
-	s := &Structure{ID: id, Proto: p, Pos: pos, Yaw: yawRad, Nation: nation, Level: len(p.Levels), GhostLevel: -1, AddLevel: -1}
+	s := &Structure{ID: id, Proto: p, Pos: pos, Yaw: yawRad, Scale: 1, Nation: nation, Level: len(p.Levels), GhostLevel: -1, AddLevel: -1}
 	switch p.Class {
 	case ClassGate, ClassObstacle, ClassHouse, ClassWall:
 		s.HP, s.MaxHP = p.HP, p.HP

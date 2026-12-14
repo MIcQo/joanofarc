@@ -86,8 +86,11 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 			}
 			return hud.enabled.Get(name), true
 		},
-		Switch:        func(arg int) { ps.switchHero(arg) },
-		DefaultWeapon: func(u int) { ps.refreshEquipment(u) },
+		Switch: func(arg int) { ps.switchHero(arg) },
+		DefaultWeapon: func(u int) {
+			ps.cb.redrawWeapons(u, false) // 0x65B9B0 (crew_weapons.go)
+			ps.refreshEquipment(u)
+		},
 		TeamCapacity: func(leader, members int) int {
 			if cu := ps.cb.get(leader); cu != nil {
 				return ps.cb.troopCapacity(cu, members) // 0x448080 with the 0x17 enhancer

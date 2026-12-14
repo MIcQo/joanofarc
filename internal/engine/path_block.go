@@ -273,21 +273,25 @@ func (ps *playSession) blockedMove(a *missionActor, from [3]float32, step [2]flo
 			break
 		}
 	}
-	if ps.structBlocks(res.Pos, radius) && !ps.structBlocks(from, radius) {
+	if wr := ps.bodyWallRadius(a); ps.structBlocks(res.Pos, wr) && !ps.structBlocks(from, wr) {
 		res = physics.MoveResult{Pos: from, Blocked: true}
 	}
 	return res
 }
 
-// structBlocks reports a structure blocker (closed gate, standing obstacle)
-// under a unit of radius r at the stage-local point p.
+// structBlocks reports that a body of wall clearance r at the stage-local
+// point p is refused by a walk polygon a structure holds blocked (closed
+// gate, standing obstacle, wall with its navigation box applied;
+// structure.BlocksMoveAt). r is the body's wall clearance (bodyWallRadius:
+// 0 on foot), not its CollisionType radius [C: 0x6718C0 step 4, 0x6B08E0].
 func (ps *playSession) structBlocks(p [3]float32, r float32) bool {
 	cb := ps.cb
 	if cb == nil || cb.structs == nil {
 		return false
 	}
+	nav := cb.stageNav()
 	for _, s := range cb.structs.All() {
-		if structure.BlocksMoveAt(s, cb.structLocal(s.Pos), p, r) {
+		if structure.BlocksMoveAt(s, nav, p, r) {
 			return true
 		}
 	}

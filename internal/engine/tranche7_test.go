@@ -30,6 +30,8 @@ func TestRangedSoundGate(t *testing.T) {
 
 func TestExplosiveReactionMountedFall(t *testing.T) {
 	cb, a, v := synthetic(t)
+	groundRig(cb)     // walk mesh and unit shapes for the 0x693170 probe
+	a.act.pos[0] = 40 // 40 from v: the two r = 15 cylinders do not touch
 	r := cb.record(v)
 	r.Raw[unitOffMount] = 1
 	cb.explosiveReaction(v, cb.pos(a), 0) // clear ground: H_DROP

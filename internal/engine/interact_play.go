@@ -242,7 +242,8 @@ func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 func (ps *playSession) bribeDetach(t int, u *entities.Unit, hero int) {
 	sc := ps.mp.script
 	if rdI32(u.Raw[:], unitOffAttEngine) != 0 && ps.ai != nil {
-		ps.ai.ReleaseSlot(t)
+		ps.ai.releaseSlotLink(t)
+		ps.ai.rearm(t)
 	}
 	if teamLeader(u) && u.Sub33 != nil {
 		for _, m := range teamList(u.Sub33[:]) {

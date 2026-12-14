@@ -71,6 +71,12 @@ func (ps *playSession) heroJumpKey(f *input.Frame, dtMs int) bool {
 	}
 	hold := j.holdMs
 	j.holdMs, j.held = 0, false
+	if ps.ctlMounted {
+		// The hold ctl+0x9E counts in every branch, but the launch 0x437B60
+		// is called only on the ctl+0xC4 == 0 side of 0x4343E0 / 0x432D30 /
+		// 0x430480: a mounted hero never jumps.
+		return false
+	}
 	return ps.heroJumpStart(hold)
 }
 

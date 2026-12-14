@@ -17,8 +17,10 @@ import (
 // physics.HorseServo, whose friction settles the speed at 4.53 / 6.23 m/s;
 // releasing it runs the stop skid (walk: instant stop; gallop: the horse
 // coasts on friction). The ridden horse copies the rider's position and
-// heading every tick. The back key runs the walk slot backwards (H_BACK),
-// the strafe keys turn the horse, and the mounted clips H_IDLE / H_WALK /
+// heading every tick. A back issue runs the walk slot backwards (H_BACK),
+// the mounted step's steering 0x43DAB0 turns the horse (ride_fps.go
+// rideSteer, the only caller chain of 0x43DAB0: 0x43C5C0 from the K, J and
+// FPS controllers with ctl+0xC4 set), and the mounted clips H_IDLE / H_WALK /
 // H_RUN / H_BACK replace the foot clips; INTERACT mounts and dismounts
 // (mount_play.go).
 
@@ -32,9 +34,8 @@ import (
 // l.1172). [PORT] The port integrates the frame in fixed 2 ms steps with the
 // remainder carried to the next frame, so the travel does not depend on the
 // frame length (the original's 1.65 ms steps at 33 ms frames travel 0.2 %
-// less than its 1 ms steps). The scheme-3 steering, the issue and its body
-// turner run once per frame (rideLocomote); the K/J strafe turn below is
-// still stepped with the integration.
+// less than its 1 ms steps). The steering, the issue and its body turner run
+// once per frame (rideLocomote).
 const rideSubMs = 2
 
 // stopCC is STOP_CC (DAT_00A3CCE4, 0.3 in gameplay.res) [C: i34 2.2].
@@ -120,10 +121,10 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 	// 0x51E280 turns the body once per frame before the physics driver
 	// 0x6AD660 integrates it (update order 0x4E5FC0).
 	if ps.rideCtl.call != nil {
-		// The FPS mounted step 0x43C5C0: the steering 0x43DAB0 sees the
+		// The mounted step 0x43C5C0: the steering 0x43DAB0 sees the
 		// mount's action of the previous issue, then 0x43D7A0 issues the
 		// ride and stores the desired heading in ctl+0xC9.
-		ps.rideSteerFPS(st, !issued, dtMs)
+		ps.rideSteer(st, !issued, dtMs)
 		if moving {
 			ps.rideCtl.c9 = ps.rideCtl.want
 		}
@@ -138,15 +139,6 @@ func (ps *playSession) rideLocomote(in input.Intent, dtMs int) bool {
 	st.carryMs += dtMs
 	for st.carryMs >= rideSubMs {
 		st.carryMs -= rideSubMs
-		// K/J strafe keys on the horse turn the rider's desired heading to
-		// that side (0x43DAB0 key angle 0 / 180 -> heading -+ 90) and the
-		// body turner 0x4F2190 follows at the rider's rate [H: the horse
-		// turns at the default shape rate, 20 deg per 33 ms, stepped with
-		// the servo].
-		if in.Strafe != 0 {
-			h, _ := physics.BodyTurn(ps.heading, ps.heading-float32(in.Strafe)*90, rideSubMs, physics.TurnRateForShape(0), physics.TurnCap(0))
-			ps.setBodyHeading(int(ps.recno), h, func(d float32) { ps.heading = d })
-		}
 		rad := float64(ps.heading) * math.Pi / 180
 		dir := [2]float32{float32(math.Cos(rad)), float32(math.Sin(rad))}
 		if back {
@@ -272,7 +264,7 @@ func (ps *playSession) followRiders() {
 // desired heading +0x1E; H: the port's hero has no body turner, the heading
 // snaps].
 func (ps *playSession) driveFixups(r physics.DriveResult) physics.DriveResult {
-	rad := radiusOf(ps.hero.unit)
+	rad := ps.bodyWallRadius(nil) // main character body (type 0): wall clearance 0 [C: 0x6B08E0]
 	if r.Moving && ps.structBlocks(r.Pos, rad) && !ps.structBlocks(ps.pos, rad) {
 		r.Pos, r.Moving, r.Blocked, r.SlideTurn = ps.pos, false, true, false
 	}

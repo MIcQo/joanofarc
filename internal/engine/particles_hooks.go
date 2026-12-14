@@ -128,8 +128,9 @@ func (cb *combatSim) handItemShown(cu *cunit, sel int) bool {
 		if sel == 0 && a.hand != nil {
 			return true
 		}
+		hideA := cb.ps != nil && cb.ps.mp != nil && ownHandAHidden(cb.ps.mp.ents, int32(cu.rec))
 		for _, w := range a.weapons {
-			if w.slotB == (sel == 1) {
+			if w.slotB == (sel == 1) && !(hideA && !w.slotB) {
 				return true
 			}
 		}

@@ -203,8 +203,10 @@ func (rt *aiRuntime) Reserve(w, slot, u int) {
 	arr.Res[slot] = u
 }
 
-// Occupy is the arrival of 0x657670: the unit takes the slot and faces the
-// engine heading plus the slot facing.
+// Occupy is the arrival of 0x657670: the unit takes the slot, faces the
+// engine heading plus the slot facing, and its hand slot A takes a new item
+// of the slot's weapon type (type +0x1BD[slot]) or nothing (dis 0x6579F6:
+// 0x50A480(item or 0, 2, 0, 0)).
 func (rt *aiRuntime) Occupy(u, w, slot int) {
 	d, ok := rt.engineDef(w)
 	r := rt.rec(u)
@@ -215,14 +217,46 @@ func (rt *aiRuntime) Occupy(u, w, slot int) {
 	arr.Occ[slot], arr.Res[slot] = u, 0
 	wrI32(r.Raw[:], unitOffAttEngine, w)
 	wrI32(r.Raw[:], unitOffAttIndex, slot)
+	item := 0
+	if h := rt.ps.mp.script.unitsHost; h != nil && h.items != nil {
+		if id := h.items.IDByCode(strings.TrimSpace(d.AttachPoints[slot].Weapon)); id != 0 {
+			item = h.NewItem(id)
+		}
+	}
+	rt.cb.setHand(u, 0, item)
 	if en, e := rt.get(u), rt.get(w); en.act != nil && e.act != nil {
 		en.act.heading = e.act.heading + d.AttachPoints[slot].Dir
 		en.act.place()
 	}
 }
 
-// ReleaseSlot clears the unit's crew link (+0x380/+0x384/+0x388) and its slot.
+// ReleaseSlot is the crew release of 0x535020 for a unit seated at a dead or
+// missing engine (dq 0x535020 l.119-145, dis 0x53546B / 0x5354DB): only the
+// unit's own link goes (+0x388 = +0x384 = 0, +0x380 = -1; the engine's slot
+// arrays are not written), then the hand slot A is emptied (rearm).
 func (rt *aiRuntime) ReleaseSlot(u int) {
+	r := rt.rec(u)
+	if r == nil {
+		return
+	}
+	wrI32(r.Raw[:], unitOffAttCache, -1)
+	wrI32(r.Raw[:], unitOffAttEngine, 0)
+	wrI32(r.Raw[:], unitOffAttIndex, 0)
+	rt.rearm(u)
+}
+
+// rearm is the pair 0x50A480(0, 0, 0, 0) + 0x65B9B0 of 0x535020 and of the
+// bribe 0x4E8500 (dis 0x4E87A0): hand slot A is emptied, then the unit's own
+// weapons are re-equipped.
+func (rt *aiRuntime) rearm(u int) {
+	rt.cb.dropHandA(u)
+	rt.cb.redrawWeapons(u, false)
+}
+
+// releaseSlotLink clears the unit's crew link (+0x380/+0x384/+0x388) and
+// its slot in both arrays of the engine, as the bribe 0x4E8500 (dq l.68-76)
+// and the RTS crew order 0x44F750 (dq l.502-521) do for a valid engine.
+func (rt *aiRuntime) releaseSlotLink(u int) {
 	r := rt.rec(u)
 	if r == nil {
 		return
@@ -259,11 +293,13 @@ func (rt *aiRuntime) SlotDist(u int) float32 {
 	return float32(math.Hypot(float64(ux-sx), float64(uy-sy)))
 }
 
-// DismissCrew is 0x657CC0(engine, slot) [C i34 1.4]: the slot's occupant
-// keeps its heading, loses its crew link (+0x384 = 0, +0x388 = 0, +0x380 =
-// -1) and stops; the engine's occupant and reservation are cleared. The
-// unit state +0x21D (0x657CC0 writes it 0) and the weapon re-equip
-// (0x50A480, 0x65B9B0) are not modelled [H: no port reader of +0x21D].
+// DismissCrew is 0x657CC0(engine, slot) with slot >= 0 [C i34 1.4, dq
+// 0x657CC0]: the slot's occupant keeps its heading, loses its crew link
+// (+0x384 = 0, +0x388 = 0, +0x380 = -1) and stops (0x508B90(0, 1)); the
+// engine's occupant and reservation are cleared, the unit state +0x21D (the
+// crew pose word) is zeroed and 0x65B9B0 re-equips the unit's weapons. This
+// form has no 0x50A480(0, 0, 0, 0): a slot weapon still in hand slot A
+// stays there (only the all-slots form, slot < 0, empties the hand first).
 func (rt *aiRuntime) DismissCrew(w, slot int) {
 	d, ok := rt.engineDef(w)
 	if !ok || slot < 0 || slot >= len(d.AttachPoints) || rt.ps.mp.script == nil {
@@ -275,8 +311,10 @@ func (rt *aiRuntime) DismissCrew(w, slot int) {
 			wrI32(r.Raw[:], unitOffAttCache, -1)
 			wrI32(r.Raw[:], unitOffAttEngine, 0)
 			wrI32(r.Raw[:], unitOffAttIndex, 0)
+			putU16(r.Raw[:], unitOffAnimSpec, 0)
 		}
 		rt.StopUnit(o)
+		rt.cb.redrawWeapons(o, false)
 	}
 	arr.Occ[slot], arr.Res[slot] = 0, 0
 }

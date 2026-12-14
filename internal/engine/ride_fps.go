@@ -43,7 +43,8 @@ type rideCtl struct {
 	// wantOK is false until the first mounted call seeds it from the body.
 	want   float32
 	wantOK bool
-	// call is this tick's mounted FPS controller call (nil outside it).
+	// call is this tick's mounted controller call (mountedFPS / mountedKJ;
+	// nil outside it).
 	call *input.MountedKeys
 }
 
@@ -139,7 +140,7 @@ func (ps *playSession) mountedFPS(f *input.Frame, dtMs int) input.Intent {
 	return input.Intent{Forward: fwd, Walk: walk, MoveAngle: -1}
 }
 
-// rideSteerFPS is the scheme 3 mounted steering of one original frame:
+// rideSteer is the mounted steering of one original frame. Scheme 3:
 // 0x43DAB0 with the mount's action of the previous issue (idle: the horse
 // stands, action 1/2/3; a standing horse above the moving threshold is in
 // the stop clips 0x3E / 0x3F and is skipped), then the frame's unit turner
@@ -154,7 +155,14 @@ func (ps *playSession) mountedFPS(f *input.Frame, dtMs int) input.Intent {
 // length; the desired heading is at most TURN_ANG from the body, so at
 // frames of 10 ms or more the body turns those 6 degrees with the camera,
 // and under 10 ms (20 degrees per 33 ms) the camera leads.
-func (ps *playSession) rideSteerFPS(st *rideState, idle bool, dtMs int) {
+//
+// K and J (ctl+0x10 != 3) run the same call from 0x4343E0 / 0x432D30 through
+// 0x43C5C0, with three differences [C dis 0x43C5C0, 0x43DAB0]: the whole
+// 0x43DAB0 call is skipped while the centre-camera key is held (its fourth
+// argument), a standing horse is never turned, and on a moving horse the
+// target is always camera-relative and the camera term is scaled by the
+// frame time (input.SteerKJ), without the a == 270 return.
+func (ps *playSession) rideSteer(st *rideState, idle bool, dtMs int) {
 	c := ps.rideCtl.call
 	if c == nil || ps.cam == nil {
 		return
@@ -162,21 +170,33 @@ func (ps *playSession) rideSteerFPS(st *rideState, idle bool, dtMs int) {
 	if !ps.rideCtl.wantOK {
 		ps.rideCtl.want, ps.rideCtl.wantOK = ps.heading, true
 	}
+	kj := ps.scheme != input.SchemeFPS
 	var dCam float32
-	if !ps.jumpPhase && ps.riderCanSteer() && !(idle && st.horseMoving()) {
-		eq1, nz := ps.ridingMode()
+	air := ps.jumpPhase && !idle
+	if air && ps.riderCanSteer() && !(kj && c.Walk) {
+		ps.rideSteerAir(c)
+	}
+	if !air && ps.riderCanSteer() && !(idle && st.horseMoving()) && !(kj && c.Walk) {
 		// The camera slot's yaw (0x42FE30 reads pose[4]): the follow
 		// camera's heading + offset, which the installed pose takes.
-		desired, wrote, camDeg := input.SteerFPS(input.RideSteer{
-			Heading: ps.heading, CamHDir: ps.heading + ps.cam.YawOffset, Angle: c.Angle, Moving: c.Moving,
-			HorseIdle: idle, LockEq1: eq1, LockNZ: nz, C9: ps.rideCtl.c9,
-		})
+		camH := ps.heading + ps.cam.YawOffset
+		var desired, camDeg float32
+		var wrote bool
+		if kj {
+			desired, wrote, camDeg = input.SteerKJ(ps.heading, camH, c.Angle, c.Moving, idle, dtMs)
+		} else {
+			eq1, nz := ps.ridingMode()
+			desired, wrote, camDeg = input.SteerFPS(input.RideSteer{
+				Heading: ps.heading, CamHDir: camH, Angle: c.Angle, Moving: c.Moving,
+				HorseIdle: idle, LockEq1: eq1, LockNZ: nz, C9: ps.rideCtl.c9,
+			})
+		}
 		if wrote {
 			ps.rideCtl.want = desired
 		}
 		// The idle branch neither moves the camera nor writes ctl+0xC5;
-		// a == 270 returns before both.
-		if !idle && !(c.Moving && c.Angle == 270) {
+		// in scheme 3 a == 270 returns before both.
+		if !idle && !(!kj && c.Moving && c.Angle == 270) {
 			if wrote && desired*degToRad32 != ps.rideCtl.c5 && ps.cam.CentreState() == 0 && ps.cam.Mode == input.CameraFollow {
 				dCam = camDeg
 			}
@@ -194,4 +214,52 @@ func (ps *playSession) rideSteerFPS(st *rideState, idle bool, dtMs int) {
 	if ps.cam.Mode == input.CameraFollow {
 		ps.cam.YawOffset = wrap180(ps.cam.YawOffset + dCam - wrap180(ps.heading-old))
 	}
+}
+
+// mountedKJ is the mounted branch of the K controller 0x4343E0 and the J
+// controller 0x432D30 (ctl+0xC4 != 0) for one call: the key angle, move code
+// and task go to the mounted step 0x43C5C0 -> 0x43DAB0 (rideSteer) and
+// 0x43D7A0, whose issue is the returned intent. The on-foot heading snap of
+// 0x4352F0 and its camera drift are not part of this branch (MoveAngle -1).
+func (ps *playSession) mountedKJ(f *input.Frame) input.Intent {
+	k, task := input.MountedKJKeys(f, ps.scheme)
+	ps.rideCtl.call = &k
+	if ps.mountOf(int(ps.recno)) == 0 {
+		return input.Intent{MoveAngle: -1} // 0x43DAB0 / 0x43D7A0 need the mount
+	}
+	fwd, walk := input.RideMoveKJ(task, k.Code, k.Walk)
+	return input.Intent{Forward: fwd, Walk: walk, MoveAngle: -1}
+}
+
+// rideSteerAir is the hero +0x213 == 1 part of 0x43DAB0's moving-horse
+// branch, the same code as the foot controller's 0x4352F0 (hero_t5.go): the
+// handshake ctl+0xA6 (1 while the body rises, 2 once it descends and the hero
+// can act), then with ctl+0xA6 == 2, a movement input and a != -1 the desired
+// heading +0x1E moves once toward 0x42FE30(camera, a) by at most 30 degrees
+// (0x9CFC04; all schemes) and ctl+0xA6 returns to 0; the TURN_ANG steering
+// and its camera term are skipped, ctl+0xC5 is still written.
+//
+// No controller path of the original reaches it: the jump 0x437B60 and the
+// bow toggle 0x42B3C0 are called only on the ctl+0xC4 == 0 side of 0x4343E0 /
+// 0x432D30 / 0x430480, the mount 0x43C7D0 refuses +0x213 == 1, and the
+// mounted jump 0x43D560 has no caller (heroJumpKey and heroBow keep the same
+// gates). The two blocks of the branch for the hero actions 0x18 and 0x1A
+// (dis 0x43DE55..0x43E1C3) need those actions on a mounted hero as well, and
+// read the hero's +0x18 link (0x427D10) and write the body's +0x21C / +0x220
+// push, none of which the port's hero carries; they are not ported.
+func (ps *playSession) rideSteerAir(c *input.MountedKeys) {
+	// rideSteer's caller gate is 0x500BA0 for the rider (riderCanSteer).
+	j := &ps.jump
+	if ps.body.VZ > 0 {
+		j.steer = 1
+	} else if j.steer == 1 {
+		j.steer = 2
+	}
+	if c.Moving && c.Angle != -1 && j.steer == 2 {
+		steered := false
+		t := input.CamHeadingFor(ps.heading+ps.cam.YawOffset, c.Angle)
+		ps.rideCtl.want = physics.AirSteer(ps.rideCtl.want, t, min(ps.body.VZ, 0), &steered)
+		j.steer = 0
+	}
+	ps.rideCtl.c5 = ps.rideCtl.want * degToRad32
 }

@@ -89,6 +89,9 @@ const (
 // AttackReseed is 0x511E70: the value written to unit +0x2DF after an attack
 // decision: 90 for ranking GENERAL/KING, 30 for class ARCHER/CROSSBOW_MAN,
 // else 50.
+//
+// The three values are stored into the signed word +0x2DF as they are (movw),
+// like ForcedAtkSeed: none of them needs AtkSeed16.
 func AttackReseed(ranking, class int) int {
 	switch {
 	case ranking == RankGeneral || ranking == RankKing:
@@ -102,8 +105,18 @@ func AttackReseed(ranking, class int) int {
 // AtkChance is 0x511F80: ftol(+0x2DF * difficultyMul).
 func AtkChance(seed int, difficultyMul float32) int { return int(float32(seed) * difficultyMul) }
 
-// KnockdownAtkSeed doubles the AI attack chance when knock-down starts.
-func KnockdownAtkSeed(seed int) int { return seed << 1 }
+// AtkSeed16 is a value stored in the attack-chance field +0x2DF: a signed
+// 16-bit word (every writer is a movw; the reader 0x511F80 sign-extends it
+// with movswl, dis 0x511FA9), so a sum or shift wraps.
+func AtkSeed16(v int) int { return int(int16(v)) }
+
+// KnockdownAtkSeed doubles the AI attack chance when knock-down starts
+// (0x509000, dis 0x50914C: movw / shlw / movw on +0x2DF).
+func KnockdownAtkSeed(seed int) int { return AtkSeed16(seed << 1) }
+
+// BumpAtkSeed is the post-damage increment of +0x2DF (0x5048B0 +10, 0x5051E0
+// +5, 0x505650 +10), a 16-bit add.
+func BumpAtkSeed(seed, bump int) int { return AtkSeed16(seed + bump) }
 
 // ForcedAtkSeed is the value the generals' "enemy winding up" branch writes.
 const ForcedAtkSeed = 200

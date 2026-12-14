@@ -91,6 +91,7 @@ const (
 	uKillsB     = 0x1B2 // i16
 	uMode       = 0x167 // i32 AI mode (0 ...; 1 attack; >1 idle-ish)
 	uAnimSpec   = 0x21D // i16 special animation / crew pose
+	uHandA      = 0x1BD // i16 item recno in hand slot A
 	uFormOffset = 0x412 // f32 x,y,z formation offset from the leader
 	uAction16   = 0x215 // i16 action id (same field as uAction)
 )
@@ -198,10 +199,18 @@ func occupy(h UnitHost, c *Ctx, u int, ur rec, e int, er rec, ti UnitTypeInfo, i
 	ur.s32(uAttIndex, i)
 	// 0x50ABD0: heading of the crew member = engine heading + slot facing.
 	c.Host.SetUnitDir(u, c.Host.UnitDir(e)/degToRad+float64(ti.Attach[i].Dir))
-	if w := ti.Attach[i].Weapon; w != 0 {
-		// 0x49EA90 creates the weapon item, 0x50A480 puts it in the hand.
-		h.Side().Set("attachweapon:"+itoa(u), h.NewItem(w))
+	// 0x50A480(item or 0, 2, 0, 0) (dis 0x6579F6): hand slot A (+0x1BD) takes
+	// a new item (0x49EA90) of the slot's weapon type, or nothing; a valid
+	// item it held is deleted (0x49F370).
+	if old := ur.i16(uHandA); old != 0 && tabRec(h, TabItem, old) != nil {
+		h.DeleteItem(old)
 	}
+	held := 0
+	if w := ti.Attach[i].Weapon; w != 0 {
+		held = h.NewItem(w)
+		h.Side().Set("attachweapon:"+itoa(u), held)
+	}
+	ur.s16(uHandA, held)
 	if p, ok := crewPose(ti.Kind, i, mask, ti.Attach[i].Y); ok {
 		ur.s16(uAnimSpec, p)
 	}

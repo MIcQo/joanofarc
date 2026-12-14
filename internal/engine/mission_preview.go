@@ -543,7 +543,7 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 		body := len(out) - first
 		a.mats = a.anim.MaterialColours(a.mats) // 0x5B5E40 material tracks [C i65 3]
 		applyMaterialColours(out[first:first+body], a.mats)
-		out = a.appendWeapons(out, pose)
+		out = a.appendWeapons(out, pose, ownHandAHidden(mp.ents, a.recno))
 		if mp.ghost != nil {
 			if on, ghosted := mp.ghost(int(a.recno)); ghosted {
 				applyGhost(out[first:], body, on)
@@ -570,8 +570,9 @@ func (mp *missionPreview) culledPlanes(out []rendering.RenderPlane, cull *viewCu
 }
 
 // appendWeapons adds the attached weapon planes at the bone pose (the
-// actor's current Animator.Pose).
-func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animation.Affine) []rendering.RenderPlane {
+// actor's current Animator.Pose). hideA leaves out the unit's own slot A
+// weapon (crew_weapons.go ownHandAHidden).
+func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animation.Affine, hideA bool) []rendering.RenderPlane {
 	ws := a.weapons
 	if a.hand != nil {
 		ws = append(ws[:len(ws):len(ws)], *a.hand)
@@ -579,7 +580,10 @@ func (a *missionActor) appendWeapons(out []rendering.RenderPlane, pose []animati
 	if len(ws) == 0 {
 		return out
 	}
-	for _, w := range ws {
+	for i, w := range ws {
+		if hideA && !w.slotB && i < len(a.weapons) {
+			continue
+		}
 		if m, ok := animation.Attachment(a.char.Rig, pose, w.bone); ok {
 			out = w.mesh.appendPlanes(out, "weapon", a.model.Mul4(mgl32.Mat4(m.Mat4())))
 		}

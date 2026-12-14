@@ -453,6 +453,7 @@ const (
 
 	wallTailHP     = 0x04 // +0xC6
 	wallTailMaxHP  = 0x08 // +0xCA
+	wallTailNav    = 0x22 // +0xE4: i16 navigation box applied (0x4A9180 / 0x4386B0)
 	wallTailInvuln = 0x24 // +0xE6
 	wallTailSize   = 0x2D
 )
@@ -546,6 +547,7 @@ func exportStructureTails(items *savecompat.ItemArraySnapshot, set *structure.Se
 			binary.LittleEndian.PutUint32(e[wallTailHP:], uint32(s.HP))
 			binary.LittleEndian.PutUint32(e[wallTailMaxHP:], uint32(s.MaxHP))
 			e[wallTailInvuln] = boolByte(s.Invulnerable)
+			binary.LittleEndian.PutUint16(e[wallTailNav:], uint16(boolByte(s.NavApplied)))
 		}
 	}
 	return out
@@ -585,6 +587,9 @@ func restoreStructureTails(items *savecompat.ItemArraySnapshot, set *structure.S
 			maxHP, _ := it.WallMaxHP()
 			s.HP, s.MaxHP = hp, maxHP
 			s.Invulnerable = e[wallTailInvuln] != 0
+			// +0xE4 is inside the raw tail and the post-load fix-up 0x481B40
+			// leaves it alone; the show hook 0x4386B0 acts on it (SyncNav).
+			s.NavApplied = binary.LittleEndian.Uint16(e[wallTailNav:]) != 0
 		}
 		structure.PostLoad(s)
 	}

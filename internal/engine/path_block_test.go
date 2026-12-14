@@ -8,6 +8,7 @@ import (
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/world"
 )
 
 // pathWorld is the synthetic combat world with its two actors registered as
@@ -38,23 +39,30 @@ func TestBlockedMoveUnitAhead(t *testing.T) {
 	}
 }
 
-// TestBlockedMoveClosedGate: a closed gate stops the step; an open gate lets
-// it through.
+// TestBlockedMoveClosedGate: the walk polygon under a closed gate (0x48D4B0
+// -> 0x6AF710) stops the step; freed by the open gate it lets it through.
 func TestBlockedMoveClosedGate(t *testing.T) {
 	cb, a, v, _ := pathWorld(t)
-	v.act.pos = [3]float32{500, 500, 0}
-	g := structGate(1, 75) // 10 x 240 footprint across the x axis at x = 75
+	nav := groundRig(cb)
+	a.act.pos, v.act.pos = [3]float32{97, 50, 0}, [3]float32{500, 350, 0}
+	g := structGate(1, 150) // on the cell x 100..200, y 0..100
+	g.Pos[1] = 50
 	cb.structs = structure.NewSet()
 	cb.structs.Add(g)
-	if !g.Blockers {
+	cb.attachStructNav(cb.structs) // show path: closed gate inserts its blocker
+	if !g.Blockers || nav.Poly(cellID(150, 50)).State != world.PolyBlocked {
 		t.Fatal("closed gate without blockers")
 	}
 	r := cb.ps.blockedMove(a.act, a.act.pos, [2]float32{5, 0})
-	if !r.Blocked || r.Pos != a.act.pos {
+	if !r.Blocked || r.Pos[0] >= 100 { // refused; the slide stays off the polygon
 		t.Fatalf("closed gate passed: %+v", r)
 	}
-	g.Blockers = false
-	if r = cb.ps.blockedMove(a.act, a.act.pos, [2]float32{5, 0}); r.Blocked || r.Pos[0] != 55 {
+	cb.structs.Order(g) // open: the clip end removes the blocker
+	cb.tick(33)
+	if g.Blockers || nav.Poly(cellID(150, 50)).State != world.PolyOpen {
+		t.Fatalf("open gate keeps its blocker: state %d", g.State)
+	}
+	if r = cb.ps.blockedMove(a.act, a.act.pos, [2]float32{5, 0}); r.Blocked || r.Pos[0] != 102 {
 		t.Fatalf("open gate blocked: %+v", r)
 	}
 }

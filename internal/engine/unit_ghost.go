@@ -32,10 +32,8 @@ import (
 // The mount's rider link +0x1E6 is cleared and +0x102 set (0x482930(0),
 // 0x48B460 l.73-83), so the ghosted horse is free for the mount search; the
 // rider keeps its +0x1E2 (hDrop). The ghosted horse does not block clearGround
-// (collision kind 0). [PORT] Unit bodies do not otherwise block each other
-// in the port; the original overlaps them by collision kind (0x6A31D0: 1
-// sphere, 2 box, 3 cylinder, i51 r42) at the 0x693170 probes, the pair tests
-// of which are not read (i57 PORT r20).
+// (collision kind 0). Unit bodies overlap by collision kind at the 0x693170
+// probes (0x6A31D0: 1 sphere, 2 box, 3 cylinder; physics.Overlap) [C].
 
 const (
 	ghostMs        = 3000 // 0x48B460: +0x1ED = clock + 3000
@@ -72,27 +70,21 @@ func (cb *combatSim) stepGhost(u *cunit) {
 	}
 }
 
-// ghostClear is clearGround for a ghosted mount, leaving out the units whose
-// mount (+0x1E2) is u. [PORT] The original unhooks the rider (0x482930(0), H_DROP
-// 0x48B460) [C i51], so
-// only other bodies can block; the port keeps the link, and a rider still on
-// the horse's spot would otherwise keep it translucent for ever.
+// ghostClear is the 0x5174E0 probe for a ghosted mount: the collision kind
+// is restored from the type (+0xB8 = type +0x1C3) before 0x693170 runs, so
+// the mount's own shape is tested. The units whose mount (+0x1E2) is u are
+// left out. [PORT] The original unhooks the rider (0x482930(0), H_DROP
+// 0x48B460) [C i51], so only other bodies can block; the port keeps the
+// link, and a rider still on the horse's spot would otherwise keep it
+// translucent for ever.
 func (cb *combatSim) ghostClear(u *cunit) bool {
-	p := cb.pos(u)
-	for _, o := range cb.units {
-		if o == u || o.ghost || !cb.alive(o) { // clearGround: kind-0 (ghosted) bodies never block; a dead body has kind 0 (0x7C6240 l.509) [S i55]
-			continue
-		}
-		if r := cb.record(o); r != nil && int(rdI16(r.Raw[:], unitOffMount)) == u.rec {
-			continue
-		}
-		q := cb.pos(o)
-		dx, dy := p[0]-q[0], p[1]-q[1]
-		if r := u.radius + o.radius; dx*dx+dy*dy < r*r {
-			return false
-		}
+	if !cb.groundUnder(u) {
+		return false
 	}
-	return true
+	return !cb.bodiesOverlap(u, cb.unitSolid(u, true), func(o *cunit) bool {
+		r := cb.record(o)
+		return r != nil && int(rdI16(r.Raw[:], unitOffMount)) == u.rec
+	})
 }
 
 // ghostState reports the draw state of unit rec: on while translucent,

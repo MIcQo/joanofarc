@@ -40,6 +40,20 @@ type ObjectProto struct {
 	// HasBoundingBox is T+0x1C5: a gate with it gets a navigation box
 	// (0x6AFB10) instead of the line-of-sight quads of 0x48D4B0.
 	HasBoundingBox int
+	// NavBox is the navigation box T+0x1C7 (min x, y, z, max x, y, z): the
+	// six values that follow a non-zero HasBoundingBox, read by position
+	// with their key tokens skipped (0x4A0160 l.648-673; BoxX1 .. BoxZ2 in
+	// the shipped files).
+	NavBox [6]float32
+	// ItemUsage is T+0x1E7 (BOTH 0, AI 1, MAIN 2): the walk-mesh layer the
+	// navigation box is written to (0x478B40, 0x493060, 0x48D4B0).
+	ItemUsage int
+	// NeedCollision is T+0x1C2: the shown item owns a physics body
+	// (0x4227C0 -> 0x6ADBF0).
+	NeedCollision bool
+	// Collision holds the CollisionType block (T+0x1E9) as lower-case keys
+	// for physics.ShapeFromRaw; nil without a CollisionType key.
+	Collision map[string]string
 	// Sound, Sound2, Sound3 are T+0x231 (open/close, box break), T+0x235
 	// (LAHIRE hit) and T+0x239 (destroyed).
 	Sound, Sound2, Sound3 string
@@ -58,7 +72,21 @@ func ParseObjectProto(doc *text.KeyValueDoc, itemClass string) ObjectProto {
 		Width: kvInt(doc, "Width"), Height: kvInt(doc, "Height"), HasBoundingBox: kvInt(doc, "HasBoundingBox"),
 		Sound: kvStr(doc, "Sound"), Sound2: kvStr(doc, "Sound2"), Sound3: kvStr(doc, "Sound3"),
 	}
+	p.ItemUsage, p.NeedCollision = itemUsageID(kvStr(doc, "ItemUsage")), kvBool(doc, "NeedCollision")
 	pairs := doc.Pairs
+	for i, kv := range pairs {
+		switch {
+		case strings.EqualFold(kv.Key, "HasBoundingBox") && cAtoi(kv.Value) != 0:
+			for j := 0; j < 6 && i+1+j < len(pairs); j++ {
+				p.NavBox[j] = cAtof32(pairs[i+1+j].Value)
+			}
+		case strings.EqualFold(kv.Key, "CollisionType"):
+			p.Collision = map[string]string{"collisiontype": kv.Value}
+			for j := i + 1; j < len(pairs) && j <= i+6; j++ {
+				p.Collision[strings.ToLower(pairs[j].Key)] = pairs[j].Value
+			}
+		}
+	}
 	for i, kv := range pairs {
 		if !strings.EqualFold(kv.Key, "EmitterName") {
 			continue

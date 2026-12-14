@@ -3,6 +3,8 @@ package structure
 import (
 	"math"
 	"sort"
+
+	"joanofarc/internal/world"
 )
 
 // Attacker is the source unit of a hit event as the handlers see it.
@@ -96,6 +98,16 @@ type Set struct {
 	// UnitBlast posts the unit half of a keg explosion (0x4000 sub 1, radius
 	// KegRadius) at pos.
 	UnitBlast func(pos [3]float32, radius float32, source int)
+	// NavBox is the walk-mesh box writer 0x6AFB10 (world coordinates) and
+	// NavPoint the point writer 0x6AF710, both on the stage mesh with the
+	// unit bodies as the occupied test; NavBox also returns the polygon ids
+	// it changed and NavPoint the polygon id (0 = none or refused). nil: no
+	// mesh is attached (blockers.go).
+	NavBox   func(b world.NavBox, layer int, blocked, allVerts bool) (bool, []int32)
+	NavPoint func(pos [3]float32, layer int, blocked bool) int32
+	// Generation counts the save loads (Reshow); the host keys its body
+	// placement to it.
+	Generation uint32
 	// Changed reports a model, clip, collision or blocker change.
 	Changed func(s *Structure)
 }
@@ -419,7 +431,7 @@ func (st *Set) gateEvent(s *Structure, ev Event, r *Result) {
 		if s.Destroyed() {
 			r.Destroyed = true
 			st.sound(r, p.Sound3, s.Pos)
-			st.setBlockers(s, false)
+			st.gateBlock(s, false)
 		}
 		if ev.Kind != EvSiege && a != nil && a.Main {
 			r.HUDTarget = true
@@ -453,20 +465,13 @@ func (st *Set) tryClose(s *Structure, r *Result) {
 		s.State = GateClosePending
 		return
 	}
-	st.setBlockers(s, true)
+	if !st.gateBlock(s, true) && !s.Proto.NotBlock {
+		s.State = GateClosePending // 0x48D4B0(1) == 0: the tick 0x48C4D0 retries
+		return
+	}
 	st.play(s, "f_close")
 	st.sound(r, s.Proto.Sound, s.Pos)
 	s.State = GateClosing
-}
-
-func (st *Set) setBlockers(s *Structure, on bool) {
-	if s.Proto.NotBlock {
-		on = false
-	}
-	if s.Blockers != on {
-		s.Blockers = on
-		st.changed(s)
-	}
 }
 
 // ---- OBSTACLE (0x493680) ----------------------------------------------------
@@ -506,8 +511,7 @@ func (st *Set) obstacleEvent(s *Structure, ev Event, r *Result) {
 	}
 	if s.Destroyed() {
 		r.Destroyed = true
-		s.NavRemoved, s.CollisionOff = true, true // 0x493060(0)
-		st.changed(s)
+		st.obstacleBlock(s, false) // 0x493060(0)
 	}
 	if ev.Kind != EvSiege && a != nil && a.Main {
 		r.HUDTarget = true
@@ -781,9 +785,12 @@ func (st *Set) Tick(clock uint32) {
 					s.AddFade = Fade{Active: true, Start: clock, Rate: RateGate} // clip "f_idle" then fade
 				} else if s.AddFade.Done(clock) {
 					s.AddLevel, s.AddFade = -1, Fade{}
+					st.wallBlock(s, false) // 0x4A9180: 0x478B40(0), +0xE4 = 0
+					s.NavApplied = false
 					st.changed(s)
 				}
 			}
+			st.wallNavTick(s)
 		case ClassBox:
 			st.boxTick(s)
 		}
@@ -795,7 +802,7 @@ func (st *Set) gateTick(s *Structure) {
 	switch s.State {
 	case GateOpening:
 		if s.clipDone(st.Clock) {
-			st.setBlockers(s, false)
+			st.gateBlock(s, false) // 0x48C4D0 state 3: 0x48D4B0(0), result unused
 			s.State = GateOpen
 		}
 	case GateClosing:
