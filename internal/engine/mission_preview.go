@@ -610,6 +610,17 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		if a.mover == nil {
 			continue
 		}
+		if mp.bodyOff(a) { // +0x3B8: the body-less walk of 0x4F0B50 (body_off.go)
+			if mp.bodyOffStep(a, dtMs) {
+				a.mover = nil
+				a.anim.Play(a.idle.Library, a.idle.Clip, clipStart(a.anim, a.idle, true, false, mp.simRand, mp.main(a.recno)))
+				if mp.onAction != nil {
+					mp.onAction(a, a.idle)
+				}
+			}
+			a.place()
+			continue
+		}
 		if mp.paths != nil && mp.paths.beforeStep(a, dtMs) {
 			continue // waiting out a block (0x52DAA0)
 		}
@@ -634,12 +645,20 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		a.place()
 	}
 	for _, a := range mp.actors { // end of the physics frame: 0x6ADFD0 for moved bodies
-		mp.relocateBody(a)
+		if !mp.bodyOff(a) { // a sleeping body (+0x3B8) is not relocated
+			mp.relocateBody(a)
+		}
 	}
 }
 
 // orderMove plans a route for actor a to the stage-local goal and starts it.
 func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
+	if mp.bodyOff(a) {
+		// 0x505DD0 with +0x3B8 set (l.661-670): no path, the goal goes to
+		// +0x3CD and the walk heads straight for it (body_off.go).
+		mp.setBodyGoal(a, goal)
+		return mp.orderPath(a, [][3]float32{goal})
+	}
 	var pts [][3]float32
 	if mp.trackRoute != nil { // carts and rams on a unit track (0x505DD0 -> 0x4EB810)
 		if p, use := mp.trackRoute(a, goal); use {

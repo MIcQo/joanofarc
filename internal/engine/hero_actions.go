@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"joanofarc/internal/ai"
 	"joanofarc/internal/animation"
 	"joanofarc/internal/audio"
 	"joanofarc/internal/input"
@@ -286,48 +285,19 @@ func (ps *playSession) gameOver() {
 	ps.over = true
 	// 0x6B8AF0 l.18-27: the main character's idle request first (valid
 	// record, alive); 0x508B90 leaves a unit in a ready action (0x508AB0).
-	if hu := ps.cb.units[int(ps.recno)]; hu != nil && ps.cb.alive(hu) && !readyAction(hu.action) {
-		hu.sw = nil
-		ps.cb.toIdle(hu)
-	}
+	ps.heroIdleRequest()
 	// l.29-42: every unit record from the highest down, the main character
 	// skipped: the running order is cancelled (0x4BB660) and freed, the task
 	// IDLE 7 prio 0x7F p1 1 is given (0x527FB0 with the 0x4E4520(7, 0x7F, 1,
 	// 0, 0, 0) block, dis 0x6B8B12-0x6B8B1D) and 0x508B90(0, 1) runs.
-	slots := 0
-	if ps.mp != nil && ps.mp.ents != nil {
-		slots = ps.mp.ents.Units.Slots()
-	}
-	for rec := slots; rec >= 1; rec-- {
+	for rec := ps.unitSlots(); rec >= 1; rec-- {
 		if rec == int(ps.recno) {
 			continue
 		}
 		if _, ok := ps.mp.ents.Units.Get(int32(rec)); !ok {
 			continue
 		}
-		if cu := ps.cb.units[rec]; cu != nil {
-			cu.sw = nil
-		}
-		var en *aiEnt
-		if ps.ai != nil {
-			en = ps.ai.ents[rec]
-		}
-		if en != nil {
-			if en.cur != nil {
-				ps.ai.cancelRunning(en)
-			}
-			en.queue.Clear()
-			en.cur, en.started = nil, false
-		}
-		if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
-			sc.unitsHost.GiveTask(rec, ai.TaskIdle, [5]int{0x7F, 1, 0, 0, 0}, false)
-		}
-		switch cu := ps.cb.units[rec]; {
-		case en != nil && en.act != nil && !en.dead:
-			ps.ai.setIdle(en)
-		case en == nil && cu != nil && ps.cb.alive(cu) && !inHitSet(cu.action) && cu.action != rules.ActionStandUp:
-			ps.cb.toIdle(cu) // a unit the AI runtime does not drive
-		}
+		ps.haltUnit(rec, true)
 	}
 	ps.bowLeaveFor() // 0x6B8AF0 -> 0x42B6E0: range mode ends, follow camera, hero shown (bow_aim.go)
 	ps.queued, ps.combo = 0, ""

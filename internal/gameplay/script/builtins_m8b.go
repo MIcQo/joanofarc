@@ -92,6 +92,7 @@ const (
 	uMode       = 0x167 // i32 AI mode (0 ...; 1 attack; >1 idle-ish)
 	uAnimSpec   = 0x21D // i16 special animation / crew pose
 	uHandA      = 0x1BD // i16 item recno in hand slot A
+	uHandB      = 0x1BF // i16 item recno in hand slot B (shield or bow)
 	uFormOffset = 0x412 // f32 x,y,z formation offset from the leader
 	uAction16   = 0x215 // i16 action id (same field as uAction)
 )
@@ -208,7 +209,6 @@ func occupy(h UnitHost, c *Ctx, u int, ur rec, e int, er rec, ti UnitTypeInfo, i
 	held := 0
 	if w := ti.Attach[i].Weapon; w != 0 {
 		held = h.NewItem(w)
-		h.Side().Set("attachweapon:"+itoa(u), held)
 	}
 	ur.s16(uHandA, held)
 	if p, ok := crewPose(ti.Kind, i, mask, ti.Attach[i].Y); ok {
@@ -226,10 +226,135 @@ func releaseCrew(h UnitHost, c *Ctx, e int, at *AttachSlots, i int) {
 		ur.s32(uAttIndex, 0)
 		ur.s32(uAttCache, -1)
 		ur.s16(uAnimSpec, 0)
-		delete(h.Side().N, "attachweapon:"+itoa(u))
 		h.Touch(TabUnit, u)
 	}
 	at.clear(i)
+}
+
+// setHand is 0x50A480(item, bone, slot, 0) on unit record r: slot 0 is hand
+// slot A (+0x1BD), any other value slot B (+0x1BF); a different valid item
+// the slot held is deleted (0x49F370, no out pointer).
+func setHand(h UnitHost, r rec, slot, item int) {
+	off := uHandA
+	if slot != 0 {
+		off = uHandB
+	}
+	if old := r.i16(off); old != item && old != 0 && tabRec(h, TabItem, old) != nil {
+		h.DeleteItem(old)
+	}
+	r.s16(off, item)
+}
+
+// RedrawWeapons is the hand fill of 0x65B9B0 (get_default_weapon, also run
+// by 0x657CC0, 0x535020 and the bribe 0x4E8500) for unit u, by the
+// weapon-set kind of its equipment (+0x1C1 word 0): kind 0 touches nothing;
+// kind 1 fills slot A from the weapon slot 0x4974F0(0) and slot B from
+// 0x4974F0(1); kind 2 and above fill only slot B, from the bow slot
+// 0x497560 (the record's hand words only). A slot whose item is valid (0x425D50 == 0) keeps it (0x50A480
+// with the same item); an invalid or empty slot gets a new item (0x49EA90)
+// of the equipment slot's type when that slot holds one, else stays as it
+// is. fresh is the inline form of the kill handler 0x7C6240 (dis
+// 0x7C67BC..0x7C6952), which always makes the items. It returns false for
+// an invalid unit.
+func RedrawWeapons(h UnitHost, ws WeaponSetHost, u int, fresh bool) bool {
+	r := unitRec(h, u)
+	if r == nil {
+		return false
+	}
+	kind, a, b, bow := ws.UnitWeaponSet(u)
+	draw := func(slot, off, typ int) {
+		if cur := r.i16(off); !fresh && cur != 0 && tabRec(h, TabItem, cur) != nil {
+			return
+		}
+		if typ >= 1 {
+			setHand(h, r, slot, h.NewItem(typ))
+		}
+	}
+	switch {
+	case kind == 0:
+	case kind < 2:
+		draw(0, uHandA, a)
+		draw(1, uHandB, b)
+	default:
+		draw(1, uHandB, bow)
+	}
+	// No Touch: the hand slots are record-only (no struct field to refresh),
+	// and a Touch (SyncFromRaw) would drop struct edits the engine has not
+	// written to the record yet when the engine runs the fill itself.
+	return true
+}
+
+// placeGarrisons is the facility list of place p (0x4C48B0) reduced to its
+// class-1 garrison blocks; nil when the host has none.
+func placeGarrisons(h UnitHost, p int) []PlaceGarrison {
+	if g, ok := h.(PlaceGarrisonHost); ok {
+		return g.PlaceGarrisons(p)
+	}
+	return nil
+}
+
+// placeNation is the first word of the nation record of place pr (+0x26,
+// 0x47B600), ok false when the record does not exist. [PORT] the original
+// dereferences the missing record (null); the port skips the facility walk.
+func placeNation(h UnitHost, pr rec) (int, bool) {
+	nr := nationOf(h, pr.i32(pNation))
+	if nr == nil {
+		return 0, false
+	}
+	return nr.i16(0), true
+}
+
+// hostilePlace is the place-nation test of 0x4A65D0 / 0x4A8C20: non-zero and
+// hostile (0x4B6860) to the nation of unit record ur.
+func hostilePlace(h UnitHost, ur rec) func(pn int) bool {
+	return func(pn int) bool { return pn != 0 && h.Hostile(pn, ur.i16(uNation)) }
+}
+
+// garrisonResult is the facility half of 0x4A65D0 / 0x4A8C20 / 0x4AB020
+// (dis 0x4A675D-0x4A6830) for place p, run when match accepts the place
+// nation: over the class-1 facilities in list order a leader type (+0x7B
+// != 0) adds 1 to the running value n, then each queue entry returns 1 at
+// once when n + count != 0 and else sets n to 0. The value left at the end
+// is returned, so facilities with a leader type and no queue entry give n
+// (above 1 for several of them).
+func garrisonResult(h UnitHost, p int, pr rec, match func(pn int) bool) int {
+	pn, ok := placeNation(h, pr)
+	if pr.u32(pActive) == 0 || !ok || !match(pn) {
+		return 0
+	}
+	n := 0
+	for _, g := range placeGarrisons(h, p) {
+		if g.Leader != 0 {
+			n++
+		}
+		for _, c := range g.Counts {
+			if n+c != 0 {
+				return 1
+			}
+			n = 0
+		}
+	}
+	return n
+}
+
+// garrisonCount is the facility half of 0x4B79A0: when the place belongs to
+// nation (place nation word == nation) every class-1 facility adds 1 for a
+// leader type and the counts of all its queue entries.
+func garrisonCount(h UnitHost, p int, pr rec, nation int) int {
+	pn, ok := placeNation(h, pr)
+	if pr.u32(pActive) == 0 || !ok || pn != nation {
+		return 0
+	}
+	n := 0
+	for _, g := range placeGarrisons(h, p) {
+		if g.Leader != 0 {
+			n++
+		}
+		for _, c := range g.Counts {
+			n += c
+		}
+	}
+	return n
 }
 
 // relAngleDeg is 0x505A00 (the helper behind get_rotation and the *_diff
@@ -666,25 +791,38 @@ func registerM8b(r Registry) {
 		}
 		return Int(h.Side().Get("inv:" + itoa(a.Int(1)) + ":" + itoa(t))), nil
 	})
-	ru("drop_item_on_floor", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65BCE0 (unit, item, flag)
-		// The original clones the item from its type, copies the model pose
-		// and places it at the unit's position; the item entity here is only
-		// marked as dropped by the unit (side state) [stub of the placement].
-		if unitRec(h, a.Int(0)) == nil || item(h, a.Int(1)) == nil {
+	ru("drop_item_on_floor", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65BCE0 (unit, item, slot)
+		// A new item of the item's type (0x49EA90 with item +0x0A) is put on
+		// the floor at the world pose of the model of the item argument
+		// (FloorDropHost; the slot argument plays no part in it), then
+		// 0x50A480(0, 0, slot, 0) empties hand slot A (slot 0) or B of the
+		// unit, deleting the item it held. 0 for an invalid unit or item.
+		u := s16(a.Int(0))
+		ur, it := unitRec(h, u), item(h, a.Int(1))
+		if ur == nil || it == nil {
 			return Int(0), nil
 		}
-		h.Side().Set("dropped:"+itoa(a.Int(1)), a.Int(0))
+		slot := int(byte(a.Int(2)))
+		clone := h.NewItem(it.i16(iType))
+		if fd, ok := h.(FloorDropHost); ok {
+			fd.PlaceDroppedItem(clone, s16(a.Int(1)), u)
+		}
+		setHand(h, ur, slot, 0)
+		h.Touch(TabUnit, u)
 		return Int(1), nil
 	})
 	ru("get_default_weapon", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65B9B0 (unit)
-		// Re-creates the unit's default weapon items from its two equipment
-		// slots (+0x1BD/+0x1BF); the equipment containers are not modelled
-		// (stub): the call only reports whether the unit exists.
-		if unitRec(h, a.Int(0)) == nil {
+		// The hand fill of the equipment (RedrawWeapons) for a valid unit, then
+		// the host's refresh (GameHost.DefaultWeapon); 1 for a valid unit.
+		u := s16(a.Int(0))
+		if unitRec(h, u) == nil {
 			return Bool(false), nil
 		}
+		if ws, ok := h.(WeaponSetHost); ok {
+			RedrawWeapons(h, ws, u, false)
+		}
 		if g, ok := h.(GameHost); ok {
-			g.DefaultWeapon(a.Int(0)) // the equipment side effect (0x49EA90 / 0x50A480)
+			g.DefaultWeapon(u)
 		}
 		return Bool(true), nil
 	})
@@ -958,9 +1096,10 @@ func registerM8b(r Registry) {
 		return Int(1), nil
 	})
 	ru("enable_unit_physic", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65D070 (unit, flag) -> 0x5102A0
-		// Flag 0 freezes the unit's physics body (+0x3B8 = 1, position saved at
-		// +0x3CD); flag 1 releases it (+0x3B8 = 0). The body itself belongs to
-		// the physics system.
+		// Flag 0 switches the unit's physics off (+0x3B8 = 1, body asleep,
+		// position saved at +0x3CD as the walk goal); flag 1 switches it back
+		// on (+0x3B8 = 0, body awake). The engine's walk reads both
+		// (engine/body_off.go, stepBodies).
 		r := unitRec(h, a.Int(0))
 		if r == nil {
 			return Int(0), nil
@@ -1126,27 +1265,33 @@ func registerM8b(r Registry) {
 		return false
 	}
 	ru("enemy_exist_in_place", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x654060 (place, unit) -> 0x4A65D0
-		// Any live unit in the place whose nation is hostile to the unit's. The
-		// original also counts hostile garrisons of the place's facilities
-		// (0x4C48B0 list); facilities hold no garrison records in the port.
-		pr, ur := tabRec(h, TabPlace, s16(a.Int(0))), unitRec(h, a.Int(1))
+		// 1 at the first live unit in the place whose nation is hostile to the
+		// unit's; else the garrison walk of the place's facilities when the
+		// place nation is hostile to the unit's (garrisonResult).
+		pr, ur := tabRec(h, TabPlace, s16(a.Int(0))), unitRec(h, s16(a.Int(1)))
 		if pr == nil || ur == nil {
 			return Int(0), nil
 		}
-		return Bool(inPlace(h, pr, func(v rec) bool {
+		if inPlace(h, pr, func(v rec) bool {
 			return v.i16(uNation) != 0 && h.Hostile(ur.i16(uNation), v.i16(uNation))
-		})), nil
+		}) {
+			return Int(1), nil
+		}
+		return Int(garrisonResult(h, s16(a.Int(0)), pr, hostilePlace(h, ur))), nil
 	})
 	ru("number_of_people_by_nation_in_place", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x6540E0 (place, nation name) -> 0x4AB020
-		// Despite the name the original returns 1 at the first match: a live
-		// unit of that nation that is not a citizen, siege weapon or cart and
-		// not of kind 2, 3 or 7. (Garrison part of 0x4AB020: see above.)
+		// Not a full count: the unit walk returns 1 at the first match (a
+		// live unit of that nation that is not a citizen, siege weapon or
+		// cart and not of kind 2, 3 or 7); with none, the result of the
+		// garrison walk when the place belongs to that nation
+		// (garrisonResult, a count that leader-only facilities lift above
+		// 1).
 		pr := tabRec(h, TabPlace, s16(a.Int(0)))
 		n := h.NationID(a.Str(1))
 		if pr == nil || a.Str(1) == "" || n < 1 {
 			return Int(0), nil
 		}
-		return Bool(inPlace(h, pr, func(v rec) bool {
+		if inPlace(h, pr, func(v rec) bool {
 			ti := typeOf(h, v)
 			if ti.Class == 0 || ti.Class == 8 || ti.Class == 9 {
 				return false
@@ -1155,7 +1300,10 @@ func registerM8b(r Registry) {
 				return false
 			}
 			return v.i16(uNation) == n
-		})), nil
+		}) {
+			return Int(1), nil
+		}
+		return Int(garrisonResult(h, s16(a.Int(0)), pr, func(pn int) bool { return pn == n })), nil
 	})
 
 	// ---- units and teams ------------------------------------------------------
@@ -1403,22 +1551,37 @@ func registerM8b(r Registry) {
 		return hr != nil && ur != nil && targetable(h, hr, ur)
 	}
 	ru("can_rush_attack", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x652B00 (unit)
-		// 1 when the unit is hostile to the hero; otherwise the animation-table
-		// test of 0x50D320 (not loaded in the script host: documented stub 0).
-		if unitRec(h, a.Int(0)) == nil {
+		// 1 when the unit is hostile to the valid main character; else the
+		// RUSH row (0x416DC0(0x53)) of its animation object must exist and be
+		// open: COMBOAVAIL 'Y' (0x416ED0) or a RUSH_ATTACK skill entry taken
+		// (0x50D320(0xC)). The row and skill half is the host's
+		// (AttackGateHost); without one it is 0.
+		u := s16(a.Int(0))
+		if unitRec(h, u) == nil {
 			return Int(0), nil
 		}
-		return Bool(hostileToHero(h, a.Int(0))), nil
+		if hostileToHero(h, u) {
+			return Int(1), nil
+		}
+		g, ok := h.(AttackGateHost)
+		return Bool(ok && g.RushAttackGate(u)), nil
 	})
 	ru("can_energy_attack", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x652C10 (unit)
-		// 1 when hostile to the hero; else the energy/HP gates of the original
-		// (EP >= the cost 0x497E10, HP*1 < 3 * max) and the animation-table
-		// test of 0x50D3D0 (not loaded: documented stub 0 past the gates).
-		ur := unitRec(h, a.Int(0))
-		if ur == nil {
+		// 1 when hostile to the main character; else (dis 0x652C85-0x652D6C)
+		// EP +0x145 >= ftol(epConsume * (float)(maxEP * EGATK_MP / 100.0) /
+		// 100.0), HP +0x135 > 3 * ftol(maxHP * EGATK_HP / 100.0), and the
+		// ENGATK row (0x416DC0(0x1E)) exists and is open: COMBOAVAIL 'Y' or
+		// 0x50D3D0(0xD, 0) >= 1. Those gates are the host's (AttackGateHost);
+		// without one it is 0.
+		u := s16(a.Int(0))
+		if unitRec(h, u) == nil {
 			return Int(0), nil
 		}
-		return Bool(hostileToHero(h, a.Int(0))), nil
+		if hostileToHero(h, u) {
+			return Int(1), nil
+		}
+		g, ok := h.(AttackGateHost)
+		return Bool(ok && g.EnergyAttackGate(u)), nil
 	})
 
 	// ---- siege crews (attach model) -------------------------------------------

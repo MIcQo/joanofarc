@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 
 	"joanofarc/internal/entities"
+	gscript "joanofarc/internal/gameplay/script"
 )
 
 // Hand weapons of a unit: +0x1BD is the item recno in hand slot A, +0x1BF
@@ -56,65 +57,46 @@ func (cb *combatSim) setHand(u, slot, item int) {
 	putU16(r.Raw[:], handOff(slot), uint16(int16(item)))
 }
 
-// newHandItem is 0x49EA90(type) for the equipment slot record 0x4974F0(0 /
-// 1) or 0x497560 returned: 0 when the slot holds nothing.
-func (cb *combatSim) newHandItem(eq *entities.Equipment, eqSlot int) int {
-	sc := cb.ps.mp.script
-	if eq.Equipped[eqSlot] == nil || sc == nil || sc.unitsHost == nil {
+// slotType is the item type id in equipment slot eqSlot (the word 0x4974F0
+// / 0x497560 return), 0 when the slot holds nothing.
+func slotType(eq *entities.Equipment, eqSlot int) int {
+	if eq.Equipped[eqSlot] == nil {
 		return 0
 	}
-	id := int(int16(binary.LittleEndian.Uint16(eq.Equipped[eqSlot][:])))
-	if id < 1 {
-		return 0
+	if id := int(int16(binary.LittleEndian.Uint16(eq.Equipped[eqSlot][:]))); id >= 1 {
+		return id
 	}
-	return sc.unitsHost.NewItem(id)
+	return 0
+}
+
+// UnitWeaponSet is the weapon-set view of the unit's equipment that the
+// hand fill of 0x65B9B0 reads (gscript.WeaponSetHost): kind 0 for a unit
+// without equipment.
+func (h *unitsHost) UnitWeaponSet(u int) (kind, slotA, slotB, bow int) {
+	r, ok := h.ents.Units.Get(int32(u))
+	if !ok || r.Equipment == nil {
+		return 0, 0, 0, 0
+	}
+	eq := r.Equipment
+	return weaponKind(eq), slotType(eq, eqSlot0), slotType(eq, eqSlot1), slotType(eq, eqBow)
 }
 
 // dropHandA is 0x50A480(0, 0, 0, 0): hand slot A is emptied and the item it
 // held is deleted.
 func (cb *combatSim) dropHandA(u int) { cb.setHand(u, 0, 0) }
 
-// redrawWeapons puts a unit's own weapons back in its hands, by the
-// weapon-set kind of its equipment (+0x1C1 -> word 0; 0 = nothing): kind 1
-// fills slot A from the equipment's weapon slot 0x4974F0(0) (+2) and slot B
-// from 0x4974F0(1) (+6); kind 2 and above fill only slot B, from the bow
-// slot 0x497560 (+0x0A). A filled slot gets a new item of the slot's type
-// (0x49EA90), stored by 0x50A480(item, type +0x0A, slot, 0), which deletes
-// the item it replaces.
-//
+// redrawWeapons puts a unit's own weapons back in its hands: the hand fill
+// of 0x65B9B0 (gscript.RedrawWeapons) over the mission script's unit host.
 // fresh is the inline form of the kill handler 0x7C6240 (dis
 // 0x7C67BC..0x7C6952): the items are always made. Without fresh it is
 // 0x65B9B0 (get_default_weapon, 0x657CC0, 0x535020, 0x4E8500): a slot whose
-// item is valid keeps it (0x50A480 with the same item) and only an invalid
-// or empty slot gets a new one. Slot A of a kind 2 unit is touched by
-// neither form.
+// item is valid keeps it.
 func (cb *combatSim) redrawWeapons(u int, fresh bool) {
-	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.ents == nil {
+	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.script == nil || cb.ps.mp.script.unitsHost == nil {
 		return
 	}
-	ents := cb.ps.mp.ents
-	r, ok := ents.Units.Get(int32(u))
-	if !ok || r.Equipment == nil {
-		return
-	}
-	draw := func(slot, eqSlot int) {
-		if !fresh {
-			if _, valid := handItem(ents, r, slot); valid {
-				return
-			}
-		}
-		if item := cb.newHandItem(r.Equipment, eqSlot); item != 0 {
-			cb.setHand(u, slot, item)
-		}
-	}
-	switch kind := weaponKind(r.Equipment); {
-	case kind == 0:
-	case kind < 2:
-		draw(0, eqSlot0)
-		draw(1, eqSlot1)
-	default:
-		draw(1, eqBow)
-	}
+	h := cb.ps.mp.script.unitsHost
+	gscript.RedrawWeapons(h, h, u, fresh)
 }
 
 // ownHandAHidden reports that the unit's own slot A weapon is not in its

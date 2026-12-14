@@ -53,6 +53,7 @@ type playSession struct {
 	cutTpl         *resources.CameraTrack  // Resource/cutscene.cm cut_scene_move template (nil: moves cut at once)
 	cutSaved       input.Pose              // gameplay camera pose when the cut scene took the camera (slot +0x30)
 	cutSavedOK     bool
+	cutSlot        input.CameraMode // camera mode active when the cut scene took the camera (slot +0x30, 0x6CB9E0)
 	rts            *input.RTS
 	crit           *criticalStrip // CRITICAL combo strip (critical_play.go)
 	// rtsUnits, rtsPick and rtsCur are the last RTS frame's projected units, pick
@@ -454,6 +455,12 @@ func (ps *playSession) placeHero() {
 	if u, ok := ps.mp.ents.Units.Get(ps.recno); ok {
 		o := ps.mp.stage.Origin
 		u.X, u.Y, u.Z, u.Heading = o[0]+ps.pos[0], o[1]+ps.pos[1], ps.pos[2], ps.heading
+		// The record bytes too: a script built-in that touches the hero
+		// (Touch -> SyncFromRaw, e.g. the hand fill 0x65B9B0) reads them.
+		wrF32(u.Raw[:], entities.UnitOffPosX, u.X)
+		wrF32(u.Raw[:], entities.UnitOffPosY, u.Y)
+		wrF32(u.Raw[:], entities.UnitOffPosZ, u.Z)
+		wrF32(u.Raw[:], entities.UnitOffHeading, u.Heading)
 	}
 }
 
@@ -812,7 +819,8 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	if wk := ps.mp.walker; wk != nil && wk.moving {
 		if in.Forward == 0 && in.Strafe == 0 && in.TurnDeg == 0 {
 			nav := ps.mp.stage.Nav
-			if wk.mover.StepDT(func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }, dtMs) {
+			bodyLess := ps.heroBodyOffWalk(wk, dtMs) // +0x3B8: the body-less walk to +0x3CD (body_off.go)
+			if !bodyLess && wk.mover.StepDT(func(x, y, z float32) (float32, bool) { return nav.GroundHeight(x, y, z), true }, dtMs) {
 				wk.moving = false
 			}
 			ps.pos, ps.heading = wk.mover.Pos, wk.mover.Heading
@@ -1032,6 +1040,13 @@ func (ps *playSession) IssueOrder(o input.OrderRequest) bool {
 		if rec == ps.recno {
 			if err := ps.mp.startWalk(ps.hero, ps.hero.unit, [2]float32{o.Point[0], o.Point[1]}, nil); err == nil {
 				ps.mp.walker.ap.chain = nil
+				if ps.mp.recBodyOff(ps.recno) {
+					// 0x505DD0 with +0x3B8 set (l.661-670): no path, the goal
+					// goes to +0x3CD and the walk heads straight for it.
+					ps.mp.setRecBodyGoal(ps.recno, o.Point)
+					ps.mp.walker.mover.Follow([][3]float32{o.Point})
+					ps.mp.walker.moving = true
+				}
 				n++
 			}
 			continue

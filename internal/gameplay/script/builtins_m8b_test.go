@@ -494,8 +494,10 @@ func TestM8bAttachModel(t *testing.T) {
 	if p := unitRec(h, crew2).i16(uAnimSpec); p != 12 {
 		t.Errorf("slot 2 pose %d", p)
 	}
-	if h.Side().Get("attachweapon:3") == 0 || h.Side().Get("attachweapon:2") != 0 {
-		t.Errorf("weapons %v", h.Side().N)
+	// 0x50A480 on hand slot A: crew2 holds a new item of the slot's weapon
+	// type, crew1 (no slot weapon) holds nothing.
+	if w := unitRec(h, crew2).i16(uHandA); w == 0 || tabRec(h, TabItem, w).i16(iType) != 4 || unitRec(h, crew1).i16(uHandA) != 0 {
+		t.Errorf("hand slot A: crew2 %d, crew1 %d", w, unitRec(h, crew1).i16(uHandA))
 	}
 	// The pusher slot is still empty.
 	vm = run(t, h, `INT m`, `m = FUNC("is_all_attached", 1, "M")`)

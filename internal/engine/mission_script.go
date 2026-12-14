@@ -25,12 +25,15 @@ type missionScript struct {
 	// the play-time counters DAT_A596D0 / DAT_A59181 (B+0x740 / B+0x1F1).
 	realPlayMs int64
 	floor      map[int32]floorItem // items the port put on the floor (ground_pickup.go)
-	driver     gscript.Driver
-	path       string
-	changes    map[int32]bool // true if the slot was created or deleted
-	log        *slog.Logger
-	playHero   int32
-	failure    error
+	// dropPoses are the floor poses drop_item_on_floor gave its clones
+	// (drop_floor.go); an entry holds while the item lies at that position.
+	dropPoses map[int32]dropPose
+	driver    gscript.Driver
+	path      string
+	changes   map[int32]bool // true if the slot was created or deleted
+	log       *slog.Logger
+	playHero  int32
+	failure   error
 
 	// What a load needs to rebuild the VM like 0x41EA60 does: the opener, the
 	// seed and the config hooks, and the world whose step names the _des script.

@@ -1563,21 +1563,34 @@ func placeDefs(ru regFn) {
 			if p == nil || u == nil {
 				return Int(0), nil
 			}
-			return Int(count(h, p, d.fightable, enemyOf(h, u), d.first)), nil
+			n := count(h, p, d.fightable, enemyOf(h, u), d.first)
+			if d.first && n == 0 {
+				// 0x4A8C20 then walks the place's facilities like 0x4A65D0.
+				n = garrisonResult(h, s16(a.Int(0)), p, hostilePlace(h, u))
+			}
+			return Int(n), nil
 		})
 	}
-	byNation := func(name string, fightable bool) {
+	byNation := func(name string, general bool) {
 		ru(name, func(h UnitHost, c *Ctx, a Args) (Value, error) { // (place, nation name)
 			p := tabRec(h, TabPlace, s16(a.Int(0)))
 			if p == nil || a.Str(1) == "" {
 				return Int(0), nil
 			}
 			n := h.NationID(a.Str(1))
-			return Int(count(h, p, true, func(r rec) bool { return r.i16(uNation) == n && (!fightable || r.i32(uTier) >= 4) }, false)), nil
+			v := count(h, p, true, func(r rec) bool { return r.i16(uNation) == n && (!general || r.i32(uTier) >= 4) }, false)
+			if !general {
+				// 0x4B79A0 adds the place's garrisons when the place belongs to
+				// the nation. 0x4C2B50 calls 0x4C48B0 and compares the place
+				// nation, but both arms return the unit count (dis
+				// 0x4C2D48-0x4C2D66): no garrison term.
+				v += garrisonCount(h, s16(a.Int(0)), p, n)
+			}
+			return Int(v), nil
 		})
 	}
 	byNation("people_by_nation_exist_in_place", false) // 0x654120 -> 0x4B79A0
-	byNation("general_by_nation_exist_in_place", true) // 0x654160 -> 0x4C2B50 (tier >= 4; the original loops forever when the place belongs to the nation)
+	byNation("general_by_nation_exist_in_place", true) // 0x654160 -> 0x4C2B50 (tier >= 4; the unit count only, whoever owns the place)
 
 	// 0x6542B0 / 0x654560: ownership of class-8 units and gate/wall items inside a place.
 	retake := func(h UnitHost, p rec, to int) {

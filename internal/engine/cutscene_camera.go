@@ -94,7 +94,10 @@ func (ps *playSession) startStageCamera(cmd gscript.CameraCmd) {
 	speed, _ := strconv.ParseFloat(cmd.Args[3], 64)
 	hold := len(cmd.Args) > 5 && cmd.Args[5] != "0"
 	if ps.cam.Mode != input.CameraScript {
-		ps.cutSaved, ps.cutSavedOK = ps.cam.Pose, true
+		// 0x6537A0 -> 0x428850 only sets the track (+0x18) and its clock
+		// (+0x38, +0x3C, +0x40): no slot is saved to +0x30 (that is
+		// 0x6CB9E0's), so the end hands the camera to the follow slot.
+		ps.cutSaved, ps.cutSavedOK, ps.cutSlot = ps.cam.Pose, true, input.CameraFollow
 		ps.cam.Mode = input.CameraScript
 	}
 	ps.cutCam = &cutCamera{tp: input.NewTrackPlayer(t), stage: true, delayMs: delay, speed: float32(speed), hold: hold}
@@ -185,8 +188,8 @@ func (ps *playSession) cutActive() bool {
 }
 
 // stepCutCamera applies the camera commands the script queued and advances
-// the blend by dtMs; it hands the camera back to the follow mode when the cut
-// scene ends.
+// the blend by dtMs; it hands the camera back to the slot saved at the start
+// (cutRestoreSlot) when the cut scene ends.
 func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 	ws := sc.State()
 	stage := ps.mp.stage
@@ -217,7 +220,8 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			// that slot keeps the pose of the last gameplay frame until the
 			// end glide reads it (0x6CC6A0).
 			ps.bowLeaveFor() // 0x6CB9E0 -> 0x42B6E0: the range mode ends (bow_aim.go)
-			ps.cutSaved, ps.cutSavedOK = ps.cam.Pose, true
+			// The slot is read after 0x42B6E0 (0x6CB9E0 l.69-70, 0x6CAD50 l.70-71).
+			ps.cutSaved, ps.cutSavedOK, ps.cutSlot = ps.cam.Pose, true, ps.cam.Mode
 			ps.cam.Mode = input.CameraScript
 			ps.cutCam = nil
 		}
@@ -235,8 +239,8 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 	// (0x6CA660 state 7 -> 6, 0x429860(+0x30)); the controls stay locked
 	// until the cut scene is over.
 	if c := &ws.Cut; c.Ending && c.State == 6 && !c.Closing {
-		ps.cutCam, ps.cutSavedOK = nil, false
-		ps.cam.SetMode(input.CameraFollow)
+		ps.cutCam = nil
+		ps.cutRestoreSlot()
 		return
 	}
 	if !ps.cutActive() {
@@ -244,9 +248,8 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			cc.advance(dtMs)
 			ps.cam.Pose = cc.tp.Pose()
 		}
-		ps.cutSavedOK = false
 		ps.cutCam = nil
-		ps.cam.SetMode(input.CameraFollow)
+		ps.cutRestoreSlot()
 		return
 	}
 	if cc := ps.cutCam; cc != nil {
@@ -258,6 +261,22 @@ func (ps *playSession) stepCutCamera(sc *missionScript, dtMs int) {
 			ps.cutCam = nil // the pose stays on the last key (slot 2; hold re-applies it)
 		}
 	}
+}
+
+// cutRestoreSlot is 0x429860(+0x30) when the cut scene ends (0x6CA660 l.122
+// at the fade end, l.51 at the wipe hold expiry): the camera slot that was
+// active when the cut scene took the camera comes back. The follow slot 0 is
+// recomputed from the hero every frame (0x563A20); any other slot (RTS slot
+// 4, a playing track) was not drawn by the cut scene, so it resumes with the
+// pose it had (the port keeps one pose, saved as ps.cutSaved).
+func (ps *playSession) cutRestoreSlot() {
+	slot, ok := ps.cutSlot, ps.cutSavedOK
+	ps.cutSavedOK, ps.cutSlot = false, input.CameraFollow
+	if !ok || slot == input.CameraFollow || slot == input.CameraScript {
+		ps.cam.SetMode(input.CameraFollow)
+		return
+	}
+	ps.cam.Mode, ps.cam.Pose = slot, ps.cutSaved
 }
 
 // cutReturn is the camera branch of end_cut_scene (0x6CC6A0 with the camera

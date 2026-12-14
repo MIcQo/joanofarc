@@ -78,11 +78,52 @@ type GameHost interface {
 	MinimapIconEnabled(name string) (enabled, present bool)
 	// SwitchControllable is 0x432300(arg).
 	SwitchControllable(arg int)
-	// DefaultWeapon re-creates the default weapon items of a unit (0x65B9B0).
+	// DefaultWeapon runs after the hand fill of get_default_weapon (0x65B9B0,
+	// RedrawWeapons): the host refreshes what it derives from the hands.
 	DefaultWeapon(u int)
 	// TeamCapacity is 0x448080 for a leader with the live equipment term
 	// (enhancer 0x17); ok is false when the host cannot tell.
 	TeamCapacity(leader, members int) (capacity int, ok bool)
+}
+
+// WeaponSetHost is the optional view of a unit's equipment object (+0x1C1)
+// that the hand fill of 0x65B9B0 reads: the weapon-set kind (word 0; 0 also
+// for a unit without equipment) and the item type ids of the weapon slots
+// 0x4974F0(0) / 0x4974F0(1) and of the bow slot 0x497560 (0 = empty slot).
+type WeaponSetHost interface {
+	UnitWeaponSet(u int) (kind, slotA, slotB, bow int)
+}
+
+// FloorDropHost is the optional placement half of drop_item_on_floor
+// (0x65BCE0): the host puts clone (the fresh item) on the floor (+0xA2) at
+// the world pose of the model of item (the script's item argument, still in
+// the hand), on the stage of unit u (0x4994B0 with u +0x335). It reports
+// whether the clone now lies on the floor.
+type FloorDropHost interface {
+	PlaceDroppedItem(clone, item, u int) bool
+}
+
+// AttackGateHost is the optional live half of can_rush_attack (0x652B00)
+// and can_energy_attack (0x652C10) past their hostile-to-hero shortcut: the
+// action rows of the unit's animation object (+0x2F1), its skill table
+// (+0x1AA) and, for the energy attack, the EP / HP costs.
+type AttackGateHost interface {
+	RushAttackGate(u int) bool
+	EnergyAttackGate(u int) bool
+}
+
+// PlaceGarrison is one class-1 facility of a place's facility list
+// (0x4C48B0, place +0x1EE, linked by +0x71 in link order): its leader type
+// +0x7B and the counts +0x12C of its +0x122 queue entries.
+type PlaceGarrison struct {
+	Leader int
+	Counts []int
+}
+
+// PlaceGarrisonHost is the optional facility list of a place that the place
+// queries 0x4A65D0 / 0x4A8C20 / 0x4AB020 / 0x4B79A0 walk after the units.
+type PlaceGarrisonHost interface {
+	PlaceGarrisons(place int) []PlaceGarrison
 }
 
 // BaseHost implements Host with no-ops (queries return 0, units are valid when

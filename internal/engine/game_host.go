@@ -15,9 +15,19 @@ type gameHooks struct {
 	Switch        func(arg int)
 	DefaultWeapon func(u int)
 	TeamCapacity  func(leader, members int) int
+	// RushGate / EnergyGate are the live halves of 0x652B00 / 0x652C10
+	// (attack_gates.go); ItemPose the world pose of the drawn model of an
+	// item held in a hand slot (drop_item_on_floor, drop_floor.go).
+	RushGate   func(u int) bool
+	EnergyGate func(u int) bool
+	ItemPose   func(item int) (dropPose, bool)
 }
 
-var _ gscript.GameHost = (*unitsHost)(nil)
+var (
+	_ gscript.GameHost       = (*unitsHost)(nil)
+	_ gscript.AttackGateHost = (*unitsHost)(nil)
+	_ gscript.WeaponSetHost  = (*unitsHost)(nil)
+)
 
 func (h *unitsHost) UnitCanAttackDown(u int) bool {
 	return h.Game.CanAttackDown != nil && h.Game.CanAttackDown(u)
@@ -48,6 +58,17 @@ func (h *unitsHost) TeamCapacity(leader, members int) (int, bool) {
 		return 0, false
 	}
 	return h.Game.TeamCapacity(leader, members), true
+}
+
+// RushAttackGate is the row and skill half of can_rush_attack (0x652B00).
+func (h *unitsHost) RushAttackGate(u int) bool {
+	return h.Game.RushGate != nil && h.Game.RushGate(u)
+}
+
+// EnergyAttackGate is the cost, row and skill half of can_energy_attack
+// (0x652C10).
+func (h *unitsHost) EnergyAttackGate(u int) bool {
+	return h.Game.EnergyGate != nil && h.Game.EnergyGate(u)
 }
 
 func (h *unitsHost) DefaultWeapon(u int) {
@@ -86,11 +107,11 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 			}
 			return hud.enabled.Get(name), true
 		},
-		Switch: func(arg int) { ps.switchHero(arg) },
-		DefaultWeapon: func(u int) {
-			ps.cb.redrawWeapons(u, false) // 0x65B9B0 (crew_weapons.go)
-			ps.refreshEquipment(u)
-		},
+		Switch:        func(arg int) { ps.switchHero(arg) },
+		DefaultWeapon: ps.refreshEquipment, // after the 0x65B9B0 hand fill (gscript.RedrawWeapons)
+		RushGate:      ps.rushGate,
+		EnergyGate:    ps.energyGate,
+		ItemPose:      ps.itemModelPose,
 		TeamCapacity: func(leader, members int) int {
 			if cu := ps.cb.get(leader); cu != nil {
 				return ps.cb.troopCapacity(cu, members) // 0x448080 with the 0x17 enhancer

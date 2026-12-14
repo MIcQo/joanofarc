@@ -697,20 +697,33 @@ func (rt *aiRuntime) DownedEnemyNear(u int) bool {
 	return false
 }
 
-// CanEnergyAttack is can_energy_attack 0x652C10 (EGATK_MP/EGATK_HP percent costs).
+// CanEnergyAttack is can_energy_attack 0x652C10: the hostile-to-hero
+// shortcut, else the EP / HP costs and the ENGATK row and skill gate
+// (playSession.energyGate, attack_gates.go).
 func (rt *aiRuntime) CanEnergyAttack(u int) bool {
-	cu := rt.cb.get(u)
-	if cu == nil || rt.cb.clip(cu, "ENGATK") == nil {
+	if rt.cb.get(u) == nil {
 		return false
 	}
-	ep, hp := rules.EnergyAttackCost(rt.cb.cc, rt.cb.effMaxE(cu), rt.cb.effMaxH(cu), rt.cb.epConsume(cu))
-	return rules.ScriptCanEnergyAttack(rt.HostileToHero(u), cu.ep, cu.hp, ep, hp)
+	return rt.HostileToHero(u) || rt.gateSession().energyGate(u)
 }
 
-// CanRush is 0x652B00: hostile-to-hero shortcut, else the row exists.
+// CanRush is 0x652B00: the hostile-to-hero shortcut, else the RUSH row and
+// skill gate (playSession.rushGate).
 func (rt *aiRuntime) CanRush(u int) bool {
-	cu := rt.cb.get(u)
-	return cu != nil && (rt.HostileToHero(u) || rt.cb.clip(cu, "RUSH") != nil)
+	if rt.cb.get(u) == nil {
+		return false
+	}
+	return rt.HostileToHero(u) || rt.gateSession().rushGate(u)
+}
+
+// gateSession is the session the attack gates read: the play session on the
+// live path; an AI runtime without one (unit fixtures) reads the rows of its
+// own combat units and has no skill tables (no mission script).
+func (rt *aiRuntime) gateSession() *playSession {
+	if rt.ps != nil {
+		return rt.ps
+	}
+	return &playSession{cb: rt.cb, recno: -1}
 }
 func (rt *aiRuntime) RefillEnergy(u int) {
 	if cu := rt.cb.get(u); cu != nil {

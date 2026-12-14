@@ -189,9 +189,10 @@ func bribeCost(level, tier, hp int, code string) int {
 // member: they leave), the unit's targets +0x2D7/+0x2D9/+0x2DB are cleared
 // and so are the +0x2D7 / +0x2DB of the units that point at it; a unit of
 // ranking < 3 then joins the hero's team when it has room (0x448080 /
-// 0x438F80). [PORT] the cell-list walk is taken over every unit; the weapon
-// re-equip of the slot release is not modelled. The actor is rebuilt (by
-// the next script pass) to pick up the nation.
+// 0x438F80). The slot release empties hand slot A and re-equips the unit's
+// own weapons (0x50A480(0, 0, 0, 0) + 0x65B9B0, rearm). [PORT] the
+// cell-list walk is taken over every unit. The actor is rebuilt (by the
+// next script pass) to pick up the nation.
 func (ps *playSession) bribe(h interactHero, cands []interactUnit) bool {
 	t := hireTarget(h, cands)
 	if t <= 0 {

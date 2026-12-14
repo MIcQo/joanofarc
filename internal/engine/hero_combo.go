@@ -40,6 +40,12 @@ func rowAvailable(a *animation.Action) bool {
 // with each entry's UPITEM row; fn returns true to stop. Without a mission
 // script the table is empty.
 func (ps *playSession) playerSkills(fn func(e entities.SkillEntry, r resources.UpItemRow) bool) {
+	ps.skillsOf(ps.recno, fn)
+}
+
+// skillsOf walks the skill table (+0x1AA) of unit rec from the last entry
+// down, like playerSkills.
+func (ps *playSession) skillsOf(rec int32, fn func(e entities.SkillEntry, r resources.UpItemRow) bool) {
 	if ps.mp == nil || ps.mp.script == nil || ps.mp.script.unitsHost == nil {
 		return
 	}
@@ -48,7 +54,7 @@ func (ps *playSession) playerSkills(fn func(e entities.SkillEntry, r resources.U
 		uh.stdTry = true
 		uh.std, _ = resources.LoadSTDSet(uh.fsys)
 	}
-	up, ok := uh.ents.Units.Get(ps.recno)
+	up, ok := uh.ents.Units.Get(rec)
 	if uh.std == nil || !ok || binary.LittleEndian.Uint32(up.SubPtr4[:]) == 0 {
 		return
 	}
@@ -87,9 +93,12 @@ const (
 )
 
 // skillTakenAny is 0x50D320(kind): some entry of the kind has taken > 0.
-func (ps *playSession) skillTakenAny(kind int) bool {
+func (ps *playSession) skillTakenAny(kind int) bool { return ps.skillTakenAnyOf(ps.recno, kind) }
+
+// skillTakenAnyOf is 0x50D320(kind) on the skill table of unit rec.
+func (ps *playSession) skillTakenAnyOf(rec int32, kind int) bool {
 	found := false
-	ps.playerSkills(func(e entities.SkillEntry, r resources.UpItemRow) bool {
+	ps.skillsOf(rec, func(e entities.SkillEntry, r resources.UpItemRow) bool {
 		found = upKind(r.Type) == kind && e.Taken > 0
 		return found
 	})
@@ -115,9 +124,12 @@ func (ps *playSession) energySkillTaken() int {
 // HORSE_ATTACK_B are not UPITEM rows, so the original appends a junk entry
 // (item 0) whose kind is read from before the table [U i24]; the port never
 // creates it, so those two skills are never learned.
-func (ps *playSession) skillValue(kind int) int {
+func (ps *playSession) skillValue(kind int) int { return ps.skillValueOf(ps.recno, kind) }
+
+// skillValueOf is 0x50D3D0(kind, 0) on the skill table of unit rec.
+func (ps *playSession) skillValueOf(rec int32, kind int) int {
 	v := 0
-	ps.playerSkills(func(e entities.SkillEntry, r resources.UpItemRow) bool {
+	ps.skillsOf(rec, func(e entities.SkillEntry, r resources.UpItemRow) bool {
 		if upKind(r.Type) == kind && e.Taken == e.Slots {
 			v = e.Learned
 			return true

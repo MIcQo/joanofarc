@@ -1513,7 +1513,16 @@ func registerWorld(r Registry, p Predicates) {
 		return Bool(ws(c).endCutCam(now(c), false, false)), nil
 	})
 	r.reg("get_cut_scene_flag", func(c *Ctx, a Args) (Value, error) { return Bool(ws(c).Cut.Active), nil }) // 0x65B130
-	r.reg("change_camera_in_cut_scene", func(c *Ctx, a Args) (Value, error) {                               // 0x65B030 / 0x65B070 -> 0x6CD720 / 0x6CCF00
+	r.reg("change_camera_in_cut_scene", func(c *Ctx, a Args) (Value, error) {                               // 0x65B030 / 0x65B070 -> 0x6CD720 / 0x6CCF00 (5 / 7 arguments)
+		// The dispatcher (0x649920 case 0x12E, dis 0x64CEE7-0x64CFC0) takes
+		// the unit form for exactly 5 arguments and otherwise reads arguments
+		// 1..7 for 0x65B070. A missing one comes back from 0x41B3F0 as a null
+		// node that is read at +0x10, so 1-4 or 6 arguments fault there,
+		// before any cut-scene state is touched. [PORT] such a call returns 0
+		// and changes nothing; arguments past the 7th are not read.
+		if len(a) != 5 && len(a) < 7 {
+			return Int(0), nil
+		}
 		w, t := ws(c), now(c)
 		w.resolve(t)
 		// Refused unless settled (2) or black (7), running (+4), and not ending:
@@ -1521,6 +1530,28 @@ func registerWorld(r Registry, p Predicates) {
 		// needs +7 >= 0.
 		if (w.Cut.State != 2 && w.Cut.State != 7) || !w.Cut.Busy || w.Cut.Ending {
 			return Int(0), nil
+		}
+		// The five-argument form (move, unit, dist, hdir, vdir) is 0x65B030 ->
+		// 0x6CD720: after the same gates an invalid unit (0x428B70) gives 0
+		// with nothing changed, else the target is the unit's position
+		// (0x4FEDB0) with z + 50.0 (0x9CFC18) and the camera is built like the
+		// pose form's (same 15-key fill). The seven-argument form is 0x65B070
+		// -> 0x6CCF00 with the target (x, y, z) given.
+		var pose [6]float64
+		switch {
+		case len(a) == 5:
+			uh, ok := c.Host.(UnitHost)
+			if !ok {
+				return Int(0), nil
+			}
+			ur := unitRec(uh, s16(a.Int(1)))
+			if ur == nil {
+				return Int(0), nil
+			}
+			pose = [6]float64{float64(ur.f32(uPos)), float64(ur.f32(uPos + 4)), float64(ur.f32(uPos+8) + float32(50.0)),
+				a.Float(2), a.Float(3), a.Float(4)}
+		default:
+			pose = [6]float64{a.Float(1), a.Float(2), a.Float(3), a.Float(4), a.Float(5), a.Float(6)}
 		}
 		// 0x6CCF00 (move, x, y, z, dist, hdir, vdir): move 0 cuts at once (state 2,
 		// state 7 is kept so the wipe hold goes on), move != 0 runs the track (3).
@@ -1534,10 +1565,7 @@ func registerWorld(r Registry, p Predicates) {
 				w.Cut.State = 2
 			}
 		}
-		cmd := CameraCmd{Clock: t, Name: "change_camera", Args: argStrings(a), Move: move}
-		if len(a) >= 7 {
-			cmd.HasPose, cmd.Pose = true, [6]float64{a.Float(1), a.Float(2), a.Float(3), a.Float(4), a.Float(5), a.Float(6)}
-		}
+		cmd := CameraCmd{Clock: t, Name: "change_camera", Args: argStrings(a), Move: move, HasPose: true, Pose: pose}
 		w.Camera = append(w.Camera, cmd)
 		return Int(1), nil
 	})

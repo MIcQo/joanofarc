@@ -455,7 +455,8 @@ func (wo *worldObjects) tickFires(ps *playSession, dtMs int) {
 // groundItemPlanes draws the items lying on the floor (tail record +0xA2 set)
 // that appeared during the mission: drops and unique death drops. The item
 // takes the item.res Model at its position +0x56 with heading 0 [H: the
-// drop writes no heading]; object types (ids >= 250) are drawn by the stage.
+// drop writes no heading], or the angles drop_item_on_floor gave it; object
+// types (ids >= 250) are drawn by the stage.
 func (wo *worldObjects) groundItemPlanes(out []rendering.RenderPlane) []rendering.RenderPlane {
 	ps := wo.pv.play
 	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil {
@@ -501,7 +502,11 @@ func (wo *worldObjects) groundItemPlanes(out []rendering.RenderPlane) []renderin
 		if m == nil {
 			return
 		}
-		out = append(out, m.planes("item", mgl32.Translate3D(p[0]-o[0], p[1]-o[1], p[2]))...)
+		at := mgl32.Translate3D(p[0]-o[0], p[1]-o[1], p[2])
+		if sc := ps.mp.script; sc != nil {
+			at = at.Mul4(anglesRotation(sc.floorPose(rec, p).angles)) // drop_item_on_floor (drop_floor.go)
+		}
+		out = append(out, m.planes("item", at)...)
 	})
 	return out
 }
