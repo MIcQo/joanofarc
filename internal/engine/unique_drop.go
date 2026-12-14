@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"encoding/binary"
+	"math"
+
 	gscript "joanofarc/internal/gameplay/script"
 )
 
@@ -14,12 +17,13 @@ var _ gscript.UniqueDropper = (*missionScript)(nil)
 // (+0x1C5, level +0x1C7) is created on the floor at the unit's position,
 // with the item nation +8 = the unit nation and the 0x52 pick-up record
 // (type, level +0x1C7, count type +0x2A) at +0xA2 (spawnFloorItem: the
-// tail record plus the port's floor table). [PORT] rule known (FACTS i51), not
-// ported: the heading (0x499FD0),
-// the building floor z (+0x218 + 0.1 when the body has a building) and the
-// +0x114 tail (0x42CF20) are not written; the "game type 2" skip is not
-// modelled (the port has no game type 2).
+// tail record plus the port's floor table), placed by placeUniqueDrop.
+// Nothing drops in scenario mode 2 (0x4CD510, TRAINING). 0x50B390 zeroes the
+// unit's +0x114 for the call, so the item model is never hidden here.
 func (m *missionScript) DropUnique(u int) {
+	if m.scenarioMode() == scenarioTrainingMode {
+		return
+	}
 	up, ok := m.ents.Units.Get(int32(u))
 	if !ok {
 		return
@@ -40,13 +44,49 @@ func (m *missionScript) DropUnique(u int) {
 		}
 	}
 	lvl = rdI16(up.Raw[:], unitOffTreasureV)
-	if m.spawnFloorItem(id, lvl, m.itemQuantity(id), [3]float32{up.X, up.Y, up.Z}, int(up.NationID), 0) == 0 {
+	if m.placeUniqueDrop(u, id, lvl, [3]float32{up.X, up.Y, up.Z}, up.Heading, int(up.NationID), 0, 0) == 0 {
 		return
 	}
 	if m.fac == nil {
 		m.fac = &facilityRuntime{}
 	}
 	m.fac.UniqueDrops++
+}
+
+// uniqueDropRise is the double 0x9CF9F0 0x50AFE0 adds to the body floor
+// (fld +0x218; faddl 0x9CF9F0; fstps at dis 0x50B13D-0x50B149): 0.2.
+const uniqueDropRise = 0.2
+
+// placeUniqueDrop is the placement half of 0x50AFE0 for unit rec: item id
+// at level lvl is created at the unit position pos (world, +0xE..+0x16);
+// when the unit's actor body has a stored polygon (+0x2F5 -> +0x5C ->
+// 0x6AF310, +0x20E != 0) z is the body floor +0x218 + 0.2 instead. The item
+// heading +0x62 is the unit heading +0x1A (0x499FD0, radians; the port keeps
+// the heading in degrees, headingDeg), nation +8 the unit nation, and when
+// the unit's +0x114 is 1 or -2 the item model is hidden (0x42CF20(0) on
+// item +0x86, dis 0x50B294-0x50B2B4); the model collision kind +0xB8 = 0
+// has nothing to clear (floor items have no collision body). owner is the
+// floor record's owner. Returns the item recno, 0 when none was made.
+func (m *missionScript) placeUniqueDrop(rec, id, lvl int, pos [3]float32, headingDeg float32, nation, owner int, u114 int32) int {
+	if m.bodyFloor != nil {
+		if f, ok := m.bodyFloor(int32(rec)); ok {
+			pos[2] = float32(float64(f) + uniqueDropRise)
+		}
+	}
+	it := m.spawnFloorItem(id, lvl, m.itemQuantity(id), pos, nation, owner)
+	if it == 0 {
+		return 0
+	}
+	if r, ok := m.ents.Items.Get(int32(it)); ok {
+		yaw := float32(float64(headingDeg) * math.Pi / 180)
+		binary.LittleEndian.PutUint32(r.Raw[itemOffYaw:], math.Float32bits(yaw))
+	}
+	if u114 == 1 || u114 == -2 {
+		fl := m.floor[int32(it)]
+		fl.hidden = true
+		m.floor[int32(it)] = fl
+	}
+	return it
 }
 
 // Unique item registry: game B+0x71C / +0x720, list A of i11 6 (u16 item

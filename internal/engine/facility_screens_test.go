@@ -138,7 +138,7 @@ func TestBarrackScreenLive(t *testing.T) {
 	if h.sc.econ.isOpen() || len(f.pending) != 0 || sc.State().Gold != 5000 || h.pages.Current != ui.PageNone {
 		t.Fatal("Esc closes without recruiting (and opens no menu)")
 	}
-	sc.fac.open = &facilityOpen{Barrack: f.Recno}
+	sc.fac.open = &facilityOpen{Barrack: f.Recno, Leader: ps.recno}
 	h.input(keys(), sc, ps)
 	m = h.sc.econ.bk
 	// S5L1's set_unit_ranking(hero, "GENERAL") gives the hero its team

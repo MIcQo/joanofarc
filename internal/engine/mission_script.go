@@ -49,6 +49,10 @@ type missionScript struct {
 	// posGate is the body side of a position set (missionPreview.setPosGate);
 	// false refuses it. nil accepts every set.
 	posGate func(recno int32, x, y, z float32) bool
+	// bodyFloor is the floor +0x218 of the stored body polygon (+0x20E) of
+	// the mission actor recno (missionPreview.bodyFloorOf); false without a
+	// polygon or a drawn actor.
+	bodyFloor func(recno int32) (float32, bool)
 }
 
 // newMissionScript loads the script at path over the host. cfgs adjust the VM

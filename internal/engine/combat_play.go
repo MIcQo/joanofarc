@@ -390,7 +390,7 @@ func (cb *combatSim) SetDifficulty(level int) {
 func (e *Engine) loadDifficulty() int {
 	if e.FS != nil {
 		if b, err := e.FS.ReadFile("CONFIG.DAT"); err == nil {
-			if c, first := savecompat.LoadConfig(b, 0); !first {
+			if c, first := savecompat.LoadConfig(b, e.cpuMHz()); !first {
 				return int(min(c.Difficulty(), 3))
 			}
 		}

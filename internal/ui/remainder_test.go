@@ -115,7 +115,7 @@ func TestParseStrategic(t *testing.T) {
 
 func TestStrategicPage(t *testing.T) {
 	a := realAssets(t)
-	m := NewStrategic(MissionShift)
+	m := NewStrategic()
 	ids := func() map[string]bool {
 		r := map[string]bool{}
 		for _, b := range StrategicButtons(a, m) {
@@ -140,7 +140,7 @@ func TestStrategicPage(t *testing.T) {
 		t.Fatal("BACK closes")
 	}
 	checkResolved(t, a, BuildStrategic(a, Default, m)) // offset 6: both arrows
-	m = NewStrategic(MissionShift)
+	m = NewStrategic()
 	StrategicClick(m, "srow1")
 	m.Text = desText(t, "strategic_2.txt")
 	m.Keys = []string{"A", "B", "C", "D"}
@@ -209,9 +209,9 @@ func TestCriticalBanner(t *testing.T) {
 
 func TestBriefHub(t *testing.T) {
 	a := realAssets(t)
-	m := &BriefHubModel{Shift: MissionShift}
+	m := &BriefHubModel{}
 	bs := BriefHubButtons(a, m)
-	if len(bs) != 8 || bs[0].Rect.Y != 210+MissionShift || bs[6].Rect.Y != 210+63*6+MissionShift || bs[7].ID != BriefBack {
+	if len(bs) != 8 || bs[0].Rect.Y != 210 || bs[6].Rect.Y != 210+63*6 || bs[7].ID != BriefBack || bs[7].Rect.Y != 664 {
 		t.Fatalf("hub buttons %+v", bs)
 	}
 	if BriefHubPage("hub5") != 8 || BriefHubPage("hub6") != 9 || BriefHubPage("hub0") != 1 || BriefHubPage("back") != 0 || BriefHubPage("hub9") != 0 {

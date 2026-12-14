@@ -196,14 +196,36 @@ func TestUnitMarkerKind(t *testing.T) {
 		{fogUnit{Recno: 5, Nation: 1, Class: 1}, false, ui.MinimapUnitBlue, true},
 		{fogUnit{Recno: 5, Nation: 1, Class: 0}, false, ui.MinimapUnitWhite, true},
 		{fogUnit{Recno: 5, Nation: 1, Tier: 3}, false, ui.MinimapUnitModel, true},
-		{fogUnit{Recno: 5, Nation: 1, TypeCode: "Lahire"}, false, 0, false}, // named hero path
-		{fogUnit{Recno: 1, Nation: 2}, true, 0, false},                      // the hero itself
+		{fogUnit{Recno: 5, Nation: 1, TypeCode: "Lahire"}, false, ui.MinimapUnitHero, true}, // named hero icon
+		{fogUnit{Recno: 1, Nation: 2}, true, 0, false},                                      // the hero itself
 		{fogUnit{Recno: 5, Nation: 2, Dead: true}, true, 0, false},
 	}
 	for i, c := range cases {
 		k, ok := unitMarkerKind(c.u, 1, 1, c.hostile, allied)
 		if ok != c.ok || (ok && k != c.want) {
 			t.Fatalf("case %d: %v %v", i, k, ok)
+		}
+	}
+}
+
+// TestUnitMarkerIcon: the MAPICON names 0x70FBE0 draws per marker kind.
+func TestUnitMarkerIcon(t *testing.T) {
+	cases := []struct {
+		u    fogUnit
+		k    ui.MinimapUnitKind
+		want string
+	}{
+		{fogUnit{Tier: 4}, ui.MinimapUnitEnemy, "!ENEMY"},
+		{fogUnit{Tier: 3}, ui.MinimapUnitModel, "!capt"},
+		{fogUnit{Class: 8}, ui.MinimapUnitModel, "!siege"},
+		{fogUnit{TypeCode: "JOAN_OF_ARC"}, ui.MinimapUnitHero, "!joan_M"},
+		{fogUnit{TypeCode: "Lahire", TaskP1: 1}, ui.MinimapUnitHero, "!lahi_H"},
+		{fogUnit{TypeCode: "ORLEAN", Task: 7, TaskP1: 1}, ui.MinimapUnitHero, "!bast_M"},
+		{fogUnit{}, ui.MinimapUnitBlue, ""},
+	}
+	for i, c := range cases {
+		if got := unitMarkerIcon(c.u, c.k); got != c.want {
+			t.Fatalf("case %d: %q want %q", i, got, c.want)
 		}
 	}
 }

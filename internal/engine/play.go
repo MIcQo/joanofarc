@@ -1010,17 +1010,15 @@ func localStage(s *world.Stage) *world.Stage {
 // task orders give each selected unit other than the controlled hero a task
 // record (rts_world.go rtsTask): 13 / 17 attack the target, 10 follows it,
 // 15 crews the engine (rtsCrew). The p1 of 13 / 17 is the target recno, as
-// rtsAttack reads it [S: the 0x440B30 sites of kinds 1 / 2 not read]. [PORT]
-// kind 10 keeps the walk to the item. The original 0x440B30 case 10
-// (l.622-700) gives no task and no walk: for the hovered item +0x494 whose
-// object is a class 3 (RECRUIT) facility with +0x79 != 0, the first selected
-// squad unit (or the leader) of the place's nation, +0x97 == 1, within 512
-// and level > 3 opens the barrack screen 0x6C0310(1) (mode +0x7D = 10,
-// A48959 = unit, A48955 = item); class 0x10 opens the workshop 0x6ED3E0(1).
-// Not ported: the RTS picker's kind 10 item set is not yet tied to the
-// facility objects (i57 PORT r16). [PORT] the controlled hero, whose controls
-// the port keeps direct, walks to the order point instead.
+// rtsAttack reads it [S: the 0x440B30 sites of kinds 1 / 2 not read]. Kind 10
+// on a facility (no task) gives no task and no walk: 0x440B30 case 10 opens
+// the barrack or workshop screen (rts_facility.go). [PORT] the controlled
+// hero, whose controls the port keeps direct, walks to the order point of
+// the other orders instead.
 func (ps *playSession) IssueOrder(o input.OrderRequest) bool {
+	if o.Kind == input.RTSKindFacility && o.Task == 0 {
+		return ps.rtsFacilityOpen(o)
+	}
 	n := 0
 	for _, rec := range o.Units {
 		task := rec != ps.recno && ps.mp.script != nil && ps.mp.script.unitsHost != nil

@@ -78,7 +78,7 @@ func audioOptionsFrom(c *savecompat.ConfigDat) audioOptions {
 func (e *Engine) loadAudioOptions() audioOptions {
 	if e.FS != nil {
 		if b, err := e.FS.ReadFile("CONFIG.DAT"); err == nil {
-			if c, first := savecompat.LoadConfig(b, 0); !first {
+			if c, first := savecompat.LoadConfig(b, e.cpuMHz()); !first {
 				return audioOptionsFrom(c)
 			}
 		}

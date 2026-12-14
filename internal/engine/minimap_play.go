@@ -7,6 +7,7 @@ import (
 	"joanofarc/internal/entities"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/ui"
@@ -75,6 +76,9 @@ type fogUnit struct {
 	TypeCode string
 	Tier     int  // +0x104 (4: the !ENEMY marker in 0x70FBE0)
 	NoCrew   bool // class 8 and neither crew mask full (0x50D550(1) == 0 && (2) == 0)
+	// Task is the task id +0x2A5 and TaskP1 the task word +0x2AA: a named
+	// hero shows its _H icon when Task == 0 && TaskP1 != 0, else _M.
+	Task, TaskP1 int
 }
 
 // revealers is the unit filter of 0x70EC50: live, type kind not 2 / 7, class
@@ -191,7 +195,7 @@ func (m *minimapState) fill(ps *playSession, mm *ui.MinimapModel, a ui.Assets) {
 	mm.Units = mm.Units[:0]
 	for _, fu := range m.units {
 		if k, ok := unitMarkerKind(fu, ps.recno, heroNation, ps.fogHostile(fu.Recno, int16(fu.Nation)), allied); ok {
-			mm.Units = append(mm.Units, ui.MinimapUnit{X: fu.X, Y: fu.Y, Kind: k})
+			mm.Units = append(mm.Units, ui.MinimapUnit{X: fu.X, Y: fu.Y, Kind: k, Icon: unitMarkerIcon(fu, k)})
 		}
 	}
 	var shapes []minimap.Shape
@@ -251,7 +255,9 @@ func (ps *playSession) fogUnits(out []fogUnit, sc *missionScript, ox, oy float32
 			X: u.X - ox, Y: u.Y - oy, R: r, Nation: int(u.NationID),
 			Dead: rules.IsDead(u.HP, u.StateFlag), Kind: info.Kind, Class: info.Class,
 			Hostile: ps.nationsHostile(u.NationID, heroNation), Recno: int(rec),
-			Tier: int(int32(binary.LittleEndian.Uint32(u.Raw[entities.UnitOffTier:]))),
+			Tier:   int(int32(binary.LittleEndian.Uint32(u.Raw[entities.UnitOffTier:]))),
+			Task:   int(int32(binary.LittleEndian.Uint32(u.Raw[entities.UnitOffTask:]))),
+			TaskP1: int(int32(binary.LittleEndian.Uint32(u.Raw[entities.UnitOffTaskP1:]))),
 		}
 		if sc.unitsHost != nil && sc.unitsHost.utypes != nil {
 			if ut, ok := sc.unitsHost.utypes.ByID(unitTypeID(u)); ok {
@@ -339,9 +345,9 @@ func (ps *playSession) rtsFogHidden(rec int) bool {
 	return rtsModelHidden(ps.mm.fog, true, hostile, false, u.X-ox, u.Y-oy)
 }
 
-// minimapHeroTypes are the type codes the own-nation chain of 0x70FBE0 draws
-// as named hero models (!joan, !metz, !alen, !lahi, !bast, !flav, !char,
-// !rich); those keep the hero marker path, not the 2x2 quads [g7 Q3.12].
+// minimapHeroTypes are the type codes (compared case-insensitively, 0x7C07B0)
+// the own-nation chain of 0x70FBE0 draws as named hero icons (!joan, !metz,
+// !alen, !lahi, !bast, !flav, !char, !rich; rendering.MinimapPrefix).
 var minimapHeroTypes = map[string]bool{"JOAN_OF_ARC": true, "JEAN_DE_METZ": true, "ALENCON": true, "LAHIRE": true,
 	"ORLEAN": true, "FLAVY": true, "CHARLIE7": true, "ARTHUR_DE_RICHEMONT": true}
 
@@ -350,11 +356,12 @@ var minimapHeroTypes = map[string]bool{"JOAN_OF_ARC": true, "JEAN_DE_METZ": true
 // Dead units and the controlled hero are skipped. Hostile (0x5094D0): class 8
 // engines with no crew row full are white, tier 4 draws !ENEMY, else red.
 // Non-hostile units of another nation whose relation status is 4 are green.
-// Own-nation units (not the named heroes): tier < 3: class 0 white, class 8
-// white without crew else !siege, other classes blue; tier >= 3 !capt. Colours
-// are the constants written by 0x70DF10 / 0x70DF70 / 0x70DEB0 / 0x70E090 /
-// 0x70DFD0 [C], alpha 0xCC. [H] the early returns on +0x167 / 0x561320 are not
-// modelled and the !ENEMY / !siege / !capt .SMO models are drawn as 4x4 quads.
+// Own-nation units: the named heroes draw their icon; others: tier < 3:
+// class 0 white, class 8 white without crew else !siege, other classes blue;
+// tier >= 3 !capt. Colours are the constants written by 0x70DF10 / 0x70DF70 /
+// 0x70DEB0 / 0x70E090 / 0x70DFD0 [C], alpha 0xCC; the icons are MAPICON
+// sprites (unitMarkerIcon). [H] the early returns on +0x167 / 0x561320 are not
+// modelled.
 func unitMarkerKind(u fogUnit, heroRec int32, heroNation int, hostile bool, allied func(int) bool) (ui.MinimapUnitKind, bool) {
 	if u.Dead || int32(u.Recno) == heroRec {
 		return 0, false
@@ -371,7 +378,7 @@ func unitMarkerKind(u fogUnit, heroRec int32, heroNation int, hostile bool, alli
 	if u.Nation == heroNation {
 		switch {
 		case minimapHeroTypes[strings.ToUpper(u.TypeCode)]:
-			return 0, false
+			return ui.MinimapUnitHero, true
 		case u.Tier >= 3:
 			return ui.MinimapUnitModel, true
 		case u.Class == 0:
@@ -388,4 +395,25 @@ func unitMarkerKind(u fogUnit, heroRec int32, heroNation int, hostile bool, alli
 		return ui.MinimapUnitGreen, true
 	}
 	return 0, false
+}
+
+// unitMarkerIcon is the MAPICON sprite 0x70FBE0 draws for marker kind k of u
+// ("" for the quads): !ENEMY, !capt (tier >= 3), !siege (a crewed class 8
+// engine below tier 3) and the named-hero icon prefix + _H when the task
+// +0x2A5 is 0 and the task word +0x2AA is not, else _M [C: 0x70FBE0, strings
+// 0x9DEDD0 / 0x9DECFC / 0x9DECF4 / 0x9DEDC4 ...]. The same names are the
+// marker models of the map page 0x730BE0.
+func unitMarkerIcon(u fogUnit, k ui.MinimapUnitKind) string {
+	switch k {
+	case ui.MinimapUnitEnemy:
+		return "!ENEMY"
+	case ui.MinimapUnitModel:
+		if u.Tier >= 3 {
+			return "!capt"
+		}
+		return "!siege"
+	case ui.MinimapUnitHero:
+		return rendering.MinimapModelName(rendering.MinimapPrefix(u.TypeCode), u.Task, u.TaskP1)
+	}
+	return ""
 }

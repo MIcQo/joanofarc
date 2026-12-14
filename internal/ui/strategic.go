@@ -48,7 +48,6 @@ const (
 
 // StrategicModel is the page state.
 type StrategicModel struct {
-	Shift    int
 	Offset   int // +0x219, 0..6
 	Selected int // +0x21D, -1 none, else entry 0..15
 	// Text is the selected entry's DES\strategic_<n>.txt (the caller reads it as latin-1).
@@ -59,7 +58,7 @@ type StrategicModel struct {
 }
 
 // NewStrategic opens the page: nothing selected, offset 0.
-func NewStrategic(shift int) *StrategicModel { return &StrategicModel{Shift: shift, Selected: -1} }
+func NewStrategic() *StrategicModel { return &StrategicModel{Selected: -1} }
 
 // StrategicFile is the description file name of an entry (n = entry + 1).
 func StrategicFile(entry int) string { return `DES\strategic_` + strconv.Itoa(entry+1) + ".txt" }
@@ -67,17 +66,16 @@ func StrategicFile(entry int) string { return `DES\strategic_` + strconv.Itoa(en
 // StrategicButtons are the hit rectangles: the ten rows, the arrows (only
 // while they can scroll) and BACK.
 func StrategicButtons(a Assets, m *StrategicModel) []Button {
-	sh := m.Shift
 	var bs []Button
 	for i := 0; i < strategicRows; i++ {
-		bs = append(bs, Button{ID: strategicRow + strconv.Itoa(i), Rect: Rect{strategicRowX, strategicRowY0 + 40*i + sh, strategicRowW, strategicRowH}})
+		bs = append(bs, Button{ID: strategicRow + strconv.Itoa(i), Rect: Rect{strategicRowX, strategicRowY0 + 40*i, strategicRowW, strategicRowH}})
 	}
 	arrow := func(id, sprite string, x, y int) Button {
 		w, h := 36, 28
 		if r, ok := a.Sprite(TableCommon2, sprite); ok {
 			w, h = r.Width, r.Height
 		}
-		return Button{ID: id, Rect: Rect{x, y + sh, w, h}}
+		return Button{ID: id, Rect: Rect{x, y, w, h}}
 	}
 	if m.Offset > 0 {
 		bs = append(bs, arrow(StrategicUp, "aw_u_ot", strategicUpX, strategicUpY))
@@ -85,7 +83,7 @@ func StrategicButtons(a Assets, m *StrategicModel) []Button {
 	if m.Offset < strategicMaxOff {
 		bs = append(bs, arrow(StrategicDown, "aw_d_ot", strategicDownX, strategicDownY))
 	}
-	bs = append(bs, Button{ID: StrategicBack, Rect: Rect{briefBackX, briefBarBottomY + sh, 100, briefTabH}, Label: a.String("OBJMENU", 9)})
+	bs = append(bs, Button{ID: StrategicBack, Rect: Rect{briefBackX, briefBarBottomY, 100, briefTabH}, Label: a.String("OBJMENU", 9)})
 	return bs
 }
 
@@ -160,12 +158,11 @@ func ParseStrategic(body string, keys []string) []StrategicLine {
 // text lines and pictures (0x735930; those are at fixed screen coordinates).
 func BuildStrategic(a Assets, l Layout, m *StrategicModel) *DrawList {
 	out := &DrawList{}
-	sh := m.Shift
-	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY+sh)
-	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY+sh)
-	out.Sprite(2, TableObjMenu, "txt_fv", briefListX, briefListY+sh)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY)
+	out.Sprite(2, TableObjMenu, "txt_fv", briefListX, briefListY)
 	for i := 0; i < strategicRows; i++ {
-		y := strategicRowY0 + 40*i + sh
+		y := strategicRowY0 + 40*i
 		if m.Offset+i == m.Selected {
 			out.Rect(2, strategicRowX, y, strategicRowW, strategicRowH, selRow) // [PORT] Go-only highlight
 		}

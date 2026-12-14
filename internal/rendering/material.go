@@ -321,13 +321,32 @@ func SimpleCombine(c uint32) (colour, alpha StageOp, ok bool) {
 		}
 		return StageOp{D3DTopModulate, "tex", "diffuse"}
 	}
+	col, alp, ok := SimpleCombineCodes(c)
+	if !ok {
+		return StageOp{}, StageOp{}, false
+	}
+	return op(col), op(alp), true
+}
+
+// SimpleCombineCodes returns the stage-0 colour and alpha operation codes of
+// a 0x1xxxx / 0x2xxxx combine word (0 MOD(TEX, DIFF), 1 DIFF, 2 TEX,
+// 3 MOD2X, 4 MOD4X; other codes fall back to MOD).
+func SimpleCombineCodes(c uint32) (colour, alpha uint32, ok bool) {
 	switch c & 0xFFFF0000 {
 	case 0x10000:
-		return op(c & 0xF), op((c & 0xF0) >> 4), true
+		colour, alpha = c&0xF, (c&0xF0)>>4
 	case 0x20000:
-		return op(c & 3), op((c & 0x30) >> 4), true
+		colour, alpha = c&3, (c&0x30)>>4
+	default:
+		return 0, 0, false
 	}
-	return StageOp{}, StageOp{}, false
+	if colour > 4 {
+		colour = 0
+	}
+	if alpha > 4 {
+		alpha = 0
+	}
+	return colour, alpha, true
 }
 
 // FilterState is the sampler filtering of a filter mode for one stage.
@@ -520,8 +539,10 @@ func MinimapPrefix(unitName string) string {
 	return ""
 }
 
-// MinimapModelName returns the marker model name: suffix _H when the unit's
-// order id (+0x2A5) is 0 and its order target (+0x2AA) is non-zero, else _M.
+// MinimapModelName returns the named-hero marker name: suffix _H when the
+// unit's task id (+0x2A5) is 0 and its task word (+0x2AA) is non-zero, else
+// _M. The HUD minimap 0x70FBE0 draws it as a MAPICON sprite (INTERFAC.SET
+// table MAPICON) and the map page 0x730BE0 loads it as MODEL\<name> .SMO.
 func MinimapModelName(prefix string, orderID, orderTarget int) string {
 	if orderID == 0 && orderTarget != 0 {
 		return prefix + "_H"

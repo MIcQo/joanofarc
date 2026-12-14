@@ -50,6 +50,10 @@ type missionActor struct {
 	cartDriven, cartFreed bool
 	// mats is the per-frame material colour scratch (MaterialColours).
 	mats []animation.MaterialColour
+	// fxBones is the actordef bone table of the AM2 clip effects
+	// (animation.EffectBoneMap, built once: fxBonesSet).
+	fxBones    []int
+	fxBonesSet bool
 
 	// Body polygon of the physics body: +0x20E (bodyPoly, nil = off-mesh),
 	// the mesh it belongs to (+0x212, bodyNav) and the floor +0x218
@@ -216,6 +220,9 @@ type missionPreview struct {
 	walker   *walker
 	script   *missionScript
 	newActor func(recno int32, code string) *missionActor
+	// unitAssets loads (once per code) a unit type's character and mesh; the
+	// objective menu's siege preview shares the cache with newActor.
+	unitAssets func(code string) *unitAssets
 	// corpseAlpha is the combat sim's fade of a dead unit (0..255, 255 =
 	// opaque); nil draws every actor opaque.
 	corpseAlpha func(rec int) int
@@ -338,6 +345,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 	if scenario != nil {
 		mp.ents = scenario.ents
 		scenario.posGate = mp.setPosGate
+		scenario.bodyFloor = mp.bodyFloorOf
 	} else {
 		mp.ents = entities.NewWorldEntities()
 	}
@@ -358,7 +366,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 	items, _ := resources.LoadItems(e.FS)
 	skipped := map[string]int{}
 	idleKey := animation.ActionKey{Position: "STAND", Movement: "IDLE"}
-	mp.newActor = func(recno int32, code string) *missionActor {
+	mp.unitAssets = func(code string) *unitAssets {
 		code = strings.ToUpper(code)
 		ua, ok := cache[code]
 		if !ok {
@@ -377,6 +385,11 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 				}
 			}
 		}
+		return ua
+	}
+	mp.newActor = func(recno int32, code string) *missionActor {
+		code = strings.ToUpper(code)
+		ua := mp.unitAssets(code)
 		if ua.err != nil {
 			skipped[code+": "+ua.err.Error()]++
 			return nil
@@ -722,6 +735,16 @@ func (mp *missionPreview) orderPath(a *missionActor, pts [][3]float32) bool {
 		}
 	}
 	return true
+}
+
+// bodyFloorOf is the body floor +0x218 of the mission actor rec when its body
+// has a stored polygon (+0x20E != 0, bodyPolygon).
+func (mp *missionPreview) bodyFloorOf(rec int32) (float32, bool) {
+	a := mp.actorByRecno(rec)
+	if a == nil || mp.bodyPolygon(a) == nil {
+		return 0, false
+	}
+	return a.bodyFloor, true
 }
 
 // actorByRecno finds a drawn unit.

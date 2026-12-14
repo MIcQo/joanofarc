@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"strings"
+
 	"joanofarc/internal/animation"
+	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/ui"
 )
@@ -37,8 +40,8 @@ func holdCue(t []byte) {
 // the running order (+0x2A1: 0x4BB660 and the order object) and, with squad
 // set on a leader, repeat for every living member (without squad). Hidden
 // units (+0x2F == 1) are ignored; the controlled hero only toggles in RTS
-// mode (DAT_00A5B9F8 == 4). The voice line 0x492C40(0x417D90()) of units
-// of ranking > 3 (0x5121C0 / 0x512240) is not played (port gap).
+// mode (DAT_00A5B9F8 == 4). After the toggle a unit of ranking +0x104 > 3
+// says "RTS" + 0x453DA0 + "007" (resume) or "006" (hold) (holdVoice).
 func (ps *playSession) toggleHold(rec int, squad bool) bool {
 	sc := ps.mp.script
 	if sc == nil {
@@ -52,14 +55,19 @@ func (ps *playSession) toggleHold(rec int, squad bool) bool {
 		return false
 	}
 	b := u.Raw[:]
+	suffix := holdVoiceHold
 	if unitOnHold(b) {
 		copy(b[unitOffTaskRec:unitOffTaskRec+taskRecLen], b[unitOffTaskSave:unitOffTaskSave+taskRecLen])
 		holdCue(b[unitOffTaskSave:])
+		suffix = holdVoiceResume
 	} else {
 		copy(b[unitOffTaskSave:unitOffTaskSave+taskRecLen], b[unitOffTaskRec:unitOffTaskRec+taskRecLen])
 		holdCue(b[unitOffTaskRec:])
 		wrI32(b, unitOffTaskP1, 1)
 		ps.stopRTSWalk(rec)
+	}
+	if code, ok := holdVoice(b, unitCode(sc, u), suffix); ok {
+		ps.audio.playCode(code)
 	}
 	u.SyncFromRaw()
 	if rt := ps.ai; rt != nil {
@@ -138,4 +146,28 @@ func (ps *playSession) holdClick(x, y float32) bool {
 		}
 	}
 	return false
+}
+
+// Hold voice suffixes of 0x5121C0: DAT_009D7560 "007" when a unit on hold
+// resumes, DAT_009D755C "006" when it is put on hold.
+const (
+	holdVoiceResume = "007"
+	holdVoiceHold   = "006"
+)
+
+// holdVoice is the voice line of 0x5121C0: "RTS" (DAT_009CFD10) + 0x453DA0
+// + the suffix, played by 0x492C40 (2D) when ranking +0x104 > 3. For those
+// rankings 0x453DA0 names only the ranking 4 / 5 heroes of voiceNames; any
+// other unit gets NULL, which the original strncat (0x5A1550) cannot append,
+// so the port plays nothing for it.
+func holdVoice(b []byte, typeCode, suffix string) (string, bool) {
+	r := rdI32(b, entities.UnitOffTier)
+	if r <= 3 || r > 5 {
+		return "", false
+	}
+	name, ok := voiceNames[strings.ToUpper(typeCode)]
+	if !ok {
+		return "", false
+	}
+	return "RTS" + name + suffix, true
 }

@@ -121,14 +121,26 @@ func TestWipeDrawList(t *testing.T) {
 func TestPortraitFor(t *testing.T) {
 	for in, want := range map[string]string{
 		"ALENCON": "ALENCON1", "lahire": "LAHIRE1", "JEAN_DE_METZ_2": "METZ1", "ORLEAN": "BASTARD",
-		"FRENCH_LIGHT_INFANTRY": "FLINF", "WEAPON_SHOPKEEPER_2": "BLACKSM", "JOAN_OF_ARC": "",
+		"FRENCH_LIGHT_INFANTRY": "FLINF", "WEAPON_SHOPKEEPER_2": "BLACKSM", "JOAN_OF_ARC": "FLINF",
+		"SOMETHING_ELSE": "FLINF", "": "", "citizen_03_2": "CITI3A",
 	} {
-		if got := PortraitFor(in, 0); got != want {
+		if got := PortraitFor(in, nil); got != want { // no hero unit: <NAME>1
 			t.Errorf("PortraitFor(%q) = %q, want %q", in, got, want)
 		}
 	}
-	if PortraitFor("LAHIRE", 3) != "LAHIRE3" || PortraitFor("ALENCON", 9) != "ALENCON1" {
+	armour := func(code string) HeroArmour {
+		return func(hero string) (string, bool) {
+			if hero != "LAHIRE" && hero != "JEAN_DE_METZ" && hero != "ALENCON" {
+				t.Fatalf("hero lookup %q", hero)
+			}
+			return code, true
+		}
+	}
+	if PortraitFor("LAHIRE", armour("lahire_armor_lv3")) != "LAHIRE3" || PortraitFor("JEAN_DE_METZ_2", armour("JEAN_ARMOR_LV2")) != "METZ2" {
 		t.Fatal("armour level")
+	}
+	if got := PortraitFor("ALENCON", armour("LAHIRE_ARMOR_LV2")); got != "" {
+		t.Fatalf("foreign armour keeps the empty buffer, got %q", got)
 	}
 }
 

@@ -31,6 +31,9 @@ import (
 // the WORKSHOP facility recno (0 = none).
 type facilityOpen struct {
 	Barrack, Workshop int
+	// Leader is the barrack screen's unit A48959: the hero for the INTERACT
+	// opener 0x43BFE0, the squad unit (0 = none) for the RTS click 0x440B30.
+	Leader int32
 }
 
 // armoryOpen is an armory request: the item type and its level (0x6BBC90).
@@ -189,7 +192,7 @@ func (ps *playSession) facilityScreens(h interactHero) bool {
 	}
 	opened := false
 	if f := sc.facilityAt(facClassRecruit, h.Pos, nation); f != nil {
-		req.Barrack = f.Recno
+		req.Barrack, req.Leader = f.Recno, int32(h.Recno)
 		opened = true
 	}
 	if f := sc.facilityAt(facClassWorkshop, h.Pos, nation); f != nil && f.ws != nil {
@@ -267,6 +270,7 @@ func (m *missionScript) unitRanged(ut entities.UnitType) bool {
 // and the workshop are separate interface objects, so both may be open.
 type econScreens struct {
 	bkFac, wsFac *liveFacility
+	bkLeader     int32 // A48959
 	ws           *ui.WorkshopModel
 	bk           *ui.BarrackModel
 	ar           *ui.ArmoryModel
@@ -307,8 +311,9 @@ func (h *hudRuntime) workshopModel(sc *missionScript, f *liveFacility) *ui.Works
 	return ui.NewWorkshop(int(f.ws.FundMode), f.ws.Location, budget, f.ws.Capacity, rows)
 }
 
-// barrackModel is the open 0x6BDA00 with the controlled hero as the leader.
-func (h *hudRuntime) barrackModel(sc *missionScript, ps *playSession, f *liveFacility) *ui.BarrackModel {
+// barrackModel is the open 0x6BDA00 with leader A48959 (0 or an invalid
+// unit: no leader).
+func (h *hudRuntime) barrackModel(sc *missionScript, ps *playSession, f *liveFacility, leaderRec int32) *ui.BarrackModel {
 	sc.syncRecruitFacility(f)
 	var rows []ui.BarrackRow
 	loc := ""
@@ -329,7 +334,7 @@ func (h *hudRuntime) barrackModel(sc *missionScript, ps *playSession, f *liveFac
 		pool = rdI32(p.Raw[:], placeOffPool)
 		avail = recruitAvailable(pool, rdI32(p.Raw[:], placeOffPoolMax))
 	}
-	u, leader := sc.ents.Units.Get(ps.recno)
+	u, leader := sc.ents.Units.Get(leaderRec)
 	var have [6]int
 	name, teamMax := "", 20
 	if leader {
@@ -339,8 +344,10 @@ func (h *hudRuntime) barrackModel(sc *missionScript, ps *playSession, f *liveFac
 		for _, c := range have {
 			n += c
 		}
-		if cu := ps.cbUnit(); cu != nil {
-			teamMax = ps.cb.troopCapacity(cu, n)
+		if ps.cb != nil {
+			if cu := ps.cb.get(int(leaderRec)); cu != nil {
+				teamMax = ps.cb.troopCapacity(cu, n)
+			}
 		}
 	}
 	m := ui.NewBarrack(loc, pool, sc.State().Gold, rows, leader, name, have, teamMax)
@@ -448,7 +455,7 @@ func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missio
 	}
 	if o := fr.open; o != nil {
 		if f := fr.get(o.Barrack); f != nil && e.bk == nil {
-			e.bkFac, e.bk = f, h.barrackModel(sc, ps, f)
+			e.bkFac, e.bkLeader, e.bk = f, o.Leader, h.barrackModel(sc, ps, f, o.Leader)
 			e.bk.Slide = ui.NewFacSlide(ui.BarrackSlots)
 		}
 		if f := fr.get(o.Workshop); f != nil && f.ws != nil && e.ws == nil {
@@ -611,7 +618,7 @@ func (h *hudRuntime) barrackConfirmModel(sc *missionScript, ps *playSession, f *
 		return
 	}
 	group := recruitUnassign // no valid leader (0x428B70 != 0)
-	if u, ok := sc.ents.Units.Get(ps.recno); ok && m.Leader {
+	if u, ok := sc.ents.Units.Get(h.sc.econ.bkLeader); ok && m.Leader {
 		group = rdI16(u.Raw[:], unitOffGroupID) // +0x31, even 0 [C: 0x6BDC00 l.13-16]
 	}
 	sc.barrackConfirm(f, m.Wanted, group, m.Pending)
@@ -665,12 +672,4 @@ func buyQuote(l resources.SellList) func(ui.BagItem) (int, bool) {
 		return sellPrice(sellItem{Price: it.Price, Qty: max(1, it.Stack), MaxQty: it.MaxQty, Level: it.Level,
 			MinLevel: it.MinLevel, ItemType: it.ItemType, CanSell: it.CanSell}, ratio, kind)
 	}
-}
-
-// cbUnit is the controlled hero's combat unit (nil without a combat sim).
-func (ps *playSession) cbUnit() *cunit {
-	if ps.cb == nil {
-		return nil
-	}
-	return ps.cb.get(int(ps.recno))
 }

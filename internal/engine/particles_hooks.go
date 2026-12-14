@@ -237,7 +237,8 @@ func (cb *combatSim) blockFX(v *cunit) {
 
 // levelUpFX is the level-up flash of 0x522C40: flash.txt at the unit, lock
 // mode 1, no delay, 5000 ms, attached to the unit actor (0x41BD60 /
-// 0x41B0D0) [H: the quiet flag param_1 of 0x522C40 is not modelled].
+// 0x41B0D0). The quiet flag param_1 of 0x522C40 skips it
+// (unitsHost.LevelUpQuiet, set by SetLevel).
 func (ps *playSession) levelUpFX(rec int) {
 	fx := ps.fx()
 	if fx == nil || ps.cb == nil {

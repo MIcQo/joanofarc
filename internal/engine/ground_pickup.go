@@ -67,7 +67,29 @@ const (
 )
 
 // floorItem is what the port knows about an item it put on the floor.
-type floorItem struct{ level, count, owner int }
+type floorItem struct {
+	level, count, owner int
+	// hidden: the item model was hidden at the drop (0x42CF20(0) in
+	// 0x50AFE0, placeUniqueDrop); the floor draw skips it.
+	hidden bool
+}
+
+// floorAfterLoad is the load's view of the floor records: the item models
+// are rebuilt by the actor constructor 0x5AAB20 (+0x10A visible = 1) after
+// the section 10 fix-up 0x481ED0 zeroes the model pointer +0x86, and the
+// item record holds no hidden flag (0x50AFE0 hides only the model, dis
+// 0x50B2A9-0x50B2B4), so a hidden unique drop shows again after a load.
+// Records of items the load did not bring back are dropped.
+func (m *missionScript) floorAfterLoad() {
+	for rec, fl := range m.floor {
+		if _, ok := m.ents.Items.Get(rec); !ok {
+			delete(m.floor, rec)
+			continue
+		}
+		fl.hidden = false
+		m.floor[rec] = fl
+	}
+}
 
 // spawnFloorItem creates item type id at the world position pos with the
 // 0x52 pick-up data (level, count, owner) and the nation at +8; the tail
@@ -102,6 +124,9 @@ func (cb *combatSim) attachDrops() {
 	}
 	o := cb.ps.mp.stage.Origin
 	cb.dropTreasure = func(v *cunit, id, level int, pos [3]float32) {
+		if sc.scenarioMode() == scenarioTrainingMode {
+			return // 0x50AFE0: no drop in scenario mode 2 (0x4CD510)
+		}
 		nation := 0
 		r := cb.record(v)
 		if r != nil {
@@ -123,9 +148,14 @@ func (cb *combatSim) attachDrops() {
 				return
 			}
 		}
-		// z = ragdoll top + 0.2 when the body exists, else the unit z [H: the
-		// feet z]; count = the type's stack default [H: Quantity].
-		if sc.spawnFloorItem(id, level, sc.itemQuantity(id), [3]float32{o[0] + pos[0], o[1] + pos[1], pos[2]}, nation, v.rec) != 0 {
+		// The 0x50AFE0 placement (unique_drop.go); count = the type's
+		// Quantity (itemQuantity).
+		var heading float32
+		var u114 int32
+		if r != nil {
+			heading, u114 = r.Heading, int32(rdI32(r.Raw[:], unitOffNoDelete))
+		}
+		if sc.placeUniqueDrop(v.rec, id, level, [3]float32{o[0] + pos[0], o[1] + pos[1], pos[2]}, heading, nation, v.rec, u114) != 0 {
 			cb.TreasureDrops++
 		}
 	}
@@ -160,7 +190,11 @@ func (m *missionScript) boxContent(s *structure.Structure) bool {
 	return !m.uniqueItem(s.Content) || !m.uniqueHandedOut(s.Content)
 }
 
-// itemQuantity is the type's default count (T+0x2A) [H: item.res Quantity].
+// itemQuantity is the type's default count T+0x2A, which the item.res
+// loader 0x4A0160 fills with the 4th positional value before Price (Width
+// +0x24, Height +0x26, Weight +0x28, Quantity +0x2A, MaxQuantity +0x2C;
+// atoi 0x7B15CB) [C]; 0x50AFE0 passes it to the 0x52 record 0x456CD0. Every
+// shipped item has Quantity >= 1, so the 1 for a missing type is never used.
 func (m *missionScript) itemQuantity(id int) int {
 	if d := m.itemDef(id); d != nil {
 		if q := atoi(d.Raw["quantity"]); q > 0 {

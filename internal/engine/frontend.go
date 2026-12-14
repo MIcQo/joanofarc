@@ -219,7 +219,8 @@ func (e *Engine) canvasMouse(in platform.InputSnapshot) (x, y float32, ok bool) 
 func (e *Engine) configDat() *savecompat.ConfigDat {
 	fe := e.fe
 	if fe.cfg == nil {
-		fe.cfg = savecompat.DefaultConfig(0)
+		mhz := e.cpuMHz()
+		fe.cfg = savecompat.DefaultConfig(mhz)
 		var b []byte
 		if dir := e.Config.SaveDir; dir != "" {
 			b, _ = os.ReadFile(filepath.Join(dir, "CONFIG.DAT"))
@@ -228,12 +229,21 @@ func (e *Engine) configDat() *savecompat.ConfigDat {
 			b, _ = e.FS.ReadFile("CONFIG.DAT")
 		}
 		if b != nil {
-			if c, first := savecompat.LoadConfig(b, 0); !first {
+			if c, first := savecompat.LoadConfig(b, mhz); !first {
 				fe.cfg = c
 			}
 		}
 	}
 	return fe.cfg
+}
+
+// cpuMHz is the clock the CONFIG.DAT hardware defaults use (0x45A010):
+// [engine] cpu_mhz when set, else the boot measurement of 0x45C040.
+func (e *Engine) cpuMHz() float64 {
+	if e.Config.CPUMHz > 0 {
+		return float64(e.Config.CPUMHz)
+	}
+	return float64(platform.CPUMHz())
 }
 
 // saveConfigDat writes CONFIG.DAT to the user save directory.
@@ -595,7 +605,7 @@ func (mm *menuMode) act(r ui.MainMenuResult) {
 		fe.startQuit(ui.QuitToWindows) // no confirm: the fade only [C Q9]
 	case ui.MMOptions:
 		e.configDat()
-		mm.opt = &ui.OptionsModel{Shift: 0, Store: &configStore{c: fe.cfg}}
+		mm.opt = &ui.OptionsModel{Shift: 0, Store: &configStore{c: fe.cfg, mhz: e.cpuMHz()}}
 		mm.page = ui.PageOptions
 	case ui.MMLoad:
 		b := &menuSaves{saveDirBackend: newSaveDirBackend(e.Config.SaveDir), fe: fe}

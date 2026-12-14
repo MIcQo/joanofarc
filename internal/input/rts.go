@@ -47,15 +47,19 @@ type OrderRequest struct {
 
 // Right-click kinds of 0x44AC60 / 0x440B30 (ctl +0x7D) [C: i56 Q4].
 const (
-	RTSKindGround = 0   // ground / ctl-move (task 12 / 19)
-	RTSKindAttack = 1   // hostile unit (task 13)
-	RTSKindItem   = 2   // attackable item (task 17)
-	RTSKindCrew   = 6   // crew a siege engine (task 15 per light infantry)
-	RTSKindJoin   = 7   // join the target leader's squad (0x44F750 squad branch)
-	RTSKindFollow = 8   // escort / follow (task 10)
-	RTSKindNone   = 9   // no order: cursor CASSTO00 and a refusal voice only
-	RTSKindWeapon = 10  // interactive large weapon (task 15)
-	RTSKindTalk   = 0xB // talk event 0x4EEF00(0x200, radius 100) at the hero
+	RTSKindGround = 0  // ground / ctl-move (task 12 / 19)
+	RTSKindAttack = 1  // hostile unit (task 13)
+	RTSKindItem   = 2  // attackable item (task 17)
+	RTSKindCrew   = 6  // crew a siege engine (task 15 per light infantry)
+	RTSKindJoin   = 7  // join the target leader's squad (0x44F750 squad branch)
+	RTSKindFollow = 8  // escort / follow (task 10)
+	RTSKindNone   = 9  // no order: cursor CASSTO00 and a refusal voice only
+	RTSKindWeapon = 10 // interactive large weapon (task 15)
+	// RTSKindFacility shares kind 10 in the original (0x44AC60 l.566-690):
+	// a barrack or workshop under the cursor; no task (Task 0), the click
+	// opens the facility screen.
+	RTSKindFacility = 10
+	RTSKindTalk     = 0xB // talk event 0x4EEF00(0x200, radius 100) at the hero
 )
 
 // RTSTalkRange is _DAT_009CF9C4 = 100.0, the kind 0xB reach.
@@ -83,6 +87,21 @@ type RTSWorld interface {
 	RTSUnit(recno int32) (RTSUnitInfo, bool)
 	// ControlledHero is ctl[0], the unit under player control.
 	ControlledHero() int32
+}
+
+// FacilityVerdict is the kind-10 facility test of 0x44AC60.
+type FacilityVerdict int
+
+const (
+	FacilityNone FacilityVerdict = iota // no facility order: fall through to the ground move
+	FacilityOpen                        // kind 10 on the facility
+	FacilityStop                        // the classifier returns 0: no order at all
+)
+
+// RTSFacilityWorld is an optional RTSWorld extension: the barrack / workshop
+// under the ground point p (stage-local) for the selection sel.
+type RTSFacilityWorld interface {
+	RTSFacility(p [3]float32, sel []int32) (facility int32, v FacilityVerdict)
 }
 
 // RTSActionSink receives the kinds that are not task orders: 0xB (talk), 7
@@ -416,6 +435,14 @@ func (r *RTS) Order(p Pick, ctrl bool) (OrderRequest, bool) {
 	case p.Unit == nil && p.Item != nil:
 		return OrderRequest{Task: TaskRTSAttackItem, Kind: RTSKindItem, Units: sel, Point: p.Item.Pos, Target: p.Item.Recno}, true
 	case p.OnMap:
+		if fw, ok := r.World.(RTSFacilityWorld); ok {
+			switch f, v := fw.RTSFacility(p.Ground, sel); v {
+			case FacilityOpen:
+				return OrderRequest{Kind: RTSKindFacility, Units: sel, Point: p.Ground, Target: f}, true
+			case FacilityStop:
+				return OrderRequest{}, false
+			}
+		}
 		return r.moveOrder(move, sel, p.Ground), true
 	case p.Unit != nil:
 		// [PORT] the port's ground ray can miss where a unit stands; the

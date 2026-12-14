@@ -48,12 +48,17 @@ type Objective struct {
 	// Paid is +0x19 (the amount then reads "(rewarded)") [C: i37 sec 3].
 	Gold, Exp int
 	Paid      bool
+	// Place is true when the record's territory link (+0x05,
+	// set_end_condition_territory_link) names a live territory (0x4E4B20 on
+	// the territory array 0xA52940); PlacePic is that territory's ScrName
+	// picture (+0x3C, 8 chars, "" none) [C: 0x732C70].
+	Place    bool
+	PlacePic string
 }
 
 // BriefModel is the brief page state.
 type BriefModel struct {
 	Debrief bool // the same shell titled "Mission De-brief" (OBJMENU 14)
-	Shift   int  // 0 or MissionShift (game mode 9 moves every y up 48)
 	Title   string
 	Tab     BriefTab
 	// HelpOnly is the siege page (9): the page switch 0x721A60 slides BACK
@@ -120,7 +125,7 @@ const (
 
 // BriefButtons are the hit rectangles of the page in draw order.
 func BriefButtons(a Assets, m *BriefModel) []Button {
-	by := briefBarBottomY + m.Shift
+	by := briefBarBottomY
 	var bs []Button
 	if m.Debrief {
 		bs = []Button{
@@ -143,7 +148,7 @@ func BriefButtons(a Assets, m *BriefModel) []Button {
 	}
 	if m.Tab == TabObjectives {
 		for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
-			bs = append(bs, Button{ID: briefRow + itoa3(i), Rect: Rect{briefRowX, briefRowY0 + briefRowPitch*i + m.Shift, 360, 40}})
+			bs = append(bs, Button{ID: briefRow + itoa3(i), Rect: Rect{briefRowX, briefRowY0 + briefRowPitch*i, 360, 40}})
 		}
 	}
 	return bs
@@ -157,9 +162,8 @@ func objHeading(k ObjKind) int { return 17 + int(k) }
 // BuildBrief draws the brief page.
 func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 	out := &DrawList{}
-	sh := m.Shift
-	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY+sh)
-	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY+sh)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY)
 	title := m.Title
 	if title == "" {
 		title = a.String("OBJMENU", 15)
@@ -167,17 +171,26 @@ func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 			title = a.String("OBJMENU", 14)
 		}
 	}
-	out.BoxText(2, FontScreenLabel, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
-	out.Sprite(2, TableObjMenu, "txt_fv", briefListX, briefListY+sh)
+	out.BoxText(2, FontScreenLabel, title, briefTitleX, briefTitleY, briefTitleX+briefTitleW-1, briefTitleY+briefTitleH-1, White)
+	if m.HelpOnly {
+		// Page 9 (0x721A60 dis 0x722382, open 0x73B160) shows only BACK and
+		// HELP: no TXT_FV frame and no body text, so the preview camera
+		// viewport (0x68,0xC5)-(0x1BB,0x22C) stays uncovered [C].
+		for _, b := range BriefButtons(a, m) {
+			mbutton(out, 2, b, stateOf(b.ID, m.Hover, m.Pressed))
+		}
+		return out
+	}
+	out.Sprite(2, TableObjMenu, "txt_fv", briefListX, briefListY)
 
 	switch m.Tab {
 	case TabObjectives:
 		buildObjectives(out, a, m)
 		buildRewards(out, a, m)
 	case TabBattleground:
-		out.TextBoxEx(2, FontScreenBody, m.Title, briefBodyX, briefBodyY+sh, briefBodyW, AlignLeft, White, 2, 0)
+		out.TextBoxEx(2, FontScreenBody, m.Title, briefBodyX, briefBodyY, briefBodyW, AlignLeft, White, 2, 0)
 	default:
-		out.TextBoxEx(2, FontScreenBody, m.Background, briefBodyX, briefBodyY+sh, briefBodyW, AlignLeft, White, 2, 0)
+		out.TextBoxEx(2, FontScreenBody, m.Background, briefBodyX, briefBodyY, briefBodyW, AlignLeft, White, 2, 0)
 	}
 
 	for _, b := range BriefButtons(a, m) {
@@ -190,12 +203,11 @@ func BuildBrief(a Assets, l Layout, m *BriefModel) *DrawList {
 }
 
 func buildObjectives(out *DrawList, a Assets, m *BriefModel) {
-	sh := m.Shift
 	// Status boxes box_p / box_c / box_f (pending / complete / failed), then box_bg [C: i37 sec 3].
 	box := map[ObjState]string{ObjPending: "box_p", ObjDone: "box_c", ObjFailed: "box_f"}
 	for i := 0; i < min(len(m.Objectives), briefRowCount); i++ {
 		o := m.Objectives[i]
-		y := briefRowY0 + briefRowPitch*i + sh
+		y := briefRowY0 + briefRowPitch*i
 		out.Sprite(2, TableObjMenu, "fancybar", briefFancyX, y)
 		out.Sprite(2, TableObjMenu, box[o.State], briefIconX, y-3)
 		out.Sprite(2, TableObjMenu, "box_bg", briefIconX, y-3)
@@ -205,14 +217,14 @@ func buildObjectives(out *DrawList, a Assets, m *BriefModel) {
 		return
 	}
 	o := m.Objectives[m.Selected]
-	out.Sprite(2, TableObjMenu, "fancybar", briefDetailX, briefDetailTop+sh)
-	out.BoxText(2, FontScreenLabel, a.String("OBJMENU", objHeading(o.Kind)), briefDetailX, briefDetailTop+sh, briefDetailX+199, briefDetailTop+sh+39, White)
-	out.TextBoxEx(2, FontScreenBody, o.Text, briefDetailX, briefDetailTop+50+sh, briefDetailW, AlignLeft, White, 2, 0)
+	out.Sprite(2, TableObjMenu, "fancybar", briefDetailX, briefDetailTop)
+	out.BoxText(2, FontScreenLabel, a.String("OBJMENU", objHeading(o.Kind)), briefDetailX, briefDetailTop, briefDetailX+199, briefDetailTop+39, White)
+	out.TextBoxEx(2, FontScreenBody, o.Text, briefDetailX, briefDetailTop+50, briefDetailW, AlignLeft, White, 2, 0)
 	switch o.State {
 	case ObjDone:
-		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 1), briefDetailX, briefDetailTop+briefDetailH+sh, briefDetailW, AlignLeft, White)
+		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 1), briefDetailX, briefDetailTop+briefDetailH, briefDetailW, AlignLeft, White)
 	case ObjFailed:
-		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 2), briefDetailX, briefDetailTop+briefDetailH+sh, briefDetailW, AlignLeft, White)
+		out.TextBox(2, FontScreenLabel, a.String("MAINGAME", 2), briefDetailX, briefDetailTop+briefDetailH, briefDetailW, AlignLeft, White)
 	}
 }
 
@@ -233,15 +245,28 @@ func (m *BriefModel) hoverRow() int {
 	return -1
 }
 
+// Objectives-page panel art (0x732C70): SCR_FHBG at the SCR_FH frame widget
+// (+0xD7, made by 0x7369C0 at (390,482)); the state badge at (460,308) and
+// the linked territory's picture at (399,491) [C].
+const (
+	briefFrameX, briefFrameY = 0x186, 0x1E2
+	briefBadgeX, briefBadgeY = 0x1CC, 0x134
+	briefPlaceX, briefPlaceY = 399, 0x1EB
+)
+
 // buildRewards is the hover panel of the objectives page (0x732C70): REWARDS:,
-// goldbar, then a reward_b row for gold and for experience. The unit picture
-// and SCR_FHBG of the original are not drawn (no unit reference in the model) [C: 0x732C70 l.241-245].
+// goldbar, then a reward_b row for gold and for experience; when the record
+// links a territory, fc_pend / fc_pass / fc_fail by the row state and the
+// territory picture. SCR_FHBG is drawn on the page whether or not a row is
+// hovered.
 func buildRewards(out *DrawList, a Assets, m *BriefModel) {
+	if m.Tab == TabObjectives {
+		out.Sprite(2, TableObjMenu, "SCR_FHBG", briefFrameX, briefFrameY)
+	}
 	i := m.hoverRow()
 	if i < 0 {
 		return
 	}
-	sh := m.Shift
 	o := m.Objectives[i]
 	amount := func(v int) string {
 		if o.Paid {
@@ -249,20 +274,28 @@ func buildRewards(out *DrawList, a Assets, m *BriefModel) {
 		}
 		return strconv.Itoa(v)
 	}
-	out.TextBox(2, FontScreenBody, a.String("OBJMENU", 39), 616, 496+sh, 200, AlignLeft, White)
-	out.Sprite(2, TableObjMenu, "goldbar", 616, 522+sh)
+	out.TextBox(2, FontScreenBody, a.String("OBJMENU", 39), 616, 496, 200, AlignLeft, White)
+	out.Sprite(2, TableObjMenu, "goldbar", 616, 522)
 	row := 0
 	if o.Gold != 0 {
-		out.Sprite(2, TableObjMenu, "reward_b", 602, 530+sh)
-		out.Sprite(2, TableObjMenu, "goldicon", 614, 534+sh)
-		out.Text(2, FontReward, amount(o.Gold), 742, 540+sh, White)
+		out.Sprite(2, TableObjMenu, "reward_b", 602, 530)
+		out.Sprite(2, TableObjMenu, "goldicon", 614, 534)
+		out.Text(2, FontReward, amount(o.Gold), 742, 540, White)
 		row = 1
 	}
 	if o.Exp != 0 {
-		y := rewardRowY[row] + sh
+		y := rewardRowY[row]
 		out.Sprite(2, TableObjMenu, "reward_b", 602, y)
 		out.Sprite(2, TableObjMenu, "expicon", 606, y+10)
 		out.Text(2, FontReward, amount(o.Exp), 742, y+10, White)
+	}
+	if !o.Place {
+		return
+	}
+	badge := [...]string{ObjPending: "fc_pend", ObjDone: "fc_pass", ObjFailed: "fc_fail"}
+	out.Sprite(2, TableObjMenu, badge[o.State], briefBadgeX, briefBadgeY)
+	if o.PlacePic != "" {
+		out.Sprite(2, TableObjMenu, o.PlacePic, briefPlaceX, briefPlaceY)
 	}
 }
 

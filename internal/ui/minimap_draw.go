@@ -72,13 +72,37 @@ const (
 	MinimapUnitWhite                        // hostile class 8 engine without crew (DAT_00A6A5A0)
 	MinimapUnitGreen                        // allied, relation status 4 (DAT_00A6A59C)
 	MinimapUnitBlue                         // own nation, tier < 3 (DAT_00A6A5B4)
-	MinimapUnitModel                        // own nation !capt / !siege model, drawn as a quad [H]
+	MinimapUnitModel                        // own nation: the !capt / !siege icon
+	MinimapUnitHero                         // own nation named hero: the !joan_H ... !rich_M icon
 )
 
-// MinimapUnit is a unit marker position in the minimap frame.
+// MinimapUnit is a unit marker position in the minimap frame. Icon, when
+// set, is the MAPICON sprite 0x70FBE0 draws for the unit instead of a quad
+// (!ENEMY, !siege, !capt and the named-hero icons; minimapUnitIcon).
 type MinimapUnit struct {
 	X, Y float32
 	Kind MinimapUnitKind
+	Icon string
+}
+
+// Minimap unit icons of 0x70FBE0 [C: dis 0x7100CF-0x7103FD (!ENEMY),
+// 0x71066D (!joan, the hero blocks up to 0x71231C), 0x7126F0 (!capt),
+// 0x712C21 (!siege)]: the half size h is 8.0 for the named heroes and !capt
+// (both drawn over the !outbox frame first) and 7.0 for !ENEMY and !siege.
+const (
+	minimapIconOutbox = "!outbox"
+	minimapIconEnemy  = "!ENEMY"
+	minimapIconSiege  = "!siege"
+	minimapIconCapt   = "!capt"
+)
+
+// minimapIconHalf returns the half size h of a unit icon and whether the
+// !outbox frame goes under it.
+func minimapIconHalf(icon string) (float32, bool) {
+	if strings.EqualFold(icon, minimapIconEnemy) || strings.EqualFold(icon, minimapIconSiege) {
+		return 7, false
+	}
+	return 8, true
 }
 
 // MinimapPoint is a world position.
@@ -182,7 +206,7 @@ func BuildMinimap(a Assets, l Layout, m *MinimapModel) *DrawList {
 		out.Append(mapTiles(a, l, m, table, rows, cols, int(ex), int(ey)))
 		out.Append(markers(a, l, m, view))
 		out.Append(minimapGold(l, m, view))
-		out.Append(minimapUnits(l, m, view))
+		out.Append(minimapUnits(a, l, m, view))
 		out.Append(minimapPings(a, l, m, view, ex))
 		appendMinimapFogOverlay(out, l, m)
 	}
@@ -421,18 +445,24 @@ func appendMinimapFogOverlay(out *DrawList, l Layout, m *MinimapModel) {
 
 // minimapUnits is 0x70FBE0 for the non-hero units: inside the window and with a
 // non-zero fog cell, a 2x2 quad (px -/+ 1, layer 10) in the colour of the
-// unit's relation. [H] the !ENEMY model (tier 4) is drawn as a 4x4 red quad.
-func minimapUnits(l Layout, m *MinimapModel, view minimap.View) *DrawList {
+// unit's relation, or the unit's MAPICON icon (minimapUnitIcon).
+func minimapUnits(a Assets, l Layout, m *MinimapModel, view minimap.View) *DrawList {
 	out := &DrawList{}
 	for _, u := range m.Units {
 		if m.Fog != nil && !m.Fog.VisibleWorld(u.X, u.Y) {
 			continue
 		}
 		sx, sy := view.Place(u.X, u.Y, float32(l.W), m.Rotation)
+		if u.Icon != "" {
+			if minimapInWindow(view, u.X, u.Y) {
+				minimapUnitIcon(out, a, l, u.Icon, sx, sy)
+			}
+			continue
+		}
 		if !minimap.Inside(sx, sy, 0, float32(l.W)) {
 			continue
 		}
-		tint, half := minimapRedTint, 1
+		tint := minimapRedTint
 		switch u.Kind {
 		case MinimapUnitWhite:
 			tint = minimapWhiteTint
@@ -440,12 +470,70 @@ func minimapUnits(l Layout, m *MinimapModel, view minimap.View) *DrawList {
 			tint = minimapGreenTint
 		case MinimapUnitBlue:
 			tint = minimapBlueTint
-		case MinimapUnitModel:
-			tint, half = minimapBlueTint, 2
-		case MinimapUnitEnemy:
-			half = 2
 		}
-		out.Rect(LayerHUD+1, int(sx)-half, int(sy)-half, 2*half, 2*half, tint)
+		out.Rect(LayerHUD+1, int(sx)-1, int(sy)-1, 2, 2, tint)
 	}
 	return out
+}
+
+// minimapInWindow is the window test at the top of 0x70FBE0 (dis
+// 0x70FC69-0x70FD23 for zoom 0, the same for zoom 1): dx = ftol(x + 0.5) -
+// x0 and dy = yTop - ftol(y + 0.5) (double 0x9D3E18 = 0.5) must lie in
+// [0, ex] and [0, ey].
+func minimapInWindow(v minimap.View, x, y float32) bool {
+	dx := float32(int32(float64(x)+0.5)) - v.X0
+	dy := v.YTop - float32(int32(float64(y)+0.5))
+	return !(v.Ex < dx) && !(v.Ey < dy) && !(dx < 0) && !(dy < 0)
+}
+
+// minimapUnitIcon draws a unit icon of 0x70FBE0 at the marker point (sx, sy)
+// [C: dis 0x710121-0x7103FD]: f = round(s) (0x590740 half away from zero);
+// nothing when fx > W-11, fy > 210, fx-h < W-211 or fy-h < 10; the sprite
+// goes at (fx-h, fy-h), layer 9, white, unturned, through 0x633500 with
+// the part u0 = w/2-h-1, v0 = ht/2-h-1 (w, ht the MAPICON row size, w/2
+// truncated), u1 = w/2+h-1 unless 2h >= (W-11)-(fx-h), then u0+(W-11)-(fx-h),
+// v1 = ht/2+h-1 unless 2h >= 210-(fy-h), then v0+210-(fy-h); 0x633500 maps
+// the part u0..u1 x v0..v1 to (u1-u0) x (v1-v0) pixels. The named heroes and
+// !capt draw the !outbox frame with the same part first.
+func minimapUnitIcon(out *DrawList, a Assets, l Layout, icon string, sx, sy float32) {
+	row, ok := a.Sprite(TableMapIcon, icon)
+	if !ok {
+		return
+	}
+	h, frame := minimapIconHalf(icon)
+	fx := float32(math.Round(float64(sx)))
+	fy := float32(math.Round(float64(sy)))
+	right := float32(l.W - int(minimap.ClipRightIn))
+	left := float32(l.W - int(minimap.PanelRightIn))
+	if right < fx || minimap.ClipBottom < fy {
+		return
+	}
+	fx, fy = fx-h, fy-h
+	if left > fx || fy < minimap.PanelTop {
+		return
+	}
+	u0 := int32(float32(row.Width/2) - h - 1)
+	v0 := int32(float32(row.Height/2) - h - 1)
+	var u1, v1 int32
+	if 2*h < right-fx {
+		u1 = int32(float32(row.Width/2) + h - 1)
+	} else {
+		u1 = int32(float32(int32(right)+u0) - fx)
+	}
+	if 2*h < minimap.ClipBottom-fy {
+		v1 = int32(float32(row.Height/2) + h - 1)
+	} else {
+		v1 = int32(float32(v0+int32(minimap.ClipBottom)) - fy)
+	}
+	if u1 <= u0 || v1 <= v0 {
+		return
+	}
+	draw := func(name string) {
+		out.Cmds = append(out.Cmds, Cmd{Kind: CmdSprite, Layer: LayerHUD, Table: TableMapIcon, Sprite: name,
+			X: int(fx), Y: int(fy), SrcX: int(u0), SrcY: int(v0), CropW: int(u1 - u0), CropH: int(v1 - v0), Color: White})
+	}
+	if frame {
+		draw(minimapIconOutbox)
+	}
+	draw(icon)
 }

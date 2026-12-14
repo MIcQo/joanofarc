@@ -90,7 +90,7 @@ func TestFacilityBothScreensOpen(t *testing.T) {
 	if ws.ws == nil || rc == nil {
 		t.Skip("no workshop and recruit facility")
 	}
-	sc.fac.open = &facilityOpen{Barrack: rc.Recno, Workshop: ws.Recno}
+	sc.fac.open = &facilityOpen{Barrack: rc.Recno, Workshop: ws.Recno, Leader: ps.recno}
 	h.input(keys(), sc, ps)
 	e := &h.sc.econ
 	if e.bk == nil || e.ws == nil || e.bk.Slide == nil || e.ws.Slide == nil || !h.modalOpen(sc) {
@@ -129,7 +129,7 @@ func TestBarrackSlideFrameLoop(t *testing.T) {
 		win.EnqueueInput(in)
 		eng.StepFrame(33 * time.Millisecond)
 	}
-	sc.fac.open = &facilityOpen{Barrack: f.Recno}
+	sc.fac.open = &facilityOpen{Barrack: f.Recno, Leader: ps.recno}
 	step(platform.InputSnapshot{})
 	m := h.sc.econ.bk
 	if m == nil || m.Slide == nil || !eng.Paused() {

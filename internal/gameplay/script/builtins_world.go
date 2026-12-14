@@ -253,6 +253,10 @@ type Facility struct {
 	Spawned      int
 	Members      [][5]int // facility_barrack_add_member (id, a, b, c ... as passed)
 	Recruit      [3]int   // barrack_set_recruit_list (spawn, a, b) / workshop (id)
+	// RecruitList is the barrack's +0x79 != 0: barrack_set_recruit_list
+	// (0x654F10) calls 0x468790, which always allocates the list object
+	// +0x79 (only the destructor 0x4684E0 clears it again).
+	RecruitList bool
 }
 
 // WayPoint is a minimap way point request.
@@ -1369,7 +1373,9 @@ func registerWorld(r Registry, p Predicates) {
 	fac("reset_spawn_count_in_facility", func(c *Ctx, a Args, f *Facility) { f.Spawned = 0 })                   // 0x6541D0
 	fac("set_recruit_level", func(c *Ctx, a Args, f *Facility) { f.RecruitLevel = a.Int(1) & 0xFF })            // 0x654C20
 	fac("set_parking_dir", func(c *Ctx, a Args, f *Facility) { f.Parking = a.Int(1) })                          // 0x654830
-	fac("barrack_set_recruit_list", func(c *Ctx, a Args, f *Facility) { f.Recruit = [3]int{a.Int(1), a.Int(2), a.Int(3)} })
+	fac("barrack_set_recruit_list", func(c *Ctx, a Args, f *Facility) {
+		f.Recruit, f.RecruitList = [3]int{a.Int(1), a.Int(2), a.Int(3)}, true
+	})
 	fac("workshop_set_recruit_list", func(c *Ctx, a Args, f *Facility) { f.Recruit = [3]int{a.Int(1), 0, 0} })
 	r.reg("get_spawning_count", func(c *Ctx, a Args) (Value, error) { return Int(ws(c).Facilities[a.Int(0)].Spawned), nil }) // 0x654B30
 

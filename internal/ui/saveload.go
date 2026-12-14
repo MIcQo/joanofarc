@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"joanofarc/internal/resources"
 )
 
 // Save / load menu (F7 = page 3, F8 = page 4; save_menu ctor 0x74CB10,
@@ -85,11 +87,24 @@ type SaveLoadModel struct {
 	// 262,712; Enter) and CANCEL (+0x3F58, 612,712; Esc) show [C i57 row 7].
 	Naming  bool
 	NewSlot bool
-	lastRow string // double click tracking
-	lastMs  int64
-	Err     string
-	Hover   string
-	Pressed bool
+	// Caret and Anchor are the edit box caret +0x87 and selection anchor
+	// +0x8D (rune indices into Desc); Font measures the description
+	// (Goudy14(22) white; nil skips the width limit).
+	Caret, Anchor int
+	Font          *resources.UIFont
+	drag          bool // +0x84 mouse drag
+	clicks        int  // click count of the last press (0x5932E0)
+	clickMs       int64
+	clickX        int
+	clickY        int
+	blinkBase     int64 // DAT_00A69F28
+	blinkReset    bool
+	caretOn       bool
+	lastRow       string // double click tracking
+	lastMs        int64
+	Err           string
+	Hover         string
+	Pressed       bool
 }
 
 // NewSaveLoad creates the model; nothing is selected.
@@ -299,17 +314,271 @@ func SaveEsc(m *SaveLoadModel) (closed bool) {
 	return false
 }
 
-// TypeRune appends a typed character to the description (save mode).
+// Save description edit box: the single-line text box 0x62D4F0 built by the
+// save menu ctor 0x74CB10 (dis 0x74D3E3-0x74D462: x1 286, y 723, x2 738,
+// capacity 0x40, font 0xA51608 = Goudy14(22) white, colour white, align 1
+// left), lifted to y 671 while naming (0x61E020(0x11E, shift+0x29F)).
+// Keys 0x62DD10, mouse 0x62E490, draw 0x62D730 [C].
+const (
+	saveEditX1, saveEditX2 = 286, 738
+	saveEditY              = 671 // lifted (723 - 52)
+	saveEditCap            = 0x40
+	// saveEditW is x2 - x1 + 1: an insert is undone when the new text is not
+	// narrower (0x62DD10).
+	saveEditW = saveEditX2 - saveEditX1 + 1
+	// saveEditBlinkMs: the caret shows while now - base is 200..399 ms; the
+	// base resets when that is > 399 or < 1, and to now - 200 after any key
+	// or mouse input (0x62D730, 0x62DC70).
+	saveEditBlinkMs = 400
+	saveEditBlinkOn = 200
+	// Click count (0x5932E0): a press within 300 ms (DAT_00A1590C) and under
+	// 5 px of the previous one counts up; count 1 places the caret and starts
+	// a drag, more selects everything (0x62E490).
+	saveEditClickMs, saveEditClickPx = 300, 5
+)
+
+// editRunes returns the description and the caret / anchor clamped to it.
+// The original never shrinks the caret when 0x74F230 copies a shorter
+// description in; the port clamps instead of indexing past the buffer.
+func (m *SaveLoadModel) editRunes() []rune {
+	rs := []rune(m.Desc)
+	m.Caret = min(max(m.Caret, 0), len(rs))
+	m.Anchor = min(max(m.Anchor, 0), len(rs))
+	return rs
+}
+
+// selRange is (0x631570, 0x6315D0): the lower and upper of caret and anchor.
+func (m *SaveLoadModel) selRange() (lo, hi int) {
+	return min(m.Caret, m.Anchor), max(m.Caret, m.Anchor)
+}
+
+// editWidth is 0x624F00(text, n) at scale 1: the pen advance of the first n
+// characters without the trailing inter-character spacing, never below 0;
+// 0 for an empty text or no font.
+func (m *SaveLoadModel) editWidth(rs []rune, n int) int {
+	if m.Font == nil || len(rs) == 0 {
+		return 0
+	}
+	return max(0, MeasureText(m.Font, string(rs[:n]))-m.Font.Spacing)
+}
+
+// editable reports whether the box takes input (save page, naming, active).
+func (m *SaveLoadModel) editable() bool { return m.Save && m.Naming }
+
+// TypeRune is the printable branch of 0x62DD10: codes 0x20..0xFF except '~'
+// replace the selection at its lower end when the text stays under the
+// capacity (63 characters) and narrower than the box; otherwise the text is
+// left unchanged.
 func (m *SaveLoadModel) TypeRune(r rune) {
-	if m.Save && m.Naming && r >= 32 && len([]rune(m.Desc)) < 40 {
-		m.Desc += string(r)
+	if !m.editable() {
+		return
+	}
+	c := encode1252(string(r))
+	if c == "?" && r != '?' || len(c) != 1 || c[0] < 0x20 || c[0] == '~' {
+		return
+	}
+	rs := m.editRunes()
+	if len(rs) == saveEditCap-1 {
+		return
+	}
+	lo, hi := m.selRange()
+	if len(rs)-(hi-lo)+1 > saveEditCap {
+		return
+	}
+	next := make([]rune, 0, len(rs)+1)
+	next = append(append(append(next, rs[:lo]...), r), rs[hi:]...)
+	if m.editWidth(next, len(next)) >= saveEditW {
+		return
+	}
+	m.Desc = string(next)
+	m.Caret = lo + 1
+	m.Anchor = m.Caret
+	m.inputAt()
+}
+
+// Backspace is key 8 of 0x62DD10: delete the selection, else the character
+// before the caret.
+func (m *SaveLoadModel) Backspace() {
+	if !m.editable() {
+		return
+	}
+	rs := m.editRunes()
+	if lo, hi := m.selRange(); lo != hi {
+		m.cutSel(rs, lo, hi)
+	} else if m.Caret > 0 {
+		m.Desc = string(append(rs[:m.Caret-1:m.Caret-1], rs[m.Caret:]...))
+		m.Caret--
+		m.Anchor = m.Caret
+	}
+	m.inputAt()
+}
+
+// DeleteKey is key 0x5300 of 0x62DD10: delete the selection (caret and anchor
+// to its start), else the character at the caret (caret unchanged).
+func (m *SaveLoadModel) DeleteKey() {
+	if !m.editable() {
+		return
+	}
+	rs := m.editRunes()
+	if lo, hi := m.selRange(); lo != hi {
+		m.cutSel(rs, lo, hi)
+	} else if m.Caret < len(rs) {
+		m.Desc = string(append(rs[:m.Caret:m.Caret], rs[m.Caret+1:]...))
+	}
+	m.inputAt()
+}
+
+func (m *SaveLoadModel) cutSel(rs []rune, lo, hi int) {
+	m.Desc = string(append(rs[:lo:lo], rs[hi:]...))
+	m.Caret, m.Anchor = lo, lo
+}
+
+// EditKey moves the caret: Left 0x4B00 / Right 0x4D00 by one, Home 0x4700 to
+// 0, End 0x4F00 to the end. Without Shift the anchor follows the caret;
+// with Shift it stays and the selection grows.
+type EditKey int
+
+// Caret movement keys of 0x62DD10.
+const (
+	EditLeft EditKey = iota
+	EditRight
+	EditHome
+	EditEnd
+)
+
+// MoveCaret applies a caret key (see EditKey).
+func (m *SaveLoadModel) MoveCaret(k EditKey, shift bool) {
+	if !m.editable() {
+		return
+	}
+	rs := m.editRunes()
+	switch k {
+	case EditLeft:
+		if m.Caret > 0 {
+			m.Caret--
+		}
+	case EditRight:
+		if m.Caret < len(rs) {
+			m.Caret++
+		}
+	case EditHome:
+		m.Caret = 0
+	case EditEnd:
+		m.Caret = len(rs)
+	}
+	if !shift {
+		m.Anchor = m.Caret
+	}
+	m.inputAt()
+}
+
+// caretX is 0x62E6E0 for align 1: x1 + the width of the first i characters.
+func (m *SaveLoadModel) caretX(rs []rune, i int) int {
+	return saveEditX1 + m.editWidth(rs, i)
+}
+
+// caretFromX is 0x62E9A0: from the end, step back while the caret's x is
+// right of mx.
+func (m *SaveLoadModel) caretFromX(rs []rune, mx int) int {
+	c := len(rs)
+	for c >= 1 && m.caretX(rs, c) > mx {
+		c--
+	}
+	return c
+}
+
+// editHit is 0x5945D0 over (x1, y, x2, y - 1 + font +0x32).
+func (m *SaveLoadModel) editHit(mx, my int) bool {
+	y := saveEditY + m.Shift
+	return mx >= saveEditX1 && mx <= saveEditX2 && my >= y && my <= y-1+m.editLineH()
+}
+
+// editLineH is the font line extent +0x32 (M2).
+func (m *SaveLoadModel) editLineH() int {
+	if m.Font == nil || m.Font.Font == nil {
+		return 0
+	}
+	return m.Font.M2
+}
+
+// EditMouse is 0x62E490 for one frame: pressed is a new left press at
+// (mx, my), held the left button state. A press in the box counts clicks
+// (0x5932E0); count 1 places the caret at the click and starts a drag,
+// count 2+ selects everything (caret at the end, anchor 0, 0x62E950).
+// While dragging the caret follows the mouse and the anchor stays; the drag
+// ends when the button is up. It reports whether the box took the input.
+func (m *SaveLoadModel) EditMouse(mx, my int, pressed, held bool, nowMs int64) bool {
+	if !m.editable() {
+		return false
+	}
+	clicks := 0
+	if pressed {
+		dx, dy := mx-m.clickX, my-m.clickY
+		if m.clicks > 0 && nowMs-m.clickMs < saveEditClickMs && dx > -saveEditClickPx && dx < saveEditClickPx && dy > -saveEditClickPx && dy < saveEditClickPx {
+			m.clicks++
+		} else {
+			m.clicks = 1
+		}
+		m.clickMs, m.clickX, m.clickY = nowMs, mx, my
+		clicks = m.clicks
+	}
+	rs := m.editRunes()
+	if m.drag {
+		if !held {
+			m.drag = false
+		}
+		m.Caret = m.caretFromX(rs, mx)
+		m.inputAt()
+		return true
+	}
+	if clicks == 0 || !m.editHit(mx, my) {
+		return false
+	}
+	if clicks == 1 {
+		m.Caret = m.caretFromX(rs, mx)
+		m.Anchor = m.Caret
+		m.drag = true
+	} else {
+		m.Caret, m.Anchor = len(rs), 0
+	}
+	m.inputAt()
+	return true
+}
+
+// inputAt restarts the caret blink so it shows at once (0x62DC70 sets the
+// base to now - 200 after handled input).
+func (m *SaveLoadModel) inputAt() { m.blinkReset = true }
+
+// Tick advances the caret blink clock (0x62D730): the caret is visible while
+// now - base is 200..399 ms.
+func (m *SaveLoadModel) Tick(nowMs int64) {
+	if m.blinkReset {
+		m.blinkReset = false
+		m.blinkBase = nowMs - saveEditBlinkOn
+	}
+	d := nowMs - m.blinkBase
+	m.caretOn = d > saveEditBlinkOn-1
+	if d > saveEditBlinkMs-1 || d < 1 {
+		m.blinkBase = nowMs
 	}
 }
 
-// Backspace deletes the last description character.
-func (m *SaveLoadModel) Backspace() {
-	if rs := []rune(m.Desc); len(rs) > 0 {
-		m.Desc = string(rs[:len(rs)-1])
+// drawEdit is 0x62D730: the text at (x1, y), the caret as a vertical line
+// (x, y)-(x, y - 1 + M2) when it blinks on and lies inside x1..x2, and the
+// selection as a line along y - 1 + M2 (0x632100 draws its end pixel too).
+func (m *SaveLoadModel) drawEdit(out *DrawList) {
+	y := saveEditY + m.Shift
+	out.Text(1, FontScreenBody, m.Desc, saveEditX1, y, White)
+	rs := m.editRunes()
+	y2 := y - 1 + m.editLineH()
+	if m.caretOn {
+		if cx := m.caretX(rs, m.Caret); cx >= saveEditX1 && cx <= saveEditX2 {
+			out.Rect(1, cx, y, 1, y2-y+1, White)
+		}
+	}
+	if lo, hi := m.selRange(); lo < hi {
+		x0, x1 := m.caretX(rs, lo), m.caretX(rs, hi)
+		out.Rect(1, x0, y2, x1-x0+1, 1, White)
 	}
 }
 
@@ -379,11 +648,7 @@ func BuildSaveLoad(a Assets, l Layout, m *SaveLoadModel) *DrawList {
 	if m.Save && m.Naming {
 		out.Sprite(1, TableSaveMenu, "in_frame", saveInFrameX, saveInFrameY-saveEntryLift+sh)
 		out.Sprite(1, TableSaveMenu, "in_bg", saveInBgX, saveInBgY-saveEntryLift+sh)
-		text := m.Desc
-		if text == "" {
-			text = a.String("SAVEMENU", 8)
-		}
-		out.TextBox(1, FontScreenBody, text, saveInBgX+4, saveInBgY-saveEntryLift+sh+6, 440, AlignLeft, White)
+		m.drawEdit(out)
 	}
 	if m.Err != "" {
 		out.TextBox(1, FontScreenSmall, m.Err, saveInfoX, 280+sh, 300, AlignLeft, White)

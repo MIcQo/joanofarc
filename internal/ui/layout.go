@@ -25,9 +25,10 @@ var Default = Layout{W: rendering.VirtualWidth, H: rendering.VirtualHeight}
 // (H-600)/2) = (112, 84) at 1024x768 [C, g8 Q4.9].
 func (l Layout) Center800() (x, y int) { return (l.W - 800) / 2, (l.H - 600) / 2 }
 
-// MissionShift is the vertical offset the options, save/load and objective
-// pages apply when the game mode is 9 (in mission): every y moves up 48 px
-// (local_c = -0x30) [C, h5 sec 1.1].
+// MissionShift is the vertical offset the options and save/load pages apply
+// when the game mode is 9 (in mission): every y moves up 48 px (local_c =
+// -0x30). The objective menu (0x721A60 and its pages, debrief 0x72A620) has
+// no shift: its y are absolute [C, FACTS ui partials].
 const MissionShift = -48
 
 // WindowToCanvas converts window pixel coordinates to canvas coordinates for

@@ -234,8 +234,8 @@ func WorkshopHelpPopup(a Assets, text string) *Popup {
 	return &Popup{Flags: 4, Title: a.String("WORKSHOP", 19), Body: text, W: 610, TitleFont: FontScreenBold14, BodyFont: FontScreenBoldBlack, Layer: 3}
 }
 
-// SiegeUnits are the siege page rows (0x73A320): unit type and description file under DES\.
-// Not used yet: the siege page (not built) draws its rows from this table.
+// SiegeUnits are the siege page rows (0x73A320, 0x73B2E0): unit type and
+// description file under DES\ (engine brief_siege.go, ui/siege.go).
 var SiegeUnits = [6]struct{ Type, File string }{
 	{"BATTERRAM", "battering_ram.txt"}, {"CROSSBOW", "crossbow.txt"}, {"BOMBARD", "bombard.txt"},
 	{"CANNON", "cannon.txt"}, {"FAUCONNEAU", "fauconneau.txt"}, {"TREBUCHET", "trebuchet.txt"},

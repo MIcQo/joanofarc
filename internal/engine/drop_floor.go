@@ -152,12 +152,21 @@ func (m *missionScript) itemPose(item int) (dropPose, bool) {
 }
 
 // floorPose is the pose of the floor model of item rec at position pos: the
-// pose a drop gave it while it still lies there, else angles 0.
+// pose a drop gave it while it still lies there (0x5ACAF0), else the item
+// heading +0x62 as yaw (0x499FD0 hands it to the model through 0x5AC6A0;
+// 0 unless a drop wrote it).
 func (m *missionScript) floorPose(rec int32, pos [3]float32) dropPose {
 	if p, ok := m.dropPoses[rec]; ok && p.pos == pos {
 		return p
 	}
-	return dropPose{pos: pos}
+	d := dropPose{pos: pos}
+	if m.unitsHost == nil || m.ents == nil {
+		return d
+	}
+	if it, ok := m.ents.Items.Get(rec); ok {
+		d.angles[0] = rdF32(it.Raw[:], itemOffYaw)
+	}
+	return d
 }
 
 // PlaceGarrisons is the facility list of place p (0x4C48B0, place +0x1EE):

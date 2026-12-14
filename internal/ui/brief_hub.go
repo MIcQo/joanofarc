@@ -30,7 +30,6 @@ var (
 
 // BriefHubModel is the hub page state.
 type BriefHubModel struct {
-	Shift   int
 	Hover   string
 	Pressed bool
 }
@@ -39,10 +38,10 @@ type BriefHubModel struct {
 func BriefHubButtons(a Assets, m *BriefHubModel) []Button {
 	var bs []Button
 	for i := 0; i < briefHubRows; i++ {
-		bs = append(bs, Button{ID: briefHubRow + strconv.Itoa(i), Rect: Rect{briefHubX, briefHubY0 + briefHubPit*i + m.Shift, briefHubW, briefHubH},
+		bs = append(bs, Button{ID: briefHubRow + strconv.Itoa(i), Rect: Rect{briefHubX, briefHubY0 + briefHubPit*i, briefHubW, briefHubH},
 			Label: a.String("OBJMENU", BriefHubLabels[i])})
 	}
-	return append(bs, Button{ID: BriefBack, Rect: Rect{briefBackX, briefBarBottomY + m.Shift, 100, briefTabH}, Label: a.String("OBJMENU", 9)})
+	return append(bs, Button{ID: BriefBack, Rect: Rect{briefBackX, briefBarBottomY, 100, briefTabH}, Label: a.String("OBJMENU", 9)})
 }
 
 // BriefHubPage returns the page a hub button id opens, 0 for none.
@@ -59,9 +58,8 @@ func BriefHubPage(id string) int {
 // CS_DW at the rect origin, label centred [C: i37 sec 3]).
 func BuildBriefHub(a Assets, l Layout, m *BriefHubModel) *DrawList {
 	out := &DrawList{}
-	sh := m.Shift
-	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY+sh)
-	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY+sh)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarTopY)
+	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY)
 	for _, b := range BriefHubButtons(a, m) {
 		st := stateOf(b.ID, m.Hover, m.Pressed)
 		if b.ID == BriefBack {

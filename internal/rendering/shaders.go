@@ -43,6 +43,35 @@ type ShaderKey struct {
 	Unlit       bool  // light 0: the fragment is texture x material x vertex colour
 	WaterLevel  uint8 // 0 = static, 1 = env-map, 2 = planar reflection
 	WaterEMBM   bool
+	// ColorOp / AlphaOp are the stage-0 operation codes of a simple
+	// (0x1xxxx / 0x2xxxx) combine word (SimpleCombineCodes): 0 MOD(TEX,
+	// DIFF), 1 DIFF, 2 TEX, 3 MOD2X, 4 MOD4X.
+	ColorOp, AlphaOp uint8
+}
+
+// combineKey returns the shader operation codes of a plane's combine word;
+// planes without a simple combine (0 or a stage-table mode) keep MOD/MOD.
+func combineKey(c uint32) (colour, alpha uint8) {
+	col, alp, ok := SimpleCombineCodes(c)
+	if !ok {
+		return 0, 0
+	}
+	return uint8(col), uint8(alp)
+}
+
+// glslStageOp is one stage-0 operation on texture t and diffuse d.
+func glslStageOp(op uint8, t, d string) string {
+	switch op {
+	case 1:
+		return d
+	case 2:
+		return t
+	case 3:
+		return "clamp(2.0 * " + t + " * " + d + ", 0.0, 1.0)"
+	case 4:
+		return "clamp(4.0 * " + t + " * " + d + ", 0.0, 1.0)"
+	}
+	return t + " * " + d
 }
 
 // MaxSkinBones is the bone palette capacity in skinned shaders (enough for all
@@ -285,12 +314,15 @@ out vec4 FragColor;
 		fb.WriteString("    lit = vec3(1.0);\n")
 	}
 	fb.WriteString(`
-    vec3 rgb = tex.rgb * matCol.rgb * lit;
-    rgb = applyScattering(rgb, vWorldPos, uEyePos);
+    vec3 diffRGB = matCol.rgb * lit;
+`)
+	fb.WriteString("    vec3 rgb = " + glslStageOp(key.ColorOp, "tex.rgb", "diffRGB") + ";\n")
+	fb.WriteString("    float alpha = " + glslStageOp(key.AlphaOp, "tex.a", "matCol.a") + ";\n")
+	fb.WriteString(`    rgb = applyScattering(rgb, vWorldPos, uEyePos);
     float eyeDist = length(vWorldPos - uEyePos);
     float fog = calcFogFactor(vWorldPos, eyeDist);
     rgb = mix(uFogColor, rgb, fog);
-    FragColor = vec4(rgb, tex.a * matCol.a);
+    FragColor = vec4(rgb, alpha);
 }
 `)
 	return vb.String(), fb.String()

@@ -103,6 +103,12 @@ type unitsHost struct {
 	// "EXPUP" / "LEVELUP" messages of 0x5229A0 / 0x522C40); nil = ignored.
 	OnXP      func(u, xp int)
 	OnLevelUp func(u, gained int)
+	// LevelUpQuiet is the quiet byte param_4 of 0x5229A0, handed to 0x522C40
+	// as param_1 (no flash.txt when set): only SetLevel (0x523190) pushes 1;
+	// the kill (0x7C6240), reward (0x471620) and script (0x65C9E0) awards
+	// push 0 [C: dis 0x5231E0, 0x7C6F5D, 0x47198B, 0x65CA10]. It is true
+	// while OnLevelUp runs for a SetLevel award.
+	LevelUpQuiet bool
 	// structs are the stage's destructible structures (destructible.go); the
 	// gate and wall built-ins read and write them.
 	structs *structure.Set
@@ -1170,7 +1176,9 @@ func (h *unitsHost) SetLevel(u, level int) bool {
 		if !ok {
 			return false
 		}
+		h.LevelUpQuiet = true // 0x5229A0(xp, 0, 1)
 		h.AddExperience(u, r.Experience-int(up.XP))
+		h.LevelUpQuiet = false
 		return true
 	}
 	putU16(up.Raw[:], entities.UnitOffLevel, uint16(level))

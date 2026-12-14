@@ -64,7 +64,10 @@ type PEmitterDef struct {
 	Loop        bool          // E+0x138: counts spawns and stops at MaxLive
 	IsSmo       bool          // E+0x13C model particles
 	Model       string        // E+0x141
-	Events      []PEvent
+	// SmoYaw is the yaw (+0xFE) the spawn 0x681070 gives each model
+	// particle actor from Axis and OriR (SmoAngles); only read when IsSmo.
+	SmoYaw float32
+	Events []PEvent
 }
 
 // PSystemDef is one compiled script\pscript file.
@@ -105,6 +108,9 @@ func CompileParticleSystem(ps *resources.ParticleSystem) *PSystemDef {
 			Texture: strings.TrimSpace(q.Texture), RChange: q.RChange != 0, Period: q.TexturePeriod,
 			Frames: q.TextureNumber, MaxLive: q.NumParticles, Loop: q.Loop != 0,
 			IsSmo: q.IsSmo != 0, Model: strings.TrimSpace(q.Model),
+		}
+		if e.IsSmo {
+			e.SmoYaw, _, _ = SmoAngles(e.Axis, e.OriR)
 		}
 		e.Radius[0], e.Radius[1] = vecMinMax(q.EmitRadius)
 		e.Gravity[0], e.Gravity[1] = vecMinMax(q.Gravity)
@@ -390,8 +396,9 @@ func colourStep(b uint8, rate, dt float32) uint8 {
 	return 0
 }
 
-// updateParticle is 0x662F60; it returns false when the particle died.
-func updateParticle(p *Particle, dt float32, at, delta [3]float32, follow uint8) bool {
+// updateParticle is 0x662F60; it returns false when the particle died. smo
+// marks a model particle (IsSmo) whose actor has the yaw yaw.
+func updateParticle(p *Particle, dt float32, at, delta [3]float32, follow uint8, smo bool, yaw float32) bool {
 	if p.Pre > 0 {
 		dt += p.Pre
 		p.Pre = 0
@@ -416,7 +423,19 @@ func updateParticle(p *Particle, dt float32, at, delta [3]float32, follow uint8)
 		}
 		for k := range p.Off {
 			p.Off[k] += delta[k] / d
-			p.Pos[k] = at[k] + p.Off[k]
+		}
+		off := p.Off
+		if smo {
+			// A model particle (actor +0x18 set) places its actor at the
+			// offset turned by RotZ(actor yaw +0xFE) (0x5AC7E0, 0x60BC50 =
+			// RotZ 0x767085, point_transform); the stored offset stays
+			// unturned (0x662F60 l.74-95) [C i55 Q7].
+			s, c := math.Sincos(float64(yaw))
+			sn, cs := float32(s), float32(c)
+			off = [3]float32{off[0]*cs - off[1]*sn, off[0]*sn + off[1]*cs, off[2]}
+		}
+		for k := range p.Pos {
+			p.Pos[k] = at[k] + off[k]
 		}
 	}
 	p.Size += dt * p.SizeRate
@@ -441,7 +460,7 @@ func (m *PEmitter) Update(dt float32, nowMs uint32, at, delta [3]float32, follow
 		if !p.live {
 			continue
 		}
-		if !updateParticle(p, dt, at, delta, follow) {
+		if !updateParticle(p, dt, at, delta, follow, e.IsSmo, e.SmoYaw) {
 			p.live = false
 			m.live--
 			m.free = append(m.free, int32(i))

@@ -37,6 +37,11 @@ type Config struct {
 	// SkipMovies skips the mode 14 logo and intro movies ([engine]
 	// skip_movies, -skip-movies); off by default, set by tests.
 	SkipMovies bool
+	// CPUMHz is the processor clock the CONFIG.DAT hardware defaults are
+	// chosen from (0x45A010: shadows, reflections, grass count and range).
+	// 0 measures it like the original (platform.CPUMHz); [engine] cpu_mhz
+	// sets it.
+	CPUMHz int
 
 	// Video holds the Go-side video switches.
 	Video VideoConfig
@@ -253,6 +258,12 @@ func applyTOMLField(cfg *Config, section, key, val string) error {
 		v, err := parseBool()
 		if err == nil {
 			cfg.Video.LightningFlashGamma = v
+		}
+		return err
+	case "engine.cpu_mhz":
+		v, err := parseInt()
+		if err == nil {
+			cfg.CPUMHz = v
 		}
 		return err
 	case "engine.skip_movies":

@@ -504,6 +504,9 @@ func (wo *worldObjects) groundItemPlanes(out []rendering.RenderPlane) []renderin
 		}
 		at := mgl32.Translate3D(p[0]-o[0], p[1]-o[1], p[2])
 		if sc := ps.mp.script; sc != nil {
+			if sc.floor[rec].hidden {
+				return // model hidden at the drop (0x42CF20(0), placeUniqueDrop)
+			}
 			at = at.Mul4(anglesRotation(sc.floorPose(rec, p).angles)) // drop_item_on_floor (drop_floor.go)
 		}
 		out = append(out, m.planes("item", at)...)

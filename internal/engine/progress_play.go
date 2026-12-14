@@ -70,7 +70,9 @@ func (ps *playSession) wireProgress(sc *missionScript, hud *hudRuntime) {
 		} else if hud != nil {
 			hud.levelUpNotice(sc, u)
 		}
-		ps.levelUpFX(u) // flash.txt on the unit (particles_hooks.go)
+		if !sc.LevelUpQuiet {
+			ps.levelUpFX(u) // flash.txt on the unit (particles_hooks.go)
+		}
 		if prevLU != nil {
 			prevLU(u, gained)
 		}

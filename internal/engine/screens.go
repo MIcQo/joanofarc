@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -73,11 +74,22 @@ type screens struct {
 	rtsAttack ui.AttackClass // last attack cursor family (type id 7 keeps it)
 	keys      keyTables
 	nav       briefNav // objective menu hub and sub pages (brief_nav.go)
+	// siegeSeen is the siege page's +0x1AD row flags: set when a unit of the
+	// row's type exists, never cleared during the mission (brief_siege.go).
+	siegeSeen [6]bool
+	// editRep is the held-key repeat of the save description box.
+	editRep editRepeat
 }
 
 // ---- options store over CONFIG.DAT ----
 
-type configStore struct{ c *savecompat.ConfigDat }
+// configStore adapts CONFIG.DAT to the options page; mhz is the CPU clock
+// the hardware defaults (quality, grass) are chosen by (Engine.cpuMHz,
+// measured once and cached).
+type configStore struct {
+	c   *savecompat.ConfigDat
+	mhz float64
+}
 
 func (s *configStore) Get(k string) float64 {
 	if o, ok := savecompat.ConfigOptionByName(k); ok {
@@ -97,13 +109,13 @@ func (s *configStore) Default(k string) float64 {
 	if !ok {
 		return 0
 	}
-	return savecompat.DefaultConfig(0).Get(o)
+	return savecompat.DefaultConfig(s.mhz).Get(o)
 }
 
 func (h *hudRuntime) config() *savecompat.ConfigDat {
 	if h.sc.cfg == nil {
 		h.sc.cfg = h.e.configDat() // shared with the main menu's options page
-		h.sc.store = &configStore{c: h.sc.cfg}
+		h.sc.store = &configStore{c: h.sc.cfg, mhz: h.e.cpuMHz()}
 	}
 	return h.sc.cfg
 }
@@ -524,13 +536,18 @@ func (h *hudRuntime) text(ws *gscript.WorldState, s string) string {
 }
 
 func (h *hudRuntime) briefModel(ws *gscript.WorldState, debrief bool) *ui.BriefModel {
-	m := &ui.BriefModel{Debrief: debrief, Shift: ui.MissionShift, Title: h.text(ws, ws.ScenarioName),
+	// The objective menu has no mode-9 shift: its pages draw at fixed y
+	// (0x721A60 BACK y 0x298, 0x732C70 rows 0xDC + 40i, 0x738E30 rows y 0x218).
+	m := &ui.BriefModel{Debrief: debrief, Title: h.text(ws, ws.ScenarioName),
 		Background: h.text(ws, ws.ScenarioDesc), Tab: ui.TabObjectives, Selected: -1}
 	for _, e := range ws.EndCond {
 		if !e.DescSet || e.Desc == "" {
 			continue
 		}
 		o := ui.Objective{Text: h.text(ws, e.Desc), Gold: e.GoldAward, Exp: e.ExpAward, Paid: e.Paid}
+		if e.TerritoryLink != "" {
+			o.PlacePic, o.Place = h.territoryPic(e.TerritoryLink)
+		}
 		switch e.Type {
 		case gscript.EndBonus:
 			o.Kind = ui.ObjSide
@@ -546,6 +563,47 @@ func (h *hudRuntime) briefModel(ws *gscript.WorldState, debrief bool) *ui.BriefM
 		m.Objectives = append(m.Objectives, o)
 	}
 	return m
+}
+
+// territoryPic is 0x4E4B20 on the territory array (0xA52940) followed by the
+// record's ScrName (+0x3C, at most 8 bytes): the highest recno (sorted-name
+// order, 0x547590) whose name matches case-insensitively (_stricmp).
+func (h *hudRuntime) territoryPic(name string) (pic string, found bool) {
+	if h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil {
+		return "", false
+	}
+	defs := territoryOrderOf(h.ps.mp.world.Territories)
+	want := savecompat.EncodeCP1252(name)
+	for i := len(defs) - 1; i >= 0; i-- {
+		if !stricmp1252(savecompat.EncodeCP1252(defs[i].Name), want) {
+			continue
+		}
+		b := savecompat.EncodeCP1252(defs[i].ScrName)
+		if len(b) > 8 {
+			b = b[:8]
+		}
+		return string(b), true
+	}
+	return "", false
+}
+
+// stricmp1252 is _stricmp in the C locale: only A..Z fold.
+func stricmp1252(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	low := func(c byte) byte {
+		if c >= 'A' && c <= 'Z' {
+			return c + 'a' - 'A'
+		}
+		return c
+	}
+	for i := range a {
+		if low(a[i]) != low(b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *hudRuntime) buyState(sc *missionScript, ps *playSession) *ui.BuyState {
@@ -615,7 +673,7 @@ func (h *hudRuntime) letterModel(sc *missionScript) *ui.LetterModel {
 
 func (h *hudRuntime) debriefModel(sc *missionScript, ps *playSession) *ui.DebriefModel {
 	ws := sc.State()
-	d := &ui.DebriefModel{Shift: ui.MissionShift, TimeText: ui.FormatMissionTime(sc.Clock()), HeroName: "Joan of Arc"}
+	d := &ui.DebriefModel{TimeText: ui.FormatMissionTime(sc.Clock()), HeroName: "Joan of Arc"}
 	gi := ui.GradeInput{Mission: ps.scenario, MissionMs: sc.Clock()}
 	if u := h.hero(ps); u != nil {
 		d.Slain = i16At(u.Raw[:], offKills)
@@ -747,11 +805,14 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 				}
 			}
 			s.sl = ui.NewSaveLoad(s.page == ui.PageSave, ui.MissionShift, s.saves)
+			if f, err := h.assets.Font(ui.FontScreenBody); err == nil {
+				s.sl.Font = f // the description box measures with Goudy14(22) white
+			}
 		case ui.PageBrief:
 			if sc != nil {
 				s.brief = h.briefModel(sc.State(), false)
 			} else {
-				s.brief = &ui.BriefModel{Shift: ui.MissionShift}
+				s.brief = &ui.BriefModel{}
 			}
 			h.briefOpen() // F12 opens the objective menu hub (brief_nav.go)
 		}
@@ -809,12 +870,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 		esc = false
 	case ui.PageSave, ui.PageLoad:
 		s.sl.Hover = id
-		if r, ok := typedRune(in); ok && s.sl.Save {
-			s.sl.TypeRune(r)
-		}
-		if in.IsKeyPressed(platform.KeyBackspace) && s.sl.Save {
-			s.sl.Backspace()
-		}
+		h.saveEditInput(in, x, y, ok)
 		if esc {
 			esc = false
 			if ui.SaveEsc(s.sl) {
@@ -838,6 +894,133 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 	if esc && s.page != ui.PageCard && s.page != ui.PageLog {
 		h.closePage()
 	}
+}
+
+// saveEditInput feeds the save description box (0x62DC70 order: keys
+// 0x62DD10 first, the mouse 0x62E490 only when no key was handled) and
+// advances its caret blink. A held key repeats (editRepeat).
+func (h *hudRuntime) saveEditInput(in platform.InputSnapshot, x, y float32, ok bool) {
+	sl := h.sc.sl
+	now := time.Now().UnixMilli()
+	shift := in.KeysDown[platform.KeyLeftShift] || in.KeysDown[platform.KeyRightShift]
+	key := false
+	if k, r, fire := h.sc.editRep.step(in, now); fire {
+		key = applyEditKey(sl, k, r, shift)
+	}
+	if !key && ok {
+		sl.EditMouse(int(x), int(y), in.MousePressed[platform.MouseLeft], in.MouseDown[platform.MouseLeft], now)
+	}
+	sl.Tick(now)
+}
+
+// applyEditKey is the 0x62DD10 key handling of one key (new or repeated):
+// a printable character is inserted, Backspace / Delete erase, the caret
+// keys move (Shift extends the selection). False: the key does nothing in
+// the box.
+func applyEditKey(sl *ui.SaveLoadModel, k platform.Key, r rune, shift bool) bool {
+	switch {
+	case r != 0:
+		sl.TypeRune(r)
+	case k == platform.KeyBackspace:
+		sl.Backspace()
+	case k == platform.KeyDelete:
+		sl.DeleteKey()
+	case k == platform.KeyLeft:
+		sl.MoveCaret(ui.EditLeft, shift)
+	case k == platform.KeyRight:
+		sl.MoveCaret(ui.EditRight, shift)
+	case k == platform.KeyHome:
+		sl.MoveCaret(ui.EditHome, shift)
+	case k == platform.KeyEnd:
+		sl.MoveCaret(ui.EditEnd, shift)
+	default:
+		return false
+	}
+	return true
+}
+
+// Key repeat of the input object (ctor 0x5922D0): delay +0x65A = 500 ms,
+// period +0x65E = 100 ms.
+const (
+	editRepeatDelay  = 500
+	editRepeatPeriod = 100
+)
+
+// editRepeat is the held-key state the edit box reads: the input object's
+// held key +0x701 and its character +0x705, set by every key-down message
+// and cleared by every key-up (0x5932E0 cases 2 and 6), the press time
+// +0x709, and the box's repeat counter +0x8F (0x62DD10).
+type editRepeat struct {
+	key   platform.Key
+	r     rune
+	held  bool
+	since int64
+	n     int
+	prev  map[platform.Key]bool
+}
+
+// editHeldCount is 0x595FB0: 0 with no held key, 1 for the first
+// editRepeatDelay ms, then one more per editRepeatPeriod ms (timeGetTime).
+func editHeldCount(held bool, elapsed int64) int {
+	switch {
+	case !held:
+		return 0
+	case elapsed < editRepeatDelay:
+		return 1
+	}
+	return int((elapsed-editRepeatDelay)/editRepeatPeriod) + 2
+}
+
+// step returns the key the box handles this frame: a key pressed now (the
+// counter restarts at 1), else the held key once more when 0x595FB0's count
+// passed the counter (at most one repeat per frame, as 0x62DD10 adds 1).
+func (e *editRepeat) step(in platform.InputSnapshot, now int64) (platform.Key, rune, bool) {
+	for k := range e.prev { // any key-up clears the held key (case 6)
+		if !in.KeysDown[k] {
+			e.held = false
+			break
+		}
+	}
+	e.prev = maps.Clone(in.KeysDown)
+	if k, r, ok := editKeyPressed(in); ok {
+		e.key, e.r, e.held, e.since, e.n = k, r, true, now, 1
+		return k, r, true
+	}
+	if len(in.KeysPressed) > 0 { // a key the box ignores is held now (case 2)
+		e.held, e.since, e.n = true, now, 1
+		e.key, e.r = 0, 0
+		return 0, 0, false
+	}
+	if e.key != 0 && editHeldCount(e.held, now-e.since) > e.n {
+		e.n++
+		return e.key, e.r, true
+	}
+	return 0, 0, false
+}
+
+// editKeyPressed is the key pressed this frame that the box handles: a
+// character (typedRune) or an edit key.
+func editKeyPressed(in platform.InputSnapshot) (platform.Key, rune, bool) {
+	if r, ok := typedRune(in); ok {
+		lr := r
+		if lr >= 'A' && lr <= 'Z' {
+			lr += 'a' - 'A'
+		}
+		switch {
+		case lr >= 'a' && lr <= 'z':
+			return platform.KeyA + platform.Key(lr-'a'), r, true
+		case lr >= '0' && lr <= '9':
+			return platform.Key0 + platform.Key(lr-'0'), r, true
+		}
+		return platform.KeySpace, r, true
+	}
+	for _, k := range [...]platform.Key{platform.KeyBackspace, platform.KeyDelete, platform.KeyLeft,
+		platform.KeyRight, platform.KeyHome, platform.KeyEnd} {
+		if in.IsKeyPressed(k) {
+			return k, 0, true
+		}
+	}
+	return 0, 0, false
 }
 
 func (h *hudRuntime) menuResult(r ui.MenuResult) {
@@ -1074,7 +1257,7 @@ func (h *hudRuntime) rtsModel(ps *playSession) *ui.RTSModel {
 		m.Attack = h.attackClass(ps)
 	case u == nil:
 		if ps.rtsPick.OnMap && len(ps.rts.Selection()) > 0 {
-			m.Order = ui.OrderMove
+			m.Order = ps.rtsGroundCursor(ps.rtsPick.Ground)
 		}
 	case u.Friendly:
 		m.Order = ui.OrderNone

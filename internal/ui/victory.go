@@ -123,7 +123,6 @@ func (l *DrawList) StretchTint(layer int, table, name string, x, y, w, h int, c 
 
 // DebriefModel is the statistics page.
 type DebriefModel struct {
-	Shift     int
 	Title     string
 	HeroName  string // fancybar caption: the hero's name, upper-cased
 	TimeText  string // formatted mission time
@@ -242,27 +241,26 @@ const (
 
 // DebriefButtons: only BACK (the shared bottom row).
 func DebriefButtons(a Assets, m *DebriefModel) []Button {
-	return []Button{{ID: BriefBack, Rect: Rect{briefBackX, briefBarBottomY + m.Shift, 100, briefTabH}, Label: a.String("OBJMENU", 9)}}
+	return []Button{{ID: BriefBack, Rect: Rect{briefBackX, briefBarBottomY, 100, briefTabH}, Label: a.String("OBJMENU", 9)}}
 }
 
 // BuildDebrief draws the debrief statistics.
 func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 	out := &DrawList{}
-	sh := m.Shift
-	out.Sprite(7, TableCommon2, "longbar", 0, briefBarTopY+sh)
-	out.Sprite(7, TableCommon2, "longbar", 0, briefBarBottomY+sh)
+	out.Sprite(7, TableCommon2, "longbar", 0, briefBarTopY)
+	out.Sprite(7, TableCommon2, "longbar", 0, briefBarBottomY)
 	title := m.Title
 	if title == "" {
 		title = a.String("OBJMENU", 14)
 	}
-	out.BoxText(7, FontScreenLabel, title, briefTitleX, briefTitleY+sh, briefTitleX+briefTitleW-1, briefTitleY+sh+briefTitleH-1, White)
+	out.BoxText(7, FontScreenLabel, title, briefTitleX, briefTitleY, briefTitleX+briefTitleW-1, briefTitleY+briefTitleH-1, White)
 	// Header bar (528,164)-(816,204): the debrief caption.
-	out.Sprite(7, TableDebrief, "fancybar", 528, 164+sh)
+	out.Sprite(7, TableDebrief, "fancybar", 528, 164)
 	hero := m.HeroName
 	if hero == "" {
 		hero = a.String("OBJMENU", 16)
 	}
-	out.BoxText(7, FontScreenBoldBlack, strings.ToUpper(hero), 528, 164+sh, 816, 204+sh, color.NRGBA{0, 0, 0, 255})
+	out.BoxText(7, FontScreenBoldBlack, strings.ToUpper(hero), 528, 164, 816, 204, color.NRGBA{0, 0, 0, 255})
 
 	rows := [3]struct {
 		label int
@@ -276,26 +274,26 @@ func BuildDebrief(a Assets, l Layout, m *DebriefModel) *DrawList {
 		if i == 2 && m.SideTotal == 0 { // the third bar exists only with side goals
 			continue
 		}
-		y := debRowY0 + debRowStep*i + sh
+		y := debRowY0 + debRowStep*i
 		out.Sprite(7, TableDebrief, "largebar", debBarX, y)
 		out.BoxText(7, FontScreenBoldBlack, a.String("OBJMENU", r.label), debBarX, y+2, debBarX+debBarW-1, y+14, color.NRGBA{0, 0, 0, 255})
 		out.BoxText(7, FontDebriefNumber, r.value, debBarX, y+13, debBarX+debBarW-1, y+30, White)
 	}
-	out.Sprite(7, TableDebrief, "goldbar", 488, 327+sh)
+	out.Sprite(7, TableDebrief, "goldbar", 488, 327)
 	small := [3]struct {
 		y     int
 		label int
 		n     int
 	}{{336, 41, m.UnitsSlain}, {368, 42, m.Surviving}, {400, 43, m.Deceased}}
 	for _, r := range small {
-		out.Sprite(7, TableDebrief, "smallbar", 484, r.y+sh)
-		out.Sprite(7, TableDebrief, "small_a", 488, r.y+12+sh)
-		out.TextBox(7, FontScreenBoldBlack, a.String("OBJMENU", r.label), 504, r.y+sh+9, 340, AlignLeft, color.NRGBA{0, 0, 0, 255})
-		out.Num(7, FontDebriefNumber, strconv.Itoa(r.n), 854, r.y+2+sh, White)
+		out.Sprite(7, TableDebrief, "smallbar", 484, r.y)
+		out.Sprite(7, TableDebrief, "small_a", 488, r.y+12)
+		out.TextBox(7, FontScreenBoldBlack, a.String("OBJMENU", r.label), 504, r.y+9, 340, AlignLeft, color.NRGBA{0, 0, 0, 255})
+		out.Num(7, FontDebriefNumber, strconv.Itoa(r.n), 854, r.y+2, White)
 	}
-	out.Sprite(7, TableDebrief, "goldbar", 488, 436+sh)
-	out.TextBox(7, FontScreenBold14, a.String("OBJMENU", 38), 568, 468+sh, 100, AlignLeft, color.NRGBA{0, 0, 0, 255})
-	out.Sprite(7, TableDebrief, gradeSprites[max(0, min(5, m.Grade))], 672, 448+sh)
+	out.Sprite(7, TableDebrief, "goldbar", 488, 436)
+	out.TextBox(7, FontScreenBold14, a.String("OBJMENU", 38), 568, 468, 100, AlignLeft, color.NRGBA{0, 0, 0, 255})
+	out.Sprite(7, TableDebrief, gradeSprites[max(0, min(5, m.Grade))], 672, 448)
 	for _, b := range DebriefButtons(a, m) {
 		mbutton(out, 7, b, stateOf(b.ID, m.Hover, m.Pressed))
 	}

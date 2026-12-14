@@ -20,6 +20,38 @@ func ParticleMaterial(src, dst uint32) Material {
 	return Material{RS: CustomRS(src, dst), Combine: 0x20000, Layer: PassTransparent}
 }
 
+// ParticleModelMaterial is the material 0x681070 writes into every
+// material of a model particle (IsSmo) actor: RS src | 0x10000 | dst << 4,
+// combine seq +0x12C | 0x20000 | seq +0x130, pass key 2; the flags word is
+// left as loaded. Both sequence words are the ColorOp / AlphaOp keys, zeroed
+// by the sequence constructor 0x67EF90 and set by no shipped script (the
+// port's parser has no such keys), so the combine is 0x20000: colour and
+// alpha MOD(TEX, DIFF).
+func ParticleModelMaterial(src, dst uint8) Material {
+	return Material{RS: CustomRS(uint32(src), uint32(dst)), Combine: CombineAlphaTexture, Layer: PassTransparent}
+}
+
+// ApplyParticleModel writes the model-particle material and the particle
+// colour rgba (the actor colour 0x5E95B0) onto the planes of one particle
+// model. The custom RS draws unlit, without alpha test and blended with
+// (src, dst); the combine word goes onto the plane (RenderPlane.Combine), so
+// the standard shader takes its stage-0 operations from it: 0x20000 is
+// colour and alpha MOD(TEX, DIFF).
+func ApplyParticleModel(planes []RenderPlane, src, dst uint8, rgba [4]uint8) {
+	m := ParticleModelMaterial(src, dst)
+	st, _ := DecodeRS(m.RS)
+	col := [4]float32{float32(rgba[0]) / 255, float32(rgba[1]) / 255, float32(rgba[2]) / 255, float32(rgba[3]) / 255}
+	for i := range planes {
+		p := &planes[i]
+		p.Diffuse = col
+		p.Transparent = m.Layer == PassTransparent
+		p.Unlit = !st.Lighting
+		p.AlphaTest = st.AlphaTest
+		p.Blend = [2]uint8{src, dst}
+		p.Combine = m.Combine
+	}
+}
+
 // ParticleAdditive, ParticleAlpha, ParticleDestAlpha are the three shipped
 // pairs (RS 0x10025, 0x10065, 0x10075).
 func ParticleAdditive() Material  { return ParticleMaterial(5, 2) }

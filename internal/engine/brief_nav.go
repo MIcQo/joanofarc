@@ -11,16 +11,21 @@ import (
 // the hub (page 0) opens the sub pages; Esc or BACK on a sub page returns to
 // the hub (0x721A60(0)), on the hub it closes the menu. Implemented pages:
 // 1 / 2 / 5 (background, objectives, battleground: the BriefModel tabs), 8
-// (strategic command) and 9 (siege weapons: the shell with 2D VIEW / HELP and
-// the help popup; the six unit rows are not ported [PORT]). Townships (3) and
-// commanders (4) have no Go page, their hub rows do nothing.
+// (strategic command) and 9 (siege weapons: the shell with HELP and the help
+// popup, the six unit rows, the stat panel and the 3-D preview,
+// brief_siege.go). Townships (3) and commanders (4) have no Go page, their
+// hub rows do nothing.
 type briefNav struct {
 	page  int // 0 hub, else the page number
 	hub   *ui.BriefHubModel
 	strat *ui.StrategicModel
 	siege *ui.BriefModel
-	popup *ui.Popup // a help popup (siege page; workshop via openHelpPopup)
-	text  string
+	// siegeRows and siegeView are page 9's rows / panel model and its
+	// preview actor (brief_siege.go).
+	siegeRows *ui.SiegeModel
+	siegeView *siegePreview
+	popup     *ui.Popup // a help popup (siege page; workshop via openHelpPopup)
+	text      string
 }
 
 // desFile reads a DES\ text file as latin-1; "" when it is missing.
@@ -46,7 +51,7 @@ func (h *hudRuntime) openHelpPopup(p *ui.Popup) { h.sc.nav.popup = p }
 // briefOpen resets the menu to the hub when the brief page opens.
 func (h *hudRuntime) briefOpen() {
 	n := &h.sc.nav
-	*n = briefNav{hub: &ui.BriefHubModel{Shift: ui.MissionShift}}
+	*n = briefNav{hub: &ui.BriefHubModel{}} // no mode-9 shift in the objective menu
 }
 
 // strategicKeys are the bound key names an entry substitutes: entry 0 action
@@ -63,16 +68,17 @@ func (h *hudRuntime) strategicKeys(entry int) []string {
 }
 
 // openBriefPage switches to a hub page; false when the page is not ported.
-func (h *hudRuntime) openBriefPage(page int) bool {
+func (h *hudRuntime) openBriefPage(page int, sc *missionScript) bool {
 	n, s := &h.sc.nav, &h.sc
 	switch page {
 	case 1, 2, 5:
 		s.brief.Tab = map[int]ui.BriefTab{1: ui.TabBackground, 2: ui.TabObjectives, 5: ui.TabBattleground}[page]
 	case 8:
-		n.strat = ui.NewStrategic(ui.MissionShift)
+		n.strat = ui.NewStrategic()
 	case 9:
-		n.siege = &ui.BriefModel{Shift: ui.MissionShift, Title: s.brief.Title, Tab: ui.TabBackground, HelpOnly: true, Selected: -1}
+		n.siege = &ui.BriefModel{Title: s.brief.Title, Tab: ui.TabBackground, HelpOnly: true, Selected: -1}
 		n.siege.Title = h.assets.String("OBJMENU", 63)
+		n.siegeRows, n.siegeView = ui.NewSiege(h.siegeAvail(sc)), nil // 0x73B160 -> 0x73B2E0
 	default:
 		return false
 	}
@@ -98,7 +104,7 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 			if id == ui.BriefBack {
 				return true
 			}
-			h.openBriefPage(ui.BriefHubPage(id))
+			h.openBriefPage(ui.BriefHubPage(id), sc)
 		}
 		return back
 	case 8:
@@ -113,7 +119,10 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 		}
 	case 9:
 		n.siege.Hover = id
+		n.siegeRows.Hover = id
 		switch {
+		case click && ui.SiegeRowOf(id) >= 0:
+			h.siegeSelect(sc, ui.SiegeRowOf(id))
 		case click && id == ui.BriefHelp:
 			h.openHelpPopup(ui.SiegeHelpPopup(h.assets, h.desFile(ui.SiegeHelpFile)))
 		case click && id == ui.BriefBack:
@@ -126,6 +135,9 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 		}
 	}
 	if back {
+		if n.page == 9 {
+			n.siegeRows, n.siegeView = nil, nil // 0x73B1C0 drops the preview
+		}
 		n.page = 0 // 0x721A60(0)
 	}
 	return false
@@ -142,7 +154,7 @@ func (h *hudRuntime) briefButtons() []ui.Button {
 	case n.page == 8:
 		return ui.StrategicButtons(h.assets, n.strat)
 	case n.page == 9:
-		return ui.BriefButtons(h.assets, n.siege)
+		return append(ui.BriefButtons(h.assets, n.siege), ui.SiegeButtons(h.assets, n.siegeRows)...)
 	}
 	return ui.BriefButtons(h.assets, s.brief)
 }
@@ -160,6 +172,10 @@ func (h *hudRuntime) briefDraw() {
 		h.renderer.Draw(ui.BuildStrategic(h.assets, ui.Default, n.strat))
 	case 9:
 		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, n.siege))
+		h.renderer.Draw(ui.BuildSiege(h.assets, n.siegeRows))
+		if p := n.siegeView; p != nil {
+			h.addSubView(p.subView()) // camera +0x179, drawn under the popup too
+		}
 	default:
 		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.brief))
 	}

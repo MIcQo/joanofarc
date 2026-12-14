@@ -12,7 +12,6 @@ import (
 func testBrief() *BriefModel {
 	return &BriefModel{
 		Title:      "The Arrival",
-		Shift:      MissionShift,
 		Background: "Joan arrives at Chinon and must reach Orleans with the Duke's letter.",
 		Objectives: []Objective{
 			{Text: "Reach Orleans", Kind: ObjMain, State: ObjDone},
@@ -47,7 +46,7 @@ func TestRealBrief(t *testing.T) {
 	l = BuildBrief(a, Default, m)
 	checkResolved(t, a, l)
 	rs := l.String()
-	for _, want := range []string{"REWARDS:", "goldbar @616,474", "reward_b @602,482", "goldicon @614,486", "reward_b @602,534", "expicon @606,544", `"500"`, `"1000"`} {
+	for _, want := range []string{"REWARDS:", "goldbar @616,522", "reward_b @602,530", "goldicon @614,534", "reward_b @602,582", "expicon @606,592", `"500"`, `"1000"`} {
 		if !strings.Contains(rs, want) {
 			t.Errorf("rewards panel lacks %q:\n%s", want, rs)
 		}
@@ -57,10 +56,10 @@ func TestRealBrief(t *testing.T) {
 		t.Error("paid reward reads (rewarded)")
 	}
 	m.Hover = ""
-	// The in-mission layout is the menu layout moved up 48 px [C h5 1.1].
-	m.Shift = 0
-	if s := BuildBrief(a, Default, m).String(); !strings.Contains(s, "COMMELE2/longbar @0,664") {
-		t.Fatalf("main-menu layout:\n%s", s)
+	// No mode-9 shift: the bottom bar sits at 0x298 = 664 (0x721A60), the
+	// frame SCR_FHBG at its absolute place [C, FACTS ui partials].
+	if s := BuildBrief(a, Default, m).String(); !strings.Contains(s, "COMMELE2/longbar @0,664") || strings.Contains(s, "@0,616") {
+		t.Fatalf("absolute layout:\n%s", s)
 	}
 }
 
@@ -68,7 +67,7 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 	a := realAssets(t)
 	m := testBrief()
 	bs := BriefButtons(a, m)
-	if id, ok := HitButton(bs, 470, 664-48+5); !ok || id != BriefBack {
+	if id, ok := HitButton(bs, 470, 664+5); !ok || id != BriefBack {
 		t.Fatalf("BACK hit: %q %v", id, ok)
 	}
 	for _, b := range bs {
@@ -77,8 +76,8 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 		}
 	}
 	// Debrief shell: RESTART / LOAD / NEXT at 162 / 412 / 662, 200x30, no BACK.
-	db := BriefButtons(a, &BriefModel{Debrief: true, Shift: MissionShift})
-	if len(db) != 3 || db[0].Rect != (Rect{162, 664 - 48, 200, 30}) || db[1].Rect.X != 412 || db[2].Rect.X != 662 {
+	db := BriefButtons(a, &BriefModel{Debrief: true})
+	if len(db) != 3 || db[0].Rect != (Rect{162, 664, 200, 30}) || db[1].Rect.X != 412 || db[2].Rect.X != 662 {
 		t.Fatalf("debrief buttons %+v", db)
 	}
 	// Page 5 (battleground): 2D VIEW at 387, BACK moved to 537, no HELP; page 9
@@ -93,15 +92,15 @@ func TestBriefButtonsAndClicks(t *testing.T) {
 		sg[1].ID != BriefHelp || sg[1].Rect != (Rect{537, 664, 100, 30}) {
 		t.Fatalf("page 9 buttons %+v", sg)
 	}
-	if id, ok := HitButton(bs, 100, 220-48+40+5); !ok || id != "row1" {
+	if id, ok := HitButton(bs, 100, 220+40+5); !ok || id != "row1" {
 		t.Fatalf("row hit: %q", id)
 	}
 	for _, b := range bs { // BACK must not overlap any other button [i26]
-		if b.ID != BriefBack && b.Rect.X < 462+100 && 462 < b.Rect.X+b.Rect.W && b.Rect.Y < 664-48+30 && 664-48 < b.Rect.Y+b.Rect.H {
+		if b.ID != BriefBack && b.Rect.X < 462+100 && 462 < b.Rect.X+b.Rect.W && b.Rect.Y < 664+30 && 664 < b.Rect.Y+b.Rect.H {
 			t.Fatalf("%s overlaps BACK", b.ID)
 		}
 	}
-	if id, ok := HitButton(bs, 500, 664-48+5); !ok || id != BriefBack {
+	if id, ok := HitButton(bs, 500, 664+5); !ok || id != BriefBack {
 		t.Fatalf("BACK hit at 462..561: %q %v", id, ok)
 	}
 	if ClickBrief(m, "row2"); m.Selected != 2 {
@@ -167,7 +166,7 @@ func TestVictoryStagesAndLayout(t *testing.T) {
 
 func TestRealDebrief(t *testing.T) {
 	a := realAssets(t)
-	m := &DebriefModel{Shift: MissionShift, HeroName: "Joan of Arc", TimeText: FormatMissionTime(754000), Slain: 37, SideDone: 1, SideTotal: 2,
+	m := &DebriefModel{HeroName: "Joan of Arc", TimeText: FormatMissionTime(754000), Slain: 37, SideDone: 1, SideTotal: 2,
 		UnitsSlain: 12, Surviving: 9, Deceased: 3,
 		Grade: DebriefGrade(GradeInput{Mission: 1, MissionMs: 754000, Kills: 90, EnemyTotal: 100, SideDone: 2, SideTotal: 2, Level: 5, XP: 1, XPPrev: 0, XPNext: 1})}
 	l := BuildDebrief(a, Default, m)

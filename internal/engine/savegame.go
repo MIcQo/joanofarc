@@ -841,6 +841,7 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	}
 	loaded.Difficulty = m.ents.Difficulty
 	*m.ents = *loaded
+	m.floorAfterLoad()
 	if s.throwsIn != nil {
 		s.throwsIn(m.ents) // section 12 records become the live shots (shot_slots.go)
 	}

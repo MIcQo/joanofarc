@@ -102,8 +102,9 @@ type Library struct {
 	Effects []resources.AM2Effect
 	// Materials are the per-material colour/alpha key tracks (Q3.3), played
 	// by the skinned pose evaluator 0x5B5E40 (MaterialColours, i65 3). Only
-	// watersplash and Joan_AAAA carry them; the port does not animate those
-	// item models yet, so the unit draw is the only consumer.
+	// watersplash and Joan_AAAA carry them, and nothing in the original
+	// loads those two item models (FACTS render partials), so the unit draw
+	// (missionPreview.culledPlanes) is the only consumer.
 	Materials []resources.AM2Material
 	byClip    map[string]int
 	// local are the parent-space runtime keys (rebase.go); nil while the

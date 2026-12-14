@@ -94,6 +94,11 @@ type RenderPlane struct {
 	// alpha blend of a transparent plane (custom-blend RS 0x1000N, e.g. the
 	// particle quads of 0x67FAF0); zero keeps the default.
 	Blend [2]uint8
+	// Combine is the material combine word (+0x34) when a draw path sets
+	// one; a simple 0x1xxxx / 0x2xxxx word selects the stage-0 colour and
+	// alpha operations (SimpleCombineCodes), anything else (0 included)
+	// draws MOD(TEX, DIFF) for both.
+	Combine uint32
 	// Unlit draws with light 0 (the RS light bit off): no sun, ambient or
 	// point light term.
 	Unlit bool
@@ -200,6 +205,7 @@ type FrameStats struct {
 	PlanesCulled      int // static sector planes skipped by their Cull sphere
 	ShadowVolumeDraws int
 	OrderedDraws      int
+	SubViewDraws      int
 	UI2DDraws         int
 	WaterReflected    bool
 }
@@ -236,6 +242,9 @@ type Scene struct {
 	AntiPortals []resources.AntiPortal
 	Ordered     []RenderPlane
 	PointLights []PointLight
+	// SubViews are the extra menu cameras of the frame (subview.go), drawn
+	// after the world and before the 2D UI. The caller replaces the slice.
+	SubViews []SubView
 
 	// Actors are the skinned/dynamic actor planes of the current frame (doc
 	// 06 §3: "render actors → update bones / update skins"), drawn after the
@@ -567,6 +576,14 @@ func (s *Scene) renderToTarget(
 		s.Ordered = s.Ordered[:0]
 	}
 
+	// Extra cameras (objective menu previews) before the UI.
+	if includeUI && len(s.SubViews) > 0 {
+		stats.PassOrder = append(stats.PassOrder, "sub_views")
+		if err := s.renderSubViews(winW, winH, r, &stats); err != nil {
+			return stats, err
+		}
+	}
+
 	// Pass 8: 2D UI batcher on 1024x768 virtual canvas (doc 06 §3, §8).
 	stats.PassOrder = append(stats.PassOrder, "ui_2d")
 	if includeUI && s.UI2D != nil {
@@ -819,6 +836,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 		VertexColor: p.Type == PlaneBillboard || p.Type == PlaneParticles,
 		Unlit:       p.Unlit,
 	}
+	key.ColorOp, key.AlphaOp = combineKey(p.Combine)
 	prog, err := s.Shaders.Get(key)
 	if err != nil {
 		return err

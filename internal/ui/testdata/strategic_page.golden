@@ -1,20 +1,20 @@
-sprite L2 COMMELE2/longbar @0,84
-sprite L2 COMMELE2/longbar @0,616
-sprite L2 OBJMENU/txt_fv @25,136
-text L2 "Switching between Action and RTS modes" font=Goudy12 Bold Black @23,172 box=360 align=1 vbox=40
-rect L2 @23,212 360x40 rgba=200,170,80,70
-text L2 "Controlling the camera" font=Goudy12 Bold Black @23,212 box=360 align=1 vbox=40
-text L2 "Commanders and pre-assigned keys" font=Goudy12 Bold Black @23,252 box=360 align=1 vbox=40
-text L2 "Selecting units" font=Goudy12 Bold Black @23,292 box=360 align=1 vbox=40
-text L2 "Mobilizing selected groups of units" font=Goudy12 Bold Black @23,332 box=360 align=1 vbox=40
-text L2 "Defining, activating and selecting groups" font=Goudy12 Bold Black @23,372 box=360 align=1 vbox=40
-text L2 "Attacking enemies in RTS mode" font=Goudy12 Bold Black @23,412 box=360 align=1 vbox=40
-text L2 "Ordering commanders and units to hold and resume" font=Goudy12 Bold Black @23,452 box=360 align=1 vbox=40
-text L2 "Using the barracks to recruit additional units" font=Goudy12 Bold Black @23,492 box=360 align=1 vbox=40
-text L2 "Manning and operating siege weapons" font=Goudy12 Bold Black @23,532 box=360 align=1 vbox=40
-sprite L2 COMMELE2/aw_d_ot @169,572
-sprite L2 COMMELE/mbut_ot @462,616
-text L2 "BACK" font=Goudy12(18) black @462,616 box=100 align=1 vbox=30
+sprite L2 COMMELE2/longbar @0,132
+sprite L2 COMMELE2/longbar @0,664
+sprite L2 OBJMENU/txt_fv @25,184
+text L2 "Switching between Action and RTS modes" font=Goudy12 Bold Black @23,220 box=360 align=1 vbox=40
+rect L2 @23,260 360x40 rgba=200,170,80,70
+text L2 "Controlling the camera" font=Goudy12 Bold Black @23,260 box=360 align=1 vbox=40
+text L2 "Commanders and pre-assigned keys" font=Goudy12 Bold Black @23,300 box=360 align=1 vbox=40
+text L2 "Selecting units" font=Goudy12 Bold Black @23,340 box=360 align=1 vbox=40
+text L2 "Mobilizing selected groups of units" font=Goudy12 Bold Black @23,380 box=360 align=1 vbox=40
+text L2 "Defining, activating and selecting groups" font=Goudy12 Bold Black @23,420 box=360 align=1 vbox=40
+text L2 "Attacking enemies in RTS mode" font=Goudy12 Bold Black @23,460 box=360 align=1 vbox=40
+text L2 "Ordering commanders and units to hold and resume" font=Goudy12 Bold Black @23,500 box=360 align=1 vbox=40
+text L2 "Using the barracks to recruit additional units" font=Goudy12 Bold Black @23,540 box=360 align=1 vbox=40
+text L2 "Manning and operating siege weapons" font=Goudy12 Bold Black @23,580 box=360 align=1 vbox=40
+sprite L2 COMMELE2/aw_d_ot @169,620
+sprite L2 COMMELE/mbut_ot @462,664
+text L2 "BACK" font=Goudy12(18) black @462,664 box=100 align=1 vbox=30
 sprite L3 GPOPUP/frame_tl @388,184 crop 48x48 dst 48x48
 sprite L3 GPOPUP/frame_t @436,184 crop 515x48 dst 515x48
 sprite L3 GPOPUP/frame_tr @951,184 crop 48x48 dst 48x48

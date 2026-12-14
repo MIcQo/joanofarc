@@ -369,7 +369,8 @@ func dialogBody(s string) string {
 // typewriter and the message-log feed.
 func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.sms.Advance(int(realDtMs))
-	h.econAdvance(realDtMs) // facility / armory slides run on the real clock (the world is paused)
+	h.siegeAdvance(realDtMs) // 0x721270 -> 0x73B040
+	h.econAdvance(realDtMs)  // facility / armory slides run on the real clock (the world is paused)
 	h.critFire(h.ps)
 	h.pickupNotices(h.ps) // food refusal MESSAGE 3 (ground_pickup.go)
 	h.hireNotices(h.ps)   // bribe gold refusal MESSAGE 2 (attention_hooks.go)
@@ -480,9 +481,22 @@ func (h *hudRuntime) portrait(sc *missionScript, d gscript.Dialog) string {
 	if !ok {
 		return ""
 	}
-	// The ALENCON/LAHIRE/JEAN portraits follow the named hero's own armour item
-	// code LV1..3 (0x639B40, i10 Q5); the equipped set is not read, so LV1.
-	return ui.PortraitFor(unitCode(sc, u), 1)
+	return ui.PortraitFor(unitCode(sc, u), sc.heroArmour)
+}
+
+// heroArmour is the hero lookup of 0x639B40: the type id by name (0x5270B0),
+// the highest live recno of that type (0x51FD50) and its armour item code
+// (+0x15F -> item +0x10).
+func (m *missionScript) heroArmour(hero string) (string, bool) {
+	rec := m.highestUnitOfType(hero)
+	if rec == 0 {
+		return "", false
+	}
+	if m.items == nil {
+		return "", true
+	}
+	t, _ := m.utypes.ByCode(hero)
+	return armourCode(m.ents, m.items)(rec, t), true
 }
 
 // input handles one frame's polled input. It returns true when the UI took the
@@ -633,6 +647,9 @@ func (h *hudRuntime) logInput(in platform.InputSnapshot, click bool) {
 // draw queues the UI into the scene's UI batch for this frame: HUD (hidden in
 // cut scenes), dialog box, the open page or modal, then the cut-scene wipe on top.
 func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
+	if sv := h.subViews(); sv != nil {
+		*sv = (*sv)[:0] // the menu cameras are queued again by this frame's pages
+	}
 	var ws *gscript.WorldState
 	if sc != nil {
 		ws = sc.State()
@@ -724,4 +741,19 @@ func cutMoveMs(fsys *vfs.FS) int {
 		}
 	}
 	return gscript.DefaultCutMoveMs
+}
+
+// subViews is the stage scene's extra camera list (nil without a stage).
+func (h *hudRuntime) subViews() *[]rendering.SubView {
+	if h.e == nil || h.e.preview == nil || h.e.preview.stage == nil || h.e.preview.stage.Scene == nil {
+		return nil
+	}
+	return &h.e.preview.stage.Scene.SubViews
+}
+
+// addSubView queues a menu camera for this frame.
+func (h *hudRuntime) addSubView(v rendering.SubView) {
+	if sv := h.subViews(); sv != nil {
+		*sv = append(*sv, v)
+	}
 }

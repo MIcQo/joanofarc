@@ -1,18 +1,18 @@
-sprite L2 COMMELE2/longbar @0,84
-sprite L2 COMMELE2/longbar @0,616
-sprite L2 COMMELE2/cs_ot @256,162
-text L2 "Background" font=Goudy14(22) white @256,162 box=512 align=1 vbox=48
-sprite L2 COMMELE2/cs_ot @256,225
-text L2 "Objectives" font=Goudy14(22) white @256,225 box=512 align=1 vbox=48
-sprite L2 COMMELE2/cs_ov @256,288
-text L2 "Townships" font=Goudy14(22) white @256,288 box=512 align=1 vbox=48
-sprite L2 COMMELE2/cs_ot @256,351
-text L2 "Commanders" font=Goudy14(22) white @256,351 box=512 align=1 vbox=48
-sprite L2 COMMELE2/cs_ot @256,414
-text L2 "Battleground" font=Goudy14(22) white @256,414 box=512 align=1 vbox=48
-sprite L2 COMMELE2/cs_ot @256,477
-text L2 "Strategic Command" font=Goudy14(22) white @256,477 box=512 align=1 vbox=48
-sprite L2 COMMELE2/cs_ot @256,540
-text L2 "Siege Weapon" font=Goudy14(22) white @256,540 box=512 align=1 vbox=48
-sprite L2 COMMELE/mbut_ot @462,616
-text L2 "BACK" font=Goudy12(18) black @462,616 box=100 align=1 vbox=30
+sprite L2 COMMELE2/longbar @0,132
+sprite L2 COMMELE2/longbar @0,664
+sprite L2 COMMELE2/cs_ot @256,210
+text L2 "Background" font=Goudy14(22) white @256,210 box=512 align=1 vbox=48
+sprite L2 COMMELE2/cs_ot @256,273
+text L2 "Objectives" font=Goudy14(22) white @256,273 box=512 align=1 vbox=48
+sprite L2 COMMELE2/cs_ov @256,336
+text L2 "Townships" font=Goudy14(22) white @256,336 box=512 align=1 vbox=48
+sprite L2 COMMELE2/cs_ot @256,399
+text L2 "Commanders" font=Goudy14(22) white @256,399 box=512 align=1 vbox=48
+sprite L2 COMMELE2/cs_ot @256,462
+text L2 "Battleground" font=Goudy14(22) white @256,462 box=512 align=1 vbox=48
+sprite L2 COMMELE2/cs_ot @256,525
+text L2 "Strategic Command" font=Goudy14(22) white @256,525 box=512 align=1 vbox=48
+sprite L2 COMMELE2/cs_ot @256,588
+text L2 "Siege Weapon" font=Goudy14(22) white @256,588 box=512 align=1 vbox=48
+sprite L2 COMMELE/mbut_ot @462,664
+text L2 "BACK" font=Goudy12(18) black @462,664 box=100 align=1 vbox=30

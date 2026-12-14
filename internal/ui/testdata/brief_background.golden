@@ -1,7 +1,7 @@
-sprite L2 COMMELE2/longbar @0,84
-sprite L2 COMMELE2/longbar @0,616
-text L2 "The Arrival" font=Goudy_bold_18 @256,14 box=512 align=1 vbox=48
-sprite L2 OBJMENU/txt_fv @25,136
-text L2 "Joan arrives at Chinon and must reach Orleans with the Duke's letter." font=Goudy14(22) white @49,160 box=308 align=0 gap=2
-sprite L2 COMMELE/mbut_ot @462,616
-text L2 "BACK" font=Goudy12(18) black @462,616 box=100 align=1 vbox=30
+sprite L2 COMMELE2/longbar @0,132
+sprite L2 COMMELE2/longbar @0,664
+text L2 "The Arrival" font=Goudy_bold_18 @256,62 box=512 align=1 vbox=48
+sprite L2 OBJMENU/txt_fv @25,184
+text L2 "Joan arrives at Chinon and must reach Orleans with the Duke's letter." font=Goudy14(22) white @49,208 box=308 align=0 gap=2
+sprite L2 COMMELE/mbut_ot @462,664
+text L2 "BACK" font=Goudy12(18) black @462,664 box=100 align=1 vbox=30

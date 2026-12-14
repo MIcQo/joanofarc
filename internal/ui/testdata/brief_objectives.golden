@@ -1,21 +1,22 @@
-sprite L2 COMMELE2/longbar @0,84
-sprite L2 COMMELE2/longbar @0,616
-text L2 "The Arrival" font=Goudy_bold_18 @256,14 box=512 align=1 vbox=48
-sprite L2 OBJMENU/txt_fv @25,136
-sprite L2 OBJMENU/fancybar @103,172
-sprite L2 OBJMENU/box_c @31,169
-sprite L2 OBJMENU/box_bg @31,169
-text L2 "Reach Orleans" font=Goudy12 Bold Black @103,172 box=201 align=1 vbox=37 rgba=0,0,0,255
-sprite L2 OBJMENU/fancybar @103,212
-sprite L2 OBJMENU/box_p @31,209
-sprite L2 OBJMENU/box_bg @31,209
-text L2 "Rescue the prisoners" font=Goudy12 Bold Black @103,212 box=201 align=1 vbox=37 rgba=0,0,0,255
-sprite L2 OBJMENU/fancybar @103,252
-sprite L2 OBJMENU/box_f @31,249
-sprite L2 OBJMENU/box_bg @31,249
-text L2 "Joan must not die" font=Goudy12 Bold Black @103,252 box=201 align=1 vbox=37 rgba=0,0,0,255
-sprite L2 OBJMENU/fancybar @550,154
-text L2 "SIDE GOALS" font=Goudy_bold_18 @550,154 box=200 align=1 vbox=40
-text L2 "Rescue the prisoners" font=Goudy14(22) white @550,204 box=356 align=0 gap=2
-sprite L2 COMMELE/mbut_ot @462,616
-text L2 "BACK" font=Goudy12(18) black @462,616 box=100 align=1 vbox=30
+sprite L2 COMMELE2/longbar @0,132
+sprite L2 COMMELE2/longbar @0,664
+text L2 "The Arrival" font=Goudy_bold_18 @256,62 box=512 align=1 vbox=48
+sprite L2 OBJMENU/txt_fv @25,184
+sprite L2 OBJMENU/fancybar @103,220
+sprite L2 OBJMENU/box_c @31,217
+sprite L2 OBJMENU/box_bg @31,217
+text L2 "Reach Orleans" font=Goudy12 Bold Black @103,220 box=201 align=1 vbox=37 rgba=0,0,0,255
+sprite L2 OBJMENU/fancybar @103,260
+sprite L2 OBJMENU/box_p @31,257
+sprite L2 OBJMENU/box_bg @31,257
+text L2 "Rescue the prisoners" font=Goudy12 Bold Black @103,260 box=201 align=1 vbox=37 rgba=0,0,0,255
+sprite L2 OBJMENU/fancybar @103,300
+sprite L2 OBJMENU/box_f @31,297
+sprite L2 OBJMENU/box_bg @31,297
+text L2 "Joan must not die" font=Goudy12 Bold Black @103,300 box=201 align=1 vbox=37 rgba=0,0,0,255
+sprite L2 OBJMENU/fancybar @550,202
+text L2 "SIDE GOALS" font=Goudy_bold_18 @550,202 box=200 align=1 vbox=40
+text L2 "Rescue the prisoners" font=Goudy14(22) white @550,252 box=356 align=0 gap=2
+sprite L2 OBJMENU/SCR_FHBG @390,482
+sprite L2 COMMELE/mbut_ot @462,664
+text L2 "BACK" font=Goudy12(18) black @462,664 box=100 align=1 vbox=30
