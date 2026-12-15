@@ -285,6 +285,17 @@ func (rt *aiRuntime) shotEnd(en *aiEnt) {
 	}
 }
 
+// shotAction reports whether act is one of the 0x7C7AB0 / 0x4BD090 shot chain
+// action ids (SHTLOAD 0x30, SHTLOAD2 0x32, SHTOUT 0x33, SHTIDLE 0x36, SHTOUTH
+// 0x38, SHTIDLEH 0x39).
+func shotAction(act int) bool {
+	switch act {
+	case 0x30, 0x32, 0x33, 0x36, 0x38, 0x39:
+		return true
+	}
+	return false
+}
+
 // stepShot advances en's shot chain one tick (0x7C7AB0).
 func (rt *aiRuntime) stepShot(en *aiEnt) {
 	if en.shot.move == "" || en.act == nil || en.act.anim == nil {
@@ -293,6 +304,10 @@ func (rt *aiRuntime) stepShot(en *aiEnt) {
 	move, left, ok := rt.shotClips.shotClipState(en.act)
 	if !ok || move != en.shot.move {
 		en.shot = shotChain{} // another action replaced the clip (a hit, a fall)
+		en.attacking = false
+		if shotAction(en.action) {
+			en.action = aiActionIdle
+		}
 		return
 	}
 	switch move {

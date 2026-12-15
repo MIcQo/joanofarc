@@ -1121,9 +1121,14 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 	}
 	if en.cur != nil && en.cur.ID != h.ID && !en.queue.Has(en.cur.ID) {
 		// The running order left the queue by its deadline (Expire) while
-		// another waits: its executor's deadline end runs (0x4C1670 for 7 / 8,
-		// 0x4C17A0 for 9: the +0x3C9 clears).
+		// another waits: run its deadline end (0x4C1670 for 7 / 8, 0x4C17A0
+		// for 9) and stop any stale mover from an expired walk/approach order
+		// (0x4378A0 / 0x4C1390 / 0x4C14E0) so moveReady (0x508AB0) does not
+		// block the next order.
 		rt.orderEndBody(en, *en.cur)
+		if !isMoveOrder(en.cur.ID) {
+			rt.stopWalk(en)
+		}
 	}
 	if en.cur == nil || en.cur.ID != h.ID {
 		o := h

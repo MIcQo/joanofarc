@@ -212,7 +212,7 @@ func (rt *aiRuntime) endOrder(en *aiEnt) {
 // 9 ends through its body 0x4C17A0 in execute (orderEndBody) instead.
 func (rt *aiRuntime) expired(en *aiEnt, id int) {
 	switch id {
-	case ai.OrderJump, ai.OrderMove, ai.OrderApproachPlace,
+	case ai.OrderJump, ai.OrderMove, ai.OrderApproachEnemy, ai.OrderApproachItem, ai.OrderApproachPlace,
 		ai.OrderFollowFormation, ai.OrderFollowUnit, ai.OrderSpecialMovement:
 		if en.act == nil {
 			return
