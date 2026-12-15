@@ -57,8 +57,7 @@ func (cb *combatSim) aimAtUnit(s, t *cunit, fam int) [3]float32 {
 	if !far {
 		return tp
 	}
-	prm := cb.projs[physics.FamilyNames[fam]]
-	from := physics.LaunchPoint(prm, sp)
+	from := cb.shotOrigin(s, fam)
 	dx, dy := float64(tp[0]-from[0]), float64(tp[1]-from[1])
 	n := math.Hypot(dx, dy)
 	rad := float64(cb.heading(s)) * math.Pi / 180
@@ -115,8 +114,7 @@ func (cb *combatSim) aimAtItem(s *cunit, it *structure.Structure, fam int) [3]fl
 	if !far {
 		return tp
 	}
-	prm := cb.projs[physics.FamilyNames[fam]]
-	from := physics.LaunchPoint(prm, sp)
+	from := cb.shotOrigin(s, fam)
 	dx, dy := float64(tp[0]-from[0]), float64(tp[1]-from[1])
 	n := math.Hypot(dx, dy)
 	rad := float64(cb.heading(s)) * math.Pi / 180

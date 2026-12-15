@@ -417,12 +417,11 @@ func (ps *playSession) bowLaunch(cu *cunit) {
 	if !cb.hasBow(cu) || cb.ammoLeft(cu) <= 0 {
 		return
 	}
-	from := physics.LaunchPoint(cb.arw, cb.pos(cu))
 	d := b.dir
 	if fam := cb.shotFamily(cu); fam == physics.FamPROJ || fam == physics.FamEXPL {
 		prm := cb.projs[physics.FamilyNames[fam]]
 		if prm.TL > 0 {
-			from = physics.LaunchPoint(prm, cb.pos(cu))
+			from := cb.shotOrigin(cu, fam)
 			// Without a unit/item order, the launcher raises the aim ray
 			// before multiplying by force. It does not renormalize it.
 			d[2] = float32(float64(d[2]) + 0.1)
@@ -435,6 +434,7 @@ func (ps *playSession) bowLaunch(cu *cunit) {
 			return
 		}
 	}
+	from := physics.LaunchPoint(cb.arw, cb.pos(cu))
 	cb.launchArrow(cu, [3]float32{from[0] + d[0]*1000, from[1] + d[1]*1000, from[2] + d[2]*1000})
 }
 

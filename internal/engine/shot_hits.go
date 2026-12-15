@@ -190,6 +190,25 @@ func (cb *combatSim) shotFamily(s *cunit) int {
 	return physics.FamARW
 }
 
+// shotOrigin takes the release pose of the hand item (0x5134C6–0x513554).
+// The hero is hidden in aim mode, so sample the animator directly instead
+// of depending on the previous render frame's attachment matrix.
+func (cb *combatSim) shotOrigin(s *cunit, fam int) [3]float32 {
+	if fam == physics.FamPROJ || fam == physics.FamEXPL {
+		if ammo, ok := cb.shotAmmoItem(s); ok {
+			bone, _ := itemAttachBone(ammo.AttachBoneName)
+			actor := s.act
+			if s.hero {
+				actor = &missionActor{char: s.char, anim: s.anim, pos: cb.pos(s), heading: cb.heading(s)}
+			}
+			if p, ok := boneWorld(actor, bone); ok {
+				return p
+			}
+		}
+	}
+	return physics.LaunchPoint(cb.projs[physics.FamilyNames[fam]], cb.pos(s))
+}
+
 // launchShot fires a non-arrow family from s toward to with the family's
 // THROWI row. A family without a row (TL 0) falls back to the arrow.
 func (cb *combatSim) launchShot(s *cunit, fam int, to [3]float32) bool {
@@ -199,7 +218,7 @@ func (cb *combatSim) launchShot(s *cunit, fam int, to [3]float32) bool {
 		cb.launchArrow(s, to)
 		return true
 	}
-	from := physics.LaunchPoint(prm, cb.pos(s))
+	from := cb.shotOrigin(s, fam)
 	l := physics.Solve(name, prm, from, to)
 	cb.emitShot(s, fam, from, l)
 	return true

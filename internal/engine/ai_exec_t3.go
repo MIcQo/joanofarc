@@ -219,7 +219,7 @@ func (rt *aiRuntime) expired(en *aiEnt, id int) {
 		}
 		rt.stopWalk(en)
 		en.walking = false
-		if a := en.act; a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
+		if a := en.act; a.mover == nil && a.idle != nil && !rt.idlePlaying(a) && !rt.reactionOwnsClip(a) {
 			a.anim.Play(a.idle.Library, a.idle.Clip, clipStart(a.anim, a.idle, true, false, rt.Rand, rt.ps.isMain(a.recno)))
 		}
 		en.action = aiActionIdle

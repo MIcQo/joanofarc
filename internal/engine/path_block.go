@@ -146,8 +146,21 @@ func (rt *aiRuntime) beforeStep(a *missionActor, dtMs int) bool {
 	}
 	rt.paths.Steps++
 	if detour {
+		a.mover = nil
+		a.resumePath = false
 		st.d.PathCleared()
 		rt.detour(a, st)
+	} else if en := rt.ents[int(a.recno)]; en == nil || !rt.onTrack(en) || !rt.nodeLoaded(rt.sectorOf(en)) {
+		// 0x52DAA0 (lines 296-302): after a tried detour blocks again,
+		// 0x422F10 clears the path and resets +0x3F2 unless a track route runs.
+		a.mover = nil
+		a.resumePath = false
+		st.d.PathCleared()
+	}
+	if a.mover == nil && a.idle != nil && a.anim != nil && !rt.idlePlaying(a) && !rt.reactionOwnsClip(a) {
+		if en := rt.ents[int(a.recno)]; en != nil {
+			rt.playIdle(en)
+		}
 	}
 	return false
 }
@@ -171,10 +184,11 @@ func (rt *aiRuntime) afterStep(a *missionActor, dtMs int) {
 	}
 }
 
-// detour is 0x4F7BF0 for actor a: the side-step target must lie on the
-// navigation mesh [H: the sector test 0x523E50] and give a path; the second
-// leg then runs from its last node along the travel heading. A failed detour
-// leaves the old route in place [H: the original has cleared it].
+// detour is 0x4F7BF0 for actor a: the caller (0x52DAA0) has already cleared
+// the old path via 0x422F10, so a failed detour leaves a.mover nil for the
+// order executor to replan on the next tick. The side-step target must lie on
+// the navigation mesh and give a path; the second leg then runs from its last
+// node along the travel heading.
 func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	plan := st.d.Plan(rt.Rand, a.pos, st.travel, a.heading)
 	mp := rt.ps.mp
@@ -186,9 +200,7 @@ func (rt *aiRuntime) detour(a *missionActor, st *pathState) {
 	if nav.FindPolygon(tx, ty, plan.Target[2], 0) == nil {
 		return
 	}
-	old := a.mover
 	if !mp.orderMove(a, plan.Target) {
-		a.mover = old
 		return
 	}
 	rt.tuneMover(a)

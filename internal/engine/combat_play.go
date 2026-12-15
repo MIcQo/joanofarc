@@ -1496,6 +1496,13 @@ func (cb *combatSim) updateUnit(u *cunit, dt int) {
 		// clip alone then never saw it end, the swing and action 0x1C stuck,
 		// and later clicks were refused outside a stale combo window.
 		cb.endAttack(u.rec)
+	case u.sw != nil && !u.hero && u.anim != nil:
+		// 0x7C7AB0 returns any finished AI attack clip (0x1C, 0x1E..0x22, 0x53)
+		// to idle (0x508B90) even if the order queue was cleared mid-swing.
+		if _, _, ok := u.anim.Clip(); ok && u.anim.Finished() {
+			cb.endAttack(u.rec)
+			cb.toIdle(u)
+		}
 	}
 }
 

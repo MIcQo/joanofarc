@@ -31,10 +31,12 @@ type missionActor struct {
 	palette [][16]float32
 
 	// Stage-local position and heading; mover is set while an RTS order runs.
-	pos       [3]float32
-	heading   float32
-	mover     *physics.Mover
-	idle, run *animation.Action
+	pos        [3]float32
+	heading    float32
+	mover      *physics.Mover
+	idle, run  *animation.Action
+	pathClip   *animation.Action // requested gait, restored after a hit or fall
+	resumePath bool
 	// walkAct mirrors the unit action +0x215 that the path walker 0x52DAA0
 	// writes while the unit follows a path on foot: 0x0B run when (float)
 	// WK_DIST < path length +0x40E, else 0x0A walk, through 0x501190(act, 0,
@@ -428,6 +430,7 @@ type missionPreview struct {
 // pathHooks wraps a mover step: beforeStep reports a unit that holds (waits)
 // this step; afterStep observes the step's contact flag.
 type pathHooks interface {
+	reactionOwnsClip(*missionActor) bool
 	beforeStep(a *missionActor, dtMs int) (hold bool)
 	afterStep(a *missionActor, dtMs int)
 	// planShape is the search radius and the smoothing pair (offset,
@@ -851,6 +854,14 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		if a.mover == nil {
 			continue
 		}
+		if mp.paths != nil && mp.paths.reactionOwnsClip(a) {
+			a.resumePath = true
+			continue
+		}
+		if a.resumePath {
+			a.resumePath = false
+			mp.playPathClip(a)
+		}
 		if mp.bodyOff(a) { // +0x3B8: the body-less walk of 0x4F0B50 (body_off.go)
 			if mp.bodyOffStep(a, dtMs) {
 				a.mover = nil
@@ -1021,13 +1032,21 @@ func (mp *missionPreview) startPath(a *missionActor, pts [][3]float32, length fl
 		a.mover = nil
 		return false
 	}
-	if clip != nil {
+	a.pathClip = clip
+	a.resumePath = mp.paths != nil && mp.paths.reactionOwnsClip(a)
+	if !a.resumePath {
+		mp.playPathClip(a)
+	}
+	return true
+}
+
+func (mp *missionPreview) playPathClip(a *missionActor) {
+	if clip := a.pathClip; clip != nil {
 		a.anim.Play(clip.Library, clip.Clip, clipStart(a.anim, clip, true, false, mp.simRand, mp.main(a.recno)))
 		if mp.onAction != nil {
 			mp.onAction(a, clip)
 		}
 	}
-	return true
 }
 
 // bodyFloorOf is the body floor +0x218 of the mission actor rec when its body

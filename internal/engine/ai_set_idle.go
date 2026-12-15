@@ -59,6 +59,9 @@ func actionName(id int) string {
 // 4 / 7, clipStart) happens only then. A unit without a row for the action
 // keeps its clip; ids 1 / 4 / 7 still draw. The linked unit mirrors it (0x459970).
 func (rt *aiRuntime) startAction(en *aiEnt, id int) {
+	if rt.reactionOwnsClip(en.act) {
+		return
+	}
 	en.action = id
 	// The port keeps +0x215 in two places: a combat action (swing, reaction)
 	// on the combat unit, the rest here. The new action replaces the combat

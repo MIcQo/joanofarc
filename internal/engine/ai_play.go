@@ -893,10 +893,10 @@ func (rt *aiRuntime) tick(dtMs int) {
 		}
 		if en.cur != nil && en.cur.ID == ai.OrderBlock {
 			en.queue.ExpireKeep(rt.clock, ai.OrderBlock) // the BLOCK executor ends itself
-		} else if en.cur != nil && en.started && en.cur.ID == ai.OrderComboAttack && rt.cb.actionOf(rec) == 0x1C {
-			// A running combo owns its clip through completion. Expiring
+		} else if en.cur != nil && en.started && en.attacking && attackAction(rt.cb.actionOf(rec)) {
+			// A running swing owns its clip through completion. Expiring
 			// the executor early strands the swing and blocks approach.
-			en.queue.ExpireKeep(rt.clock, ai.OrderComboAttack)
+			en.queue.ExpireKeep(rt.clock, en.cur.ID)
 		} else if en.cur != nil && en.cur.ID == ai.OrderShoot && en.shot.move != "" {
 			en.queue.ExpireKeep(rt.clock, ai.OrderShoot) // held while the shot chain runs [H] (i57 r53)
 		} else {
@@ -952,11 +952,29 @@ func (rt *aiRuntime) idlePlaying(a *missionActor) bool {
 // when GAMEPLAY.RES is unavailable.
 const defIdle2Ch, defIdle3Ch = 0.2, 0.4
 
+// reactionOwnsClip implements the action refusal in 0x501190. The
+// executor and path planner can still run during a flinch, but a looping
+// locomotion clip must never replace the one-shot that releases combat.
+func (rt *aiRuntime) reactionOwnsClip(a *missionActor) bool {
+	if a == nil || rt.cb == nil {
+		return false
+	}
+	u := rt.cb.units[int(a.recno)]
+	if u == nil {
+		return false
+	}
+	return orderGateAction(u.action) || u.action == rules.ActionDie ||
+		(u.action >= 0x23 && u.action <= 0x28 && u.class != rules.ClassSiege)
+}
+
 // playIdle is the return-to-idle clip pick of 0x508B90 / 0x429EC0: IDLE2 /
 // IDLE3 / IDLE at 20 / 20 / 60 %. IDLE2 and IDLE3 do not loop (action ids 2
 // and 3 are in the default arm of 0x4FF9F0); tick restarts the pick when they
 // end. A unit lacking the variant row plays plain IDLE [H] (i57 r54).
 func (rt *aiRuntime) playIdle(en *aiEnt) {
+	if rt.reactionOwnsClip(en.act) {
+		return
+	}
 	a := en.act
 	act := a.idle
 	if rt.rng != nil {
@@ -1122,6 +1140,17 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 			rt.playIdle(en)
 		}
 	}
+	// These executors start an action and record that it started in
+	// the same step. A refused start during a flinch (0x23..0x28) must not
+	// overwrite the reaction clip or consume the order; set-H actions
+	// (0x40..0x42, 0x3C, 0x29, 0x4E) are gated in tick (0x4BAF80) or ended
+	// by the executors themselves when invoked directly.
+	switch o.ID {
+	case ai.OrderJump, ai.OrderMove, ai.OrderShift, ai.OrderSpecialMovement, ai.OrderBlock, ai.OrderDownAttack, ai.OrderEnergyAttack, ai.OrderRushAttack:
+		if !rt.inH(en) && rt.reactionOwnsClip(a) {
+			return
+		}
+	}
 	switch o.ID {
 	case ai.OrderShoot:
 		rt.shootOrder(en, o) // 0x4BD090 (ai_shoot.go)
@@ -1180,7 +1209,7 @@ func (rt *aiRuntime) execute(en *aiEnt) {
 			en.attacking, en.action = true, aiActionAttack
 			return
 		}
-		if a.anim.Finished() {
+		if a.anim.Finished() || (rt.cb != nil && rt.cb.get(en.rec) != nil && !attackAction(rt.cb.actionOf(en.rec))) {
 			rt.pop(en)
 		}
 	case ai.OrderBlock:
@@ -1280,7 +1309,7 @@ func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 		en.action = action
 		return
 	}
-	if a.anim.Finished() || o.Deadline < rt.clock {
+	if a.anim.Finished() || a.anim.Looping() || o.Deadline < rt.clock {
 		rt.pop(en)
 		return
 	}
@@ -1321,6 +1350,7 @@ func (rt *aiRuntime) comboChain(en *aiEnt, o *ai.Order) {
 		rt.clearOrder(en)
 		return
 	case 0x23, 0x24, 0x25, 0x26, 0x27, 0x28:
+		en.started, en.attacking, en.action = false, false, aiActionIdle
 		if o.Deadline < rt.clock {
 			rt.clearOrder(en)
 		}
@@ -1329,6 +1359,17 @@ func (rt *aiRuntime) comboChain(en *aiEnt, o *ai.Order) {
 	if en.dead {
 		rt.clearOrder(en)
 		return
+	}
+	if en.started && rt.cb != nil {
+		if cu := rt.cb.get(en.rec); cu != nil && cu.action != 0x1C {
+			// A reaction ended action 0x1C and returned to looping IDLE;
+			// match 0x4BBF20 by checking deadline or restarting step 1.
+			en.started, en.attacking, en.action = false, false, aiActionIdle
+			if o.Deadline < rt.clock {
+				rt.clearOrder(en)
+				return
+			}
+		}
 	}
 	row := func(n int) *animation.Action {
 		return clipFor(a, animation.ActionKey{Position: "STAND", Movement: "ATTACK", Combo: en.comboStr[:n]})
@@ -1629,6 +1670,7 @@ func (rt *aiRuntime) rawRand(n int) uint32 {
 func (rt *aiRuntime) stopWalk(en *aiEnt) {
 	if a := en.act; a != nil && a.mover != nil {
 		a.mover = nil
+		a.resumePath = false
 	}
 }
 
@@ -1662,8 +1704,17 @@ func (rt *aiRuntime) onTaskSet(u, task int) {
 // 0x4BB660 use interruptOrders.
 func (rt *aiRuntime) cancelOrders(rec int) {
 	if en, ok := rt.ents[rec]; ok {
+		if en.cur != nil && en.cur.ID == ai.OrderBlock && rt.cb != nil {
+			rt.cb.setGuard(rec, false)
+		}
 		en.queue.Clear()
-		en.cur, en.started = nil, false
+		en.cur, en.started, en.walking = nil, false, false
+		if en.shot.move == "" {
+			en.attacking = false
+			if !readyAction(en.action) {
+				en.action = aiActionIdle
+			}
+		}
 	}
 }
 
