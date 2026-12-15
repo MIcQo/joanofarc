@@ -763,10 +763,15 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	u.Energy = int32(atoi(r["ep"]))
 	u.MaxEnergy = u.Energy
 	// 0x51DFC0 -> 0x4F8550 allocates the equipment object of every spawned
-	// unit (+0x1C1); the inventory built-ins test it (i8). An empty header: the
-	// hero's containers come from the profile.
+	// unit (+0x1C1); when the unit type's ranking (+0x149) > 2 (0x4F88B5),
+	// 0x495B40 allocates all three containers: bag (6x8), troop (6x4), and
+	// belt (4x1).
 	if u.Equipment == nil {
-		u.Equipment = &entities.Equipment{}
+		if rankingID(r["ranking"]) > 2 {
+			u.Equipment = entities.NewHeroEquipment()
+		} else {
+			u.Equipment = &entities.Equipment{}
+		}
 		spawnEquipment(u.Equipment, h.items, r) // the type's default weapons (spawn_equipment.go)
 	}
 	// 0x4F8550 l.85: armour level +0x15D = type +0x16D, unit.res EArmorId read

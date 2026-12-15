@@ -575,7 +575,7 @@ func (ps *playSession) startStream() {
 // holds.
 func (ps *playSession) showByNode() {
 	mp := ps.mp
-	s, sc := mp.stream, mp.script
+	s := mp.stream
 	if s == nil || mp.ents == nil || mp.nodeActor == nil {
 		return
 	}
@@ -585,7 +585,7 @@ func (ps *playSession) showByNode() {
 		shown[a.recno] = a
 	}
 	mp.ents.Units.ForEachLive(func(recno int32, _ *entities.Unit) {
-		if recno == ps.recno || (sc != nil && int(recno) == sc.main) {
+		if recno == ps.recno {
 			return
 		}
 		n := s.links[recno]

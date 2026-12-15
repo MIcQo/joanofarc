@@ -486,7 +486,7 @@ func TestHoldButtonLive(t *testing.T) {
 	u, _ := sc.ents.Units.Get(ps.recno)
 	wrI32(u.Raw[:], unitOffTaskRec, 12)
 	wrI32(u.Raw[:], unitOffTaskP1, 4321)
-	r := ui.HoldButtonRect(ui.Default, 1, 0)
+	r := ui.HoldButtonRect(ui.Default, len(ps.holdSlots()), 0)
 	x, y := float32(r.X+r.W/2), float32(r.Y+r.H/2)
 	if ps.holdClick(x, y) {
 		t.Fatal("hold toggled the controlled hero outside RTS mode")

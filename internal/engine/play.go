@@ -219,7 +219,8 @@ func (e *Engine) startPlay(pv *stagePreview, opts BootOptions) (*playSession, er
 	ps := &playSession{
 		pv: pv, mp: pv.mission, hero: pv.actor, scheme: scheme, bindings: bind,
 		sampler: input.NewSampler(bind, scheme), cam: input.NewCamera(), rts: input.NewRTS(),
-		anims: map[string]*animation.Action{}, Orders: map[int]int{}, rtsAllow: true,
+		anims: map[string]*animation.Action{}, Orders: map[int]int{},
+		scenario: opts.Mission, rtsAllow: pv.mission.script == nil,
 		mm:       minimapState{zoom: 1}, // ctor 0x70E1D0 sets zoom 1
 		inputCfg: cfg, schemeFromCfg: fromCfg, padCheck: fromCfg && scheme == input.SchemeJ,
 	}
@@ -608,7 +609,7 @@ func (ps *playSession) tick(dtMs int) {
 		}
 	}
 
-	if !ps.rts.Active && ps.cam.Mode != input.CameraTrack {
+	if ps.canSwitchHeroHotkey() {
 		// SWITCH CHARACTER cycles (0x432300(0)); SWITCH TO <hero> picks a type
 		// (1..4). In RTS the hero keys select instead (0x451530).
 		if f.IsPressed(input.ActSwitchCharacter) {

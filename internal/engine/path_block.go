@@ -142,12 +142,20 @@ func (rt *aiRuntime) beforeStep(a *missionActor, dtMs int) bool {
 	expired, detour := st.d.Countdown(dtMs, rt.paths.initWC, rt.paths.maxWC)
 	if !expired {
 		rt.paths.Holds++
+		if !a.blockedIdle && a.idle != nil && a.anim != nil && !rt.idlePlaying(a) && !rt.reactionOwnsClip(a) {
+			if en := rt.ents[int(a.recno)]; en != nil {
+				rt.playIdle(en)
+				a.blockedIdle = true
+			}
+		}
 		return true
 	}
 	rt.paths.Steps++
 	if detour {
 		a.mover = nil
 		a.resumePath = false
+		a.blockedIdle = false
+		a.walkAct = 0
 		st.d.PathCleared()
 		rt.detour(a, st)
 	} else if en := rt.ents[int(a.recno)]; en == nil || !rt.onTrack(en) || !rt.nodeLoaded(rt.sectorOf(en)) {
@@ -155,6 +163,8 @@ func (rt *aiRuntime) beforeStep(a *missionActor, dtMs int) bool {
 		// 0x422F10 clears the path and resets +0x3F2 unless a track route runs.
 		a.mover = nil
 		a.resumePath = false
+		a.blockedIdle = false
+		a.walkAct = 0
 		st.d.PathCleared()
 	}
 	if a.mover == nil && a.idle != nil && a.anim != nil && !rt.idlePlaying(a) && !rt.reactionOwnsClip(a) {

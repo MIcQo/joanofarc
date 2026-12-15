@@ -23,7 +23,7 @@ import (
 // It reports whether the press switched the unit (0x6F7780 returns 1).
 func (h *hudRuntime) cardSwitch(ps *playSession, press bool) bool {
 	c := &h.card
-	if !press || c.inv.Holding() || ps == nil || ps.pv == nil || ps.mp == nil {
+	if !press || c.inv.Holding() || ps == nil || ps.mp == nil || ps.mp.ents == nil {
 		return false
 	}
 	rec, ok := ps.stripPick(c.mx, c.my)

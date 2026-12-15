@@ -31,12 +31,13 @@ type missionActor struct {
 	palette [][16]float32
 
 	// Stage-local position and heading; mover is set while an RTS order runs.
-	pos        [3]float32
-	heading    float32
-	mover      *physics.Mover
-	idle, run  *animation.Action
-	pathClip   *animation.Action // requested gait, restored after a hit or fall
-	resumePath bool
+	pos         [3]float32
+	heading     float32
+	mover       *physics.Mover
+	idle, run   *animation.Action
+	pathClip    *animation.Action // requested gait, restored after a hit or fall
+	resumePath  bool
+	blockedIdle bool // switched to IDLE while stationary on a blocked/waiting mover
 	// walkAct mirrors the unit action +0x215 that the path walker 0x52DAA0
 	// writes while the unit follows a path on foot: 0x0B run when (float)
 	// WK_DIST < path length +0x40E, else 0x0A walk, through 0x501190(act, 0,
@@ -352,6 +353,43 @@ func loadUnitWeapons(e *Engine, ss *rendering.StaticStage, items *resources.Item
 		}
 		if wm := cache.load(name); wm != nil {
 			out = append(out, unitWeapon{mesh: wm, bone: bone, slotB: key != "pweaponid", blur: it.BlurVertices, blurTex: it.BlurTexture})
+		}
+	}
+	return out
+}
+
+// loadEquipmentWeapons builds the live hand-slot weapon meshes for eq (0x50C4F0
+// / 0x50C430 -> 0x50A480): melee set (mode != 2) draws slot A (eqSlot0) and
+// slot B (eqSlot1); ranged set (mode == 2) draws the bow in slot B (eqBow).
+func loadEquipmentWeapons(e *Engine, ss *rendering.StaticStage, items *resources.ItemCatalogue, eq *entities.Equipment) []unitWeapon {
+	if e == nil || ss == nil || items == nil || eq == nil {
+		return nil
+	}
+	cache := e.weaponsFor(ss)
+	type slotSpec struct {
+		eqSlot int
+		slotB  bool
+	}
+	slots := []slotSpec{{eqSlot0, false}, {eqSlot1, true}}
+	if weaponKind(eq) == 2 {
+		slots = []slotSpec{{eqBow, true}}
+	}
+	var out []unitWeapon
+	for _, s := range slots {
+		id := slotType(eq, s.eqSlot)
+		if id <= 0 {
+			continue
+		}
+		it, ok := items.ByID(id)
+		if !ok {
+			continue
+		}
+		bone, name, ok := attachedModel(it)
+		if !ok {
+			continue
+		}
+		if wm := cache.load(name); wm != nil {
+			out = append(out, unitWeapon{mesh: wm, bone: bone, slotB: s.slotB, blur: it.BlurVertices, blurTex: it.BlurTexture})
 		}
 	}
 	return out
@@ -879,8 +917,11 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		if a.mover == nil {
 			continue
 		}
+		prev := a.pos
 		if a.mover.StepDT(ground, dtMs) {
 			a.mover = nil
+			a.blockedIdle = false
+			a.walkAct = 0
 			a.anim.Play(a.idle.Library, a.idle.Clip, clipStart(a.anim, a.idle, true, false, mp.simRand, mp.main(a.recno)))
 			if mp.onAction != nil {
 				mp.onAction(a, a.idle)
@@ -890,6 +931,18 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 		}
 		if a.mover != nil {
 			a.pos = a.mover.Pos
+			moved := a.pos[0] != prev[0] || a.pos[1] != prev[1]
+			if moved && a.blockedIdle {
+				a.blockedIdle = false
+				mp.playPathClip(a)
+			} else if !moved && a.mover.Blocked && !a.blockedIdle && a.idle != nil && a.anim != nil &&
+				(mp.paths == nil || !mp.paths.reactionOwnsClip(a)) {
+				a.blockedIdle = true
+				a.anim.Play(a.idle.Library, a.idle.Clip, clipStart(a.anim, a.idle, true, false, mp.simRand, mp.main(a.recno)))
+				if mp.onAction != nil {
+					mp.onAction(a, a.idle)
+				}
+			}
 			if mp.paths != nil {
 				mp.paths.afterStep(a, dtMs)
 			}
@@ -1033,6 +1086,7 @@ func (mp *missionPreview) startPath(a *missionActor, pts [][3]float32, length fl
 		return false
 	}
 	a.pathClip = clip
+	a.blockedIdle = false
 	a.resumePath = mp.paths != nil && mp.paths.reactionOwnsClip(a)
 	if !a.resumePath {
 		mp.playPathClip(a)

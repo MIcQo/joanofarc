@@ -407,9 +407,22 @@ func TestConsoleWorldAndKillCommands(t *testing.T) {
 			potion = id
 		}
 	}
-	before, eqBefore := ents.Items.LiveCount(), fmt.Sprintf("%v", *hero.Equipment)
+	eqSnap := func(eq *entities.Equipment) string {
+		if eq == nil {
+			return "<nil>"
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "%v", eq.Raw)
+		for _, c := range eq.Containers {
+			if c != nil {
+				fmt.Fprintf(&b, "|%v", c.Items)
+			}
+		}
+		return b.String()
+	}
+	before, eqBefore := ents.Items.LiveCount(), eqSnap(hero.Equipment)
 	e.runConsole(`unit_add_item "`+sc.items.Items[potion-1].Code+`" 1`, sc, ps)
-	if ents.Items.LiveCount() != before+1 || fmt.Sprintf("%v", *hero.Equipment) == eqBefore {
+	if ents.Items.LiveCount() != before+1 || eqSnap(hero.Equipment) == eqBefore {
 		t.Fatal("unit_add_item must make the world item and fill the hero's inventory")
 	}
 	e.runConsole(`unit_add_item "`+sc.items.Items[potion-1].Code+`" 0`, sc, ps) // level word atoi <= 0

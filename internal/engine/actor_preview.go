@@ -23,12 +23,14 @@ type actorPreview struct {
 	current int
 	loop    bool // loop the single cyclic action instead of chaining
 
-	weapon *weaponModel
+	weapon  *weaponModel
+	weaponB *weaponModel // slot B (shield or bow, 0x50C4F0 / 0x50A480)
 	// hand / handBone: the shot arrow in the hand (hero_shot_swap.go), nil
 	// when none.
-	hand       *weaponModel
-	handBone   string
-	weaponBone string
+	hand        *weaponModel
+	handBone    string
+	weaponBone  string
+	weaponBBone string
 
 	model   mgl32.Mat4
 	groundZ float32
@@ -203,6 +205,11 @@ func (ap *actorPreview) planes(out []rendering.RenderPlane) []rendering.RenderPl
 		if m, ok := animation.Attachment(ap.char.Rig, pose, ap.weaponBone); ok {
 			ap.weaponMat, ap.weaponOK = ap.model.Mul4(mgl32.Mat4(m.Mat4())), true
 			out = append(out, ap.weapon.planes("weapon", ap.weaponMat)...)
+		}
+	}
+	if ap.weaponB != nil {
+		if m, ok := animation.Attachment(ap.char.Rig, pose, ap.weaponBBone); ok {
+			out = ap.weaponB.appendPlanes(out, "weapon", ap.model.Mul4(mgl32.Mat4(m.Mat4())))
 		}
 	}
 	if ap.hand != nil {

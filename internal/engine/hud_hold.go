@@ -119,9 +119,21 @@ func (ps *playSession) teamMembersOf(rec int) []int {
 	return out
 }
 
-// holdSlots are the hero units of the strip in slot order (the strip shows
-// only the controlled hero today).
-func (ps *playSession) holdSlots() []int { return []int{int(ps.recno)} }
+// holdSlots are the hero units of the strip in slot order (0x6FF950, matching
+// hudRuntime.strip and the HUD tag list +0x125 read by 0x6FFD90 / 0x6FD670).
+func (ps *playSession) holdSlots() []int {
+	if ps.mp != nil && ps.mp.script != nil && ps.mp.script.ents != nil && ps.mp.script.utypes != nil {
+		_, recs := heroStripRecs(ps.mp.script.ents, ps.mp.script.utypes, ps.recno, nil, nil)
+		if len(recs) > 0 {
+			out := make([]int, len(recs))
+			for i, r := range recs {
+				out[i] = int(r)
+			}
+			return out
+		}
+	}
+	return []int{int(ps.recno)}
+}
 
 // holdInput is the strip button click of 0x6FD670: a left click inside slot
 // k's button rectangle toggles that hero (and its squad).

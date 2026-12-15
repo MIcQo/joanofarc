@@ -4,6 +4,8 @@ import (
 	"joanofarc/internal/format/mapmarker"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
+	"joanofarc/internal/rendering"
+	"joanofarc/internal/resources"
 )
 
 // gameHooks are the live-game services behind the six Q4.27 script built-ins
@@ -164,6 +166,25 @@ func (ps *playSession) switchHero(arg int) int {
 	return target
 }
 
+// canSwitchHeroHotkey is the 0x42E1A0 hotkey gate for actions 0x18..0x1C [C]:
+// not in RTS (ctl[4] != 4), not in bow range mode (ctl+0xAC == 0), not in a
+// cut scene or camera track, scenario > 1 or ctl+0x79 set (Mission 1 locks
+// hero switching), and either no running clip / climb action or the hero is
+// dead (0x42D690 == 0 && action not in 0x4F..0x52 || 0x42D0E0 != 0).
+func (ps *playSession) canSwitchHeroHotkey() bool {
+	if ps.rts.Active || ps.cam.Mode == input.CameraTrack || ps.cutActive() || ps.bow.phase != bowOff {
+		return false
+	}
+	if !ps.rtsAllow && ps.scenario <= 1 {
+		return false
+	}
+	if ps.heroDead() {
+		return true
+	}
+	locked := ps.cb != nil && ps.cb.heroLocked()
+	return !ps.oneShot && !ps.climbing() && !locked
+}
+
 // switchTo is the success order of 0x432300 for a resolved target (see
 // switchHero).
 func (ps *playSession) switchTo(target int) {
@@ -173,20 +194,28 @@ func (ps *playSession) switchTo(target int) {
 		ps.rebind(target)
 		return
 	}
-	swapped := ps.swapControlled(int32(target))
-	ps.rebindState(target)
-	if !swapped {
+	if !ps.swapControlled(int32(target)) {
 		return
+	}
+	ps.rebindState(target)
+	if ps.hero != nil {
+		ps.hero.hidden = false
 	}
 	ps.streamSwitchFocus(int32(target)) // 0x42F9C0: node +0x60 focus = the new unit
 	if ps.cam != nil {
 		// Step 8 runs only for ctl[4] == 3 (FPS): not in RTS, nor inside the
 		// RTS exit, where ctl[4] is still 4.
 		inRTS := ps.switchRTS || (ps.rts != nil && ps.rts.Active)
+		if !inRTS && ps.cam.Mode == input.CameraAim {
+			ps.cam.SetMode(input.CameraFollow)
+		}
 		ps.cam.Retarget(ps.pos, ps.heading, ps.scheme == input.SchemeFPS && !inRTS)
+		if ps.pv != nil {
+			ps.syncPose()
+		}
 	}
-	// 0x508B90(0, 1) on the new hero [H: a mounted hero keeps the ride
-	// clips, which the mounted movement picks every tick].
+	// 0x508B90(0, 1) on the new hero (mounted heroes select ride clips in the
+	// mounted movement step).
 	if idle := ps.anims["IDLE"]; idle != nil && ps.mountOf(target) == 0 {
 		ps.current = nil
 		ps.setAnim(idle, true)
@@ -271,14 +300,88 @@ func (ps *playSession) rebindState(target int) {
 	nu.SyncFromRaw()
 }
 
-// refreshEquipment re-reads the unit's weapon reach after the script recreated
-// its default weapon items (get_default_weapon).
+// refreshEquipment re-reads the unit's weapon reach and rebuilds its 3-D
+// hand-slot weapon meshes (0x50C4F0 / 0x50C430 -> 0x50A480) after equipment
+// changes (inventory equip/unequip, pickup, give, get_default_weapon).
 func (ps *playSession) refreshEquipment(u int) {
-	if ps.cb == nil {
+	if ps.cb != nil {
+		if cu := ps.cb.get(u); cu != nil {
+			ps.cb.syncRecord(cu)
+		}
+	}
+	ps.syncWeaponMeshes(u)
+}
+
+// syncWeaponMeshes updates the 3-D attached weapon models of unit u on both
+// the controlled hero body (ps.hero) and the mission actor list (mp.actors),
+// and keeps any existing hand item record (+0x1BD / +0x1BF) consistent with
+// the new equipment slots (0x50C4F0 / 0x50C430 -> 0x50A480).
+func (ps *playSession) syncWeaponMeshes(u int) {
+	if ps.mp == nil || ps.mp.ents == nil {
 		return
 	}
-	if cu := ps.cb.get(u); cu != nil {
-		ps.cb.syncRecord(cu)
+	ents := ps.mp.ents
+	r, ok := ents.Units.Get(int32(u))
+	if !ok || r.Equipment == nil {
+		return
+	}
+	if rdI32(r.Raw[:], unitOffAttEngine) == 0 {
+		wantA, wantB := slotType(r.Equipment, eqSlot0), slotType(r.Equipment, eqSlot1)
+		if weaponKind(r.Equipment) == 2 {
+			wantA, wantB = 0, slotType(r.Equipment, eqBow)
+		}
+		for slot, want := range [2]int{wantA, wantB} {
+			if item, valid := handItem(ents, r, slot); valid {
+				if want == 0 {
+					ents.Items.Delete(int32(item))
+					putU16(r.Raw[:], handOff(slot), 0)
+				} else if it, ok := ents.Items.Get(int32(item)); ok {
+					putU16(it.Raw[:], itemOffType, uint16(int16(want)))
+				}
+			}
+		}
+	}
+	var items *resources.ItemCatalogue
+	if ps.mp.script != nil && ps.mp.script.items != nil {
+		items = ps.mp.script.items
+	} else if ps.cb != nil {
+		items = ps.cb.items
+	}
+	var eng *Engine
+	var ss *rendering.StaticStage
+	if ps.pv != nil {
+		ss = ps.pv.stage
+		if ps.pv.hud != nil {
+			eng = ps.pv.hud.e
+		} else if ps.pv.objs != nil {
+			eng = ps.pv.objs.e
+		}
+	}
+	if eng == nil || ss == nil || items == nil {
+		return
+	}
+	ws := loadEquipmentWeapons(eng, ss, items, r.Equipment)
+	if int32(u) == ps.recno && ps.hero != nil {
+		ps.hero.weapon, ps.hero.weaponBone = nil, ""
+		ps.hero.weaponBlur, ps.hero.trailTex, ps.hero.trail = nil, "", nil
+		ps.hero.weaponB, ps.hero.weaponBBone = nil, ""
+		for _, w := range ws {
+			if !w.slotB {
+				ps.hero.weapon, ps.hero.weaponBone = w.mesh, w.bone
+				ps.hero.weaponBlur, ps.hero.trailTex = w.blur, w.blurTex
+				ps.hero.trail = rendering.NewSlashTrail(w.blur)
+			} else {
+				ps.hero.weaponB, ps.hero.weaponBBone = w.mesh, w.bone
+			}
+		}
+	}
+	if a := ps.mp.actorByRecno(int32(u)); a != nil {
+		a.weapons = ws
+		a.trails = newTrails(ws)
+	}
+	if p := ps.parked[int32(u)]; p != nil && p.a != nil {
+		p.a.weapons = ws
+		p.a.trails = newTrails(ws)
 	}
 }
 

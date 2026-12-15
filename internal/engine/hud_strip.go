@@ -64,8 +64,12 @@ func heroStripRecs(ents *entities.WorldEntities, types *entities.UnitTypeTable, 
 		u, _ := ents.Units.Get(recs[i])
 		cf := strings.TrimSpace(utype[i].Def.Raw["cfilename"])
 		squad, morale := stripSquad(ents, u)
+		arm := ""
+		if armour != nil {
+			arm = armour(recs[i], utype[i])
+		}
 		out = append(out, ui.HeroSlot{
-			Portrait: ui.StripPortrait(cf, armour(recs[i], utype[i])),
+			Portrait: ui.StripPortrait(cf, arm),
 			HP:       int(u.HP), MaxHP: int(u.BaseMaxHP), Morale: morale, Squad: squad,
 			SquadClass: squadMajorityClass(ents, types, u),
 			Controlled: recs[i] == ctl,

@@ -143,7 +143,7 @@ func (wo *worldObjects) propPlanes(out []rendering.RenderPlane) []rendering.Rend
 		}
 		first := len(out)
 		if a != nil && d.m.skinned != nil {
-			pal := wo.framePalette(a.palette(structure.View{Clip: "default"}, clock))
+			pal := wo.framePalette(a.palette(structure.View{Clip: "default"}, clock, nil))
 			out = d.m.skinned.AppendPlanes(out, "prop", d.mat, pal)
 		} else {
 			out = d.m.appendPlanes(out, "prop", d.mat)

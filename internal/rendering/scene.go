@@ -1633,6 +1633,20 @@ func (s *Scene) PrewarmFrame(cam Camera, width, height int, minute float32, weat
 			}
 		}
 	}
+	// Pre-pool dynamic shadow meshes for all silhouette casters in s.Actors so
+	// an actor entering the frustum after the loading screen reuses an existing
+	// dynamic mesh instead of allocating a new GPU object mid-frame.
+	needDyn := 0
+	for i := range s.Actors {
+		if c := s.Actors[i].Shadow; c != nil && c.Silhouette != nil {
+			needDyn++
+		}
+	}
+	for len(s.shadowDyn) < needDyn {
+		id := dev.CreateMesh(nil, shadowVolumeLayout, nil, true)
+		s.TrackMesh(id)
+		s.shadowDyn = append(s.shadowDyn, id)
+	}
 	return nil
 }
 

@@ -902,8 +902,12 @@ func (rt *aiRuntime) tick(dtMs int) {
 		} else {
 			en.queue.Expire(rt.clock)
 		}
-		if a := en.act; a != nil && en.cur == nil && a.mover == nil && a.idle != nil && a.anim.Finished() && rt.idlePlaying(a) {
-			rt.playIdle(en) // a non-looping IDLE2/IDLE3 ended: pick the next idle
+		if a := en.act; a != nil && a.mover == nil && a.idle != nil && a.anim != nil && !en.attacking && en.shot.move == "" && !rt.reactionOwnsClip(a) {
+			if en.cur == nil && a.anim.Finished() && rt.idlePlaying(a) {
+				rt.playIdle(en) // a non-looping IDLE2/IDLE3 ended: pick the next idle
+			} else if rt.locomotionPlaying(a) {
+				rt.playIdle(en) // stationary with no mover: return to IDLE (0x508B90)
+			}
 		}
 		rt.aiRootMotion(en)
 		if rt.tr != nil {
@@ -930,6 +934,26 @@ func (rt *aiRuntime) pop(en *aiEnt) {
 	if a := en.act; a != nil && a.mover == nil && a.idle != nil && !rt.idlePlaying(a) {
 		rt.playIdle(en)
 	}
+}
+
+func (rt *aiRuntime) locomotionPlaying(a *missionActor) bool {
+	if a == nil || a.anim == nil {
+		return false
+	}
+	_, c, ok := a.anim.Clip()
+	if !ok {
+		return false
+	}
+	if a.pathClip != nil && c.Name == a.pathClip.Clip.Name {
+		return true
+	}
+	if a.run != nil && c.Name == a.run.Clip.Name {
+		return true
+	}
+	if w := clipFor(a, animation.ActionKey{Position: "STAND", Movement: "WALK"}); w != nil && c.Name == w.Clip.Name {
+		return true
+	}
+	return false
 }
 
 func (rt *aiRuntime) idlePlaying(a *missionActor) bool {
@@ -1673,9 +1697,19 @@ func (rt *aiRuntime) rawRand(n int) uint32 {
 }
 
 func (rt *aiRuntime) stopWalk(en *aiEnt) {
-	if a := en.act; a != nil && a.mover != nil {
+	a := en.act
+	if a == nil {
+		return
+	}
+	if a.mover != nil {
 		a.mover = nil
 		a.resumePath = false
+		a.blockedIdle = false
+		a.walkAct = 0
+	}
+	if a.mover == nil && a.idle != nil && a.anim != nil && !en.attacking && en.shot.move == "" &&
+		!rt.reactionOwnsClip(a) && rt.locomotionPlaying(a) {
+		rt.playIdle(en)
 	}
 }
 

@@ -226,6 +226,7 @@ func TestPlayRTSTransitionTracks(t *testing.T) {
 	if ps.cam.RTSInit == nil || ps.cam.RTSDeinit == nil {
 		t.Fatal("rts.cm tracks not installed")
 	}
+	ps.rtsAllow = true // Mission 1 locks F2 by default (0x42E1A0: scenario > 4 || ctl+0x79)
 	f2 := keys()
 	f2.KeysPressed[platform.KeyF2] = true
 	toggle := func() {

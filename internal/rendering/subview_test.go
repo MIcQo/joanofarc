@@ -2,6 +2,7 @@ package rendering
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -40,5 +41,18 @@ func TestSubViewPass(t *testing.T) {
 	}
 	if s.FogMode != FogLinear || len(s.PointLights) != 1 {
 		t.Fatal("fog mode and point lights restored")
+	}
+}
+
+// TestStandardShaderAmbientOnlySunGuard verifies that ShaderStandard guards
+// length(uSunDir) before normalizing so ambient-only SubViews (such as the
+// armory 3-D weapon preview, 0x6B9870) never produce NaN from normalize(0).
+func TestStandardShaderAmbientOnlySunGuard(t *testing.T) {
+	_, frag := genStandardShaders(ShaderKey{Kind: ShaderStandard, Skinned: true, AlphaTest: true})
+	if strings.Contains(frag, "normalize(uSunDir)") {
+		t.Fatal("ShaderStandard calls unguarded normalize(uSunDir), which produces NaN for ambient-only SubViews")
+	}
+	if !strings.Contains(frag, "length(uSunDir)") {
+		t.Fatal("ShaderStandard missing length(uSunDir) guard")
 	}
 }

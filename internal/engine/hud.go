@@ -347,10 +347,8 @@ func (h *hudRuntime) cardModel(ps *playSession) *ui.CardModel {
 	if u == nil {
 		return c
 	}
-	if h.cardRec(ps) != ps.recno {
-		if n := cString(u.Raw[0x3D:]); n != "" {
-			c.Name = n
-		}
+	if n := cString(u.Raw[0x3D:]); n != "" {
+		c.Name = n
 	}
 	c.Level = max(1, entities.UnitLevel(u))
 	c.XP = int(u.XP)

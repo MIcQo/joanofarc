@@ -427,8 +427,10 @@ out vec4 FragColor;
 		fb.WriteString("    if (tex.a < uAlphaRef) discard;\n")
 	}
 	fb.WriteString(`
-    vec3 n = normalize(vWorldNormal);
-    float ndl = max(dot(n, normalize(uSunDir)), 0.0);
+    float nLen = length(vWorldNormal);
+    vec3 n = nLen > 0.0001 ? vWorldNormal / nLen : vec3(0.0, 0.0, 1.0);
+    float sunLen = length(uSunDir);
+    float ndl = sunLen > 0.0001 ? max(dot(n, uSunDir / sunLen), 0.0) : 0.0;
     vec3 lit = uAmbientColor + uSunColor * ndl;
     lit += pointLights(n);
     vec4 matCol = uMatDiffuse;

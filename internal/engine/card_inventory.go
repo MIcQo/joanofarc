@@ -309,12 +309,11 @@ func (h *hudRuntime) cardInput(in platform.InputSnapshot, ps *playSession) {
 }
 
 // applyInventory writes the frame's changes back and refreshes the combat
-// mirror when a weapon slot changed. The weapon model re-attach of 0x50C4F0
-// (0x50A480) is model attachment only (0x50C4F0, confirmed cosmetic) and is
-// reduced to refreshEquipment.
+// mirror and 3-D hand-slot weapon models (0x50C4F0 / 0x50C430 -> 0x50A480)
+// when a weapon slot changed.
 func (h *hudRuntime) applyInventory(ps *playSession, u *entities.Unit, d *ui.InvData) {
 	if u.Equipment == nil {
-		u.Equipment = &entities.Equipment{}
+		u.Equipment = entities.NewHeroEquipment()
 	}
 	encodeInventory(u.Equipment, d)
 	if d.WeaponsChanged {
@@ -414,7 +413,7 @@ func (c *cardHost) Socketed(cross ui.ItemInfo) {
 // (0x717A90) and accept the item through 0x495F40 (0x6D8AC0 l.871-879).
 func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 	ps := c.ps
-	if ps.pv == nil || ps.mp == nil {
+	if ps.mp == nil || ps.mp.ents == nil {
 		return false, false
 	}
 	rec, ok := ps.stripPick(x, y)
@@ -450,7 +449,7 @@ func (c *cardHost) GiveTo(x, y int, e ui.InvEntry) (hit, stored bool) {
 			sc.noteUnique(e.ID) // 0x6D8AC0 -> 0x495F40 -> 0x472620 (unique_drop.go)
 		}
 		if t.Equipment == nil {
-			t.Equipment = &entities.Equipment{}
+			t.Equipment = entities.NewHeroEquipment()
 		}
 		encodeInventory(t.Equipment, d)
 		ps.refreshEquipment(int(rec))

@@ -97,6 +97,10 @@ type structDraw struct {
 	// cell is the structure's scene sector link (index + 1, 0 = none,
 	// render_actor_fx.go objectSector).
 	cell int
+	// pal holds each view part's (0..2) last valid bone palette so an
+	// instance keeps its own pose on an unknown clip (0x5B4A60) without
+	// sharing mutable palette state across structures of the same model.
+	pal [3][][16]float32
 }
 
 // newWorldObjects makes the drawer of a mission preview.
@@ -410,9 +414,20 @@ func (wo *worldObjects) structurePlanes(out []rendering.RenderPlane) []rendering
 			}
 			first := len(out)
 			if a != nil && m.skinned != nil {
-				// The palette is copied: the planes keep the slice and every
-				// structure of the model shares the clip library's buffer.
-				pal := wo.framePalette(a.palette(v, set.Clock))
+				// The palette is copied into the frame arena and cached per
+				// structure instance/part so one broken box or animated gate
+				// never overwrites the rest pose of other instances sharing m.
+				var prev [][16]float32
+				if v.Part >= 0 && v.Part < len(d.pal) {
+					prev = d.pal[v.Part]
+				}
+				sampled := a.palette(v, set.Clock, prev)
+				if v.Part >= 0 && v.Part < len(d.pal) && v.Clip != "" {
+					if _, ok := a.lib.Clip(v.Clip); ok {
+						d.pal[v.Part] = append(d.pal[v.Part][:0], sampled...)
+					}
+				}
+				pal := wo.framePalette(sampled)
 				out = m.skinned.AppendPlanes(out, "structure", mat, pal)
 			} else {
 				out = m.appendPlanes(out, "structure", mat)
@@ -562,14 +577,14 @@ type structAnim struct {
 // clock - ClipStart, held on its last frame (gate clips play with
 // 0x5ABE30(.., loop 0) [C i56 row 26]). An unknown clip name makes 0x5B4A60
 // return 0 ("Cannot find a action for ACTION_ID"), so no clip is started and
-// the model keeps the pose it had [S i56 row 26]; a model that never had a
-// clip shows the library's first frame [H: the pose before any clip].
-func (a *structAnim) palette(v structure.View, clock uint32) [][16]float32 {
+// that instance keeps its own prior pose (prev); an instance that never had a
+// clip shows the library's first frame at t = 0.
+func (a *structAnim) palette(v structure.View, clock uint32, prev [][16]float32) [][16]float32 {
 	clip, ok := a.lib.Clip(v.Clip)
 	t := float32(clock - v.ClipStart)
 	if !ok {
-		if a.pal != nil {
-			return a.pal
+		if len(prev) == len(a.pose) && len(prev) > 0 {
+			return prev
 		}
 		if len(a.lib.Clips) > 0 {
 			clip = a.lib.Clips[0]

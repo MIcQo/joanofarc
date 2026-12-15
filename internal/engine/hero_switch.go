@@ -32,6 +32,9 @@ func (ps *playSession) swapControlled(target int32) bool {
 	}
 	na := ps.mp.actorByRecno(target)
 	built := false
+	if na == nil {
+		na = ps.unpark(target)
+	}
 	if na == nil && ps.mp.newActor != nil && ps.mp.script != nil {
 		// Off the drawn set (another node or over the actor cap): build its
 		// body now [PORT: the original's unit always has a body].
@@ -39,6 +42,7 @@ func (ps *playSession) swapControlled(target int32) bool {
 			na, built = ps.mp.newActor(target, unitCode(ps.mp.script, u)), true
 		}
 	}
+	delete(ps.parked, target)
 	if na == nil || na.char == nil || na.char.Actions == nil {
 		return false
 	}
@@ -62,7 +66,12 @@ func (ps *playSession) swapControlled(target int32) bool {
 		}
 	}
 	if oh.weapon != nil {
-		oa.weapons = []unitWeapon{{mesh: oh.weapon, bone: oh.weaponBone, blur: oh.weaponBlur, blurTex: oh.trailTex}}
+		oa.weapons = append(oa.weapons, unitWeapon{mesh: oh.weapon, bone: oh.weaponBone, blur: oh.weaponBlur, blurTex: oh.trailTex})
+	}
+	if oh.weaponB != nil {
+		oa.weapons = append(oa.weapons, unitWeapon{mesh: oh.weaponB, bone: oh.weaponBBone, slotB: true})
+	}
+	if len(oa.weapons) > 0 {
 		oa.trails = newTrails(oa.weapons)
 	}
 	oa.shadow = oh.shadow
@@ -130,17 +139,25 @@ func (ps *playSession) takeBody(target int32, na *missionActor, anims map[string
 	nh := &actorPreview{unit: na.unit, char: na.char, mesh: na.mesh, anim: na.anim, model: na.model,
 		groundZ: na.pos[2], palette: na.palette, loop: true}
 	for i, w := range na.weapons {
-		if !w.slotB && w.mesh != nil {
-			nh.weapon, nh.weaponBone = w.mesh, w.bone // the hero body draws slot A only
+		if w.mesh == nil {
+			continue
+		}
+		if !w.slotB {
+			nh.weapon, nh.weaponBone = w.mesh, w.bone
 			nh.weaponBlur, nh.trailTex = w.blur, w.blurTex
 			if i < len(na.trails) {
 				nh.trail = na.trails[i]
 			}
-			break
+		} else {
+			nh.weaponB, nh.weaponBBone = w.mesh, w.bone
 		}
 	}
 	nh.shadow = na.shadow
+	nh.hidden = false
 	ps.hero = nh
+	if ps.mp != nil {
+		ps.mp.walker = nil
+	}
 	if ps.pv != nil {
 		// The drawn main character (buildActors, heroFX, the slash trail and
 		// the selection ring) is the controlled body.
