@@ -893,6 +893,10 @@ func (rt *aiRuntime) tick(dtMs int) {
 		}
 		if en.cur != nil && en.cur.ID == ai.OrderBlock {
 			en.queue.ExpireKeep(rt.clock, ai.OrderBlock) // the BLOCK executor ends itself
+		} else if en.cur != nil && en.started && en.cur.ID == ai.OrderComboAttack && rt.cb.actionOf(rec) == 0x1C {
+			// A running combo owns its clip through completion. Expiring
+			// the executor early strands the swing and blocks approach.
+			en.queue.ExpireKeep(rt.clock, ai.OrderComboAttack)
 		} else if en.cur != nil && en.cur.ID == ai.OrderShoot && en.shot.move != "" {
 			en.queue.ExpireKeep(rt.clock, ai.OrderShoot) // held while the shot chain runs [H] (i57 r53)
 		} else {
@@ -1294,21 +1298,7 @@ func (rt *aiRuntime) shift(en *aiEnt, o *ai.Order) {
 	if en.action == rules.ActionJumpB {
 		spd *= 2
 	}
-	rad := float64(a.heading+off) * math.Pi / 180
-	np := a.pos
-	np[0] += float32(math.Cos(rad)) * spd
-	np[1] += float32(math.Sin(rad)) * spd
-	// An AI body on foot (type 1) is not mesh-checked while it moves: the
-	// physics step 0x6A45A0 skips the substep check 0x6AE610 unless the body
-	// is knocked back, and the executor 0x4BF780 has no mesh test [C i69 Q1];
-	// its polygon is re-derived at frame end (relocateBody).
-	rt.ShiftSteps++
-	if nav, st := rt.ps.mp.navAt(np); nav != nil {
-		lx, ly := st.ToLocal(np[0], np[1])
-		np[2] = nav.GroundHeight(lx, ly, np[2])
-	}
-	a.pos = np
-	a.place()
+	rt.slide(en, a.heading+off, spd)
 }
 
 var shiftClip = map[int]string{rules.ActionMoveL: "MOVE_L", rules.ActionMoveR: "MOVE_R", rules.ActionMoveB: "MOVE_B", rules.ActionJumpB: "JUMP_B"}

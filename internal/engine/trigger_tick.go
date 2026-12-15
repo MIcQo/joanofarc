@@ -216,6 +216,22 @@ func (cb *combatSim) tickTriggers() {
 	// with or without trigger records: the drawn units' point lights read
 	// them too (unitSector).
 	cb.linkSceneCells()
+	// Script orders bypass manual interaction permissions. Keep the post
+	// index stable for save ordering, but consume each due event only once.
+	if cb.structs != nil && cb.ps != nil && cb.ps.mp != nil && cb.ps.mp.script != nil {
+		m := cb.ps.mp.script
+		posts := m.State().Triggers
+		for i := range posts {
+			ev := &posts[i]
+			if ev.Kind != "GATE_TRIGGER" || ev.Clock > m.Clock() || len(ev.Args) == 0 {
+				continue
+			}
+			if gate := cb.structs.Get(ev.Args[0]); gate != nil && gate.Proto.Class == structure.ClassGate {
+				cb.structs.Order(gate)
+			}
+			ev.Kind = ""
+		}
+	}
 	if len(cb.animTrigs) == 0 {
 		return
 	}

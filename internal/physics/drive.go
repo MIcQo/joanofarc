@@ -130,7 +130,11 @@ func DisplaceBody(w *world.World, pos [3]float32, step32 [2]float32, self world.
 	} else if w != nil {
 		if st := w.StageAt(pos[0], pos[1]); st != nil && st.Nav != nil {
 			lx, ly := st.ToLocal(pos[0], pos[1])
-			offMesh = st.Nav.FindPolygon(lx, ly, pos[2], 0) == nil
+			// Use containment rather than the planner's narrow Z window.
+			// A stale elevation must not make a valid foothold lose its
+			// edge checks. Only genuinely off-mesh placements may recover
+			// via the height grid until they enter the walk mesh.
+			offMesh = st.Nav.GlobalPolygon(lx, ly, pos[2]) == nil
 		}
 	}
 

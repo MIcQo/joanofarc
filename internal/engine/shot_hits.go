@@ -170,10 +170,8 @@ const (
 	specialTrebuchet  = 0xA
 )
 
-// shotFamily is the family a unit's shot uses: the launch action's
-// (0x507FC0) when the unit runs one, else by Special kind [H: the AI shoot
-// order does not set the launch action; CANNON, FAUCONNEAU and BOMBARD fire
-// CAN (action 0x13), TREBUCHET STC (action 0x14)], else ARW.
+// shotFamily reads the released item's type. The unit action during a
+// release is a bow animation, independent of the projectile family.
 func (cb *combatSim) shotFamily(s *cunit) int {
 	if f := familyForAction(s.action); f >= 0 {
 		return f
@@ -183,6 +181,11 @@ func (cb *combatSim) shotFamily(s *cunit) int {
 		return physics.FamCAN
 	case specialTrebuchet:
 		return physics.FamSTC
+	}
+	if ammo, ok := cb.shotAmmoItem(s); ok {
+		if f := familyForAction(ui.ItemTypeID(ammo.ItemType)); f >= 0 {
+			return f
+		}
 	}
 	return physics.FamARW
 }
@@ -198,12 +201,20 @@ func (cb *combatSim) launchShot(s *cunit, fam int, to [3]float32) bool {
 	}
 	from := physics.LaunchPoint(prm, cb.pos(s))
 	l := physics.Solve(name, prm, from, to)
-	pr := physics.NewProjectile(name, prm, from, l)
+	cb.emitShot(s, fam, from, l)
+	return true
+}
+
+func (cb *combatSim) emitShot(s *cunit, fam int, from [3]float32, l physics.Launch) {
+	name := physics.FamilyNames[fam]
+	pr := physics.NewProjectile(name, cb.projs[name], from, l)
 	sh := &shot{pr: pr, shooter: s.rec, origin: cb.pos(s), fam: fam, model: cb.shotModelName(s), dir: pr.Velocity}
 	cb.addShot(sh)
 	cb.shotTrail(s, sh)
 	cb.Shots++
-	return true
+	if s.hero && (fam == physics.FamPROJ || fam == physics.FamEXPL) {
+		cb.useAmmo(s)
+	}
 }
 
 // familyEvent is the structure event kind a family posts (0 = the arrow

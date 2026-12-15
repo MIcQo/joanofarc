@@ -9,6 +9,7 @@ import (
 	"joanofarc/internal/entities"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/world"
 )
 
 // M9 tranche T3 executors: JUMP 3, MOVE 5, MOVE_ON_TRACK 9, APPROACH_PLACE 14,
@@ -182,24 +183,19 @@ func (rt *aiRuntime) walkToOrder(en *aiEnt, o *ai.Order, goal [3]float32, reach 
 	return walkMoving, st
 }
 
-// slide moves the actor along heading deg by spd units. The step is not
-// mesh-checked: an AI body on foot (type 1) skips the substep check 0x6AE610
-// of 0x6A45A0 unless knocked back, and its polygon is re-derived at frame end
-// (relocateBody) [C i69 Q1].
+// Combat shifts and slides bypass the path mover. Apply the same walk
+// boundary as a path step so a dodge cannot seed an off-mesh walk.
 func (rt *aiRuntime) slide(en *aiEnt, deg, spd float32) {
 	a := en.act
 	rad := float64(deg) * math.Pi / 180
-	np := a.pos
-	np[0] += float32(math.Cos(rad)) * spd
-	np[1] += float32(math.Sin(rad)) * spd
-	if rt.ps != nil && rt.ps.mp != nil && rt.ps.mp.stage != nil {
-		if nav, st := rt.ps.mp.navAt(np); nav != nil {
-			rt.ShiftSteps++
-			lx, ly := st.ToLocal(np[0], np[1])
-			np[2] = nav.GroundHeight(lx, ly, np[2])
-		}
+	step := [2]float32{float32(math.Cos(rad)) * spd, float32(math.Sin(rad)) * spd}
+	rt.ShiftSteps++
+	if rt.ps != nil && rt.ps.mp != nil {
+		a.pos = physics.Displace(rt.ps.navWorld(), a.pos, step, world.Cylinder{WallRadius: rt.ps.bodyWallRadius(a)}, nil).Pos
+	} else {
+		a.pos[0] += step[0]
+		a.pos[1] += step[1]
 	}
-	a.pos = np
 	a.place()
 }
 

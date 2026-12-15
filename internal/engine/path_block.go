@@ -123,6 +123,13 @@ func (rt *aiRuntime) beforeStep(a *missionActor, dtMs int) bool {
 	if a.mover == nil {
 		return false
 	}
+	// Ground snapping a walker in mid-hop discards its height while
+	// stepHops still subtracts that height on the next physics step.
+	if rt.cb != nil {
+		if u := rt.cb.get(int(a.recno)); u != nil && (u.hopping || u.knock.Active()) {
+			return true
+		}
+	}
 	if a.mover.Move == nil {
 		rt.tuneMover(a)
 		rt.moveRequested(a, true) // an untuned mover is a fresh request (0x505DD0)

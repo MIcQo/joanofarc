@@ -499,6 +499,10 @@ func (cb *combatSim) setPos(cu *cunit, p [3]float32) {
 		return
 	}
 	cu.act.pos = p
+	if cu.act.mover != nil {
+		cu.act.mover.Pos = p
+		cu.act.mover.Pos[2] -= cu.hopZ
+	}
 	cu.act.place()
 }
 
@@ -1187,6 +1191,11 @@ func (cb *combatSim) die(v *cunit) {
 	if _, ok := cb.requestAllowed(v, rules.ActionDie); ok {
 		v.sw, v.knock = nil, physics.KnockSlot{}
 		v.action = rules.ActionDie
+		// DIE blocks subsequent actions. A pending climb transition would
+		// replace the clip and make updateUnit restart DIE from frame zero.
+		if v.hero && cb.ps != nil {
+			cb.ps.climb.active = false
+		}
 		if cb.play(v, "DIE", false) == nil {
 			v.anim.Advance(0)
 		}
@@ -1578,17 +1587,15 @@ func (cb *combatSim) stepKnock(dt int) {
 			np[2] += u.hopZ
 		}
 		cb.setPos(u, np)
-		cb.knockChain(u, np)
+		if u.knock.Active() {
+			cb.knockChain(u, np)
+		}
 	}
 }
 
-// knockChain is 0x6A45A0 l.773-793: a knocked unit whose displacement hits
-// another live unit's body re-applies its force to that unit. The victim
-// flinches (0x23) when |F| > 3000 and takes the 0x509000 knock-down when
-// |F| >= 6000 or F.z >= 3000; heroes and mounted units (0x430190) are
-// skipped. [H] the body contact is the horizontal cylinder overlap at the new
-// position within a 78 unit height; a victim already knocked is not hit again
-// until its slot ends (the original hits once per contact event).
+// A live force transfers along the normal from source to contacted body.
+// An overlap behind a departing unit is not a new collision. Treating every
+// overlap as contact let a pair refresh each other's expired slot indefinitely.
 func (cb *combatSim) knockChain(u *cunit, np [3]float32) {
 	f := u.knockF
 	mag := float32(math.Sqrt(float64(f[0]*f[0] + f[2]*f[2])))
@@ -1607,7 +1614,13 @@ func (cb *combatSim) knockChain(u *cunit, np [3]float32) {
 		if dx*dx+dy*dy >= r*r || math.Abs(float64(q[2]-np[2])) >= 78 {
 			continue
 		}
-		cb.applyKnock(w, u.knockDir, f[0], f[2])
+		if dx*u.knockDir[0]+dy*u.knockDir[1] <= 0 {
+			continue
+		}
+		dz := q[2] - np[2]
+		xy := float32(math.Hypot(float64(dx), float64(dy)))
+		length := float32(math.Hypot(float64(xy), float64(dz)))
+		cb.applyKnock(w, [2]float32{dx / xy, dy / xy}, mag*(xy/length), mag*(dz/length))
 		switch {
 		case mag >= 6000 || f[2] >= 3000:
 			cb.knockDown(w, np, mag)

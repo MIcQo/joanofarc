@@ -438,6 +438,13 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 	default:
 		if ps.addToUnit(cu.rec, id, fl.level, fl.count) != 0 {
 			take(true)
+			if ui.IsAmmo(ui.ItemTypeID(d.ItemType)) {
+				n := ps.cb.ammoLeft(cu)
+				sc.Side().Set(ammoKey(int32(cu.rec)), n)
+				if cu.hero && ps.bow.phase == bowIdle && n > 0 && ps.cb.hasBow(cu) {
+					ps.bowDraw(cu)
+				}
+			}
 			// 0x49DA30 l.174-199: a +0x1E8 type not in the unique registry is
 			// registered for any picker; the controlled hero also gets the
 			// armory (0x6BBC90 + 0x6BA4B0).

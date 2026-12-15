@@ -141,6 +141,8 @@ func (rt *aiRuntime) shotPlay(en *aiEnt, move string) bool {
 		return false
 	}
 	en.shot.move = move
+	// Order cancellation tests the shot action, including the draw.
+	en.action, _ = animation.ActionID(move)
 	rt.playClip(en, act, false)
 	return true
 }
