@@ -53,7 +53,7 @@ func TestCoarsePlanGoalOffNode(t *testing.T) {
 	if !rt.wantsCoarse(en, goal) {
 		t.Fatal("goal off the node box did not select the coarse plan")
 	}
-	if st := rt.plan(en, goal); st != ai.PathReady {
+	if st := rt.plan(en, goal, 0); st != ai.PathReady {
 		t.Fatalf("status %v", st)
 	}
 	start, nodes := en.act.mover.PlanList()
@@ -70,7 +70,7 @@ func TestCoarsePlanGoalOffNode(t *testing.T) {
 // cell centre.
 func TestCoarsePlanSplice(t *testing.T) {
 	rt, en := coarseRig(coarseMesh(0, 20, 100), [3]float32{50, 50, 0})
-	if st := rt.plan(en, [3]float32{2000, 50, 0}); st != ai.PathReady {
+	if st := rt.plan(en, [3]float32{2000, 50, 0}, 0); st != ai.PathReady {
 		t.Fatalf("status %v", st)
 	}
 	_, nodes := en.act.mover.PlanList()
@@ -91,7 +91,7 @@ func TestCoarsePlanSplice(t *testing.T) {
 // empty, the cleared path stays cleared and the status is 2.
 func TestCoarsePlanNoMesh(t *testing.T) {
 	rt, en := coarseRig(nil, [3]float32{50, 50, 0})
-	if st := rt.plan(en, [3]float32{2000, 50, 0}); st != ai.PathNoRoute {
+	if st := rt.plan(en, [3]float32{2000, 50, 0}, 0); st != ai.PathNoRoute {
 		t.Fatalf("status %v", st)
 	}
 	if en.act.mover != nil {
@@ -120,7 +120,7 @@ func TestShareStep7Coarse(t *testing.T) {
 		g.act.mover = &physics.Mover{Pos: g.act.pos, Speed: 5}
 		g.act.mover.Follow([][3]float32{{60, 50, 0}, {1500, 50, 0}})
 		o := &ai.Order{ID: ai.OrderFollowFormation, Team: true, Issuer: 1}
-		if st := rt.pathRequest(en, o, [3]float32{999, 0, 0}, true); st != c.want {
+		if st := rt.pathRequest(en, o, [3]float32{999, 0, 0}, true, 500); st != c.want {
 			t.Fatalf("status %v, want %v", st, c.want)
 		}
 		if c.want == ai.PathReady {

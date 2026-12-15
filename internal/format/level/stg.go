@@ -36,6 +36,10 @@ type StageProp struct {
 type WaterRegion struct {
 	Name, SoundCode        string
 	X, Y, Z, Width, Length float32
+	// Particles are the non-empty ParticleEffect1 / ParticleEffect2 script
+	// names in key order (0x546BF0 appends only non-empty names; box +0x24
+	// entries, count +0x2C).
+	Particles []string
 }
 
 // Bounds are the region box [minX,maxX] x [minY,maxY]: centre +/- half extent
@@ -221,6 +225,10 @@ func ParseSTG(b []byte) (*Stage, error) {
 					wr.Width = parseF32Str(kv[1])
 				case "length":
 					wr.Length = parseF32Str(kv[1])
+				case "particleeffect1", "particleeffect2":
+					if n := strings.TrimSpace(kv[1]); n != "" {
+						wr.Particles = append(wr.Particles, n)
+					}
 				}
 			}
 			st.WaterRegions = append(st.WaterRegions, wr)

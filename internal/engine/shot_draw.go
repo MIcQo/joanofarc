@@ -38,7 +38,15 @@ func (cb *combatSim) shotAmmoItem(s *cunit) (resources.ItemDef, bool) {
 	if it, ok := cb.slotItem(cb.equipment(s), eqAmmo); ok {
 		return it.def, true
 	}
-	if cb.items == nil {
+	return cb.typeRangeItem(s)
+}
+
+// typeRangeItem is the item of the unit type's SRangeWeaponId (type +0x177):
+// the item 0x507FC0 creates as the flight item of families 3-5 (STM, STC,
+// CAN; 0x49EA90(type +0x177)) [C dq 0x507FC0 l.99-151]. ok is false when the
+// type names none.
+func (cb *combatSim) typeRangeItem(s *cunit) (resources.ItemDef, bool) {
+	if cb.items == nil || s == nil {
 		return resources.ItemDef{}, false
 	}
 	var raw map[string]string

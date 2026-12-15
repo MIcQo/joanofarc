@@ -60,6 +60,8 @@ func AimRay(h, v float32) [3]float32 {
 // FindAimTarget is 0x42C260: the nearest candidate (within MaxDist of the
 // eye) whose perpendicular distance from the aim ray is at most
 // R + distance/100. No front/back test (the dot product is squared); 0 = none.
+// cands are in scan order (recno descending); the strict compare keeps the
+// first of equally distant candidates.
 func (c AimConsts) FindAimTarget(v AimView, cands []AimCandidate) int {
 	if !c.AimGate(v) {
 		return 0

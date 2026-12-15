@@ -297,3 +297,13 @@ func TestAimCandidatesSkipHorsesAndAnimals(t *testing.T) {
 	}
 	_ = v
 }
+
+// 0x42C260 scans units by descending recno (i71 Q3e).
+func TestAimCandidatesRecnoDescending(t *testing.T) {
+	cb, a, v := synthetic(t)
+	v.nation = a.nation
+	got := cb.aimCandidates(cb.units[cb.hero])
+	if len(got) != 2 || got[0].ID <= got[1].ID {
+		t.Fatalf("candidates %+v, want recno descending", got)
+	}
+}

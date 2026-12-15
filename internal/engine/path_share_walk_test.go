@@ -74,7 +74,7 @@ func TestShareCopiesGuidePath(t *testing.T) {
 		if !rt.shareOwnMesh(mem, [3]float32{250, 60, 0}) || rt.shareOwnMesh(mem, [3]float32{350, 60, 0}) {
 			t.Fatal("own-mesh gate")
 		}
-		if st := rt.pathRequest(mem, o, [3]float32{999, 0, 0}, true); st != ai.PathReady {
+		if st := rt.pathRequest(mem, o, [3]float32{999, 0, 0}, true, 500); st != ai.PathReady {
 			t.Fatalf("dt %d: status %v, want 1", dt, st)
 		}
 		rem := mem.act.mover.Remaining()

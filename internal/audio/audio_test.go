@@ -408,3 +408,17 @@ func TestSFXMasterSwitchRefusesPlays(t *testing.T) {
 		t.Fatal("sfx on again")
 	}
 }
+
+// Footsteps post event radius 0, so a hero footstep beyond the row's MAX_DIST
+// from the listener is not range-culled (0x50DB80 id -99 path, i72 Q8a).
+func TestFootstepNeverRangeCulled(t *testing.T) {
+	r := newRig(row("TS_JOAN_GROUND", func(x *resources.SoundRow) { x.SoundTime = 10; x.MaxDist = 100 }))
+	r.mix.SetListener([3]float32{0, 0, 0}, [3]float32{1, 0, 0}, [3]float32{0, 0, 1})
+	r.sys.SetMainChar(7)
+	r.sys.Advance(10000)
+	r.sys.PostActionSound(ActionSound{Unit: 7, Code: "TS_JOAN", DelayMs: -1, Env: FootstepEnv{Terrain: "dirt"}, Pos: [3]float32{50000, 0, 0}})
+	r.sys.Advance(1)
+	if len(r.dev.Starts) != 1 {
+		t.Fatalf("far footstep culled: starts %d", len(r.dev.Starts))
+	}
+}

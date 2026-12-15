@@ -129,10 +129,12 @@ func (ps *playSession) aimView() rules.AimView {
 }
 
 // aimCandidates are the hostile, living, non-horse, non-animal units with the
-// body half-height lift.
+// body half-height lift, in the scan order of 0x42C260: recno descending, so
+// with the strict distance compare a tie goes to the higher recno [C: i71 Q3e].
 func (cb *combatSim) aimCandidates(self *cunit) []rules.AimCandidate {
 	var out []rules.AimCandidate
-	for _, rec := range cb.order {
+	for i := len(cb.order) - 1; i >= 0; i-- {
+		rec := cb.order[i]
 		n := cb.units[rec]
 		if n == self || !cb.alive(n) || !cb.hostile(self, n) || n.special == "HORSE" || n.special == "ANIMAL" {
 			continue

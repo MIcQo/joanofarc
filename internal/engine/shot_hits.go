@@ -3,9 +3,13 @@ package engine
 import (
 	"math"
 
+	"github.com/go-gl/mathgl/mgl32"
+
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
+	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/ui"
 )
 
 // Projectile hits by collision shape and by family (docs/ghidra/i34 3.6,
@@ -29,6 +33,58 @@ import (
 // items, STM / STC post 0x40 to units only, CAN posts nothing.
 // 0x4000 (sub 2) comes only from exploding kegs (0x48FA50), which the
 // structure set already chains; siege shots do not post it.
+
+// shotSphere is the collision sphere of the flight item a shot of s shows
+// (0x507FC0: factory 0x49EA90, SetLevel(2), show 0x4227C0 -> 0x41E850)
+// [C: i71 Q1, dq 0x507FC0]: an ammo item type 0x0D..0x12 is a sphere of
+// radius 10 at the model origin, any other type the geometry sphere of its
+// level-2 model; a Sphere CollisionType on the item replaces it (item.res
+// ships none). The flight item has no .stg scale, so +0x28 is 1. Families
+// 0-2 show the shooter's ammo item (0x497580, shotAmmoItem); families 3-5
+// (STM, STC, CAN) show the unit type's SRangeWeaponId item (type +0x177,
+// typeRangeItem). Without an item, families 0-2 keep the ammo radius 10.
+// Every shipped type that fires families 3-5 names an item (CANNON
+// CANNONBALL, TREBUCHET TREB_ROCK; TestRealSiegeShotSphere), so the radius 0
+// of a type naming none is not reached with shipped data.
+func (cb *combatSim) shotSphere(s *cunit, fam int) ([3]float32, float32) {
+	var it resources.ItemDef
+	ok := false
+	if s != nil {
+		switch fam {
+		case physics.FamSTM, physics.FamSTC, physics.FamCAN:
+			it, ok = cb.typeRangeItem(s)
+		default:
+			it, ok = cb.shotAmmoItem(s)
+		}
+	}
+	if ok {
+		if sh, ok := physics.ShapeFromRaw(it.Raw); ok && sh.Kind == physics.ShapeSphere {
+			return sh.Center, sh.Radius
+		}
+		if t := ui.ItemTypeID(it.ItemType); t >= ui.ItemTypeArrowMin && t <= ui.ItemTypeAmmoMax {
+			return [3]float32{}, pickupAmmoR
+		}
+		if c, r, ok := modelBoundSphere(cb.vf, shotFlightModel(it)); ok {
+			return c, r
+		}
+		return [3]float32{}, 0
+	}
+	switch fam {
+	case physics.FamARW, physics.FamPROJ, physics.FamEXPL:
+		return [3]float32{}, pickupAmmoR
+	}
+	return [3]float32{}, 0
+}
+
+// hitCentre is the world (stage-local) centre of the shot's collision
+// sphere with the flight model at p, oriented as it is drawn (shotMatrix).
+func (sh *shot) hitCentre(p [3]float32) [3]float32 {
+	if sh.hitC == ([3]float32{}) || sh.pr == nil {
+		return p
+	}
+	v := shotMatrix(p, sh.orient()).Mul4x1(mgl32.Vec4{sh.hitC[0], sh.hitC[1], sh.hitC[2], 1})
+	return [3]float32{v[0], v[1], v[2]}
+}
 
 // shotAreaRadius is the 150.0 (0x43160000) radius of the impact events.
 const shotAreaRadius = 150
@@ -162,37 +218,25 @@ func familyEvent(fam int) int {
 	return 0
 }
 
-// shotStructure tests a projectile step against the structures before the
-// nearest unit hit (limit). Arrows (families 0/1) keep arrowStructure. Fire
-// and siege families hit any live structure footprint (an open gate has
-// collision kind 0 and lets them through, as arrows [C: 0x48D4B0(0) from
-// 0x48C4D0 state 3; i53]) and post their sub-1 event once to every
+// shotStructure tests a projectile step against the structures; stepShots
+// calls it only when no unit hit (0x68DE40 tests its unit list first).
+// Arrows (families 0/1) keep arrowStructure. Fire and siege families hit a
+// structure through the same 0x68DE40 item loop (structFirstHit: the first
+// structure hit in list order) and post their sub-1 event once to every
 // structure whose footprint grown by 150 holds the hit point (0x4EF090 ->
 // 0x41C5E0, planar, rotated by the item yaw [C: i52]); the struck structure
 // is always included, the impact lying in its footprint [C: i53].
-func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32, limit float32) bool {
+func (cb *combatSim) shotStructure(sh *shot, from, to [3]float32) bool {
 	kind := familyEvent(sh.fam)
 	if kind == 0 {
-		return cb.arrowStructure(sh, from, to, limit)
+		return cb.arrowStructure(sh, from, to)
 	}
 	set := cb.structs
-	a := cb.units[sh.shooter]
-	if set == nil {
-		return false
-	}
-	var best *structure.Structure
-	bestT := limit
-	for _, s := range set.All() {
-		if s.Removed || s.CollisionOff || s.Proto.Class == structure.ClassGate && s.State != structure.GateClosed {
-			continue
-		}
-		if t, ok := structure.SegmentHits(s, cb.structLocal(s.Pos), from, to, arrowZBand); ok && t < bestT {
-			best, bestT = s, t
-		}
-	}
+	best, bestT := cb.structFirstHit(sh, from, to)
 	if best == nil {
 		return false
 	}
+	a := cb.units[sh.shooter]
 	if a == nil {
 		return true // 0x514C40: attacker +0x2A gone (0x428B70): the record is finished (0x4E6FB0), no event
 	}

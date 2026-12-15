@@ -39,6 +39,9 @@ type combatSim struct {
 	diffD   float32
 	// jumpMaxD is JUMPMAXD (ms of key hold that ends the jump charge).
 	jumpMaxD int
+	// peffR is PEFF_R and wakes the per-unit water-wake state (water_wake.go).
+	peffR int16
+	wakes map[int]*waterWake
 	// clbIdle is CLB_IDLE: ms after a ladder detach before the unit can act.
 	clbIdle int
 	// minDexS/maxDexS are MINDEXS/MAXDEXS (dexterity speed bonus range).
@@ -126,6 +129,8 @@ type combatSim struct {
 	vf                              *vfs.FS
 	bounds                          map[string]float32
 	StructHits, BoxDrops, KegBlasts int
+	// WakeEmits counts the water-wake scripts spawned (water_wake.go).
+	WakeEmits int
 	// TreasureDrops / BoxContents count items put on the floor
 	// (ground_pickup.go).
 	TreasureDrops, BoxContents int
@@ -164,6 +169,7 @@ type cunit struct {
 	ranking  int
 	code     string  // unit type code (AUTOBOW takes no knock-back)
 	special  string  // unit.res Special column, upper case (HORSE, ANIMAL, ...)
+	name     string  // unit.res Name (type +0xB4)
 	trig     uint32  // type +0x11C TriggerType mask (overhead bar filter 0x6443)
 	wrange   float32 // weapon range added to the hit range (item +0x32)
 	downHit  bool    // already hit by a DOWN attack (+0x1E1)
@@ -260,6 +266,10 @@ type shot struct {
 	// trailTex its blur texture name.
 	trail    *rendering.SlashTrail
 	trailTex string
+	// hitC / hitR are the flight item's collision sphere, model-local centre
+	// and radius (shotSphere), set by addShot.
+	hitC [3]float32
+	hitR float32
 }
 
 // Fallen-action helpers.
@@ -303,6 +313,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 	cb.arw = gp.Projectiles["ARW"]
 	cb.projs = gp.Projectiles
 	cb.jumpMaxD = gp.JumpMaxD
+	cb.peffR = gp.PeffR
 	cb.clbIdle = gp.ClbIdle
 	cb.minDexS, cb.maxDexS = gp.MinDexS, gp.MaxDexS
 	cb.items = items
@@ -345,6 +356,7 @@ func (e *Engine) newCombatSim(ps *playSession) (*combatSim, error) {
 			def: atoi(r["defense"]), morale: atoi(r["morale"]), lead: atoi(r["leadership"]),
 			armour: atoi(r["earmorid"]), weapon: weaponOf(r["pweaponid"]) + weaponOf(r["sweaponid"]), ranged: weaponOf(r["prangeweaponid"]),
 			stability: 100, code: def.Code, special: strings.ToUpper(strings.TrimSpace(r["special"])), exp: atoi(r["experience"]),
+			name:   strings.TrimSpace(r["name"]),
 			wrange: max(weaponRange(r["pweaponid"]), weaponRange(r["sweaponid"])),
 			trig:   def.TriggerMask,
 		}
@@ -1274,20 +1286,24 @@ func (cb *combatSim) stepShots(dt int) {
 			continue
 		}
 		from, to := sh.pr.Step(int32(dt), ground)
-		bestT, best := float32(2), (*cunit)(nil)
+		// 0x68DE40 walks the unit list first and returns on the first unit
+		// hit in list order (not the nearest); only a step that hit no unit
+		// tests the items [C dq 0x68DE40].
+		var best *cunit
 		for _, rec := range cb.order {
 			v := cb.units[rec]
 			if rec == sh.shooter || !cb.alive(v) {
 				continue
 			}
-			if t, ok := cb.shotHitsUnit(v, from, to); ok && t < bestT { // shot_hits.go
-				bestT, best = t, v
+			if _, ok := cb.shotHitsUnit(v, from, to); ok { // shot_hits.go
+				best = v
+				break
 			}
 		}
 		// A contact finishes the record (0x4E6FB0: the flight item, sound and
 		// trail are released at once, +0x08 = 0, so 0x467C30 no longer sees
 		// it); the slot is freed by the next sweep.
-		if cb.shotStructure(sh, from, to, bestT) { // a structure nearer than any unit (shot_hits.go)
+		if best == nil && cb.shotStructure(sh, from, to) { // the item loop (shot_hits.go)
 			sh.dead = true
 			continue
 		}
@@ -1384,7 +1400,8 @@ func (cb *combatSim) tick(dt int) {
 	cb.tickTriggers() // 0x4EF090: stage PLAY_ANIMATION records (trigger_tick.go)
 	cb.stepKnock(dt)
 	cb.stepHops(dt)
-	cb.stepCombo() // hit-combo widget 0x702740 (combat_kill.go)
+	cb.stepWaterWakes() // 0x501190 water wake (water_wake.go)
+	cb.stepCombo()      // hit-combo widget 0x702740 (combat_kill.go)
 	cb.reapCorpses()
 }
 

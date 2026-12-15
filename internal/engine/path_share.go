@@ -116,23 +116,29 @@ func (rt *aiRuntime) shareOwnMesh(en *aiEnt, goal [3]float32) bool {
 }
 
 // pathRequest is 0x505DD0 for the executor of order o: in share mode toward
-// the shared goal, else toward goal when replan is set (the executor's own
-// rebuild rule). It returns the status the executor tests: 0 when nothing was
-// issued, 1 / 2 for a planned path with / without nodes, 3 for a standing
-// guide. A share-mode plan is rebuilt only when no walk runs or the shared
-// goal moved more than 150 units [H: 0x505DD0 replans on every call; the
-// port keeps the walkTo throttle].
-func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan bool) ai.PathStatus {
+// the shared goal, else toward goal. It returns the status the executor
+// tests [C i72 7c]:
+//   - 0 (PathPending) without planning when the unit's own path list +0x432
+//     is non-empty, or when its position equals goal exactly (0x60CED0,
+//     x, y and z);
+//   - 1 / 2 for a planned path with / without nodes; 2 also for a unit
+//     without a world node (+0x339 == 0, plan -> no mesh);
+//   - 3 for the share failures (standing guide, no node, empty copy).
+//
+// first is the port's order-start request: the executor's first call plans
+// even while a path of an earlier order runs. budget is param_5, the A*
+// expansion cap of every planner call (0x66CB40 -> 0x66CE30) [C i72 7d]. A
+// body without physics (+0x3B8) takes the l.661-670 branch before any of
+// these tests (orderMove, body_off.go); its request keeps the list gate.
+// Share mode has no list gate: every share request clears the path and
+// copies or plans again [C i72 7c]; the callers stop asking once the share
+// flag is cleared on status 1 / 2 (keepShare).
+func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, first bool, budget int) ai.PathStatus {
 	if o != nil && o.Team {
 		if sg, st, ok := rt.shareGoal(en, o.Issuer); ok {
 			if st != ai.PathReady {
 				return st
 			}
-			moved := sqDist2(sg[0], sg[1], en.shareGoal[0], en.shareGoal[1]) > 150*150
-			if en.act.mover != nil && !moved {
-				return ai.PathPending
-			}
-			en.shareGoal = sg
 			// Step 5: 0x422F10 clears the unit's path (+0x432, +0x473) before
 			// the copy or the plan, unless a track route runs [C i68 Q4]. An
 			// empty copy then leaves the unit standing with status 3 (a
@@ -152,28 +158,58 @@ func (rt *aiRuntime) pathRequest(en *aiEnt, o *ai.Order, goal [3]float32, replan
 				st = rt.copyShare(en, o.Issuer)
 			case rt.sectorOf(en) != nil && !rt.ps.mp.bodyOff(en.act):
 				// Step 7: the coarse plan, status 2 - (n != 0) (path_coarse.go).
-				st = rt.coarsePlan(en, sg, true)
+				st = rt.coarsePlan(en, sg, true, budget)
 			default:
-				st = rt.plan(en, sg) // no stage (tests) or body off (+0x3B8)
+				st = rt.plan(en, sg, budget) // no stage (tests) or body off (+0x3B8)
 			}
 			rt.standAfterClear(en, dropped)
 			return st
 		}
 	}
-	if !replan {
-		return ai.PathPending
+	if !first && !pathListEmpty(en.act) {
+		return ai.PathPending // own list non-empty: no re-plan (0x66E8A0 != 0)
 	}
-	return rt.plan(en, goal)
+	if !rt.bodyOff(en) && en.act != nil && en.act.pos == goal {
+		return ai.PathPending // 0x60CED0: already exactly on the goal
+	}
+	return rt.plan(en, goal, budget)
+}
+
+// farPlanD2 is 0x9D565C (2250000.0 = 1500^2): beyond it the executors 7/8
+// (0x4BFA10), 12 (0x4BD420) and 13 (0x4BDBC0) double the planner budget for
+// a unit of ranking > 2.
+const farPlanD2 = 2250000
+
+// rankedBudget is the budget pick of 0x4BFA10 / 0x4BD420 / 0x4BDBC0: 500,
+// 1000 when ranking +0x104 > 2 and the squared distance d2 to the goal is
+// >= 2250000 [C dq 0x4BFA10 l.39-64, 0x4BD420 l.125-133, 0x4BDBC0 l.66-75].
+func rankedBudget(en *aiEnt, d2 float32) int {
+	if en.ranking > 2 && d2 >= farPlanD2 {
+		return 1000
+	}
+	return 500
+}
+
+// pathListEmpty is the 0x66E8A0 == 0 test of 0x505DD0 on the unit's own list
+// +0x432: no walk, or a walk at its end (the walker clears the list there).
+func pathListEmpty(a *missionActor) bool {
+	return a == nil || a.mover == nil || a.mover.PlanCount() == 0
+}
+
+// bodyOff is the +0x3B8 test of 0x505DD0 for en (false without a stage).
+func (rt *aiRuntime) bodyOff(en *aiEnt) bool {
+	return rt.ps != nil && rt.ps.mp != nil && en.act != nil && rt.ps.mp.bodyOff(en.act)
 }
 
 // plan issues the walk to goal: PathReady when a route runs, PathNoRoute when
 // the planner found none. A goal outside the unit's node box or on an
-// unloaded node takes the coarse plan (wantsCoarse, path_coarse.go).
-func (rt *aiRuntime) plan(en *aiEnt, goal [3]float32) ai.PathStatus {
+// unloaded node takes the coarse plan (wantsCoarse, path_coarse.go). budget
+// is the planner expansion cap (0x505DD0 param_5).
+func (rt *aiRuntime) plan(en *aiEnt, goal [3]float32, budget int) ai.PathStatus {
 	if rt.wantsCoarse(en, goal) {
-		return rt.coarsePlan(en, goal, false)
+		return rt.coarsePlan(en, goal, false, budget)
 	}
-	if !rt.moveTo(en.act, goal) {
+	if !rt.moveTo(en.act, goal, budget) {
 		return ai.PathNoRoute
 	}
 	return ai.PlanStatus(1)

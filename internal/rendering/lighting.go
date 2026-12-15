@@ -82,6 +82,12 @@ type ActiveLightState struct {
 	// scHave marks a stage that has a scatter record.
 	scRaw  [scRawN]float32
 	scHave bool
+	// fogAlt makes the fog colour use another stage record (fogRaw /
+	// fogDir): the "Lightning" record while it is applied (0x614760 with
+	// 0x68C570() != 0).
+	fogAlt bool
+	fogRaw [scRawN]float32
+	fogDir [3]float32
 }
 
 // scRaw indices.
@@ -227,6 +233,9 @@ func (lc *LightController) withLightningScatter(st ActiveLightState) ActiveLight
 	}
 	if ls, ok := lc.resolveStage(WeatherLightning.StageName(), true); ok {
 		st.FogColor, st.Scatter = ls.FogColor, ls.Scatter
+		if ls.scHave {
+			st.fogAlt, st.fogRaw, st.fogDir = true, ls.scRaw, ls.LightDir
+		}
 	}
 	return st
 }
@@ -378,14 +387,10 @@ func (lc *LightController) resolveStage(name string, preferSpecial bool) (Active
 		st.scHave = true
 		st.scRaw = [scRawN]float32{scatter.Red, scatter.Green, scatter.Blue, scatter.Rayleigh, scatter.Mie,
 			scatter.Inscattering, scatter.G, scatter.DistanceModifier}
-		st.Scatter = buildScatterUniforms(scatter, st.SunDirection, st.SunColor)
-		// Blend fog color gently toward atmospheric scatter sun/sky color.
-		scCol := normalizeColorRGB(scatter.Red, scatter.Green, scatter.Blue)
-		st.FogColor = [3]float32{
-			clampF32(0.45*st.AmbientColor[0]+0.55*scCol[0], 0.05, 1.0),
-			clampF32(0.45*st.AmbientColor[1]+0.55*scCol[1], 0.05, 1.0),
-			clampF32(0.45*st.AmbientColor[2]+0.55*scCol[2], 0.05, 1.0),
-		}
+		st.Scatter = buildScatterUniforms(scatter, st.SunDirection)
+		// Fog / clear colour 0x614760 from the stage S block; the renderer
+		// re-evaluates it per view with the camera forward (ViewFogColor).
+		st.FogColor = scatterFogColor(st.scRaw, st.LightDir, [3]float32{})
 		st.SkyTint = st.FogColor
 	} else {
 		st.FogColor = [3]float32{
@@ -399,36 +404,35 @@ func (lc *LightController) resolveStage(name string, preferSpecial bool) (Active
 	return st, true
 }
 
-func buildScatterUniforms(sc resources.ScatterStage, fallbackDir, fallbackCol [3]float32) ScatterUniforms {
-	// Standard Hoffman-Preetham wavelength-dependent Rayleigh and Mie coefficients
-	// scaled by the stage's Rayleigh / Mie multipliers.
-	rayleighBase := [3]float32{0.00018, 0.00034, 0.00072}
-	mieBase := [3]float32{0.00025, 0.00027, 0.00030}
-	rScale := sc.Rayleigh
-	if rScale <= 0 {
-		rScale = 0.001
-	}
-	mScale := sc.Mie
-	if mScale <= 0 {
-		mScale = 0.001
-	}
-	b1 := [3]float32{rayleighBase[0] * rScale, rayleighBase[1] * rScale, rayleighBase[2] * rScale}
-	b2 := [3]float32{mieBase[0] * mScale, mieBase[1] * mScale, mieBase[2] * mScale}
-	const inv16Pi = float32(3.0 / (16.0 * math.Pi))
-	const inv4Pi = float32(1.0 / (4.0 * math.Pi))
-
-	var bSum, oneOver, bDash1, bDash2 [3]float32
+// buildScatterUniforms fills the scatter.nvo constants of 0x61D240 from a
+// .sca stage. The Go shader (glslScatterFunc) is not a port of scatter.nvo:
+// the original links it for planes with flag 0x40 (plane +0x100, set by
+// 0x5D6E20 for sky / clouds; FACTS i38#3.1) and shades oD0 = exp2(-beta * eye z * c0.w) * reflectance *
+// sun * 100 and oD1 = inscatter * c_term_multpliers.y * sun * 100, with c0.w
+// a shared constant whose writer is not traced; the port applies it to the
+// terrain with its own distance scale. So TermMultipliers (.x inscattering,
+// .y distance scale) and TerrainReflectance keep the port's values, not the
+// [C] c_term_multpliers = (0, Inscattering, 0, 0) and c_terrain_reflectance
+// = S+0x00 (defaults 0.0138, 0.0113, 0.008; FACTS i30c#Gap 7, i72 Q5).
+func buildScatterUniforms(sc resources.ScatterStage, fallbackDir [3]float32) ScatterUniforms {
+	// Betas of the scatter.nvo constants 0x61D240 from the 0x617EE0 stage
+	// defaults S+0x0C / +0x18 / +0x24 [C: FACTS i30c#Gap 7, i72 Q5]:
+	// b1 = S0C*Rayleigh*100, b2 = (S18+S24)*Mie*100,
+	// beta1+beta2 = (b1+b2)*DistanceModifier, beta'1 = S0C*Rayleigh*5.9683104,
+	// beta'2 = S18*Mie*7.957747. c_one_over_beta1_plus_beta2 is 1/(b1+b2),
+	// without DistanceModifier [C dq 0x61D240].
+	var b1, b2, bSum, oneOver, bDash1, bDash2 [3]float32
 	for i := 0; i < 3; i++ {
-		bSum[i] = b1[i] + b2[i]
-		if bSum[i] < 1e-6 {
-			bSum[i] = 1e-6
+		b1[i] = scatterRayleighBeta[i] * (sc.Rayleigh * scatterIntensity)
+		b2[i] = (scatterMieBeta[i] + scatterMieBeta2[i]) * (sc.Mie * scatterIntensity)
+		bSum[i] = (b1[i] + b2[i]) * sc.DistanceModifier
+		if b := b1[i] + b2[i]; b != 0 {
+			oneOver[i] = 1.0 / b
 		}
-		oneOver[i] = 1.0 / bSum[i]
-		bDash1[i] = b1[i] * inv16Pi
-		bDash2[i] = b2[i] * inv4Pi
+		bDash1[i] = scatterRayleighBeta[i] * (scatterRayleighDash * sc.Rayleigh)
+		bDash2[i] = scatterMieBeta[i] * (scatterMieDash * sc.Mie)
 	}
-
-	g := clampF32(sc.G, -0.95, 0.95)
+	g := sc.G // c_f_hg = (1-g^2, 1+g, 2g), g not clamped (0x61D240)
 	sunDir := fallbackDir
 	dLen := float32(math.Sqrt(float64(
 		sc.Direction[0]*sc.Direction[0] +
@@ -438,27 +442,18 @@ func buildScatterUniforms(sc resources.ScatterStage, fallbackDir, fallbackCol [3
 	if dLen > 1e-4 {
 		sunDir = [3]float32{sc.Direction[0] / dLen, sc.Direction[1] / dLen, sc.Direction[2] / dLen}
 	}
-	sunCol := fallbackCol
-	if sc.Red > 0 || sc.Green > 0 || sc.Blue > 0 {
-		sunCol = normalizeColorRGB(sc.Red, sc.Green, sc.Blue)
-	}
-	distMod := sc.DistanceModifier
-	if distMod <= 0 {
-		distMod = 1.0
-	}
-	inscatter := sc.Inscattering
-	if inscatter <= 0 {
-		inscatter = 0.25
-	}
-
+	// c_sun_color = S+0x3C..+0x44, the stage Red / Green / Blue as read
+	// (no rescale, no clamp, no fallback) [C dq 0x61D240, FACTS i72 Q5];
+	// its w = S+0x48 = 100.0 is not uploaded (see above).
+	sunCol := [3]float32{sc.Red, sc.Green, sc.Blue}
 	return ScatterUniforms{
 		Enabled:            true,
 		Beta1PlusBeta2:     bSum,
 		BetaDash1:          bDash1,
 		BetaDash2:          bDash2,
 		OneOverBeta:        oneOver,
-		HG:                 [3]float32{1 - g*g, 1 + g*g, 2 * g},
-		TermMultipliers:    [3]float32{inscatter, distMod * 0.0004, 1.0},
+		HG:                 [3]float32{1 - g*g, 1 + g, 2 * g},
+		TermMultipliers:    [3]float32{sc.Inscattering, 0.0004, 1.0},
 		SunColor:           sunCol,
 		SunDirection:       sunDir,
 		TerrainReflectance: [3]float32{0.85, 0.85, 0.85},
@@ -556,4 +551,72 @@ func clampF32(v, lo, hi float32) float32 {
 		return hi
 	}
 	return v
+}
+
+// Scatter stage constants (0x617EE0 defaults, 0x614760 / 0x61D240) [C: i72 Q5].
+var (
+	scatterRayleighBeta = [3]float32{6.95e-6, 1.18e-5, 2.44e-5} // S+0x0C
+	scatterMieBeta      = [3]float32{2.0e-5, 3.0e-5, 4.0e-5}    // S+0x18
+	scatterMieBeta2     = [3]float32{3.7e-5, 4.4e-5, 6.5e-5}    // S+0x24
+)
+
+const (
+	scatterIntensity    = 100.0     // S+0x48, the loader's constant 0x42C80000 (never interpolated)
+	scatterRayleighDash = 5.9683104 // 0x9D9D38
+	scatterMieDash      = 7.957747  // 0x9D9D34
+	fogScatterDistance  = 2000      // int global 0xA19174 (fimul, no writer)
+)
+
+// scatterFogColor is the fog / clear colour of 0x614760 for the stage block
+// S given as raw .sca parameters (R, G, B, Rayleigh, Mie, Inscattering, G,
+// DistanceModifier = S+0x3C..+0x44, +0x4C..+0x5C), the sun direction S+0x30
+// and the camera forward vector (flattened to z = 0 and normalised) [C: i72 Q5]:
+//
+//	ext   = (S0C*(Rayleigh*100) + (S18+S24)*(Mie*100)) * DistanceModifier
+//	phase = S0C*(5.9683104*Rayleigh)*(c^2+1) + S18*(7.957747*Mie)*(1-g^2)/pow(2gc+1+g, 1.5)
+//	col_i = (1-exp(-ext_i*2000))/ext_i * RGB_i * phase_i * Inscattering * 100
+//
+// with c = dot(forward, S+0x30); each byte is 255 when col*255 > 255, the
+// truncation when >= 0, else 0 (NaN included).
+func scatterFogColor(raw [scRawN]float32, sunDir, forward [3]float32) [3]float32 {
+	v := [3]float32{forward[0], forward[1], 0}
+	if l := float32(math.Sqrt(float64(v[0]*v[0] + v[1]*v[1]))); l > 0 {
+		v[0], v[1] = v[0]/l, v[1]/l
+	}
+	c := v[0]*sunDir[0] + v[1]*sunDir[1] + v[2]*sunDir[2]
+	ray, mie := raw[scRawRayleigh], raw[scRawMie]
+	g := float64(raw[scRawPhaseG])
+	hg := (1 - g*g) / math.Pow(2*g*float64(c)+1+g, 1.5)
+	scale := float64(raw[scRawInscatter]) * scatterIntensity
+	var out [3]float32
+	for i := 0; i < 3; i++ {
+		bR := scatterRayleighBeta[i] * (ray * scatterIntensity)
+		bM := (scatterMieBeta[i] + scatterMieBeta2[i]) * (mie * scatterIntensity)
+		ext := float64((bR + bM) * raw[scRawDistMod])
+		bR1 := float64(scatterRayleighBeta[i] * (scatterRayleighDash * ray))
+		bM1 := float64(scatterMieBeta[i] * (scatterMieDash * mie))
+		phase := bR1*(float64(c)*float64(c)+1) + bM1*hg
+		col := (1 - math.Exp(-ext*fogScatterDistance)) / ext * float64(raw[scRawR+i]) * phase * scale
+		b := col * 255
+		switch {
+		case b > 255:
+			out[i] = 1
+		case b >= 0:
+			out[i] = float32(int32(b)) / 255
+		}
+	}
+	return out
+}
+
+// ViewFogColor is the fog and clear colour of a view looking along forward:
+// 0x614760 evaluated from the live S block (the Lightning record while the
+// Lightning stage is applied). States without a scatter stage keep FogColor.
+func (st ActiveLightState) ViewFogColor(forward [3]float32) [3]float32 {
+	if st.fogAlt {
+		return scatterFogColor(st.fogRaw, st.fogDir, forward)
+	}
+	if !st.scHave {
+		return st.FogColor
+	}
+	return scatterFogColor(st.scRaw, st.LightDir, forward)
 }

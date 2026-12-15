@@ -494,6 +494,9 @@ func (s *Scene) renderToTarget(
 
 	// Pass 2 (resolved early so sky and clear color match active stage): Light stage.
 	light := s.resolveActiveLight(minute, weather, r)
+	// 0x614760: the fog and clear colour follow the camera forward vector.
+	fwd := cam.Forward()
+	light.FogColor = light.ViewFogColor([3]float32{fwd[0], fwd[1], fwd[2]})
 	stats.ActiveLightStage = light.StageName
 	if s.Fog != nil {
 		s.Fog.Update(light.FogEnd, minute, weather == WeatherRain || weather == WeatherSnow || weather == WeatherLightning, dt*1000)

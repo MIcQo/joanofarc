@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"joanofarc/internal/ai"
 	"joanofarc/internal/platform"
 )
 
@@ -134,6 +135,7 @@ func TestPlayStruckIdleUnitWakes(t *testing.T) {
 	}
 	start := lead.pos
 	maxMoved := 0.0 // the leader thinks while an order runs (i60), so it may be back near its start at the end
+	attacked := false
 	for i := 0; i < 400; i++ {
 		in := keys()
 		if i < 40 {
@@ -146,6 +148,9 @@ func TestPlayStruckIdleUnitWakes(t *testing.T) {
 		ps.mp.advanceUnits(dt)
 		ps.tick(dt)
 		maxMoved = math.Max(maxMoved, math.Hypot(float64(lead.pos[0]-start[0]), float64(lead.pos[1]-start[1])))
+		if en := ps.ai.ents[int(lead.recno)]; en != nil && en.cur != nil && en.cur.ID == ai.OrderComboAttack {
+			attacked = true
+		}
 	}
 	woke := 0
 	for _, a := range g {
@@ -159,8 +164,12 @@ func TestPlayStruckIdleUnitWakes(t *testing.T) {
 	if ps.ai.RawTask(int(lead.recno)) == 7 {
 		t.Error("the leader kept its IDLE task after its team was struck")
 	}
-	if maxMoved < 100 {
-		t.Errorf("woken leader moved only %.0f", maxMoved)
+	// The woken leader fights: it walks toward the struck team or runs a
+	// combo attack. Which of the two the AI stream picks first depends on
+	// every other unit's draws in the run (the 0x505DD0 / FOLLOW_UNIT rules
+	// of i72 7a-7d shift them), so either counts.
+	if maxMoved < 100 && !attacked {
+		t.Errorf("woken leader moved only %.0f and never attacked", maxMoved)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"joanofarc/internal/entities"
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/input"
+	"joanofarc/internal/physics"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/world"
@@ -163,11 +164,20 @@ func TestBoxDropThroughFrontEnd(t *testing.T) {
 	}
 	h := ps.cb.units[ps.cb.hero]
 	l2 := ps.cb.structLocal(box2.Pos)
+	// Through the centre of the box's first-show collision shape (an
+	// arrow sphere of radius 10, 0x41E850).
+	c := box2.HitShape.Center
+	if box2.HitShape.Kind == physics.ShapeBox {
+		for k := range c {
+			c[k] = (box2.HitShape.Min[k] + box2.HitShape.Max[k]) / 2
+		}
+	}
+	z := l2[2] + c[2]*box2.Scale
 	for i := 0; i < 20 && box2.Level > 0; i++ {
-		sh := &shot{shooter: h.rec}
-		from := [3]float32{l2[0] - 100, l2[1], l2[2] + 100}
-		to := [3]float32{l2[0] + 100, l2[1], l2[2] + 100}
-		ps.cb.arrowStructure(sh, from, to, 1)
+		sh := &shot{shooter: h.rec, hitR: 10}
+		from := [3]float32{l2[0] - 100, l2[1], z}
+		to := [3]float32{l2[0] + 100, l2[1], z}
+		ps.cb.arrowStructure(sh, from, to)
 	}
 	if box2.Level != 0 || ps.cb.BoxContents != 2 {
 		t.Fatalf("arrow: level %d contents %d (struct hits %d)", box2.Level, ps.cb.BoxContents, ps.cb.StructHits)

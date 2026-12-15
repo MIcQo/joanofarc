@@ -44,3 +44,15 @@ func TestAimGateHeadingOnlyOutsideFPS(t *testing.T) {
 		t.Fatal("heading wraps")
 	}
 }
+
+// Equal distances: the first candidate in scan order (the higher recno, the
+// scan being descending) keeps the pick through the strict compare.
+func TestFindAimTargetTieKeepsFirstScanned(t *testing.T) {
+	c := AimConsts{R: 25, MaxDist: 2500, HalfAngle: 60}
+	v := AimView{H: 0, V: 0}
+	hi := AimCandidate{ID: 9, Pos: [3]float32{500, 10, 0}}
+	lo := AimCandidate{ID: 3, Pos: [3]float32{500, -10, 0}}
+	if got := c.FindAimTarget(v, []AimCandidate{hi, lo}); got != 9 {
+		t.Fatalf("tie picked %d, want 9", got)
+	}
+}

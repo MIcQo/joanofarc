@@ -9,15 +9,19 @@ import (
 	meshfmt "joanofarc/internal/format/mesh"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/world"
 )
 
 func structGate(id int, x float32) *structure.Structure {
-	p := &structure.Proto{Class: structure.ClassGate, HP: 1500, Width: 10, Height: 240,
+	p := &structure.Proto{Class: structure.ClassGate, HP: 1500, Width: 10, Height: 240, NeedCollision: true,
 		Levels: []resources.ObjectLevel{{Margin: 0, Kind: 1}}}
-	return structure.New(id, p, [3]float32{x, 0, 0}, 0, 0)
+	g := structure.New(id, p, [3]float32{x, 0, 0}, 0, 0)
+	// The .pro Box3d of the gate model (first-show shape, 0x4227C0).
+	g.HitShape = physics.Shape{Kind: physics.ShapeBox, Min: [3]float32{-5, -120, 0}, Max: [3]float32{5, 120, 300}}
+	return g
 }
 
 func structSwing(a *cunit) {

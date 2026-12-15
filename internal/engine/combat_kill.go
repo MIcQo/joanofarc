@@ -11,6 +11,7 @@ import (
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
+	"joanofarc/internal/ui"
 )
 
 // M9 tranche T2: the kill handler 0x7C6240 (Unit::OnDeath(victim, killer)),
@@ -252,6 +253,9 @@ func (cb *combatSim) onDeath(v, k *cunit) bool {
 		side := cb.ps.mp.script.Side()
 		side.Set("bribed_kills", side.Get("bribed_kills")+1)
 	}
+	if vr != nil {
+		cb.missionDrop(v, vr) // 0x7C6240 l.106-152, then 0x4CDA10
+	}
 	if k != nil && kr != nil && vr != nil {
 		cb.rewardKiller(v, k, vr, kr)
 		cb.moraleRipple(v, k, vr, kr)
@@ -265,9 +269,6 @@ func (cb *combatSim) onDeath(v, k *cunit) bool {
 		if id := rdI16(vr.Raw[:], unitOffTreasure); id != 0 && cb.dropTreasure != nil {
 			cb.dropTreasure(v, id, rdI16(vr.Raw[:], unitOffTreasureV), cb.pos(v))
 		}
-	}
-	if vr != nil && cb.ps != nil && cb.ps.mp != nil && cb.ps.mp.script != nil {
-		cb.ps.mp.script.noteDeadHero(v.code, vr) // 0x4CDA10: ranking > 3 copied for NEXT MISSION
 	}
 	if vr != nil {
 		cb.deathSound(v, vr)
@@ -287,9 +288,92 @@ func (cb *combatSim) onDeath(v, k *cunit) bool {
 		cb.undyingHold(v, vr)
 		return false
 	}
+	cb.siegeWreck(v)
 	cb.deathImpulse(v, k)
 	dropLabel(vr) // 0x7C6240 l.570-575: the label object +0x31D is deleted
 	return true
+}
+
+// missionDrop is the ranking > 3 block of 0x7C6240 (l.106-152), run right
+// after the bribe counter [C: i71 Q3b]: when the dead unit's ranking +0x104
+// is above 3 and it has an equipment block, both inventory containers
+// (equipment +0x16 and +0x1A) are walked from the last slot to the first;
+// every used entry whose item class is MISSION (15) is dropped into the world
+// by 0x512830 (dropBeside: 10 tries around the unit, the gameplay
+// generator) and then every entry of that item type is removed from the
+// container (0x458430(id, 0)). A dropped item whose unit has +0x114 of 1 or
+// -2 gets its model hidden (0x42CF20(0)). Then, with or without equipment,
+// 0x4CDA10 appends the copy of the unit to the battle-state list
+// (noteDeadHero, kept for NEXT MISSION).
+func (cb *combatSim) missionDrop(v *cunit, vr *entities.Unit) {
+	if rdI32(vr.Raw[:], entities.UnitOffTier) <= 3 {
+		return
+	}
+	if eq := vr.Equipment; eq != nil && cb.items != nil {
+		hide := rdI32(vr.Raw[:], unitOffNoDelete)
+		for _, ci := range [2]int{1, 2} { // +0x16, +0x1A
+			c := eq.Containers[ci]
+			if c == nil {
+				continue
+			}
+			for i := c.Items.Slots(); i >= 1; i-- {
+				rec, ok := c.Items.Get(int32(i))
+				if !ok {
+					continue
+				}
+				e := decodeEntry(rec[:])
+				d, ok := cb.items.ByID(e.ID)
+				if !ok || ui.ItemClassID(d.ItemClass) != ui.ItemClassMission {
+					continue
+				}
+				if cb.ps != nil {
+					if it, ok := cb.ps.dropBeside(v.rec, cb.pos(v), cb.heading(v), int(cb.nation(v)), e, cb.rng); ok && it != 0 && (hide == 1 || hide == -2) {
+						if sc := cb.ps.mp.script; sc != nil {
+							if fl, ok := sc.floor[int32(it)]; ok {
+								fl.hidden = true
+								sc.floor[int32(it)] = fl
+							}
+						}
+					}
+				}
+				var same []int32
+				c.Items.ForEachLive(func(r int32, x *[entities.ContainerItemRecSize]byte) {
+					if decodeEntry(x[:]).ID == e.ID {
+						same = append(same, r)
+					}
+				})
+				for _, r := range same {
+					c.Items.Delete(r)
+				}
+			}
+		}
+	}
+	if cb.ps != nil && cb.ps.mp != nil && cb.ps.mp.script != nil {
+		cb.ps.mp.script.noteDeadHero(v.code, vr) // 0x4CDA10
+	}
+}
+
+// siegeWreck is the siege block of 0x7C6240 (l.468-484) on the normal death
+// path, before the death launch and the DIE request [C: i71 Q3a]: a
+// SIEGE_WEAPON (UnitClass 8) of the nation named "French" queues SMS row 15
+// "The %1s has been destroyed." with the type Name (0x4DD980 -> 0x6E5700(text,
+// 0, 0)); independently of the nation, Special CANNON, FAUCONNEAU, CROSSBOW,
+// BOMBARD, TREBUCHET, BATTERING_RAM or AUTOBOW switches the unit to model
+// variant 1 (0x511060(1): unit.res ModelLevel 1, the wreck model). The
+// nation name test uses the port's nation slots (nationSlots, as the bribe
+// counter above).
+func (cb *combatSim) siegeWreck(v *cunit) {
+	if v.class != rules.ClassSiege {
+		return
+	}
+	if int(cb.nation(v)) == nationSlots["FRENCH"] && cb.ps != nil && cb.ps.mp != nil && cb.ps.mp.script != nil {
+		ws := cb.ps.mp.script.State()
+		ws.Notices = append(ws.Notices, gscript.SMSNotice{Row: ui.SMSDestroyed, Arg: v.name})
+	}
+	switch specialKind(v.special) {
+	case 4, 5, 6, 9, 10, 11, 12:
+		cb.swapModelVariant(v, 1)
+	}
 }
 
 // undyingHold is the +0x114 == 1 branch of 0x7C6240 (l.459-467; +0x114 is

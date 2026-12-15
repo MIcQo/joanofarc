@@ -61,7 +61,7 @@ func TestShareCopiesFullGuideList(t *testing.T) {
 		}
 		lead.act.pos = [3]float32{200, 50, 0} // offset of the member (0, -30)
 		o := &ai.Order{ID: ai.OrderFollowFormation, Team: true, Issuer: 1}
-		if st := rt.pathRequest(mem, o, [3]float32{999, 0, 0}, true); st != ai.PathReady {
+		if st := rt.pathRequest(mem, o, [3]float32{999, 0, 0}, true, 500); st != ai.PathReady {
 			t.Fatalf("dt %d: status %v", dt, st)
 		}
 		want := [][3]float32{{60, 20, 0}, {60, -10, 0}, {200, -10, 0}, {200, 50, 0}}
@@ -87,7 +87,7 @@ func TestShareSelfGuideEmptyCopy(t *testing.T) {
 	if _, _, ok := rt.shareGoal(lead, 1); !ok {
 		t.Fatal("self guide fell back to a normal request")
 	}
-	if st := rt.pathRequest(lead, o, [3]float32{999, 0, 0}, true); st != ai.PathFollowing {
+	if st := rt.pathRequest(lead, o, [3]float32{999, 0, 0}, true, 500); st != ai.PathFollowing {
 		t.Fatalf("status %v, want 3", st)
 	}
 	if lead.act.mover != nil {
@@ -107,7 +107,7 @@ func TestShareClearsPathBeforeCopy(t *testing.T) {
 	mem.act.mover = &physics.Mover{Pos: mem.act.pos, Speed: 5}
 	mem.act.mover.Follow([][3]float32{{280, 90, 0}})
 	o := &ai.Order{ID: ai.OrderFollowFormation, Team: true, Issuer: 1}
-	if st := rt.pathRequest(mem, o, [3]float32{999, 0, 0}, true); st != ai.PathFollowing {
+	if st := rt.pathRequest(mem, o, [3]float32{999, 0, 0}, true, 500); st != ai.PathFollowing {
 		t.Fatalf("status %v, want 3", st)
 	}
 	if mem.act.mover != nil {

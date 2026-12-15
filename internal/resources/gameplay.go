@@ -110,6 +110,9 @@ type GameplayConfig struct {
 	InitWC   int // INIT_W_C (5)
 	MaxWC    int // MAX_W_C (30)
 	JumpMaxD int // JUMPMAXD (100)
+	// PeffR is PEFF_R (0xA3CCC8, read as int16): the water-wake emission
+	// spacing factor of 0x501190 (7 shipped) [C: i71 Q3d].
+	PeffR    int16
 	JumpMinD int // JUMPMIND (100)
 	ClbIdle  int // CLB_IDLE (20)
 	MinDexS  int // MINDEXS (30)
@@ -283,6 +286,7 @@ func (g *GameplayConfig) applyTypedValues() {
 	g.InitWC = g.atoi("INIT_W_C")
 	g.MaxWC = g.atoi("MAX_W_C")
 	g.JumpMaxD = g.atoi("JUMPMAXD")
+	g.PeffR = int16(g.atoi("PEFF_R"))
 	g.JumpMinD = g.atoi("JUMPMIND")
 	g.ClbIdle = g.atoi("CLB_IDLE")
 	g.MinDexS = g.atoi("MINDEXS")

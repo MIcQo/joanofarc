@@ -129,8 +129,6 @@ type aiEnt struct {
 	cur       *ai.Order
 	started   bool
 	goal      [3]float32 // stage-local goal of the current walk
-	shareGoal [3]float32 // last share-mode goal of 0x505DD0 (path_share.go)
-	replanAt  uint32     // game clock (ms) of the next allowed replan (walkTo)
 	slot      [3]float32 // APPROACH_ENEMY ring slot, unit +0x3D9/+0x3DD/+0x3E1
 	attacking bool
 	action    int
@@ -1462,12 +1460,14 @@ func (rt *aiRuntime) walk(en *aiEnt, o *ai.Order) {
 	// none runs (0x505DD0 rebuilds an empty path list) [C: i53]. A team copy
 	// asks for share mode; the flag is kept by the strict rule of 0x4BFA10
 	// (7/8) and 0x4BDBC0 (13) [C i65 1].
-	replan := !en.started || a.mover == nil
-	if replan {
+	first := !en.started
+	if first || a.mover == nil {
 		en.started = true
 		en.goal = goal
 	}
-	st := rt.pathRequest(en, o, goal, replan)
+	gd := [3]float32{goal[0] - a.pos[0], goal[1] - a.pos[1], goal[2] - a.pos[2]}
+	// 0x4BDBC0: budget 500, 1000 for ranking > 2 and 3-D d^2 >= 2250000.
+	st := rt.pathRequest(en, o, goal, first, rankedBudget(en, gd[0]*gd[0]+gd[1]*gd[1]+gd[2]*gd[2]))
 	if st == ai.PathNoRoute {
 		rt.pop(en) // unreachable or already there
 		return
@@ -1513,12 +1513,14 @@ func (rt *aiRuntime) moveToTarget(en *aiEnt, o *ai.Order) {
 	if o.P[3] != 0 && rt.ps != nil {
 		rt.ps.setUnitTrackID(en.rec, o.P[3]) // +0x3C9 = order +0x2E before 0x505DD0
 	}
-	replan := !en.started || a.mover == nil
-	if replan {
+	first := !en.started
+	if first || a.mover == nil {
 		en.started = true
 		en.goal = goal
 	}
-	rt.keepShare(en, o, rt.pathRequest(en, o, goal, replan))
+	// 0x4BFA10: budget 500, 1000 for ranking > 2 and planar d^2 >= 2250000.
+	budget := rankedBudget(en, sqDist2(goal[0], goal[1], a.pos[0], a.pos[1]))
+	rt.keepShare(en, o, rt.pathRequest(en, o, goal, first, budget))
 	if a.mover != nil {
 		en.action = aiActionIdle // the walk: the port has no walk action id (moveReady)
 	}
@@ -1597,12 +1599,14 @@ func (rt *aiRuntime) approachEnemy(en *aiEnt, o *ai.Order) {
 		rt.stopWalk(en) // 0x422F10
 		o.P[3] = 0
 	}
-	replan := a.mover == nil
-	if replan {
+	if a.mover == nil {
 		en.started = true
 		en.goal = slot
 	}
-	st := rt.pathRequest(en, o, slot, replan) // share mode for a team copy [C i65 1]
+	// 0x4BD420: budget 500, 1000 for ranking > 2 and 3-D |u - slot|^2 >= 2250000.
+	sd := [3]float32{u[0] - slot[0], u[1] - slot[1], u[2] - slot[2]}
+	budget := rankedBudget(en, sd[0]*sd[0]+sd[1]*sd[1]+sd[2]*sd[2])
+	st := rt.pathRequest(en, o, slot, false, budget) // share mode for a team copy [C i65 1]
 	if st == ai.PathNoRoute {
 		rt.pop(en) // unreachable [H: the original keeps the order until its deadline]
 		return

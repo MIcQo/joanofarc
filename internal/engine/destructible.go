@@ -9,6 +9,7 @@ import (
 	meshfmt "joanofarc/internal/format/mesh"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/physics"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
 	"joanofarc/internal/rules"
@@ -63,6 +64,7 @@ func buildStructures(vf *vfs.FS, w *world.World) *structure.Set {
 		s := structure.New(o.build, p, [3]float32{o.spec.X, o.spec.Y, o.spec.Z}, float32(o.spec.HD*math.Pi/180), int(o.spec.Nation))
 		s.Name = o.spec.Name
 		s.Scale = o.obj.Scale // item +0x6E -> model +0x28
+		s.HitShape = structFirstShowShape(vf, s)
 		if o.obj.HasTriggerType {
 			s.Trigger = resources.StageTriggerBit(o.obj.TriggerType) // 0x4F3DF0: item +0x7E
 		}
@@ -284,50 +286,124 @@ func (cb *combatSim) meleeStructures(a *cunit, hs *animation.HitScript) {
 	}
 }
 
-// arrowZBand is the height above a structure in which an arrow hits it [H]
-// (i57 r21: WRONG, not ported). The original 0x68DE40 has no band: items
-// with an actor, class not 8..12, 0x4A4050(type) or NeedCollision, within a
-// planar 1000, go through the shape test 0x6A1BB0 by model +0xB8 kind x
-// model +0x28 scale. The kind is the .pro CollisionType (32 shipped .pro,
-// all Box3d) over the default sphere 0x41E850 sets (model header centre
-// +0x34 and radius +0x40); which structure models get that default is not
-// read, so a .pro-only shape would drop arrow hits on every wall.
-const arrowZBand = 300
+// structFirstShowShape is the collision shape 0x4227C0 gives a structure at
+// its first show (0x41E850 then the .pro override) [C: i71 Q1]: a .pro
+// CollisionType other than None replaces the default; the default is a
+// sphere around the shown model's geometry sphere (modelBoundSphere; the
+// structure classes are never ammo types 0x0D..0x12). No model file: kind 0.
+func structFirstShowShape(vf *vfs.FS, s *structure.Structure) physics.Shape {
+	if s.Proto.HasShape && s.Proto.Shape.Kind != physics.ShapeNone {
+		return s.Proto.Shape
+	}
+	name := strings.TrimSpace(s.Model())
+	if name == "" || strings.EqualFold(name, "none") {
+		return physics.Shape{}
+	}
+	c, r, ok := modelBoundSphere(vf, s.Proto.Dir+"/"+name)
+	if !ok {
+		c, r, ok = modelBoundSphere(vf, name)
+	}
+	if !ok {
+		return physics.Shape{}
+	}
+	return physics.Shape{Kind: physics.ShapeSphere, Center: c, Radius: r}
+}
 
-// arrowStructure tests an arrow step against the structures that react to
-// arrows (GATE, OBSTACLE, WALL, BOX): the step segment crosses the footprint
-// rectangle 0..arrowZBand above the item [H: the original collides the arrow
-// with the item model; gates absorb arrows only while closed]. The nearest
-// crossing before the segment parameter limit (the nearest unit hit) posts
-// event 0x40 sub 1 and consumes the arrow.
-func (cb *combatSim) arrowStructure(sh *shot, from, to [3]float32, limit float32) bool {
-	set := cb.structs
-	if set == nil {
+// Physics body kinds of 0x6ADBF0 (third argument) an item gets at its first
+// show 0x4227C0 [C dq 0x4227C0 l.57-65]: only a type with NeedCollision
+// (T+0x1C2) gets a body; class WALL (T+0 == 4) gets kind 0x14 (mass
+// 1e7, 0x4B189680), every other class kind 0 (mass 60.0).
+const (
+	itemBodyKind     = 0
+	itemBodyKindWall = 0x14
+)
+
+// structBody is the physics body 0x4227C0 gives s (kind, ok); ok is false
+// without NeedCollision: no body (model +0x5C == 0, 0x6AF310 null).
+func structBody(s *structure.Structure) (int, bool) {
+	if s.Proto == nil || !s.Proto.NeedCollision {
+		return 0, false
+	}
+	if s.Proto.Class == structure.ClassWall {
+		return itemBodyKindWall, true
+	}
+	return itemBodyKind, true
+}
+
+// itemBodyPasses is the body filter of the 0x68DE40 item loop (list
+// 0x54F510) [C dq 0x68DE40]: an item body of a projectile kind (2, 3, 4, 5,
+// 0x12) is skipped, and kind 0x14 is skipped against a moving body of kind
+// 0 or 1. proj is the moving body's kind (physics.BodyType for a shot:
+// 2..5 or 0x12, so a WALL body is always tested by a projectile).
+func itemBodyPasses(item, proj int) bool {
+	switch item {
+	case 2, 3, 4, 5, 0x12:
 		return false
 	}
-	a := cb.units[sh.shooter]
-	var best *structure.Structure
-	bestT := limit
-	for _, s := range set.All() {
-		switch s.Proto.Class {
-		case structure.ClassGate:
-			if s.State != structure.GateClosed {
-				continue
-			}
-		case structure.ClassObstacle, structure.ClassWall, structure.ClassBox:
-		default:
-			continue
-		}
-		if s.Removed || s.CollisionOff {
-			continue
-		}
-		if t, ok := structure.SegmentHits(s, cb.structLocal(s.Pos), from, to, arrowZBand); ok && t < bestT {
-			best, bestT = s, t
+	return item != itemBodyKindWall || proj != 0 && proj != 1
+}
+
+// structProjectileHit is the item half of the projectile test 0x68DE40 for
+// one structure [C: dq 0x68DE40, i71 Q1, i53]: the item has a model with a
+// physics body (+0x86, model +0x5C, 0x6AF310 non-null; structBody), the body
+// is not the projectile's own (a structure never is) and passes
+// itemBodyPasses, the type passes 0x4A4050 or has NeedCollision (implied by
+// the body), its collision kind is not 0 (an open gate 0x48D4B0(0) and a
+// disabled collision have +0xB8 = 0), it lies within 1000 on x and on y of
+// the projectile, and the projectile sphere moving from -> to touches the
+// item shape (physics.SweptSphere; sizes times the .stg scale, oriented by
+// the item yaw). The item +0x50 filter (ItemType 8..12, the held weapons;
+// FACTS i51 0x507FC0) never matches a structure. Returns the segment
+// parameter of the contact.
+func (cb *combatSim) structProjectileHit(s *structure.Structure, sh *shot, from, to [3]float32) (float32, bool) {
+	kind, body := structBody(s)
+	if !body || !itemBodyPasses(kind, physics.BodyType[physics.FamilyNames[sh.fam]]) {
+		return 0, false
+	}
+	if s.Removed || s.CollisionOff ||
+		s.Proto.Class == structure.ClassGate && s.State != structure.GateClosed || s.HitShape.Kind == physics.ShapeNone {
+		return 0, false
+	}
+	p := cb.structLocal(s.Pos)
+	if math.Abs(float64(from[0]-p[0])) > 1000 || math.Abs(float64(from[1]-p[1])) > 1000 {
+		return 0, false
+	}
+	scale := s.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	solid := physics.Solid{Shape: s.HitShape, Pose: physics.Pose{Pos: p, Yaw: s.Yaw, Scale: scale}}
+	a, b := sh.hitCentre(from), sh.hitCentre(to)
+	return physics.SweptSphere(solid, a, b, sh.hitR)
+}
+
+// structFirstHit is the item loop of 0x68DE40 for a projectile step: the
+// first structure in list order (ascending recno) whose test hits, not the
+// nearest; 0x68DE40 returns on it [C dq 0x68DE40]. It runs only when no
+// unit of the step hit (the unit loop comes first, stepShots).
+func (cb *combatSim) structFirstHit(sh *shot, from, to [3]float32) (*structure.Structure, float32) {
+	if cb.structs == nil {
+		return nil, 0
+	}
+	for _, s := range cb.structs.All() {
+		if t, ok := cb.structProjectileHit(s, sh, from, to); ok {
+			return s, t
 		}
 	}
+	return nil, 0
+}
+
+// arrowStructure tests an arrow step against the structures through the
+// 0x68DE40 item loop (structFirstHit). The first structure hit posts event
+// 0x40 sub 1 and consumes the arrow; the class handler decides whether it
+// does damage.
+func (cb *combatSim) arrowStructure(sh *shot, from, to [3]float32) bool {
+	set := cb.structs
+	best, _ := cb.structFirstHit(sh, from, to)
 	if best == nil {
 		return false
 	}
+	a := cb.units[sh.shooter]
 	if a == nil {
 		return true // 0x514C40: attacker +0x2A gone (0x428B70): the record is finished (0x4E6FB0), no event
 	}

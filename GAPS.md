@@ -117,7 +117,6 @@ By domain (worker sums): combat 536, ai 468, script 263, ui 669, render 312, aud
 |---|---|---|---|
 | combat | F1 card critical counters unit +0x1B5 (critical attacks) and +0x1B7 (critical kills) | `entities/unit.go:53-54,158-159,194-195`; display `engine/hud.go:318` | Only loaded, saved and shown, never incremented. Add writes in the controlled hero's hit and kill path: flag +0x1B4; victim +0x135 == 0 && +0x120 == 0; CRITKILL sound via 0x509D70 (i38 §2.7). |
 | combat | Clear-ground / unit overlap by collision kind 0x6A31D0 (1 sphere, 2 box, 3 cylinder) over object list 0xA570AA, no alive filter; units block each other | `engine/combat_play.go:738-752`; `engine/unit_ghost.go:30-36` | A 2-D cylinder test on living units only; "bodies never block". The nine pair tests (0x69D540 etc.) are missing. Sources: FACTS.md:1079,1258,1319,1336; i24 §5. |
-| combat | Arrow vs structure shape test 0x68DE40 -> 0x6A1BB0 (CollisionType x model +0x28 scale, planar 1000) | `engine/destructible.go:275-283` (`arrowZBand` = 300 [H]) | Replace the height band with the shape test and honour `.pro` NeedCollision / SkipIntersectWithItem. Blocked on which structure models get the 0x41E850 default sphere (section 5). |
 | combat | Crew cascade for non-siege hosts (horse etc.): occupants' weapons re-drawn via 0x4974F0 / 0x50A480 / 0x497560 | `engine/combat_kill.go:273-310` | Slots and orders are released, and crew dies only on siege class 0xB. The weapon re-draw is missing (i14 Q1.6). |
 | combat | Siege DismissCrew 0x657CC0 | `engine/siege_push.go:221` | No write of unit state +0x21D, and no weapon re-equip 0x50A480 / 0x65B9B0 for the dismissed crew member (i34 1.4). |
 | combat | AI attack-chance seed is a 16-bit field (0x509000 doubling, onHit +10 / +5) | `rules/ai.go:106`; `engine/ai_play.go:651` | `seed << 1` on a native int with no int16 wrap. Wrap to a signed short (i21 Q4.22 / Q4.23). |
@@ -138,7 +137,6 @@ By domain (worker sums): combat 536, ai 468, script 263, ui 669, render 312, aud
 | ai | Workshop tick 0x46A040: skip RTS_SIEGE_008 while RTS_SIEGE_009 is sounding (0x473140) | `engine/workshop.go:113-116` | Add the `audio.System.VoicePlaying` test (`audio/system.go:512`) before posting 008. |
 | ai | Garrison spawner 0x467590 tail | `engine/facility_play.go:440-446` [PORT] | Skill auto-upgrade 0x4A95A0 for ranking < 4 (spends +0x12A / +0x12C, draws the gameplay RNG, so the RNG stream shifts) and 0x4CD510 == 2 mode flags (+0x10C) are missing. |
 | ai | Unit +0x3C9 (on-track id) life cycle | `engine/path_share.go:257-263`; writers only at `engine/ai_exec_t3.go:323` and `gameplay/script/builtins_units.go:1033,1051` | Missing: store order 7 / 8 4th param (order +0x2E) before 0x505DD0 (0x4BFA10); clear at order end 0x4C1670 (when +0x2E != 0) and interrupt 0x4C17A0 (always); clear when the action becomes 0x40 / 0x41 / 0x42 / 0x3C / 0x29 / 0x4E in orders 7 / 8 (i67 Q3b). |
-| ai | Share plan rebuilt on every 0x505DD0 call | `engine/path_share.go:122` | Port re-plans only after a 150-unit goal move [H] (i66 Q2, i68 Q2). |
 | ai | Awake / sleeping bodies (+0x2AE, 0x6AD980) and the position-set collision 0x68DE40 (0x4FEDF0 -> 0x6AEE40) | `engine/mission_preview.go:92-105` | Awake taken as mover != nil [H]; 0x68DE40 not ported (always passes) (i69 Q1). |
 | ai | Bribe rates BRI_COMM 5 / BRI_CAPT 10 hard-coded | `engine/interact_play.go:33-34` | Load from GAMEPLAY.RES {UNIT}. The values match shipped data (low). |
 | script | `drop_item_on_floor` 0x65BCE0 | `gameplay/script/builtins_m8b.go:660-669` | Only side state "dropped:<item>". Clone the item from its type, copy the model pose and place it at the unit. |
@@ -156,7 +154,7 @@ By domain (worker sums): combat 536, ai 468, script 263, ui 669, render 312, aud
 | ui | Options label art S_OT (MENU_B) and DIAMOND hover marks; brief tab hover DIAMONDs of 0x722990 | `ui/options.go:330-334`; `ui/brief_hub.go:58` (not opened) | Sprites not drawn (i37 §6, §3). |
 | ui | Armory 3-D item preview, viewport (512,192)-(991,671) (0x6BA4B0, 0x6BB420) | `ui/armory.go:12-16` | Not ported. |
 | ui | Overhead name label (0x520E80 / 0x5215F0): class-0 hide via label +0x52, font size, empty-name fallback | `engine/overhead_bars.go:29-31`; `engine/overhead_names.go:33,59` [H] | Hide not ported; the 2 % smaller font and the fallback are guesses. |
-| render | Fog / clear colour 0x614760 (scatter c = (1 - exp(-k*(-v)))/v * stageMul * horizon, S+0x0C..0x5C) | `rendering/lighting.go:364-368` | Heuristic 0.45 ambient + 0.55 scatter blend. Some per-term constants are still [S] (section 5). |
+| render | Fog scatter shader residue 0x614760 / 0x61D240 | `rendering/lighting.go:407-450` (`buildScatterUniforms`) | Fog colour formula, raw sun RGB and OneOverBeta = 1/(b1+b2) are ported. Open: TermMultipliers (0, S54, 0, 0) and TerrainReflectance defaults 0.0138 / 0.0113 / 0.008 are not applied, because scatter.nvo uses term.y for inscatter, c0.w (writer untraced) for distance, and the original runs it only on flag-0x40 sky / cloud planes while Go runs it on terrain; the sky-combine 0x10 gate is not modelled. |
 | render | Cloud layers 1/2 (0x458720 / 0x459CD0): two 42x42 vertex grids, spacing 50, z +20 / +50, radial per-vertex alpha | `rendering/shaders.go:419-437`; `rendering/scene.go:18` | Port scrolls two textures inside the sky shader instead. |
 | render | Camera boom collision 0x424010 | `engine/camera_collide.go:32,34,363,388` [H] | Object-hit cases on hit-normal z (-0.95 ceiling / middle with second ray / -0.005 floor) missing. Terrain marched in 4-unit steps, structure band 300, distance clamped (the original does not clamp). |
 | render | Selection indicator placement (0x52B970 / 0x519250 node transform) | `engine/render_select.go:16` [H] | Drawn with the unit root matrix. |
@@ -204,23 +202,24 @@ By domain (worker sums): combat 536, ai 468, script 263, ui 669, render 312, aud
 
 ### 3.3 Settled by the i71 / i72 static pass (port work, 2026-12-15)
 
-The Go side was not changed in this pass. Each row names the [C] FACTS line (tag `i71#` / `i72#`) and the Go code to compare or fix.
+Ported in Batch 12 (2026-12-15). Each item uses only [C] rules from i71, i72 and FACTS. The open parts are listed under each row.
 
-| Domain | Settled rule | Source | Go location / action |
-|---|---|---|---|
-| combat | Item default shape 0x41E850: ammo types 0x0D..0x12 get sphere r 10 at the origin, every other item gets the mesh-bounds sphere unless .pro CollisionType is set; box spawns 0x48A1F0 / 0x48BA70 always use the mesh-bounds sphere | i71 §Q1 | `engine/destructible.go:286` (arrow-vs-structure shape test, now unblocked), `engine/ground_pickup.go`, `engine/ground_drop.go`. |
-| combat | Stuck arrows do not exist: ARW_ATH / ARW_TIME are written by 0x51C680 and never read | i71 §Q2 | Nothing to port. Doc 03 §8 and S07:111 are wrong; `resources/gameplay.go:143-144` can keep parsing them. |
-| combat | Death 0x7C6240, ranking > 3: drops every MISSION-class (15) item from both containers (0x512830, 10 tries) and appends a 0x4B4 copy of the unit to the battle state (0x4CDA10); not stuck projectiles | i71 §Q3b | Compare `engine/combat_kill.go`, `engine/units_host.go`. |
-| combat | Siege death: Special {4,5,6,9,0xA,0xB,0xC} -> 0x511060(1) model swap to unit.res ModelLevel 1 (wreck), any nation; the "French" test only gates SMS row 15 "The %1s has been destroyed." | i71 §Q3a | Check the siege death path (`engine/combat_kill.go`); the actor rebuild rule is in FACTS 0x511060. |
-| combat | PEFF_R is the water-wake emission spacing in 0x501190 (spacing x Run/Walk speed, plus actions 0x1A / 0x18), not a hit-particle threshold | i71 §Q3d | No Go wake emitter found (grep PEFF_R: only the parser). Add it to the unit particle step. |
-| combat | Aim pick 0x42C260: full formula (camera h wrap, AIM_HA gate, perp <= \|d\|/100 + AIM_R, start AIM_MXD 2500, recno descending, strict) | i71 §Q3e | Compare `rules/aim.go`, `engine/bow_aim.go`. |
-| world | Hidden (parked) units keep ticking in the original (0x51E280 / 0x52C490 never read +0x2ED); model-dependent sub-steps go dormant because 0x4F07F0 frees the actor | i71 §Q4b | `engine/node_stream.go:611` freezes parked units; tick them without an actor. How far a model-less unit moves is UNDECIDABLE-STATIC (watchpoint in i71 §Q4b). |
-| world | Node BVH 0x44A260 / 0x548880 / 0x429090 fully specified | i71 §Q4a | Loads / unloads use node-list order, as the port does. No change needed. |
-| render | Fog colour 0x614760 full formula; S+0x48 = 100.0; .sca positional keys; defaults 0x617EE0; interpolation 0x4A7F70 | i72 §Q5 | `rendering/lighting.go:382-406` uses invented colour and betas: replace with the FACTS formula. |
-| ui | Attention pop-up 0x4D8C10 / 0x4ACE90 alpha ramps and the CRITICAL banner: every `__ftol` is a float-field load | i72 §Q6 | Go already matches (per i72); the 5.1 rows were stale. |
-| ai | FOLLOW_UNIT 0x4BED40 acts only while the unit is in an idle-family action (0x508AB0) and not in 0x510F80; otherwise it keeps the order | i72 §7a | Compare `engine/ai_exec_t3.go:635-636`. |
-| ai | 0x505DD0: returns 0 without planning while the unit path +0x432 is non-empty or position == goal; 2 when +0x339 == 0 or empty plan; 3 share failures; src[0] = guide list start (+0x1D); budget = A* expansion cap per call, with a partial path to min h + g/16 | i72 §7b-7d | `engine/path_share.go`, `engine/path_coarse.go` (the budget is currently the think interval). |
-| audio | Action sounds: cull radius = base row MAX_DIST, source params = variant row (Go correct); footstep events post radius 0 (never range-culled) | i72 §Q8a | `audio/system.go:447` passes `row.MaxDist` for footsteps: pass 0. |
+| Domain | Settled rule | Status / open residue |
+|---|---|---|
+| combat | 0x41E850 default shape + arrow vs structure 0x68DE40 -> 0x6A1BB0 | Done: `arrowZBand` is removed; `engine/destructible.go` `structBody` / `itemBodyPasses` / `structFirstHit`; `physics/sweep.go`; shots test units first, in list order (`combat_play.go:1289`); box-spawn pick radius (`ground_pickup.go`). Open: .AM1 models still use the file-header sphere (the 0x5C51B0 vertex read is untraced); a first hit on the shooter in 0x6A8060 cancels the step (port keeps a shooter skip, because the launch points differ); per-node interleave over 0x429090; the 0x54F960 list and non-structure item bodies (tents) are not hit-tested. |
+| combat | Stuck arrows ARW_ATH / ARW_TIME are dead keys | Nothing to port. |
+| combat | Death 0x7C6240, ranking > 3: MISSION drop (0x512830) + 0x4CDA10 battle-state copy | Done: `engine/combat_kill.go` `missionDrop`, `ground_drop.go` `dropBeside`. |
+| combat | Siege wreck 0x511060(1), any nation; French gates SMS row 15 only | Done: `combat_kill.go` `siegeWreck`, `engine/model_variant.go`. Open: the 0x527520 call inside 0x511060; rebuilding the wreck actor after a save load; "French" is read as nation slot 2. |
+| combat | PEFF_R water wake 0x501190 | Done: `engine/water_wake.go`, called from the unit tick. Port reading: it runs every frame, and actions 0x1A / 0x18 emit on the start frame. |
+| combat | Aim pick 0x42C260 | Done: the scan runs in descending recno order (`engine/bow_aim.go`). |
+| combat | Siege-shot sphere (STM / STC / CAN) | Done: uses the type's SRangeWeaponId item (`shot_draw.go` `typeRangeItem`, 0x507FC0). |
+| world | Hidden (parked) units keep ticking (0x51E280 / 0x52C490) | OPEN: needs choices the static pass does not settle (class-4 cadence, hidden units in target scans, idle RNG without an actor, never-shown units, regen) plus the UNDECIDABLE-STATIC movement distance (i71 §Q4b watchpoint). `engine/node_stream.go` still freezes parked units. |
+| world | Node BVH 0x44A260 / 0x548880 / 0x429090 | Load / unload stay in node-list order. Sector lookup 0x54A2C0 now uses the tree (`engine/node_tree.go`). |
+| render | Fog colour 0x614760 | Formula done (`rendering/lighting.go`, `lighting_weather.go`, `scene.go`). Shader-constant residue is the 3.1 render row. |
+| ui | Attention pop-up / CRITICAL `__ftol` | Go already matches. |
+| ai | FOLLOW_UNIT 0x508AB0 / 0x510F80 | Done (`engine/ai_exec_t3.go:674`). |
+| ai | 0x505DD0 return codes, budget, share recopy | Done: `path_share.go` `pathRequest`; the budget is the A* expansion cap (`orderMoveBudget`, `rankedBudget` 500 / 1000); the share plan is recopied on every call (the 150-unit throttle is removed); the `replanAt` interval is removed. Port reading: the order-start request (`first`) plans over a running path list. |
+| audio | Footstep radius 0 | Done (`audio/system.go:448`). |
 
 ## 4. Researched in Docs/Ghidra but Completely Missing in Go
 
@@ -455,5 +454,6 @@ Then items that need another Ghidra pass or a runtime capture before coding:
 - [x] THROW starter, PEFF_R compared quantity, French-mission special, aim-assist cone (i71 §Q3; port rows in 3.3). Only the THROW script-data watchpoint remains (5.1).
 - [ ] Raw interfaces: military balance, upgrade, help box, scenario start / end (5.1 ui).
 - [x] 0x508AB0, 0x66E8D0 indexing, the path budget and the 0x505DD0 return codes (i72 §Q7; port rows in 3.3). The step-5 clear watchpoint is still open (5.1 ai, `standAfterClear`).
+- [x] Port the i71 / i72 settled rows (3.3, Batch 12): arrow vs structure, MISSION drop, siege wreck, water wake, aim order, fog colour, FOLLOW_UNIT, 0x505DD0, node tree, footstep radius. Open: parked-unit ticking, fog shader constants, the 3.3 residue notes.
 - [ ] Runtime captures: grid search order, lightning, particle POSITION, camera boom constants, horse speeds, music and ambience timing, save acceptance by the original (5.1).
-- [ ] Parity-audit residue: PostActionSound MaxDist settled (i72 §Q8a; footstep fix in 3.3), BuggyStr2 encoding settled as CP1252 (raw-literal question open, 5.2); the unlisted claims remain (5.2).
+- [ ] Parity-audit residue: PostActionSound MaxDist settled and the footstep fix ported (i72 §Q8a; 3.3), BuggyStr2 encoding settled as CP1252 (raw-literal question open, 5.2); the unlisted claims remain (5.2).

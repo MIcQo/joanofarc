@@ -156,6 +156,9 @@ func (a *Animator) LocalMs() float32 {
 	return clampF(t, 0, d)
 }
 
+// Looping reports whether the playing clip wraps at its end.
+func (a *Animator) Looping() bool { return a.loop }
+
 // Finished reports whether a non-looping clip has reached its end.
 func (a *Animator) Finished() bool {
 	return a.playing && !a.loop && float32(a.elapsed) >= a.clip.DurationMs()

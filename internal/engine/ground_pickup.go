@@ -74,6 +74,10 @@ type floorItem struct {
 	// hidden: the item model was hidden at the drop (0x42CF20(0) in
 	// 0x50AFE0, placeUniqueDrop); the floor draw skips it.
 	hidden bool
+	// boxSpawn: a box content spawn (0x48A1F0 l.110-119 / 0x48BA70
+	// l.50-58), whose shape is the mesh-bounds sphere for every item type
+	// (itemRecPickRadius) [C: i71 Q1].
+	boxSpawn bool
 }
 
 // floorAfterLoad is the load's view of the floor records: the item models
@@ -169,7 +173,13 @@ func (cb *combatSim) attachDrops() {
 			cb.BoxDrops++
 			// The content item at the box position with the box nation
 			// (boxContent).
-			if sc.boxContent(s) && sc.spawnFloorItem(s.Content, s.ContentLevel, sc.itemQuantity(s.Content), s.Pos, s.Nation, 0) != 0 {
+			if !sc.boxContent(s) {
+				return
+			}
+			if rec := sc.spawnFloorItem(s.Content, s.ContentLevel, sc.itemQuantity(s.Content), s.Pos, s.Nation, 0); rec != 0 {
+				fl := sc.floor[int32(rec)]
+				fl.boxSpawn = true
+				sc.floor[int32(rec)] = fl
 				cb.BoxContents++
 			}
 		}
@@ -214,6 +224,7 @@ func (m *missionScript) itemQuantity(id int) int {
 type pickupState struct {
 	foodRefused bool
 	radius      map[int]float32 // item type id -> collision sphere radius (itemPickRadius)
+	boxRadius   map[int]float32 // item type id -> box spawn sphere radius (itemRecPickRadius)
 	// Picked counts pick-ups (tests).
 	Picked, Gold, Drunk int
 }
@@ -271,7 +282,7 @@ func (ps *playSession) pickupFor(sc *missionScript, cu *cunit, at [3]float32) {
 		x := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos:]))
 		y := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+4:]))
 		z := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[uniqueDropPos+8:]))
-		reach := float64(ps.itemPickRadius(id)*ps.itemModelScale(id) + uR)
+		reach := float64(ps.itemRecPickRadius(sc, int32(i), id)*ps.itemModelScale(id) + uR)
 		if math.Hypot(float64(at[0]-x), float64(at[1]-y)) > reach || math.Abs(float64(at[2]-z)) > float64(uH) {
 			continue
 		}
@@ -280,12 +291,12 @@ func (ps *playSession) pickupFor(sc *missionScript, cu *cunit, at [3]float32) {
 }
 
 // itemPickRadius is the collision sphere radius of item type id's world model
-// (model +0xC8 as 0x41E850 sets it): 10 for the ammunition types 0xD..0x12,
-// else the model file's bounding sphere radius (the .SMO / .AM1 header
-// sphere; [H] (i57 r27) that model +0xC8 is this header field), unscaled: the caller
-// multiplies by itemModelScale. No
-// item.res row carries a CollisionType override (+0x1E9). Missing models give
-// 0. Cached per type.
+// (model +0xC8 as the first show 0x4227C0 -> 0x41E850 sets it) [C: i71 Q1]:
+// 10 for the ammunition types 0xD..0x12, else the radius of the model's
+// geometry sphere (modelBoundSphere), unscaled: the caller multiplies by
+// itemModelScale. No item.res row carries a CollisionType override (+0x1E9).
+// Missing models give 0. Cached per type. A box content spawn takes
+// itemRecPickRadius instead.
 func (ps *playSession) itemPickRadius(id int) float32 {
 	if r, ok := ps.pick.radius[id]; ok {
 		return r
@@ -307,6 +318,28 @@ func (ps *playSession) itemPickRadius(id int) float32 {
 	return r
 }
 
+// itemRecPickRadius is itemPickRadius for floor record rec: a box content
+// spawn (0x48A1F0 / 0x48BA70) writes the mesh-bounds sphere of its model
+// (geometry +0x34..+0x40) with no ammo case and no CollisionType, so an ammo
+// type from a box has its model's radius, not 10 [C: i71 Q1].
+func (ps *playSession) itemRecPickRadius(sc *missionScript, rec int32, id int) float32 {
+	if sc == nil || !sc.floor[rec].boxSpawn {
+		return ps.itemPickRadius(id)
+	}
+	if r, ok := ps.pick.boxRadius[id]; ok {
+		return r
+	}
+	var r float32
+	if d := sc.itemDef(id); d != nil && sc.unitsHost != nil {
+		r = modelSphereRadius(sc.unitsHost.fsys, itemWorldModel(d))
+	}
+	if ps.pick.boxRadius == nil {
+		ps.pick.boxRadius = map[int]float32{}
+	}
+	ps.pick.boxRadius[id] = r
+	return r
+}
+
 // itemWorldModel is the model an item lies on the floor with (as the world
 // drawer: Model, else ModelName).
 func itemWorldModel(d *resources.ItemDef) string {
@@ -320,21 +353,35 @@ func itemWorldModel(d *resources.ItemDef) string {
 	return name
 }
 
-// modelSphereRadius reads the bounding sphere radius of a .SMO or .AM1 file.
+// modelSphereRadius is the radius of modelBoundSphere.
 func modelSphereRadius(fsys *vfs.FS, name string) float32 {
+	_, r, _ := modelBoundSphere(fsys, name)
+	return r
+}
+
+// modelBoundSphere is the geometry sphere of a model file, model-local
+// (model definition +0xC, +0x34..+0x40, written by 0x5C51B0 at load): for a
+// rigid .SMO the box-midpoint centre and largest vertex distance over all
+// its vertices (rigidSphere) [C: i71 Q1]. For a skinned .AM1 the vertex
+// buffer 0x5C51B0 reads (loader 0x5C3110) was not traced; the file header
+// sphere stands in (open item of i71 Q1 for the port). ok is false when the
+// file is missing.
+func modelBoundSphere(fsys *vfs.FS, name string) ([3]float32, float32, bool) {
 	if fsys == nil || name == "" {
-		return 0
+		return [3]float32{}, 0, false
 	}
 	if strings.EqualFold(path.Ext(name), ".am1") {
 		if m, err := resources.LoadSkinnedModel(fsys, name, "item"); err == nil && m.Mesh != nil {
-			return m.Mesh.Sphere[3]
+			s := m.Mesh.Sphere
+			return [3]float32{s[0], s[1], s[2]}, s[3], true
 		}
-		return 0
+		return [3]float32{}, 0, false
 	}
 	if smo, _, err := resources.LoadSMO(fsys, name, "item"); err == nil {
-		return smo.Sphere[3]
+		c, r := rigidSphere(smo)
+		return c, r, true
 	}
-	return 0
+	return [3]float32{}, 0, false
 }
 
 // pickupOne handles one item in reach.

@@ -134,6 +134,9 @@ type streamNode struct {
 // 0x44C800.
 type nodeStream struct {
 	nodes []*streamNode
+	// tree is the leaf order of the world node tree +0x7E (node_tree.go),
+	// built on the first query.
+	tree []*streamNode
 	// pending is mission object +0x20 (a change is waiting for the ticker),
 	// afterCut +0x21 (the cut-scene branch ran: stream at once next frame).
 	pending, afterCut bool
@@ -428,20 +431,16 @@ func (s *nodeStream) nodeAt(id int32, p [3]float32) *streamNode {
 //     candidate, else nil (0x4FEE60 then keeps +0x339), the sector unchanged.
 //
 // Only a loaded node has sectors (the load 0x4F2F80 creates them, the
-// unload 0x449780 frees them). [PORT] 0x429090 fills the candidates by the
-// recursive walk 0x54AD90 of the world's node tree (+0x7E / +0x82) whose
-// build was not traced: the port takes them in node list order.
+// unload 0x449780 frees them). 0x429090 fills the candidates by the
+// pre-order walk 0x54AD90 of the world's node tree with the degenerate box
+// of p (node_tree.go) [C i71 Q4a]; the order differs from the node list
+// only where node boxes overlap.
 func (s *nodeStream) lookup(id int32, p [3]float32) (*streamNode, sectorRef, bool) {
 	cur := s.links[id]
 	if sec, ok := s.sectors[id]; ok && cur != nil && sec.n != nil && sec.box().has(p) {
 		return cur, sec, true
 	}
-	var cands []*streamNode
-	for _, n := range s.nodes {
-		if n.box.has(p) {
-			cands = append(cands, n)
-		}
-	}
+	cands := s.candidates(box3{min: p, max: p})
 	inCur := cur != nil && cur.box.has(p)
 	scan := cands
 	if inCur {

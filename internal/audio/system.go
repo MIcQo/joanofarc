@@ -444,7 +444,8 @@ func (s *System) PostActionSound(a ActionSound) {
 	}
 	stamps[a.Unit] = s.now
 	s.Footsteps++
-	s.post(row, a.Pos, row.MaxDist, s.now, false)
+	// Footstep events post radius 0 (0x50DB80 id -99 path): never range-culled [C: i72 Q8a].
+	s.post(row, a.Pos, 0, s.now, false)
 }
 
 // AddTrigger registers a stage CreateTrigger of type TRIGGER_PLAY_SOUND or

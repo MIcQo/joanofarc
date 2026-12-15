@@ -70,7 +70,7 @@ func TestI65PathShareModes(t *testing.T) {
 	lead.act.mover = &physics.Mover{Pos: lead.act.pos}
 	lead.act.mover.Follow([][3]float32{{50, 50, 0}, {200, 300, 0}})
 	f := &ai.Order{ID: ai.OrderFollowFormation, Team: true, Issuer: 1}
-	if st := rt.pathRequest(mem, f, [3]float32{999, 0, 0}, true); st != ai.PathReady {
+	if st := rt.pathRequest(mem, f, [3]float32{999, 0, 0}, true, 500); st != ai.PathReady {
 		t.Fatalf("status %v, want 1", st)
 	}
 	if len(*goals) != 1 || (*goals)[0] != [3]float32{300, 300, 0} {

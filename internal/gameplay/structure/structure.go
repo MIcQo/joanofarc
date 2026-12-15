@@ -215,6 +215,11 @@ type Structure struct {
 	Yaw   float32    // item +0x62, radians
 	// Scale is item +0x6E (.stg Scale), the model scale +0x28.
 	Scale float32
+	// HitShape is the item model's collision shape (+0xB8) fixed at the
+	// first show 0x4227C0: the .pro CollisionType when set, else the
+	// default sphere of 0x41E850 (the shown model's geometry sphere); the
+	// level swap 0x4F1760 keeps it [C: i71 Q1]. Kind 0 without a model.
+	HitShape physics.Shape
 	// Nation is item +8 (0 none).
 	Nation int
 	// Trigger is item +0x7E: 0x200 from the class constructors (every gate

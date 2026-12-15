@@ -106,8 +106,11 @@ func (rt *aiRuntime) toNode(n *world.Stage, p [3]float32) [3]float32 {
 // stage-local goal. It replaces the unit's path and returns PathReady with
 // nodes, PathNoRoute without.
 //
-// share selects the fine-leg radius of share step 7 (fineLegRadius).
-func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32, share bool) ai.PathStatus {
+// share selects the fine-leg radius of share step 7 (fineLegRadius). budget
+// is 0x505DD0's param_5, passed to every 0x66CB40 call of the branch (coarse
+// and fine leg) as the A* expansion cap [C i72 7d, dq 0x505DD0 l.116-118,
+// 207-224].
+func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32, share bool, budget int) ai.PathStatus {
 	a := en.act
 	n := rt.sectorOf(en)
 	rt.stopWalk(en)
@@ -119,7 +122,7 @@ func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32, share bool) ai.PathS
 	bodyR := float32(rt.bodyR())
 	mp := rt.ps.mp
 	offset, width := rt.slotShape(a)
-	list := coarseList(mesh, mp.worldPoint(a.pos), mp.worldPoint(goal), bodyR, offset, width)
+	list := coarseList(mesh, mp.worldPoint(a.pos), mp.worldPoint(goal), bodyR, offset, width, budget)
 	if len(list) <= 1 {
 		return ai.PathNoRoute // step 3: no coarse nodes
 	}
@@ -144,7 +147,7 @@ func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32, share bool) ai.PathS
 			return ai.PathNoRoute // every shipped node has a .pfd (i67 Q1); test stages only
 		}
 		r := rt.fineLegRadius(a, share)
-		fine := planNodes(nav, rt.toNode(n, list[c0]), rt.toNode(n, list[c4]), r, offset, width)
+		fine := planNodes(nav, rt.toNode(n, list[c0]), rt.toNode(n, list[c4]), r, offset, width, budget)
 		if len(fine) == 0 {
 			// [PORT] the original reads the fine list's last node through a
 			// null pointer here (0x66E940 on an empty list); the port leaves
@@ -184,13 +187,13 @@ func (rt *aiRuntime) coarsePlan(en *aiEnt, goal [3]float32, share bool) ai.PathS
 // (0x66CB40 returns with the list cleared when the mesh has no polygons) or
 // no start polygon is found. Radius, offset and width are BODY_R and the
 // unit's +0x426 / +0x41E, each / 32 (dis 0x5075B5..0x507649).
-func coarseList(mesh *world.NavMesh, u, g [3]float32, bodyR, offset, width float32) [][3]float32 {
+func coarseList(mesh *world.NavMesh, u, g [3]float32, bodyR, offset, width float32, budget int) [][3]float32 {
 	if mesh == nil || len(mesh.Polys) == 0 {
 		return nil
 	}
 	s := [3]float32{u[0] / coarseCell, u[1] / coarseCell, 0}
 	t := [3]float32{g[0] / coarseCell, g[1] / coarseCell, 0}
-	nodes := planNodes(mesh, s, t, bodyR/coarseCell, offset/coarseCell, width/coarseCell)
+	nodes := planNodes(mesh, s, t, bodyR/coarseCell, offset/coarseCell, width/coarseCell, budget)
 	if nodes == nil {
 		return nil
 	}
@@ -207,8 +210,10 @@ func coarseList(mesh *world.NavMesh, u, g [3]float32, bodyR, offset, width float
 // 0x66C710 (NearestPolygon); the route is smoothed (0x66ECE0, Route.Smooth
 // with r, offset and width) and returned as the list nodes 1..count in walk
 // order (the header, index 0, is the truncated start and is not part of the
-// result). nil without a start polygon.
-func planNodes(nav *world.NavMesh, s, g [3]float32, r, offset, width float32) [][3]float32 {
+// result). nil without a start polygon. budget caps the polygons expanded
+// (0x66CE30 arg 12); an exhausted search keeps the partial route toward the
+// node of minimum h + g/16 (world.NavMesh.FindPath) [C i72 7d].
+func planNodes(nav *world.NavMesh, s, g [3]float32, r, offset, width float32, budget int) [][3]float32 {
 	start := nav.FindPolygon(s[0], s[1], s[2], r)
 	if start == nil {
 		start = nav.NearestPolygon(s[0], s[1])
@@ -216,7 +221,7 @@ func planNodes(nav *world.NavMesh, s, g [3]float32, r, offset, width float32) []
 	if start == nil {
 		return nil
 	}
-	route := nav.FindPath(start, s[0], s[1], s[2], g[0], g[1], g[2], world.SearchOptions{Radius: r, Lane: -1})
+	route := nav.FindPath(start, s[0], s[1], s[2], g[0], g[1], g[2], world.SearchOptions{Radius: r, MaxIterations: budget, Lane: -1})
 	route.Smooth(r, offset, width)
 	pts := route.Points // goal first; a reached route ends with the start
 	if route.Reached && len(pts) > 0 {

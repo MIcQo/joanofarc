@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"joanofarc/internal/engine/rng"
 	"joanofarc/internal/entities"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/ui"
@@ -49,15 +50,27 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 		return false
 	}
 	pos := [3]float32{cu.X - o[0], cu.Y - o[1], cu.Z}
-	if nav, _ := ps.mp.navAt(pos); nav == nil {
-		return false // the unit's node is not loaded: no mesh record
+	_, ok := ps.dropBeside(int(h.cardRec(ps)), pos, cu.Heading, int(cu.NationID), e, h.e.RNG.Sim)
+	return ok
+}
+
+// dropBeside is the placement and spawn of 0x512830 for unit rec0 standing
+// at pos (stage-local) with heading headingDeg (see dropToGround). It returns
+// the new world item's recno (0 when the port has no script host and only
+// writes a bare record) and false when every try failed or the unit's node
+// has no mesh.
+func (ps *playSession) dropBeside(rec0 int, pos [3]float32, headingDeg float32, nation int, e ui.InvEntry, sim *rng.LCG) (int, bool) {
+	if ps == nil || ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil || e.ID <= 0 || sim == nil {
+		return 0, false
 	}
-	rec0 := int(h.cardRec(ps))
+	o := ps.mp.stage.Origin
+	if nav, _ := ps.mp.navAt(pos); nav == nil {
+		return 0, false // the unit's node is not loaded: no mesh record
+	}
 	ru := unitDropRadius(ps.unitDefOf(rec0))
 	d := float64(ru + ps.itemPickRadius(e.ID) + itemDropGap)
-	sim := h.e.RNG.Sim
 	for i := 0; i < itemDropTry; i++ {
-		a := float64(cu.Heading+float32(sim.Range(360))) * math.Pi / 180
+		a := float64(headingDeg+float32(sim.Range(360))) * math.Pi / 180
 		x := pos[0] + float32(-d*math.Cos(a))
 		y := pos[1] + float32(-d*math.Sin(a))
 		nav, st := ps.mp.navAt([3]float32{x, y, pos[2]}) // the mesh records of the loaded nodes
@@ -70,19 +83,19 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 		}
 		z := nav.GroundHeight(lx, ly, pos[2]) + itemDropRise
 		world := [3]float32{o[0] + x, o[1] + y, z}
-		heading := float32(float64(cu.Heading) * math.Pi / 180)
+		heading := float32(float64(headingDeg) * math.Pi / 180)
 		if sc := ps.mp.script; sc != nil && sc.unitsHost != nil {
-			rec := sc.spawnFloorItem(e.ID, e.Level, max(e.Count, 1), world, int(cu.NationID), rec0)
+			rec := sc.spawnFloorItem(e.ID, e.Level, max(e.Count, 1), world, nation, rec0)
 			if it, ok := ps.mp.ents.Items.Get(int32(rec)); ok && rec != 0 {
 				binary.LittleEndian.PutUint32(it.Raw[itemOffYaw:], math.Float32bits(heading))
-				return true
+				return rec, true
 			}
 		}
 		rec := ps.mp.ents.Items.Add(entities.Item{})
 		it, _ := ps.mp.ents.Items.Get(rec)
 		binary.LittleEndian.PutUint16(it.Raw[0:], uint16(rec))
 		binary.LittleEndian.PutUint16(it.Raw[0x0A:], uint16(e.ID))
-		binary.LittleEndian.PutUint16(it.Raw[itemOffNation:], uint16(cu.NationID))
+		binary.LittleEndian.PutUint16(it.Raw[itemOffNation:], uint16(nation))
 		for k, v := range world {
 			binary.LittleEndian.PutUint32(it.Raw[itemOffPos+4*k:], math.Float32bits(v))
 		}
@@ -91,9 +104,9 @@ func (h *hudRuntime) dropToGround(ps *playSession, e ui.InvEntry) bool {
 			it.Tail = new(uint16)
 			it.SyncToRaw()
 		}
-		return true
+		return 0, true
 	}
-	return false
+	return 0, false
 }
 
 // itemOffYaw is the world item heading (+0x62, radians; 0x499FD0 writes it).

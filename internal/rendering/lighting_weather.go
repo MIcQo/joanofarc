@@ -38,8 +38,8 @@ import (
 // to the stateless path once the weather is off and a weight-1 day blend has
 // finished (S then equals the stage again). While integrating, the scatter
 // uniforms, fog and sky colours are derived from the blended .sca parameters
-// (scRaw) rather than blended as shader constants [H: the port derives the
-// fog colour from the scatter colour, so it follows the weather too].
+// (scRaw) rather than blended as shader constants; the fog colour is the
+// 0x614760 formula over those parameters, so it follows the weather too.
 
 const weatherBlendMinutes = 60.0 // 0x42700000 passed to 0x4C02B0
 
@@ -328,12 +328,9 @@ func (lc *LightController) blendValue() ActiveLightState {
 	if s.scHave {
 		r := s.scRaw
 		dir := s.Scatter.SunDirection
-		s.Scatter = buildScatterUniforms(scatterStageOf(r), s.SunDirection, s.SunColor)
+		s.Scatter = buildScatterUniforms(scatterStageOf(r), s.SunDirection)
 		s.Scatter.SunDirection = dir
-		scCol := normalizeColorRGB(r[scRawR], r[scRawG], r[scRawB])
-		for i := 0; i < 3; i++ {
-			s.FogColor[i] = clampF32(0.45*s.AmbientColor[i]+0.55*scCol[i], 0.05, 1.0)
-		}
+		s.FogColor = scatterFogColor(r, s.LightDir, [3]float32{})
 		s.SkyTint = s.FogColor
 	}
 	if lc.wb.kind != WeatherNone {

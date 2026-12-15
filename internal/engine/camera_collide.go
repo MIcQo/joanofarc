@@ -207,11 +207,18 @@ func (cw *cameraWorld) build(e *Engine) {
 	}
 }
 
-// rigidSphereRadius is the radius 0x5C51B0 gives a rigid model (the model
-// loader 0x5C0EF0 with no skin): the centre of the box of all its vertices
-// (0x60D430 / 0x60D490 / 0x60D3A0), then the square root of the largest
-// squared distance from it, in float.
+// rigidSphereRadius is the radius 0x5C51B0 gives a rigid model (rigidSphere).
 func rigidSphereRadius(smo *resources.SMO) float32 {
+	_, r := rigidSphere(smo)
+	return r
+}
+
+// rigidSphere is the geometry sphere 0x5C51B0 gives a rigid model (the model
+// loader 0x5C0EF0 with no skin; the .SMO loader 0x5E0530 puts the vertices
+// of every object in the one mesh): the centre of the box of all its
+// vertices (0x60D430 / 0x60D490 / 0x60D3A0), then the square root of the
+// largest squared distance from it, in float. No vertices: (0,0,0), 0.
+func rigidSphere(smo *resources.SMO) ([3]float32, float32) {
 	var lo, hi [3]float32
 	first := true
 	for oi := range smo.Objects {
@@ -228,9 +235,9 @@ func rigidSphereRadius(smo *resources.SMO) float32 {
 		}
 	}
 	if first {
-		return 0
+		return [3]float32{}, 0
 	}
-	c := [3]float32{(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2}
+	c := [3]float32{(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5}
 	var m float32
 	for oi := range smo.Objects {
 		for _, v := range smo.Objects[oi].Vertices {
@@ -241,7 +248,7 @@ func rigidSphereRadius(smo *resources.SMO) float32 {
 			}
 		}
 	}
-	return float32(math.Sqrt(float64(m)))
+	return c, float32(math.Sqrt(float64(m)))
 }
 
 func sq(f float32) float32 { return f * f }

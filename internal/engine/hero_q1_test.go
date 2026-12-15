@@ -2,6 +2,7 @@ package engine
 
 import (
 	"encoding/binary"
+	"joanofarc/internal/gameplay/structure"
 	"math"
 	"os"
 	"path/filepath"
@@ -342,4 +343,57 @@ func keepOnFloor(ps *playSession, id int) {
 		ps.pick.radius = map[int]float32{}
 	}
 	ps.pick.radius[id] = 0
+	if ps.pick.boxRadius == nil {
+		ps.pick.boxRadius = map[int]float32{}
+	}
+	ps.pick.boxRadius[id] = 0 // a box content spawn (itemRecPickRadius)
+}
+
+// i71 Q1: an ammo type 0xD..0x12 lying on the floor has the radius-10
+// sphere of 0x41E850, but the same type spawned as box content (0x48A1F0 /
+// 0x48BA70, through the structure Drop hook) has its mesh-bounds sphere.
+func TestQ1BoxSpawnPickRadius(t *testing.T) {
+	t.Parallel()
+	_, ps := bootPlay(t, 1, true)
+	sc := ps.mp.script
+	id := 0
+	var mesh float32
+	for i := range sc.unitsHost.items.Items {
+		d := &sc.unitsHost.items.Items[i]
+		if t := ui.ItemTypeID(d.ItemType); t < 0xD || t > 0x12 {
+			continue
+		}
+		if r := modelSphereRadius(sc.unitsHost.fsys, itemWorldModel(d)); r > 0 && r != pickupAmmoR {
+			id, mesh = i+1, r
+			break
+		}
+	}
+	if id == 0 || ps.cb.structs == nil || ps.cb.structs.Drop == nil {
+		t.Skip("no ammo item with a model, or no structure hook")
+	}
+	o := ps.mp.stage.Origin
+	p := [3]float32{o[0] + ps.pos[0] + 500, o[1] + ps.pos[1], ps.pos[2]}
+	floor := int32(sc.spawnFloorItem(id, 1, 1, p, 0, 0))
+	if r := ps.itemRecPickRadius(sc, floor, id); r != pickupAmmoR {
+		t.Fatalf("floor ammo radius %v, want %v", r, pickupAmmoR)
+	}
+	box := structure.New(9999, &structure.Proto{Class: structure.ClassBox}, p, 0, 0)
+	box.Content, box.ContentLevel = id, 1
+	n := ps.cb.BoxContents
+	ps.cb.structs.Drop(box)
+	if ps.cb.BoxContents != n+1 {
+		t.Fatal("box content not spawned")
+	}
+	var spawned int32
+	for rec, fl := range sc.floor {
+		if fl.boxSpawn {
+			spawned = rec
+		}
+	}
+	if spawned == 0 {
+		t.Fatal("box spawn not marked")
+	}
+	if r := ps.itemRecPickRadius(sc, spawned, id); r != mesh {
+		t.Fatalf("box spawn radius %v, want mesh %v", r, mesh)
+	}
 }

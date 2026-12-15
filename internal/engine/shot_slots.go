@@ -49,6 +49,7 @@ func (a *shotSlotArray) release(r int32) {
 func (cb *combatSim) addShot(sh *shot) {
 	sh.recno = cb.shotSlots.alloc()
 	sh.launch = cb.launchStamp()
+	sh.hitC, sh.hitR = cb.shotSphere(cb.units[sh.shooter], sh.fam)
 	cb.shots = append(cb.shots, sh)
 }
 

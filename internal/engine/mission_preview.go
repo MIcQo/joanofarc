@@ -392,6 +392,9 @@ type missionPreview struct {
 	// unitAssets loads (once per code) a unit type's character and mesh; the
 	// objective menu's siege preview shares the cache with newActor.
 	unitAssets func(code string) *unitAssets
+	// unitLevelAssets loads model variant level of a unit type (0x511060;
+	// level 0 = unitAssets).
+	unitLevelAssets func(code string, level int) *unitAssets
 	// corpseAlpha is the combat sim's fade of a dead unit (0..255, 255 =
 	// opaque); nil draws every actor opaque.
 	corpseAlpha func(rec int) int
@@ -542,17 +545,36 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 	items, _ := resources.LoadItems(e.FS)
 	skipped := map[string]int{}
 	idleKey := animation.ActionKey{Position: "STAND", Movement: "IDLE"}
-	mp.unitAssets = func(code string) *unitAssets {
+	mp.unitLevelAssets = func(code string, level int) *unitAssets {
 		code = strings.ToUpper(code)
-		ua, ok := cache[code]
+		key := code
+		if level > 0 {
+			key = fmt.Sprintf("%s#%d", code, level)
+		}
+		ua, ok := cache[key]
 		if !ok {
 			ua = &unitAssets{}
-			cache[code] = ua
+			cache[key] = ua
 			def, found := units.ByCode(code)
 			ua.def = def
+			// Model variant v of the type (0x511060): ModelName / AnimationName
+			// pair v of unit.res (type +0x84[v] / +0x90[v]); variant 0 is
+			// Model / Animation.
+			load := def
+			if found && level > 0 {
+				if level > len(def.ModelLevels) {
+					found = false
+				} else {
+					ml := def.ModelLevels[level-1]
+					load.Model = ml.Model
+					if ml.Animation != "" {
+						load.ActionTable = ml.Animation
+					}
+				}
+			}
 			if !found {
 				ua.err = fmt.Errorf("not in unit.res")
-			} else if ua.char, ua.err = assets.LoadCharacter(def, ""); ua.err == nil {
+			} else if ua.char, ua.err = assets.LoadCharacter(load, ""); ua.err == nil {
 				if ua.char.Actions == nil {
 					ua.err = fmt.Errorf("no action table")
 				} else {
@@ -564,6 +586,7 @@ func (e *Engine) loadMissionPreview(ss *rendering.StaticStage, w *world.World, s
 		}
 		return ua
 	}
+	mp.unitAssets = func(code string) *unitAssets { return mp.unitLevelAssets(code, 0) }
 	mp.newActor = func(recno int32, code string) *missionActor {
 		code = strings.ToUpper(code)
 		ua := mp.unitAssets(code)
@@ -869,8 +892,18 @@ func (mp *missionPreview) stepOrders(dtMs int) {
 	}
 }
 
-// orderMove plans a route for actor a to the stage-local goal and starts it.
+// orderMove plans a route for actor a to the stage-local goal and starts it,
+// with the default expansion cap (callers outside 0x505DD0).
 func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
+	return mp.orderMoveBudget(a, goal, 0)
+}
+
+// orderMoveBudget is orderMove with the planner's node-expansion cap budget:
+// 0x505DD0 passes its param_5 to every 0x66CB40 call, which hands it to the
+// A* loop 0x66CE30 as the per-call expansion count; on exhaustion the
+// partial path goes to the node of minimum h + g/16 [C i72 7d]. budget <= 0
+// takes world.DefaultMaxIterations.
+func (mp *missionPreview) orderMoveBudget(a *missionActor, goal [3]float32, budget int) bool {
 	if mp.bodyOff(a) {
 		// 0x505DD0 with +0x3B8 set (l.661-670): no path, the goal goes to
 		// +0x3CD and the walk heads straight for it (body_off.go).
@@ -915,6 +948,7 @@ func (mp *missionPreview) orderMove(a *missionActor, goal [3]float32) bool {
 		// +0x426 / +0x41E smoothing pair (0x66ECE0); none without the AI
 		// path rules (previews).
 		opt := world.DefaultSearch
+		opt.MaxIterations = budget
 		var radius, offset, width float32
 		if mp.paths != nil {
 			radius, offset, width = mp.paths.planShape(a)

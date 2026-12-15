@@ -102,15 +102,15 @@ func (rt *aiRuntime) inH(en *aiEnt) bool {
 // clipFinished is the animator's Finished, true for an actor without one.
 func clipFinished(a *missionActor) bool { return a.anim == nil || a.anim.Finished() }
 
-// moveTo starts a path-found walk of actor a to the stage-local goal; tests
-// replace it.
-func (rt *aiRuntime) moveTo(a *missionActor, goal [3]float32) bool {
+// moveTo starts a path-found walk of actor a to the stage-local goal with
+// the planner expansion cap budget (0x505DD0 param_5); tests replace it.
+func (rt *aiRuntime) moveTo(a *missionActor, goal [3]float32, budget int) bool {
 	if rt.moveFn != nil {
 		if !rt.moveFn(a, goal) {
 			return false
 		}
 	} else {
-		if !rt.ps.mp.orderMove(a, goal) {
+		if !rt.ps.mp.orderMoveBudget(a, goal, budget) {
 			return false
 		}
 		rt.tuneMover(a)
@@ -149,28 +149,28 @@ const (
 )
 
 // walkToOrder drives the path-follow primitive 0x505DD0: arrive when within reach
-// of the stage-local goal, else (re)plan a route when none runs or when the
-// goal moved by more than 150 units and the budget (ms of game time) allows.
-// The budget is kept as a replan interval: i65 1 reads the 100 / 500 / 1000
-// argument as the planner's iteration cap [S, not confirmed by a read of the
-// 0x66CE30 loop bound, so the port does not change it].
+// of the stage-local goal, else request a path. The request plans only when
+// the unit's own path list (+0x432) is empty (pathRequest; status 0 without
+// planning otherwise) or at the first request of the order; there is no
+// time interval and no goal-moved replan [C i72 7c-7d]. budget is the
+// planner's node-expansion cap for the call (0x505DD0 param_5 -> 0x66CE30),
+// 100 / 500 / 1000 / 2000 by caller.
 //
 // For the executor of order o a team copy requests share mode (pathRequest),
 // and the 0x505DD0 status is returned for the executor's keep rule. An
 // arrival makes no request (status 0, unused).
-func (rt *aiRuntime) walkToOrder(en *aiEnt, o *ai.Order, goal [3]float32, reach float32, budgetMs uint32) (walkResult, ai.PathStatus) {
+func (rt *aiRuntime) walkToOrder(en *aiEnt, o *ai.Order, goal [3]float32, reach float32, budget int) (walkResult, ai.PathStatus) {
 	a := en.act
 	if float32(math.Hypot(float64(goal[0]-a.pos[0]), float64(goal[1]-a.pos[1]))) <= reach {
 		rt.stopWalk(en)
 		return walkArrived, ai.PathPending
 	}
-	moved := math.Hypot(float64(goal[0]-en.goal[0]), float64(goal[1]-en.goal[1])) > 150
-	replan := !en.walking || a.mover == nil || (moved && rt.clock >= en.replanAt)
-	if replan {
+	first := !en.walking
+	if first || pathListEmpty(a) {
 		en.walking = true
-		en.goal, en.replanAt = goal, rt.clock+budgetMs
+		en.goal = goal
 	}
-	st := rt.pathRequest(en, o, goal, replan)
+	st := rt.pathRequest(en, o, goal, first, budget)
 	switch st {
 	case ai.PathNoRoute:
 		return walkFailed, st
@@ -362,13 +362,13 @@ func (rt *aiRuntime) moveOnTrack(en *aiEnt, o *ai.Order) {
 		rt.setOrderParam(en, 1, v) // 0 <-> 1
 		return
 	}
-	budget := uint32(500)
+	budget := 500
 	if en.ranking > 2 && d2 >= 2250000 {
 		budget = 1000
 	}
 	res, st := rt.walkToOrder(en, o, goal, reach, budget)
 	if res == walkFailed {
-		en.walking = false // no route this time: try again after the budget
+		en.walking = false // no route (status 2): the list stays empty, the next tick plans again
 	}
 	if res != walkArrived {
 		rt.keepShare(en, o, st) // 0x4BFD70: strict rule [C i65 1]
@@ -472,7 +472,7 @@ func (rt *aiRuntime) approachPlace(en *aiEnt, o *ai.Order) {
 		en.walking = false
 	}
 	d2 := sqDist2(en.placeGoal[0], en.placeGoal[1], pos[0], pos[1])
-	budget := uint32(500)
+	budget := 500
 	switch {
 	case d2 > 12250000:
 		budget = 2000
@@ -622,7 +622,7 @@ func (rt *aiRuntime) followFormation(en *aiEnt, o *ai.Order) {
 	if o.Team && !rt.formationIssuerOK(o.Issuer, a.pos) {
 		rt.clearShare(en, o) // 0x4BE770 clears +0x32 before the request [C i65 1]
 	}
-	budget := uint32(500)
+	budget := 500
 	if d2 >= 2250000 {
 		budget = 1000
 	}
@@ -658,14 +658,20 @@ func (rt *aiRuntime) formationIssuerOK(issuer int, p [3]float32) bool {
 // heading: goal = target + p3 * (cos, sin)(heading + p2).
 func (rt *aiRuntime) followUnit(en *aiEnt, o *ai.Order) {
 	t := rt.ents[o.P[0]]
-	// i60 Q2 2 (0x4BED40): record gone ends it, a dead followed unit does not;
-	// an attack action waits with the order kept. [H] 0x508AB0()==0 wait not
-	// mapped (unknown predicate), not ported.
+	// i60 Q2 2 (0x4BED40): record gone ends it, a dead followed unit does not.
+	// Then, on the executing unit (dis 0x4BEDFD-0x4BEE1D) [C i72 7a]: an
+	// attack action (0x510F80) returns with the order kept, and so does any
+	// action outside the idle family (0x508AB0 == 0, moveReady): a walking
+	// follower (the port's walk is action 0 with a mover) is left alone until
+	// its walk ends.
 	if rt.inH(en) || t == nil {
 		rt.endOrder(en)
 		return
 	}
 	if rt.cb != nil && attackAction(rt.cb.actionOf(en.rec)) {
+		return
+	}
+	if !rt.moveReady(en) {
 		return
 	}
 	a := en.act
@@ -695,7 +701,7 @@ func (rt *aiRuntime) followUnit(en *aiEnt, o *ai.Order) {
 			return
 		}
 	}
-	budget := uint32(500)
+	budget := 500
 	if dt >= 1500 {
 		budget = 1000
 	}

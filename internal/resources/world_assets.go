@@ -241,8 +241,14 @@ func worldFromBlocks(blocks []text.CreateBlock) *WorldDef {
 				if strings.EqualFold(sound, "none") {
 					sound = ""
 				}
+				var fx []string // 0x553AA0 -> 0x546BF0: non-empty ParticleEffect names
+				for _, k := range [2]string{"ParticleEffect1", "ParticleEffect2"} {
+					if n := strings.TrimSpace(str(k)); n != "" {
+						fx = append(fx, n)
+					}
+				}
 				w.Waters = append(w.Waters, WaterRegion{Name: str("WaterName"), SoundCode: sound,
-					X: f32("X"), Y: f32("Y"), Z: f32("Z"), Width: f32("WIDTH"), Length: f32("LENGTH")})
+					X: f32("X"), Y: f32("Y"), Z: f32("Z"), Width: f32("WIDTH"), Length: f32("LENGTH"), Particles: fx})
 			}
 		}
 	}
