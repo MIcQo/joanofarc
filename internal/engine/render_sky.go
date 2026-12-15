@@ -22,7 +22,10 @@ import (
 // blocks; then every actor of the sector list that is not a unit (node
 // type 0xB is skipped, so units never hide the sun) and whose world
 // bounding radius (0x5ACC80) exceeds 200 (0x9CFCA0) and whose sphere the
-// segment meets (0x60E3F0) is picked: a rigid model blocks unless the hit
+// segment meets (0x60E3F0) is picked; an actor in the translucent mode
+// (actor dword 0x3E, byte +0xF8, which 0x5AE590 writes: dis 0x4D32F9-
+// 0x4D330E tests node +8 != 0xB and node +0xF8 == 0) is skipped too, so a
+// camera-ghosted object never hides the sun. A rigid model blocks unless the hit
 // triangle's material has RS mode 1 (alpha blended); a skinned model blocks
 // by its collision shape (kind 0 always, 1 sphere, 2 box, 3 cylinder).
 // The port tests the terrain, the static stage objects of the camera
@@ -68,6 +71,7 @@ const sunSightMinRadius float32 = 200
 // segmentBlocked reports whether the segment a-b meets the terrain or a
 // stage object (the scene pick of 0x4D30F0, see the file comment). It
 // leaves the translucency list alone.
+//   - A stage object listed translucent (isTranslucent) is never picked.
 //   - A rigid stage object (boomMesh) is picked only when its actor radius
 //     exceeds sunSightMinRadius and the segment meets its sphere; the pick
 //     0x5D4A80 tests every triangle in order and reports the last one hit
@@ -89,7 +93,7 @@ func (cw *cameraWorld) segmentBlocked(a, b [3]float32) bool {
 	}
 	for i := range cw.meshes {
 		m := &cw.meshes[i]
-		if m.ar <= sunSightMinRadius || !segSphere(a, d, m.c, m.r) {
+		if cw.isTranslucent(m.prop) || m.ar <= sunSightMinRadius || !segSphere(a, d, m.c, m.r) {
 			continue
 		}
 		last := -1
@@ -112,15 +116,17 @@ func (cw *cameraWorld) segmentBlocked(a, b [3]float32) bool {
 // sunSightMinRadius and the segment meet that sphere (0x60E3F0); then the
 // collision shape node +0xB8 decides: kind 0 blocks, a sphere, box or
 // cylinder (0x6A0F90, 0x698970, 0x699EC0) blocks when the segment, taken
-// into the node's frame, meets it. A removed structure has no node.
+// into the node's frame, meets it. A removed structure has no node; one
+// whose prop is listed translucent is skipped (actor dword 0x3E).
 func (cw *cameraWorld) skinnedBlocked(a, b [3]float32) bool {
 	cb := cw.ps.cb
 	if cb == nil || cb.structs == nil || cw.e == nil || cw.e.FS == nil {
 		return false
 	}
 	d := sub3f(b, a)
+	ghost := cw.translucentStructs()
 	for _, s := range cb.structs.All() {
-		if s.Removed {
+		if s.Removed || ghost[s] {
 			continue
 		}
 		c, r, ok := cw.skinnedSphere(s)
@@ -146,6 +152,32 @@ func (cw *cameraWorld) skinnedBlocked(a, b [3]float32) bool {
 		}
 	}
 	return false
+}
+
+// isTranslucent reports .stg prop i in the translucent mode (the camera
+// boom cast and the RTS volume of camera_collide.go list it), the
+// actor[0x3E] != 0 of 0x4D30F0.
+func (cw *cameraWorld) isTranslucent(i int) bool {
+	return i >= 0 && i < len(cw.translucent) && cw.translucent[i]
+}
+
+// translucentStructs are the structures whose stage prop is listed
+// translucent (nil when none is).
+func (cw *cameraWorld) translucentStructs() map[*structure.Structure]bool {
+	pv := cw.ps.pv
+	if pv == nil || pv.objs == nil {
+		return nil
+	}
+	var out map[*structure.Structure]bool
+	for _, d := range pv.objs.structs {
+		if cw.isTranslucent(d.pi) {
+			if out == nil {
+				out = map[*structure.Structure]bool{}
+			}
+			out[d.s] = true
+		}
+	}
+	return out
 }
 
 // skinnedSphere is the model sphere of a structure's shown .AM1 model (the

@@ -193,3 +193,38 @@ func TestSunSightSkinnedShape(t *testing.T) {
 		t.Fatal("radius 150: not picked")
 	}
 }
+
+// 0x4D30F0 skips an actor in the translucent mode (actor dword 0x3E set by
+// 0x5AE590): a camera-ghosted rigid prop or structure never hides the sun.
+func TestSunSightTranslucentSkipped(t *testing.T) {
+	tri := boomTri{a: [3]float32{-10, -10, 50}, e1: [3]float32{40, 0, 0}, e2: [3]float32{0, 40, 0}, n: [3]float32{0, 0, 1}}
+	ps := &playSession{mp: &missionPreview{}}
+	cw := &cameraWorld{ps: ps, translucent: make([]bool, 3),
+		meshes: []boomMesh{{c: [3]float32{0, 0, 50}, r: 40, tris: []boomTri{tri}, ar: 250, prop: 2}}}
+	a, b := [3]float32{0, 0, 0}, [3]float32{0, 0, 100}
+	if !cw.segmentBlocked(a, b) {
+		t.Fatal("opaque prop does not hide the sun")
+	}
+	cw.markTranslucent(2)
+	if cw.segmentBlocked(a, b) {
+		t.Fatal("translucent prop hides the sun")
+	}
+
+	proto := structure.NewProto(resources.ObjectType{}, 0)
+	proto.Dir, proto.Model = "item/x", "tower.am1"
+	s := structure.New(5, proto, [3]float32{0, 0, 0}, 0, 0)
+	s.HitShape = physics.Shape{Kind: physics.ShapeNone}
+	set := structure.NewSet()
+	set.Add(s)
+	ps = &playSession{mp: &missionPreview{}, cb: &combatSim{structs: set}, pv: &stagePreview{objs: &worldObjects{structs: []*structDraw{{s: s, pi: 1}}}}}
+	ps.cb.ps = ps
+	cw = &cameraWorld{ps: ps, e: &Engine{FS: &vfs.FS{}}, translucent: make([]bool, 3),
+		am1Spheres: map[string][4]float32{"item/x/tower.am1": {0, 0, 50, 250}}}
+	if !cw.segmentBlocked(a, b) {
+		t.Fatal("opaque structure does not hide the sun")
+	}
+	cw.markTranslucent(1)
+	if cw.segmentBlocked(a, b) {
+		t.Fatal("translucent structure hides the sun")
+	}
+}

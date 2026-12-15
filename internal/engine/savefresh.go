@@ -176,13 +176,32 @@ func stageObjectItems(vf *vfs.FS, w *world.World) (out []stageObjectItem, skippe
 				Damage: int32(ty.Damage), Defense: int32(ty.Defense), Duration: int32(ty.Duration), Open: ty.OpenWithInteract,
 				HP: objectHP(class, ty),
 			}
-			if class == savecompat.ItemClassWall {
+			if class == savecompat.ItemClassWall || class == savecompat.ItemClassKeg {
+				// type +0x62 (WALL init 0x449A30, KEG init 0x48F850)
 				spec.ModelLevel = len(ty.Proto.Levels)
+			}
+			if class == savecompat.ItemClassSwitch {
+				spec.TriggerItemName = o.TriggerItemName
+			}
+			if o.HasScale {
+				spec.Scale, spec.HasScale = o.Scale, true
+			}
+			if class == savecompat.ItemClassGate {
+				spec.NeedKey, spec.InitState, spec.FinalState = ty.Proto.NeedKey, o.InitState, o.FinalState
+			}
+			if class == savecompat.ItemClassPath && o.HasInitState {
+				spec.InitState, spec.HasInitState = o.InitState, true
+			}
+			if o.HasTriggerType {
+				spec.TriggerMask, spec.HasTriggerMask = resources.StageTriggerBit(o.TriggerType), true
+			}
+			if class == savecompat.ItemClassWall {
 				if len(ty.Proto.Levels) > 0 {
 					spec.Margin0 = int32(ty.Proto.Levels[0].Margin)
 				}
 			}
-			if class == savecompat.ItemClassWall || class == savecompat.ItemClassLadder {
+			if class == savecompat.ItemClassWall || class == savecompat.ItemClassLadder ||
+				class == savecompat.ItemClassSwitch || class == savecompat.ItemClassPath || class == savecompat.ItemClassKeg {
 				for i, r := range std.ItemType { // type +2: the STD.SET ITEMTYPE index
 					if strings.EqualFold(r.Type, ty.Proto.ItemType) || strings.EqualFold(r.Type, ty.ItemType) {
 						spec.ItemTypeIdx = uint16(i + 1)
@@ -305,6 +324,10 @@ func (s *saveSession) objectives(clock int64) savecompat.HudView {
 		if (op.On || op.Note != 0) && op.Recno >= 1 && op.Recno <= len(ws.EndCond) {
 			n = len(savecompat.EncodeCP1252(s.saveText(ws.EndCond[op.Recno-1].Desc))) + 1
 		}
+		// 0x707400 writes the new front entry's text length, kind and time
+		// unless DAT_00A58FA7 == 6 and the step record +0x19A == 1 (dis
+		// 0x7074E4 / 0x707501); +0x19A is the scenario stage value when the call ran.
+		text := !(s.mission == 6 && op.Stage == 1)
 		switch op.Note {
 		case 1:
 			o.Notify(op.Recno, savecompat.NoteWin, n, uint32(op.Clock))
@@ -315,9 +338,9 @@ func (s *saveSession) objectives(clock int64) savecompat.HudView {
 			continue
 		case 3:
 			// NORMAL is 0x707400, the enable insert (a no-op for a listed entry).
-			o.SetEnabled(op.Recno, true, n, uint32(op.Clock))
+			o.SetEnabledText(op.Recno, true, n, uint32(op.Clock), text)
 		default:
-			o.SetEnabled(op.Recno, op.On, n, uint32(op.Clock))
+			o.SetEnabledText(op.Recno, op.On, n, uint32(op.Clock), text)
 		}
 	}
 	o.Settle(uint32(clock))
@@ -360,14 +383,19 @@ func (s *saveSession) freshLight(v savecompat.LightView, playMs int64) savecompa
 	return v
 }
 
-// weatherRec is the in-flight weather record (rec 10) the port writes: the
-// defaults-only block, timer 0, and once a rain or snow blend has run the
-// weather rate +0x190 = pct / 100 that 0x4C02B0 left there [C i63 Q3.3]. The
-// live record's 60-minute scatter deltas are not written: the loader zeroes
-// the remaining time and restarts the weather (with a new blend) anyway, so
-// only the first 60 minutes of scatter blend after a load differ [H].
+// weatherRec is the in-flight weather record (rec 10): the defaults block
+// with the live blend of the light controller (deltas, remaining minutes and
+// rate of 0x4C02B0 / 0x4A7F70, rendering.WeatherRecord). Headless, without a
+// light controller, it is the defaults block with the rate +0x190 = pct / 100
+// that 0x4C02B0 left there once a rain or snow blend has run [C i63 Q3.3].
 func (s *saveSession) weatherRec() []byte {
 	b := savecompat.WeatherDefaultsRec()
+	if s.lightRec != nil {
+		if r, ok := s.lightRec(); ok {
+			savecompat.PutWeatherBlend(b, savecompat.WeatherBlend(r))
+			return b
+		}
+	}
 	if w := s.m.wx; w != nil {
 		for i := range w.k {
 			if w.k[i].ran { // [H] the kind that ran last is not tracked: rain first
@@ -403,17 +431,12 @@ func (s *saveSession) streamedStages() []*world.Stage {
 	return nil
 }
 
-// gateTriggers are the pending add_gate_trigger posts: GATE records with the
-// item's modify slot, the main character and the fire clock (+0x26, +0x2A). A
-// post whose clock has passed has fired and is gone.
-func (s *saveSession) gateTriggers(clock int64) []savecompat.Trigger {
-	ws := s.m.State()
-	var out []savecompat.Trigger
-	for _, ev := range ws.Triggers {
-		if ev.Kind != "GATE_TRIGGER" || len(ev.Args) < 1 || ev.Clock < clock {
-			continue
-		}
-		out = append(out, savecompat.NewGateTrigger(int16(ev.Args[0]), int16(ws.Main[1]), int32(ev.Clock)))
+// gateTrigger is a pending add_gate_trigger post: a GATE record with the
+// item's modify slot, the main character and the fire clock (+0x26, +0x2A).
+// A post whose clock has passed has fired and is gone.
+func gateTrigger(ev gscript.UIEvent, main int, clock int64) (savecompat.Trigger, bool) {
+	if ev.Kind != "GATE_TRIGGER" || len(ev.Args) < 1 || ev.Clock < clock {
+		return savecompat.Trigger{}, false
 	}
-	return out
+	return savecompat.NewGateTrigger(int16(ev.Args[0]), int16(main), int32(ev.Clock)), true
 }

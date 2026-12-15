@@ -4,6 +4,7 @@ import (
 	"time"
 
 	gscript "joanofarc/internal/gameplay/script"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 )
 
@@ -209,6 +210,30 @@ func (pv *stagePreview) setDayMinute(ws *gscript.WorldState, m float32) {
 		pv.stage.Scene.Lights.ResetWeather() // 0x41EA60 re-initialises the light object
 	}
 	pv.syncDayLight(ws)
+}
+
+// lights is the stage's light controller (nil headless).
+func (pv *stagePreview) lights() *rendering.LightController {
+	if pv == nil || pv.stage == nil || pv.stage.Scene == nil {
+		return nil
+	}
+	return pv.stage.Scene.Lights
+}
+
+// weatherRecord is the live weather blend record (section 16 record 10).
+func (pv *stagePreview) weatherRecord() (rendering.WeatherRecord, bool) {
+	lc := pv.lights()
+	if lc == nil {
+		return rendering.WeatherRecord{}, false
+	}
+	return lc.WeatherRecord(), true
+}
+
+// restoreWeatherRecord puts a loaded weather record back at the light minute.
+func (pv *stagePreview) restoreWeatherRecord(r rendering.WeatherRecord) {
+	if lc := pv.lights(); lc != nil {
+		lc.RestoreWeatherRecord(r, pv.renderMinute())
+	}
 }
 
 // renderMinute is the minute the renderer evaluates the light schedule at.

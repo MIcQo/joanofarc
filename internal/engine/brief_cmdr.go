@@ -31,10 +31,14 @@ const (
 )
 
 // Camera pose of 0x729200 (dis 0x729263-0x7293E4). The pose starts as
-// 0x616D50's default (heading, pitch and roll 0); with a bone 1 the pivot is
-// that bone's world position + (155, 0, -50) (_DAT_009DF180, _DAT_009CFC18),
-// the pitch + 0.3 rad (the double at 0x9DECA0) and the distance 207.5
-// (0x434F8000); without one the pivot is (65, -225, 228) at distance 300.
+// 0x616D50's default (heading, pitch and roll 0). 0x5BA160(1) runs on the
+// model's bone tag table (actor[0] +0xC +0x44, dis 0x72931B-0x72932E) and
+// returns the index of the first bone whose tag is 1, the bone-name registry
+// id of "bip01 head" (table 0x9F7488), or -999. A non-zero index makes the
+// pivot that bone's world position (actor node list +0x90, 0x5CF8F0) +
+// (155, 0, -50) (_DAT_009DF180, _DAT_009CFC18), the pitch + 0.3 rad (the
+// double at 0x9DECA0) and the distance 207.5 (0x434F8000); index 0 (cmp 0,
+// je 0x7293A9) gives the pivot (65, -225, 228) at distance 300.
 const (
 	cmdrYaw        = 2.6179939 // 0x5AC6A0(0x40278D36) on the actor, rad
 	cmdrBoneDX     = 155.0
@@ -45,7 +49,7 @@ const (
 	cmdrNoBoneY    = -225.0
 	cmdrNoBoneZ    = 228.0
 	cmdrNoBoneDist = 300.0
-	cmdrCamBone    = 1 // 0x5BA160(1)
+	cmdrCamBoneTag = 1 // 0x5BA160(1): bone tag 1
 )
 
 // cmdrPreview is actor +0x159 and its hand items +0x161 / +0x165.
@@ -100,16 +104,34 @@ func (h *hudRuntime) cmdrPreviewOf(sc *missionScript, rec int32) *cmdrPreview {
 			}
 		}
 	}
-	p.pose = cmdrCamera(p.anim.Pose())
+	p.pose = cmdrCamera(p.anim.Pose(), cmdrHeadBone(ua.char.Rig))
 	return p
 }
 
-// cmdrCamera is the camera pose of 0x729200 for the actor's bone pose.
-func cmdrCamera(pose []animation.Affine) rendering.Pose {
-	if cmdrCamBone >= len(pose) {
+// cmdrHeadBone is 0x5BA160(1) on the rig: the index of the first bone named
+// like tag 1 (case-insensitive, the registry comparator 0x7C07B0), -1 when
+// none. Every shipped unit\*.AM3 without a "bip01 head" bone is a siege
+// engine or prop skeleton (Trebuchet, Cannon, Bombard, Batterram, ...);
+// the original would read node -999 for them, the port takes the
+// fixed pose [PORT].
+func cmdrHeadBone(rig *animation.Rig) int {
+	name, _ := animation.AttachBoneNameByID(cmdrCamBoneTag)
+	if rig == nil || rig.Skeleton == nil {
+		return -1
+	}
+	if i, ok := rig.Skeleton.BoneIndex(name); ok {
+		return i
+	}
+	return -1
+}
+
+// cmdrCamera is the camera pose of 0x729200 for the actor's bone pose and
+// the 0x5BA160(1) bone index head.
+func cmdrCamera(pose []animation.Affine, head int) rendering.Pose {
+	if head <= 0 || head >= len(pose) {
 		return rendering.Pose{PivotX: cmdrNoBoneX, PivotY: cmdrNoBoneY, PivotZ: cmdrNoBoneZ, Distance: cmdrNoBoneDist}
 	}
-	b := pose[cmdrCamBone].Apply([3]float32{})
+	b := pose[head].Apply([3]float32{})
 	w := mgl32.HomogRotate3DZ(cmdrYaw).Mul4x1(mgl32.Vec4{b[0], b[1], b[2], 1})
 	return rendering.Pose{PivotX: w[0] + cmdrBoneDX, PivotY: w[1], PivotZ: w[2] + cmdrBoneDZ,
 		VDirDeg: mgl32.RadToDeg(cmdrBonePitch), Distance: cmdrBoneDist}

@@ -215,7 +215,7 @@ type UnitType struct {
 	Def      resources.UnitDef
 	Actions  []resources.ActionRow
 	Upgrades []resources.UpgradeRow
-	KLongs   int // per-type entry count at type table +0x1AD (0 for all shipped units)
+	KLongs   int // per-type entry count at type table +0x1AD (unset; engine/save_crew.go reads AttachPointCount)
 }
 
 // UnitTypeTable indexes all loaded UnitTypes by 1-based ID and code.

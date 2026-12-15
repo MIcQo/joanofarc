@@ -395,8 +395,10 @@ var errSaveRejected = errors.New("the save is marked as not loadable")
 
 // parseLoadableSAV parses a save for a runtime load and refuses one whose
 // header flags byte has bit 0x80 (0x477D80 returns 0 for it) [C g6 Q3.9].
-func parseLoadableSAV(data []byte) (*savecompat.SAVFile, error) {
-	sf, err := savecompat.ParseSAV(data, savecompat.ParseOptions{})
+// kLookup is the crew slot count of a unit record's type (save_crew.go): a
+// unit of a type with crew slots carries their arrays in section 13.
+func parseLoadableSAV(data []byte, kLookup func([]byte) int) (*savecompat.SAVFile, error) {
+	sf, err := savecompat.ParseSAV(data, savecompat.ParseOptions{UnitKLookup: kLookup})
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +417,7 @@ func (fe *frontEnd) autoSave(mission int) *savecompat.SAVFile {
 	if err != nil {
 		return nil
 	}
-	sf, err := parseLoadableSAV(b)
+	sf, err := parseLoadableSAV(b, fe.e.saveKLookup())
 	if err != nil || int(sf.Header.MissionNumber) != mission {
 		return nil
 	}
@@ -630,7 +632,7 @@ func (mm *menuMode) act(r ui.MainMenuResult) {
 		mm.opt = &ui.OptionsModel{Shift: 0, Store: &configStore{c: fe.cfg, mhz: e.cpuMHz()}, Remap: e.remapStore(nil), Widgets: &fe.optWidgets}
 		mm.page = ui.PageOptions
 	case ui.MMLoad:
-		b := &menuSaves{saveDirBackend: newSaveDirBackend(e.Config.SaveDir), fe: fe}
+		b := &menuSaves{saveDirBackend: newSaveDirBackend(e.Config.SaveDir, e.saveKLookup()), fe: fe}
 		mm.sl = ui.NewSaveLoad(false, 0, b)
 		mm.page = ui.PageLoad
 	}
@@ -700,7 +702,7 @@ func (b *menuSaves) Load(i int) error {
 	if err != nil {
 		return err
 	}
-	sf, err := parseLoadableSAV(data)
+	sf, err := parseLoadableSAV(data, b.kLookup)
 	if err != nil {
 		return err
 	}

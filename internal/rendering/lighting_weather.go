@@ -128,6 +128,55 @@ func (lc *LightController) ResetWeather() {
 	}
 }
 
+// WeatherRecord is the in-flight weather blend record of the light object
+// (+0x32C, section 16 record 10) as 0x4C02B0 writes it and 0x4A7F70 runs it
+// [C dq 0x4C02B0, 0x4A7F70]: Delta are the per-minute scatter deltas
+// (record +0x168..+0x170 colour, +0x178..+0x188 Rayleigh, Mie,
+// Inscattering, G, DistanceModifier; scRaw order), Left the remaining
+// minutes (+0x18C) and Rate the weather rate (+0x190, kept after Left runs
+// out, 0 after the weather end).
+type WeatherRecord struct {
+	Delta [8]float32
+	Left  float32
+	Rate  float32
+}
+
+// WeatherRecord returns the live weather blend record; it is the zero record
+// while the integrator is off (no weather yet, or after the end, 0x4A7F70
+// memset with +0x4BC = 0). The deltas are zero once Left has run out (the
+// 0x4A7F70 memset keeps only the rate).
+func (lc *LightController) WeatherRecord() WeatherRecord {
+	var r WeatherRecord
+	if lc == nil || !lc.wb.on {
+		return r
+	}
+	r.Rate = lc.wb.wRate
+	if lc.wb.wLeft > 0 {
+		r.Left = float32(lc.wb.wLeft)
+		r.Delta = lc.wb.wDelta
+	}
+	return r
+}
+
+// RestoreWeatherRecord puts a loaded weather record back (0x41EA60 copies
+// the saved record into the light object) at light minute `minute`: the
+// integrator starts from the day path and runs the record's deltas for its
+// remaining minutes at its rate. A zero record leaves the light alone.
+func (lc *LightController) RestoreWeatherRecord(r WeatherRecord, minute float32) {
+	if lc == nil || (r.Left <= 0 && r.Rate == 0) {
+		return
+	}
+	wb := &lc.wb
+	if !wb.on {
+		lc.startIntegrator(minute, "")
+	}
+	wb.wRate = r.Rate
+	wb.wDelta, wb.wLeft = [scRawN]float32{}, 0
+	if r.Left > 0 {
+		wb.wDelta, wb.wLeft = r.Delta, float64(r.Left)
+	}
+}
+
 // Weathering reports whether the integrator runs (the stateless day value is
 // not the light).
 func (lc *LightController) Weathering() bool { return lc != nil && lc.wb.on }

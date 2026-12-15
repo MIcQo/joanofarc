@@ -114,14 +114,22 @@ func (h *hudRuntime) townOpen(sc *missionScript) {
 	m.town = townCam{pose: townCameraFit(m.bounds, rot)}
 }
 
-// townAdvance is the per-frame 0x738340 call of the menu update while
-// page 3 shows.
+// townAdvance is the per-frame 0x738340 call of the menu update 0x721270:
+// the hover frame widget +0xD7 steps on every page, its fade target and the
+// camera pan follow the hover on page 3 only.
 func (h *hudRuntime) townAdvance(realDtMs int64) {
 	n, m := &h.sc.nav, h.sc.mapScene
-	if h.pages.Current != ui.PageBrief || n.page != 3 || m == nil {
+	if h.pages.Current != ui.PageBrief {
 		return
 	}
-	m.townPan(n.towns, realDtMs)
+	n.townFrame.Advance(realDtMs)
+	if n.page != 3 {
+		return
+	}
+	ui.TownFrameStep(&n.townFrame, n.towns)
+	if m != nil {
+		m.townPan(n.towns, realDtMs)
+	}
 }
 
 // townView is camera +0x109's frame.

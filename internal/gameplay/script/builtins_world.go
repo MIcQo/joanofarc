@@ -87,6 +87,18 @@ type EndOp struct {
 	On    bool
 	Note  int
 	Clock int64
+	// Stage is the scenario stage value (step record +0x19A) when the call
+	// ran: 0x707400 skips the text / kind / time of the new front entry when
+	// DAT_00A58FA7 == 6 and +0x19A == 1 (dis 0x7074E4 / 0x707501).
+	Stage int
+}
+
+// scenarioStage is get_scenario_stage (step record +0x19A), 0 without a VM.
+func scenarioStage(c *Ctx) int {
+	if c == nil || c.VM == nil || c.VM.state == nil {
+		return 0
+	}
+	return c.VM.state.Stage
 }
 
 // Dialog is one entry of the dialog manager (0x63CDC0).
@@ -883,7 +895,7 @@ func registerWorld(r Registry, p Predicates) {
 	r.reg("set_end_condition_enabled", func(c *Ctx, a Args) (Value, error) {                                       // 0x65A720
 		w, e, v := ws(c), ec(ws(c), a.Int(0)), int(int16(a.Int(1)))
 		if id := a.Int(0); id >= 1 && id <= w.EndCount {
-			w.EndLog = append(w.EndLog, EndOp{Recno: id, On: v != 0, Clock: now(c)})
+			w.EndLog = append(w.EndLog, EndOp{Recno: id, On: v != 0, Clock: now(c), Stage: scenarioStage(c)})
 		}
 		if e.Enabled == 0 && v != 0 {
 			w.event(now(c), "OBJECTIVE_ADD", "", a.Int(0))
@@ -902,15 +914,15 @@ func registerWorld(r Registry, p Predicates) {
 		case s == "WIN" && e.Finish != 1:
 			e.Finish = 1
 			w.event(now(c), "OBJECTIVE_FINISH", "", a.Int(0))
-			w.endNote(a.Int(0), 1, now(c))
+			w.endNote(a.Int(0), 1, now(c), scenarioStage(c))
 		case s == "LOSE" && e.Finish != 2:
 			e.Finish = 2
 			w.event(now(c), "OBJECTIVE_LOSE", "", a.Int(0))
-			w.endNote(a.Int(0), 2, now(c))
+			w.endNote(a.Int(0), 2, now(c), scenarioStage(c))
 		case s == "NORMAL" && e.Finish != 0:
 			e.Finish = 0
 			w.event(now(c), "OBJECTIVE_SHOW", "", a.Int(0))
-			w.endNote(a.Int(0), 3, now(c))
+			w.endNote(a.Int(0), 3, now(c), scenarioStage(c))
 		}
 		return Int(1), nil
 	})
@@ -1167,29 +1179,43 @@ func registerWorld(r Registry, p Predicates) {
 	})
 
 	// ---- unit flags ----
-	uset := func(name string, f func(u *UnitFlags, v int)) {
+	// The interact flag and stage are the unit's i16 +0x2E9 and +0x2E7
+	// (0x655E30 / 0x655DE0, 0x655D80 / 0x655D30): hosts with unit records
+	// keep them there, so the unit section of a save carries them.
+	recI16 := func(name string, off int, f func(u *UnitFlags, v int)) {
 		r.reg(name, func(c *Ctx, a Args) (Value, error) {
-			if c.Host.UnitValid(a.Int(0)) {
-				w := ws(c)
-				u := w.unit(a.Int(0))
-				f(&u, a.Int(1))
-				w.Units[a.Int(0)] = u
+			u := a.Int(0)
+			if !c.Host.UnitValid(u) {
+				return Int(1), nil
 			}
+			if rr := hostUnitRec(c, u); rr != nil {
+				rr.s16(off, a.Int(1))
+				c.Host.(UnitHost).Touch(TabUnit, u)
+				return Int(1), nil
+			}
+			w := ws(c)
+			fl := w.unit(u)
+			f(&fl, a.Int(1))
+			w.Units[u] = fl
 			return Int(1), nil
 		})
 	}
-	uget := func(name string, f func(u UnitFlags) int) {
+	recGet := func(name string, off int, f func(u UnitFlags) int) {
 		r.reg(name, func(c *Ctx, a Args) (Value, error) {
-			if !c.Host.UnitValid(a.Int(0)) {
+			u := a.Int(0)
+			if !c.Host.UnitValid(u) {
 				return Int(0), nil
 			}
-			return Int(f(ws(c).unit(a.Int(0)))), nil
+			if rr := hostUnitRec(c, u); rr != nil {
+				return Int(rr.i16(off)), nil
+			}
+			return Int(f(ws(c).unit(u))), nil
 		})
 	}
-	uset("set_can_interact_flag", func(u *UnitFlags, v int) { u.CanInteract = int(int16(v)) }) // 0x655E30
-	uget("get_can_interact_flag", func(u UnitFlags) int { return u.CanInteract })              // 0x655DE0
-	uset("set_interact_stage", func(u *UnitFlags, v int) { u.Stage = int(int16(v)) })          // 0x655D80
-	uget("get_interact_stage", func(u UnitFlags) int { return u.Stage })                       // 0x655D30
+	recI16("set_can_interact_flag", uCanTalk, func(u *UnitFlags, v int) { u.CanInteract = int(int16(v)) }) // 0x655E30
+	recGet("get_can_interact_flag", uCanTalk, func(u UnitFlags) int { return u.CanInteract })              // 0x655DE0
+	recI16("set_interact_stage", uInterStage, func(u *UnitFlags, v int) { u.Stage = int(int16(v)) })       // 0x655D80
+	recGet("get_interact_stage", uInterStage, func(u UnitFlags) int { return u.Stage })                    // 0x655D30
 	// The bribe flag is unit +0x2EB, shared with is_unit_bribed, contain_team_member and
 	// the set_units_*_can_bribe_flag built-ins; hosts with unit records use it.
 	r.reg("set_can_bribe_flag", func(c *Ctx, a Args) (Value, error) { // 0x655E90: 2 (bribed) is final
@@ -1761,9 +1787,9 @@ const EndNoteKey = 4
 
 // endNote logs a banner notification of set_end_condition_finish for the
 // section 17 replay (0x65A4A0 -> 0x707960 / 0x707B20 / 0x707400) [C i63 Q3.4].
-func (w *WorldState) endNote(id, note int, clock int64) {
+func (w *WorldState) endNote(id, note int, clock int64, stage int) {
 	if id >= 1 && id <= w.EndCount {
-		w.EndLog = append(w.EndLog, EndOp{Recno: id, Note: note, Clock: clock})
+		w.EndLog = append(w.EndLog, EndOp{Recno: id, Note: note, Clock: clock, Stage: stage})
 	}
 }
 

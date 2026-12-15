@@ -235,6 +235,12 @@ const (
 	ItemClassWall = 4
 	// ItemClassLadder is the STD.SET ITEMCLASS row 11 (LADDER).
 	ItemClassLadder = 11
+	// ItemClassSwitch, ItemClassPath and ItemClassKeg are the ITEMCLASS rows
+	// 13, 14 and 18 (factory 0x49EA90: constructors 0x434040, 0x4352B0,
+	// 0x48F740).
+	ItemClassSwitch = 13
+	ItemClassPath   = 14
+	ItemClassKeg    = 18
 
 	itemOffDamageStage = 0x4E // base obj+0x52, i32 damage stage (counts down)
 	gateTailState      = 0x0F // obj+0xD1

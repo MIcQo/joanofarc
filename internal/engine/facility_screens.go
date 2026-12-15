@@ -282,6 +282,7 @@ type econScreens struct {
 	ws           *ui.WorkshopModel
 	bk           *ui.BarrackModel
 	ar           *ui.ArmoryModel
+	arView       *armoryPreview // 3-D item preview of the armory (armory_preview.go)
 	rightDown    bool
 	// closed keeps the frame that closed a screen modal, so its Esc does not
 	// also open the ingame menu (cleared by the next econInput).
@@ -459,6 +460,7 @@ func (h *hudRuntime) econInput(in platform.InputSnapshot, click bool, sc *missio
 	if fr.armory != nil && e.ar == nil {
 		if e.ar = h.armoryModel(sc, fr.armory); e.ar != nil {
 			e.ar.Slide = ui.NewArmorySlide()
+			e.arView = h.armoryPreviewOf(sc, fr.armory.Type)
 		}
 	}
 	if o := fr.open; o != nil {
@@ -578,8 +580,9 @@ func (h *hudRuntime) econAdvance(realDtMs int64) {
 	}
 	if e.ar != nil {
 		e.ar.Slide.Advance(realDtMs)
+		h.armoryAdvance(realDtMs)
 		if e.ar.Slide.Done() {
-			e.ar = nil
+			e.ar, e.arView = nil, nil
 		}
 	}
 	if e.ws != nil {
@@ -603,7 +606,7 @@ func (h *hudRuntime) econAdvance(realDtMs int64) {
 func (h *hudRuntime) quitCloses() {
 	e := &h.sc.econ
 	if e.ar != nil {
-		e.ar = nil
+		e.ar, e.arView = nil, nil
 		e.settle()
 	}
 	if h.pages.Current == ui.PageCard {
@@ -647,6 +650,7 @@ func (h *hudRuntime) econDraw() bool {
 	}
 	if e.ar != nil {
 		h.renderer.Draw(ui.BuildArmory(h.assets, ui.Default, e.ar))
+		h.armoryDraw() // camera +0x18 over the armory widgets (0x6BBC50)
 	}
 	return true
 }

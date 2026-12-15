@@ -80,6 +80,15 @@ func (o *ObjectiveList) find(recno int) int {
 // right, kind 2) and starts the banner (state 1 at clock ms). textLen is
 // strlen(notification text)+1.
 func (o *ObjectiveList) SetEnabled(recno int, on bool, textLen int, clockMs uint32) {
+	o.SetEnabledText(recno, on, textLen, clockMs, true)
+}
+
+// SetEnabledText is SetEnabled with the 0x707400 text gate: writeText false
+// is DAT_00A58FA7 == 6 with the step record +0x19A == 1 (dis 0x7074E4 / 0x707501), where
+// the insert writes only the recno and the new front slot keeps the text
+// length, time and kind it held before the call (after the right shift that
+// is a copy of the entry now at index 1, or the stale slot 0 of an empty list).
+func (o *ObjectiveList) SetEnabledText(recno int, on bool, textLen int, clockMs uint32, writeText bool) {
 	i := o.find(recno)
 	if !on {
 		if i < 0 {
@@ -106,7 +115,10 @@ func (o *ObjectiveList) SetEnabled(recno int, on bool, textLen int, clockMs uint
 		o.Recno[k] = o.Recno[k-1]
 		o.TextLen[k], o.Kind[k], o.Time[k] = o.TextLen[k-1], o.Kind[k-1], o.Time[k-1]
 	}
-	o.Recno[0], o.TextLen[0], o.Kind[0], o.Time[0] = int32(recno), int16(textLen), NoteNormal, clockMs
+	o.Recno[0] = int32(recno)
+	if writeText {
+		o.TextLen[0], o.Kind[0], o.Time[0] = int16(textLen), NoteNormal, clockMs
+	}
 	o.Count++
 	// 0x707400 tail (dis 0x707570..0x70760F): a hidden banner fades in
 	// (state 1, visible, stamp now, unpinned); a fading-out one returns to
@@ -311,6 +323,66 @@ func WeatherDefaultsRec() []byte {
 		put32(b, 0x12C+4*i, v)
 	}
 	return b
+}
+
+// Weather blend record offsets (light +0x32C; 0x4C02B0, 0x4A7F70).
+const (
+	weatherOffColour = 0x168 // f32 x3 scatter colour deltas per minute
+	weatherOffScat   = 0x178 // f32 x5 Rayleigh, Mie, Inscattering, G, DistanceModifier deltas
+	weatherOffLeft   = 0x18C // f32 remaining minutes
+	weatherOffRate   = 0x190 // f32 weather rate
+)
+
+// WeatherBlend is the in-flight part of a weather blend record: the eight
+// per-minute scatter deltas (colour, then the five scatter parameters), the
+// remaining minutes and the rate.
+type WeatherBlend struct {
+	Delta [8]float32
+	Left  float32
+	Rate  float32
+}
+
+// PutWeatherBlend writes w into the 0x194 record b. 0x4C02B0 (dis 0x4C02D4)
+// and the expiry of 0x4A7F70 (dis 0x4A854C) memset the record and then let
+// 0x617EE0 (ECX = record +0x12C) write the 24 default dwords over
+// +0x12C..+0x18B, which hold the delta slots; so the deltas replace those
+// defaults only while a blend runs (Left > 0).
+func PutWeatherBlend(b []byte, w WeatherBlend) {
+	putF32(b, weatherOffLeft, w.Left)
+	putF32(b, weatherOffRate, w.Rate)
+	if w.Left <= 0 {
+		return
+	}
+	for i, d := range w.Delta {
+		off := weatherOffColour + 4*i
+		if i >= 3 {
+			off = weatherOffScat + 4*(i-3)
+		}
+		putF32(b, off, d)
+	}
+}
+
+// WeatherBlendOf reads the in-flight part of a 0x194 record (zero for a
+// shorter one); the deltas are read only while Left > 0 (else the slots hold
+// the 0x617EE0 defaults).
+func WeatherBlendOf(b []byte) WeatherBlend {
+	var w WeatherBlend
+	if len(b) < 0x194 {
+		return w
+	}
+	f := func(off int) float32 { return math.Float32frombits(get32(b, off)) }
+	for i := range w.Delta {
+		off := weatherOffColour + 4*i
+		if i >= 3 {
+			off = weatherOffScat + 4*(i-3)
+		}
+		w.Delta[i] = f(off)
+	}
+	w.Left, w.Rate = f(weatherOffLeft), f(weatherOffRate)
+	if w.Left <= 0 {
+		w.Delta = [8]float32{}
+	}
+	return w
 }
 
 // ---------------------------------------------------------------- section 19

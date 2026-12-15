@@ -58,3 +58,14 @@ func TestObjectTypeIDs(t *testing.T) {
 		}
 	}
 }
+
+// TestStageObjectInitStatePresence: HasInitState / HasScale follow the keys.
+func TestStageObjectInitStatePresence(t *testing.T) {
+	objs, err := ParseStageObjects([]byte("CreateObject\n{\n\tObjectName:a;\n\tInitState:0;\n\tScale:2.0;\n}\nCreateObject\n{\n\tObjectName:b;\n}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(objs) != 2 || !objs[0].HasInitState || !objs[0].HasScale || objs[1].HasInitState || objs[1].HasScale {
+		t.Fatalf("%+v", objs)
+	}
+}

@@ -93,6 +93,7 @@ func (wo *worldObjects) framePalette(pal [][16]float32) [][16]float32 {
 type structDraw struct {
 	s    *structure.Structure
 	prop resources.StageProp
+	pi   int // .stg index of prop (the key of the translucency list)
 	// cell is the structure's scene sector link (index + 1, 0 = none,
 	// render_actor_fx.go objectSector).
 	cell int
@@ -346,7 +347,7 @@ func (wo *worldObjects) matchStructures() {
 				wo.structProps = map[int]bool{}
 			}
 			wo.structProps[i] = true
-			wo.structs = append(wo.structs, &structDraw{s: s, prop: p})
+			wo.structs = append(wo.structs, &structDraw{s: s, prop: p, pi: i})
 			removeBakedProp(ss.Scene, p)
 			break
 		}

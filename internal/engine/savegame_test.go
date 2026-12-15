@@ -351,7 +351,7 @@ func TestSaveBackendEndToEnd(t *testing.T) {
 	fsys, _ := saveTestFS(t)
 	s := bringUp(t, fsys, 1)
 	dir := t.TempDir()
-	b := newSaveDirBackend(dir)
+	b := newSaveDirBackend(dir, nil)
 	b.host = s
 	loaded := 0
 	b.OnLoaded = func() { loaded++ }
@@ -723,7 +723,7 @@ func TestSaveArmoryListAndHeldSpeed(t *testing.T) {
 	fsys, _ := saveTestFS(t)
 	s := bringUp(t, fsys, 1)
 	dir := t.TempDir()
-	b := newSaveDirBackend(dir)
+	b := newSaveDirBackend(dir, nil)
 	b.host = s
 	s.m.ArmoryGot = []uint16{12, 40}
 	s.held = func() int16 { return 2 }

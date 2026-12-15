@@ -24,6 +24,10 @@ const (
 	itemRecOffDef    = 0x72 // u32 .pro Defense
 	itemRecOffDur    = 0x76 // u32 .pro Duration
 	itemRecOffOpen   = 0x7B // u8 2 for OpenWithInteract objects
+	// itemRecOffTrigger is the dword object +0x7E (trigger mask); +0x7B is
+	// its second byte (0x200 = TRIGGER_INTERACT).
+	itemRecOffTrigger = 0x7A
+	itemRecOffScale   = 0x6A // f32 object +0x6E
 )
 
 // itemTemplates are the bytes every Mission2-AutoSave item of a class shares
@@ -62,14 +66,46 @@ type ObjectItemSpec struct {
 	ItemTypeIdx uint16
 	ModelLevel  int
 	Margin0     int32
+	// TriggerItemName is the SWITCH (class 13) target name (stage key
+	// TriggerItemName).
+	TriggerItemName string
+	// TriggerMask, when HasTriggerMask, is the stage key TriggerType as its
+	// trigger bit (0x494DC0): 0x4F3DF0 l.303-311 stores it in the dword
+	// object +0x7E (record +0x7A) after the class init, replacing the preset.
+	TriggerMask    uint32
+	HasTriggerMask bool
+	// Scale, when HasScale, is the stage key Scale (0x4F3DF0 l.264-273 ->
+	// 0x49CAC0: object +0x6E, record +0x6A; 1.0 otherwise).
+	Scale    float32
+	HasScale bool
+	// Gate (class 1) only: NeedKey is type +0x66 (the .pro NeedKey) that the
+	// gate init 0x48C360 copies to +0xCE; InitState and FinalState are the
+	// stage keys 0x4F3DF0 l.276-300 writes to +0xD1 and +0xD2 (atoi, bytes).
+	NeedKey, InitState, FinalState int
+	// PATH (class 14) only: with HasInitState the InitState key goes through
+	// vtable +0x64 (0x491CB0, identity) to 0x477360(state), which writes the
+	// type box state 0x6AFB10 and on success sets tail +0xC2 = state.
+	HasInitState bool
 }
 
 // ObjectItemClassKnown reports the classes the section 10 reader knows.
 func ObjectItemClassKnown(class uint16) bool {
 	_, ok := DefaultItemExtraSizes[class]
 	_, tpl := itemTemplates[class] // a class the reader knows still needs a fresh-save template
-	tpl = tpl || class == ItemClassWall || class == ItemClassLadder
+	tpl = tpl || class == ItemClassWall || class == ItemClassLadder || baseOnlyInit(class)
 	return ok && tpl
+}
+
+// baseOnlyInit reports the classes whose init (vtable slot 2) is the base
+// init 0x4178E0 plus tail writes only (dis of the vtable thunks: SWITCH
+// 0x9D3BEC -> 0x492340, PATH 0x9D3B50 -> 0x491B70, KEG 0x9D3A18 -> 0x48F850),
+// so their base record is built like a LADDER's.
+func baseOnlyInit(class uint16) bool {
+	switch class {
+	case ItemClassSwitch, ItemClassPath, ItemClassKeg:
+		return true
+	}
+	return false
 }
 
 // NewObjectItem builds the section 10 snapshot of a CreateObject item.
@@ -83,7 +119,7 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 		// the type-derived words replaced below.
 		h, ok = itemTemplates[3], true
 	}
-	if s.Class == ItemClassLadder {
+	if s.Class == ItemClassLadder || baseOnlyInit(s.Class) {
 		// A LADDER is built like a MISC item (0x49EA90 default branch:
 		// 0x416A50 memset, then vtable +8 = 0x4178E0), so its base record is
 		// the class 17 one with the type-derived words replaced below.
@@ -120,21 +156,31 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 	if s.Open || (s.Class == 1 && s.Nation == 0) || s.Class == 11 {
 		b[itemRecOffOpen] = 2
 	}
+	if s.HasTriggerMask {
+		put32(b, itemRecOffTrigger, s.TriggerMask)
+	}
+	if s.HasScale {
+		putF32(b, itemRecOffScale, s.Scale)
+	}
 	if s.Class == ItemClassWall {
 		put16(b, itemRecOffCat, ItemClassWall)
 		put16(b, itemRecOffCat+2, s.ItemTypeIdx)
 		put16(b, itemRecOffCat+4, uint16(s.ModelLevel))
 	}
-	if s.Class == ItemClassLadder {
+	if s.Class == ItemClassLadder || baseOnlyInit(s.Class) {
 		// 0x4178E0: object +0x4E = type +0 (class), +0x50 = type +2 (STD.SET
 		// ITEMTYPE index), dword +0x52 = 0 (level), +0x72 / +0x76 / +0x7A =
 		// type +0x4E / +0x56 / +0x5A (.pro Damage, Defense, Duration); the
-		// record starts at object +4.
-		put16(b, itemRecOffCat, ItemClassLadder)
+		// record starts at object +4. The KEG init 0x48F850 then sets the
+		// level +0x52 to type +0x62, as the WALL init does.
+		put16(b, itemRecOffCat, s.Class)
 		put16(b, itemRecOffCat+2, s.ItemTypeIdx)
 		put32(b, itemRecOffCat+4, 0)
+		if s.Class == ItemClassKeg {
+			put32(b, itemRecOffCat+4, uint32(int32(s.ModelLevel)))
+		}
 	}
-	if s.Class == 10 || s.Class == ItemClassLadder || s.Class == ItemClassWall {
+	if s.Class == 10 || s.Class == ItemClassLadder || s.Class == ItemClassWall || baseOnlyInit(s.Class) {
 		put32(b, itemRecOffDamage, uint32(s.Damage))
 		put32(b, itemRecOffDef, uint32(s.Defense))
 		put32(b, itemRecOffDur, uint32(s.Duration))
@@ -158,14 +204,41 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 		put32(it.Extra, 4, uint32(s.HP))
 		put32(it.Extra, 8, uint32(s.HP))
 		put32(it.Extra, 0xC, uint32(s.Margin0))
+	case ItemClassSwitch:
+		// SWITCH tail 0x45 (writer 0x4819E0): the constructor 0x434040
+		// zero-fills +0xC2..+0x106; the stage key TriggerItemName (0x4F3DF0
+		// l.313-322, at most 63 characters) is copied to +0xC2.
+		it.HasExtra, it.Extra = true, make([]byte, 0x45)
+		if err := putCStr(it.Extra[:0x41], s.TriggerItemName); err != nil {
+			return it, err
+		}
+	case ItemClassPath:
+		// PATH tail 0xC (writer 0x481800): constructor 0x4352B0 zero-fills
+		// it, init 0x491B70 sets the dword +0xC2 = 1.
+		// A stage InitState then reaches 0x477360: 0x6AFB10 refuses only a
+		// block under a standing body and the stage synthesis has no bodies,
+		// so the write succeeds and +0xC2 = state.
+		it.HasExtra, it.Extra = true, make([]byte, 0xC)
+		put32(it.Extra, 0, 1)
+		if s.HasInitState {
+			put32(it.Extra, 0, uint32(int32(int8(s.InitState))))
+		}
+	case ItemClassKeg:
+		// KEG tail size 0 (writer 0x4813E0; constructor 0x48F740 memsets 0).
+		it.HasExtra, it.Extra = true, []byte{}
 	case 2, 3: // hit points, max hit points
 		it.HasExtra, it.Extra = true, make([]byte, 0xC)
 		put32(it.Extra, 0, uint32(s.HP))
 		put32(it.Extra, 4, uint32(s.HP))
 	case 1: // gate / bridge: hit points, max hit points; sub records
+		// Gate init 0x48C360: +0xC2 = +0xC6 = type +0x5E, +0xCE = type
+		// +0x66, +0xCF = +0xD1 = 0; the stage keys then set +0xD1 / +0xD2.
 		it.HasExtra, it.Extra = true, make([]byte, 0x19)
 		put32(it.Extra, 0, uint32(s.HP))
 		put32(it.Extra, 4, uint32(s.HP))
+		it.Extra[0xC] = byte(s.NeedKey)
+		it.Extra[0xF] = byte(s.InitState)
+		it.Extra[0x10] = byte(s.FinalState)
 		var head [ItemSubHeadSize]byte
 		put16(head[:], 0, uint16(s.Type))
 		put16(head[:], 2, 1)

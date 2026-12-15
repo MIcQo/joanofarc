@@ -90,7 +90,7 @@ func TestQuickSaveLoadKeys(t *testing.T) {
 	if !h.qs.Open || h.qs.Mode != ui.QuickModeSave {
 		t.Fatalf("save strip not opened: %+v", h.qs)
 	}
-	b := newSaveDirBackend(dir)
+	b := newSaveDirBackend(dir, nil)
 	i := b.quickSlot()
 	if i < 0 || b.Slots()[i].Auto || b.Slots()[i].Name != h.assets.String("CHARMOVE", quickSaveDescRow) {
 		t.Fatalf("quick slot %d: %+v", i, b.Slots())

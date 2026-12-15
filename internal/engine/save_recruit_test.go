@@ -29,7 +29,7 @@ func TestSaveRecruitFacilityLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sf, err := savecompat.ParseSAV(out, savecompat.ParseOptions{})
+	sf, err := savecompat.ParseSAV(out, savecompat.ParseOptions{UnitKLookup: crewKLookup(sc.utypes)})
 	if err != nil {
 		t.Fatal(err)
 	}

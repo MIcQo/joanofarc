@@ -20,6 +20,7 @@ import (
 	"joanofarc/internal/savecompat"
 	"joanofarc/internal/ui"
 	"joanofarc/internal/ui/minimap"
+	"joanofarc/internal/world"
 )
 
 // hudRuntime is the in-mission UI (S11 §7): the HUD, the F1 character card, the
@@ -112,10 +113,18 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 	}
 	if e := h.e; e != nil {
 		s.held = func() int16 { return e.heldSpeed } // sys+0x48 (DAT_00A500D0)
+		s.loadSys = e.loadSysSpeed
 	}
 	if ps != nil && ps.pv != nil {
 		s.minute = func() float32 { return ps.pv.minute }
 		s.setMinute = func(m float32) { ps.pv.setDayMinute(sc.State(), m) } // daytime.go: snap the light stage
+		s.lightRec, s.setLightRec = ps.pv.weatherRecord, ps.pv.restoreWeatherRecord
+		s.reseed = func(c [3]float32) ([]*world.Stage, bool) {
+			if st := ps.mp.stream; st != nil {
+				return st.reseed(c), true
+			}
+			return nil, false
+		}
 		s.dropActors = ps.dropAllActors
 		s.afterLoad = ps.afterLoad
 		if !h.e.Config.DevFlags.NoSavePreviewPict { // no_save_preview_pict.sys skips 0x4731E0
@@ -155,7 +164,7 @@ func (h *hudRuntime) autoSave(sc *missionScript, ps *playSession) {
 		return
 	}
 	h.autoSaveDone = true
-	b := newSaveDirBackend(h.e.Config.SaveDir)
+	b := newSaveDirBackend(h.e.Config.SaveDir, h.e.saveKLookup())
 	b.host = s
 	if err := b.AutoSave(s.mission); err != nil {
 		h.log.Warn("mission auto-save skipped", "mission", s.mission, "err", err)

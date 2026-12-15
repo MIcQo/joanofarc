@@ -50,12 +50,22 @@ func TestTownPanFrameLength(t *testing.T) {
 
 func TestCmdrCamera(t *testing.T) {
 	t.Parallel()
-	p := cmdrCamera(nil)
-	if p.PivotX != 65 || p.PivotY != -225 || p.PivotZ != 228 || p.Distance != 300 || p.VDirDeg != 0 {
-		t.Fatalf("no bone %+v", p)
-	}
 	pose := []animation.Affine{animation.Identity, {{1, 0, 0, 10}, {0, 1, 0, 0}, {0, 0, 1, 100}}}
-	p = cmdrCamera(pose)
+	for _, head := range []int{-1, 0} { // not found, or bone 0 (cmp 0, je 0x7293A9)
+		p := cmdrCamera(pose, head)
+		if p.PivotX != 65 || p.PivotY != -225 || p.PivotZ != 228 || p.Distance != 300 || p.VDirDeg != 0 {
+			t.Fatalf("head %d: %+v", head, p)
+		}
+	}
+	// 0x5BA160(1) is the bone tagged "bip01 head", not bone index 1.
+	rig := animation.NewRig(animation.NewSkeletonFromNames([]string{"Bip01", "Bip01 Pelvis", "Bip01 Head"}, []int{-1, 0, 1}), 3)
+	if h := cmdrHeadBone(rig); h != 2 {
+		t.Fatalf("head bone %d, want 2", h)
+	}
+	if h := cmdrHeadBone(animation.NewRig(animation.NewSkeletonFromNames([]string{"Bip01", "cannon"}, []int{-1, 0}), 2)); h != -1 {
+		t.Fatalf("headless rig: %d", h)
+	}
+	p := cmdrCamera(pose, 1)
 	// bone 1 at (10, 0, 100) turned by 150 deg: (-8.66, 5, 100).
 	if d := p.PivotX - (-8.660254 + 155); d > 1e-3 || d < -1e-3 || p.PivotY < 4.999 || p.PivotY > 5.001 || p.PivotZ != 50 || p.Distance != 207.5 {
 		t.Fatalf("bone %+v", p)
@@ -142,5 +152,18 @@ func TestBriefPreviews3D(t *testing.T) {
 	tx, ty := m.townTarget(h.sc.nav.towns)
 	if m.town.pose.PivotX != tx || m.town.pose.PivotY != ty {
 		t.Fatalf("pan from %+v ended at %+v, target (%v, %v)", start, m.town.pose, tx, ty)
+	}
+	h.townAdvance(200) // the frame after the hover runs the 6.0/s fade-in
+	if a := h.sc.nav.townFrame.Alpha; a != 1 {
+		t.Fatalf("hover frame alpha %v after the hover", a)
+	}
+	h.briefInput(keys(), "", false, true, sc) // back to the hub: 0x738D00
+	h.townAdvance(100)
+	if a := h.sc.nav.townFrame.Alpha; a <= 0 || a >= 1 {
+		t.Fatalf("hover frame alpha %v 100 ms after leaving page 3", a)
+	}
+	h.townAdvance(1000)
+	if a := h.sc.nav.townFrame.Alpha; a != 0 {
+		t.Fatalf("hover frame alpha %v after the close fade", a)
 	}
 }

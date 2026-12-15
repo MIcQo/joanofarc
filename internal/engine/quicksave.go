@@ -53,7 +53,7 @@ func (h *hudRuntime) quickBackend(sc *missionScript, ps *playSession) (*saveDirB
 	if ss == nil || h.e.Config.SaveDir == "" {
 		return nil, errSaveUnsupported
 	}
-	b := newSaveDirBackend(h.e.Config.SaveDir)
+	b := newSaveDirBackend(h.e.Config.SaveDir, h.e.saveKLookup())
 	b.host = ss
 	b.OnLoaded = func() {
 		h.autoSaveDone = true

@@ -61,7 +61,7 @@ func TestSellListID(t *testing.T) {
 }
 
 func TestSaveBackendEmptyDirAndUnsupported(t *testing.T) {
-	b := newSaveDirBackend(filepath.Join(t.TempDir(), "none"))
+	b := newSaveDirBackend(filepath.Join(t.TempDir(), "none"), nil)
 	if len(b.Slots()) != 0 || b.Load(0) == nil || b.Save(-1, "x") == nil || b.Delete(0) == nil {
 		t.Fatal("empty backend; save and load report unsupported")
 	}

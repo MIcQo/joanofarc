@@ -35,6 +35,48 @@ type TownshipsModel struct {
 	Towns  []Township
 	Scroll int
 	Hover  string
+	// FrameAlpha is the alpha of the hover frame widget +0xD7 (TownFrame).
+	FrameAlpha float32
+}
+
+// Hover frame widget +0xD7 (SCR_FH, made by 0x7369C0 transparent with
+// 0x61F1B0(0, 1.0, .., instant), once per mission reset 0x71D2D0) [C: dq +
+// dis 0x738340, 0x7370B0, 0x738D00, 0x721A60]. The menu update 0x721270
+// runs 0x738340 every frame while the objective menu is open, whatever the
+// page: it first steps the widget (0x61F3B0), then on page 3 fades it in
+// (0x61F1B0(1, 6.0)) while a row with a type and a territory is under the
+// cursor and out (0x61F1B0(0, 6.0)) otherwise, each only when the widget's
+// target +0x60 differs. Leaving page 3 (0x721A60 case 3 -> 0x738D00) fades
+// it out too. The draw 0x7370B0 gives the owner flag of the hovered row,
+// SCR_FHBG, the hovered territory picture and the widget itself the alpha
+// __ftol(255.0 * widget alpha), and draws SCR_FHBG, picture and frame only
+// while that alpha is above 0, so the frame fades out without its picture.
+
+// TownFrameStep is the +0xD7 part of 0x738340 on page 3.
+func TownFrameStep(w *Tween, m *TownshipsModel) {
+	target := float32(0)
+	if m != nil && m.HoveredTown() >= 0 {
+		target = 1
+	}
+	if w.fadeTarget() != target {
+		w.Fade(target, facFadeRate, false, 0)
+	}
+}
+
+// TownFrameClose is the +0xD7 fade-out of the page close 0x738D00.
+func TownFrameClose(w *Tween) {
+	if w.fadeTarget() != 0 {
+		w.Fade(0, facFadeRate, false, 0)
+	}
+}
+
+// fadeTarget is the widget's alpha target +0x60: the running fade's target,
+// else the alpha it rests at.
+func (w *Tween) fadeTarget() float32 {
+	if w.alp != nil {
+		return w.alp.target
+	}
+	return w.Alpha
 }
 
 // Button ids of the townships page.
@@ -131,9 +173,10 @@ func townIcon(t Township) string {
 // BuildTownships draws the list over the brief shell: the arrows, each row's
 // name (the row widget's text: Goudy12 Bold Black, white, BOX2 centred in the
 // widget rect with spacing 2), icon and box_bg at (31, 217+40i); for the
-// hovered row the owner flag fc_fre / fc_eng / fc_neu at (460,308), then
-// SCR_FHBG at the frame widget +0xD7 (390,482), the territory picture at
-// (399,491) and the SCR_FH frame.
+// hovered row the owner flag fc_fre / fc_eng / fc_neu at (460,308); then,
+// while the frame widget +0xD7 is visible, SCR_FHBG at its place (390,482),
+// the hovered territory's picture at (399,491) and the SCR_FH frame, all at
+// the widget's alpha.
 func BuildTownships(a Assets, m *TownshipsModel) *DrawList {
 	out := &DrawList{}
 	if m.canUp() {
@@ -151,17 +194,19 @@ func BuildTownships(a Assets, m *TownshipsModel) *DrawList {
 			out.Sprite(2, TableObjMenu, "box_bg", briefIconX, y-3)
 		}
 	}
-	i := m.hoverRow()
-	if i < 0 {
-		return out
+	i, fa := m.hoverRow(), m.FrameAlpha
+	s := len(out.Cmds)
+	if i >= 0 {
+		out.Sprite(2, TableObjMenu, [...]string{TownFrench: "fc_fre", TownEnemy: "fc_eng", TownNeutral: "fc_neu"}[rows[i].Side], briefBadgeX, briefBadgeY)
 	}
-	t := rows[i]
-	out.Sprite(2, TableObjMenu, [...]string{TownFrench: "fc_fre", TownEnemy: "fc_eng", TownNeutral: "fc_neu"}[t.Side], briefBadgeX, briefBadgeY)
-	out.Sprite(2, TableObjMenu, "SCR_FHBG", briefFrameX, briefFrameY)
-	if t.Pic != "" {
-		out.Sprite(2, TableObjMenu, t.Pic, briefPlaceX, briefPlaceY)
+	if fa > 0 {
+		out.Sprite(2, TableObjMenu, "SCR_FHBG", briefFrameX, briefFrameY)
+		if i >= 0 && rows[i].Pic != "" {
+			out.Sprite(2, TableObjMenu, rows[i].Pic, briefPlaceX, briefPlaceY)
+		}
+		out.Sprite(2, TableObjMenu, "SCR_FH", briefFrameX, briefFrameY)
 	}
-	out.Sprite(2, TableObjMenu, "SCR_FH", briefFrameX, briefFrameY)
+	out.adjust(s, len(out.Cmds), 0, 0, fa)
 	return out
 }
 

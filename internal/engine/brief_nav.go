@@ -30,6 +30,9 @@ type briefNav struct {
 	// towns is page 3's list; townShell its brief shell (frame, title, BACK).
 	towns     *ui.TownshipsModel
 	townShell *ui.BriefModel
+	// townFrame is page 3's hover frame widget +0xD7 (alpha only): made
+	// once per mission (0x71D2D0), so it outlives the menu opens.
+	townFrame ui.Tween
 	// cmdrs is page 4's list and panel; cmdrShell its brief shell.
 	cmdrs     *ui.CommandersModel
 	cmdrShell *ui.BriefModel
@@ -110,7 +113,8 @@ func (h *hudRuntime) briefTextClose() {
 // briefLeave is the leave half of the sub page switch 0x721A60 (the switch on
 // the current sub page +0x80 before the new one is stored): page 1 stops the
 // brief voice (0x724BF0), page 5 removes the map markers (0x731930) and page
-// 9 drops the siege preview (0x73B1C0). Every
+// 9 drops the siege preview (0x73B1C0); page 3 fades the hover frame out
+// (0x738D00). Every
 // way out of a sub page goes through it: BACK (0x721A60(0)), and the close of
 // the whole menu 0x722950 -> 0x721A60(6), which the brief input 0x720CA0
 // calls for Esc on the hub and for a page key that 0x6F5A70 accepted (l.160:
@@ -121,6 +125,8 @@ func (h *hudRuntime) briefLeave() {
 	switch n.page {
 	case 1:
 		h.briefTextClose()
+	case 3:
+		ui.TownFrameClose(&n.townFrame) // 0x738D00
 	case 5:
 		h.mapMarkersClose() // 0x731930
 	case 9:
@@ -151,7 +157,7 @@ func (h *hudRuntime) openHelpPopup(p *ui.Popup) { h.sc.nav.popup = p }
 // briefOpen resets the menu to the hub when the brief page opens.
 func (h *hudRuntime) briefOpen() {
 	n := &h.sc.nav
-	*n = briefNav{hub: &ui.BriefHubModel{}} // no mode-9 shift in the objective menu
+	*n = briefNav{hub: &ui.BriefHubModel{}, townFrame: n.townFrame} // no mode-9 shift in the objective menu
 }
 
 // scrPic keeps a territory picture only when its atlas is the S<n>_SCR
@@ -315,6 +321,7 @@ func (h *hudRuntime) briefDraw() {
 			h.addSubView(m.townView()) // camera +0x109 (0x720BC0 page 3)
 		}
 		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, n.townShell))
+		n.towns.FrameAlpha = n.townFrame.Alpha
 		h.renderer.Draw(ui.BuildTownships(h.assets, n.towns))
 	case 4:
 		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, n.cmdrShell))

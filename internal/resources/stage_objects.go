@@ -15,12 +15,17 @@ import (
 // StageObject is one CreateObject block of a stage .stg (0x44E5F0 -> 0x4F3DF0,
 // docs/ghidra/i13-save-remaining.md §4.1). Positions are stage-local.
 type StageObject struct {
-	ObjectName    string
-	ObjectFile    string // type name, looked up as Path+ObjectFile
-	Path          string // e.g. Object\Models_Items\Accessories\Treasurebox\
-	X, Y, Z       float32
-	HD            float64 // degrees, full precision (the original parses doubles)
-	Scale         float32
+	ObjectName string
+	ObjectFile string // type name, looked up as Path+ObjectFile
+	Path       string // e.g. Object\Models_Items\Accessories\Treasurebox\
+	X, Y, Z    float32
+	HD         float64 // degrees, full precision (the original parses doubles)
+	Scale      float32
+	// HasScale reports the Scale key: 0x4F3DF0 l.264-273 stores its atof
+	// in object +0x6E (0x49CAC0); without it the base init leaves 1.0.
+	HasScale bool
+	// HasInitState reports the InitState key (0x4F3DF0 l.276-291).
+	HasInitState  bool
 	Kingdom       string
 	Treasure      string // container content item code ("" = none)
 	TreasureLevel int    // -1 = item default
@@ -68,6 +73,8 @@ func ParseStageObjects(b []byte) ([]StageObject, error) {
 		if _, ok := blk.Get("TreasureLevel"); ok {
 			o.TreasureLevel = num("TreasureLevel")
 		}
+		_, o.HasScale = blk.Get("Scale")
+		_, o.HasInitState = blk.Get("InitState")
 		if _, ok := blk.Get("TriggerType"); ok {
 			o.TriggerType, o.HasTriggerType = str("TriggerType"), true
 		}

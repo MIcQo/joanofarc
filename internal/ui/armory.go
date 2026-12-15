@@ -11,9 +11,9 @@ package ui
 // (Goudy_bold_48), the ITEM_DES\<DetailDescriptionFileName> text in
 // (52,292)-(459,451) (Goudy_20) and the expanded Description in
 // (52,464)-(459,595) (Goudy_18). The 3500 px/s slides are ArmorySlide
-// (facslide.go). [C: 0x6BA4B0, 0x6BB420] the 3-D item preview (viewport
-// (512,192)-(991,671)) is not ported; the two centred lines use the canvas
-// width as their box.
+// (facslide.go). The two centred lines use the canvas width as their box.
+// The 3-D item preview in camera +0x18's viewport (512,192)-(991,671)
+// (0x6BA8B0, 0x6BB750, 0x6BBC50) is engine/armory_preview.go.
 
 // Armory table, fonts and button id.
 const (

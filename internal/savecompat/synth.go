@@ -47,6 +47,10 @@ type SynthInput struct {
 	Territories []Territory
 	Triggers    []Trigger
 	Messages    MsgLogView
+
+	// UnitKLookup is the crew slot count of a unit record's type (type
+	// +0x1AD): the validation parse needs it to read the crew arrays.
+	UnitKLookup func(unitRec []byte) int
 }
 
 // SynthesizeSAV writes a complete .SAV from typed state. Sections 15, 16 and
@@ -154,7 +158,7 @@ func SynthesizeSAV(in SynthInput) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := ValidateSAV(out, ParseOptions{}); err != nil {
+	if err := ValidateSAV(out, ParseOptions{UnitKLookup: in.UnitKLookup}); err != nil {
 		return nil, fmt.Errorf("savecompat: synthesized save failed validation: %w", err)
 	}
 	return out, nil

@@ -16,6 +16,7 @@ import (
 	"joanofarc/internal/format/text"
 	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/input"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/savecompat"
@@ -62,6 +63,16 @@ type saveSession struct {
 	minute  func() float32 // time of day (minutes), nil = 720
 	speed   func() float32 // game speed, nil = 1
 	held    func() int16   // saved speed DAT_00A500D0 (sys+0x48), nil = 1
+	// reseed re-streams the live nodes around a world point after a load and
+	// returns the nodes inside the load box (nil headless: the stream box
+	// around the hero stands in, streamedStages).
+	reseed func(c [3]float32) ([]*world.Stage, bool)
+	// loadSys applies a loaded section 2 to the engine (nil headless).
+	loadSys func(savecompat.SysView)
+	// lightRec reads the live weather blend record of the light controller
+	// (ok false without one); setLightRec puts a loaded one back.
+	lightRec    func() (rendering.WeatherRecord, bool)
+	setLightRec func(rendering.WeatherRecord)
 	// setMinute restores the time of day of a loaded section 1 (nil headless).
 	setMinute func(float32)
 	// playBase is the mission play time (B+0x1F1) of a loaded save; the play
@@ -144,19 +155,6 @@ func (s *saveSession) heroesAvailable() bool {
 		return c.avail
 	}
 	return s.mission >= 2
-}
-
-// missingSaveState lists what a save written by this build does not carry from
-// live state (shadowed from a loaded save when there was one). Not called yet:
-// a save-completeness report (and the save writer's own gap list) would use it.
-func missingSaveState() []string {
-	return []string{
-		"section 15: only mode, main character, command points, the mounted bytes +0xC4/+0xC5/+0xC9, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4], the enable insert 0x707400 and the banner key (action 0x2E, pin) 0x42E1A0); the 0x707400 text / kind / time skip when DAT_00A58FA7 == 6 and the step record +0x19A == 1 is not modelled",
-		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; a node unload keeps its triggers [C i63 Q3.6] and a load appends the re-stream of the nodes around the loaded hero (no dedupe, 0x41EA60 -> 0x547630); the port plays one stage, so the per-frame stream-in / unload while walking (0x44C800 -> 0x547630) and its re-posts are not modelled",
-		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 4, 10, 11, 17, 20; WALL and LADDER bases are the HOUSE / MISC templates with the 0x4178E0 type words; other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state plus the live barrack_set_recruit_list lists, link, level and pending list, i64 F5) and WORKSHOP (16, 0x2E9B record from RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE, i63 Q3.1) from the .pla, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
-		"recno-keyed script side state (WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags) has no section of its own in the original: it lives in the unit/item/facility records of sections 8-13 and is lost unless mirrored there",
-		"territory ownership is runtime state in the original; only script set_territory_nation overrides and loaded owners are kept",
-	}
 }
 
 // saveText is the text the original stores: a "[0001N]" string of a script is
@@ -447,6 +445,22 @@ func (s *saveSession) territories() []savecompat.Territory {
 	return out
 }
 
+// TerritoryRecno is 0x4E4B20 for set_territory_nation: the highest recno
+// whose record name (+4, the .ter name in Windows-1252) equals name under the
+// C-locale _stricmp (0x7C07B0); 0 if none [C dq 0x4E4B20, 0x65F850].
+func (m *missionScript) TerritoryRecno(name string) int {
+	if m == nil || m.world == nil {
+		return 0
+	}
+	defs := territoryOrderOf(m.world.Territories)
+	for i := len(defs) - 1; i >= 0; i-- {
+		if stricmp1252(savecompat.EncodeCP1252(defs[i].Name), []byte(name)) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
 // territoryOrder is the recno order of the territories. The loader (0x547590
 // -> 0x4F9330 per CreateTerritory) appends them in file order and then sorts
 // the array (0x4E5960 -> 0x5850B0 -> qsort) with 0x4E59D0, which compares the
@@ -475,22 +489,45 @@ func territoryOrderOf(all []resources.TerritoryDef) []resources.TerritoryDef {
 // stream-loaded at a mission start (0x41C810: 0x547630 over +-8000).
 const streamBox = 8000
 
-// triggers is section 19. After a load it is the saved list. Otherwise it is
-// what 0x450EA0 creates for the nodes that are streamed in at the start (only
-// those: the mission build passes the stream-in flag 0 and creates none), in
-// node and file order at the node's world offset: TRIGGER_PLAY_SOUND (0x800) and
-// TRIGGER_PLAY_AMB_SOUND (0x1000) with the sound id from the code, and
-// TRIGGER_PLAY_ANIMATION (0x100) whose id is the modify slot of the target
-// item (section 11); then the pending script-posted GATE triggers
-// (add_gate_trigger). Consumption of stage triggers is not tracked.
+// triggers is section 19, the trigger list in post order. After a load it
+// starts with the saved list plus the re-stream of the load (Load); otherwise
+// with what 0x450EA0 created for the nodes streamed in at the start (the
+// mission build passes the stream-in flag 0 and creates none). Then come, in
+// post order, the nodes the live stream loaded since (each load posts the
+// node's .stg triggers again, a node unload deletes none [C i63 Q3.6]) and
+// the pending script-posted GATE triggers (add_gate_trigger). 0x450EA0 posts,
+// in node and file order at the node's world offset: TRIGGER_PLAY_SOUND
+// (0x800) and TRIGGER_PLAY_AMB_SOUND (0x1000) with the sound id from the
+// code, and TRIGGER_PLAY_ANIMATION (0x100) whose id is the modify slot of the
+// target item (section 11). The stage records are never consumed: they post
+// with start clock 1 and expiry +0x2A = 0, which the expiry test 0x43A530
+// never reports (dq 0x43A530, 0x450EA0 l.79-146). Without a live stream
+// (headless) the start nodes are the stream box around the hero.
 func (s *saveSession) triggers() []savecompat.Trigger {
-	if s.shadow.TriggersSet {
-		return s.shadow.Triggers
+	slotOf := func(name string) int { return s.freshEntities().slotByName[strings.ToLower(name)] }
+	var out []savecompat.Trigger
+	switch {
+	case s.shadow.TriggersSet:
+		out = append(out, s.shadow.Triggers...)
+		slotOf = s.loadedItemSlot
+	case s.m.streamPosts == nil:
+		out = s.streamTriggers(s.streamedStages(), slotOf)
 	}
-	out := s.streamTriggers(func(name string) int {
-		return s.freshEntities().slotByName[strings.ToLower(name)]
-	})
-	return append(out, s.gateTriggers(s.m.Clock())...)
+	posts := s.m.streamPosts
+	clock := s.m.Clock()
+	for i, ev := range s.m.State().Triggers {
+		for len(posts) > 0 && posts[0].at <= i {
+			out = append(out, s.streamTriggers([]*world.Stage{posts[0].stage}, slotOf)...)
+			posts = posts[1:]
+		}
+		if g, ok := gateTrigger(ev, s.m.State().Main[1], clock); ok {
+			out = append(out, g)
+		}
+	}
+	for _, p := range posts {
+		out = append(out, s.streamTriggers([]*world.Stage{p.stage}, slotOf)...)
+	}
+	return out
 }
 
 // restreamTriggers are the triggers a load appends to the loaded section 19
@@ -506,7 +543,17 @@ func (s *saveSession) triggers() []savecompat.Trigger {
 // its id is the item's modify slot rec[+2]. Gate triggers are not re-posted:
 // the loaded list already holds them.
 func (s *saveSession) restreamTriggers() []savecompat.Trigger {
-	return s.streamTriggers(s.loadedItemSlot)
+	if s.reseed != nil {
+		if u, ok := s.m.ents.Units.Get(int32(s.m.State().Main[1])); ok {
+			s.m.streamQuiet = true
+			stages, live := s.reseed([3]float32{u.X, u.Y, u.Z})
+			s.m.streamQuiet = false
+			if live {
+				return s.streamTriggers(stages, s.loadedItemSlot)
+			}
+		}
+	}
+	return s.streamTriggers(s.streamedStages(), s.loadedItemSlot)
 }
 
 // loadedItemSlot is 0x49F420 over the live item array (descending recno,
@@ -526,10 +573,10 @@ func (s *saveSession) loadedItemSlot(name string) int {
 	return 0
 }
 
-// streamTriggers is 0x450EA0 for every node of the stream box around the
-// controlled hero, in node and .stg file order; slotOf resolves the target
-// item of a TRIGGER_PLAY_ANIMATION to its modify slot (0: skipped).
-func (s *saveSession) streamTriggers(slotOf func(name string) int) []savecompat.Trigger {
+// streamTriggers is 0x450EA0 for every node of stages, in node and .stg file
+// order; slotOf resolves the target item of a TRIGGER_PLAY_ANIMATION to its
+// modify slot (0: skipped).
+func (s *saveSession) streamTriggers(stages []*world.Stage, slotOf func(name string) int) []savecompat.Trigger {
 	fsys, w := s.m.fsys, s.m.world
 	if fsys == nil || w == nil {
 		return nil
@@ -539,7 +586,7 @@ func (s *saveSession) streamTriggers(slotOf func(name string) int) []savecompat.
 		return nil
 	}
 	var out []savecompat.Trigger
-	for _, st := range s.streamedStages() {
+	for _, st := range stages {
 		trigs, err := resources.LoadStageTriggers(fsys, path.Join("map", w.MapDir, st.Node.Name+".stg"))
 		if err != nil {
 			continue
@@ -590,6 +637,9 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	}
 	// Section 10: the live gate and wall state goes into the class tails.
 	snaps.Items = exportStructureTails(snaps.Items, s.m.structs)
+	// Section 13: the siege engines' crew arrays +0x378 / +0x37C (save_crew.go).
+	exportCrew(snaps.Units, s.m.utypes, s.m.Side().Attach)
+	kLookup := crewKLookup(s.m.utypes)
 	// i64 F5: the live RECRUIT state goes into section 9 on both the fresh and
 	// the loaded (exported) facility paths.
 	s.m.mirrorRecruitFacilities(snaps.Facilities)
@@ -616,7 +666,7 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 	}
 	bv := s.battleView()
 	in := savecompat.SynthInput{
-		Now: now, Local: time.Local, Description: desc, AutoFlag: flag,
+		Now: now, Local: time.Local, Description: desc, AutoFlag: flag, UnitKLookup: kLookup,
 		Calendar: savecompat.NewCalendarView(date.Year(), int(date.Month()), date.Day(), minute, int32(s.playMs(clock)/1000), int32(now.Unix())),
 		Sys:      s.sysView(clock),
 		Ending:   s.shadow.Ending,
@@ -659,6 +709,20 @@ func (s *saveSession) sysView(clock int64) savecompat.SysView {
 	return v
 }
 
+// loadSysSpeed applies a loaded section 2: 0x476990 reads the speed +0x44
+// and the saved speed +0x48 (DAT_00A500D0) back and forces the running flag
+// +0x4A to 1, then 0x41EA60 ends with SetSpeed(1.0) (0x42F930) [C dq 0x476990,
+// 0x41EA60 l.478]. The held speed is the saved one until the next pause opens
+// from a running game. A pause the port still holds (the load page) resumes at
+// 1.0, the speed the load left in force.
+func (e *Engine) loadSysSpeed(v savecompat.SysView) {
+	e.heldSpeed = v.SavedSpeed
+	e.savedSpeed = 1
+	if e.Clock.TimeScale != 0 {
+		e.Clock.TimeScale = 1
+	}
+}
+
 // playMs is the mission play time (B+0x1F1): the loaded value plus the real
 // time counted since (missionScript.stepRealPlay: real dt every frame, also
 // while paused [C i56 Q5]). The clock argument is unused since the counter
@@ -686,8 +750,15 @@ func (s *saveSession) lightView(minute float32, playMs int64) savecompat.LightVi
 	v := s.shadow.Light
 	if !s.shadow.LightSet {
 		v = s.freshLight(v, playMs)
-	} else if w := s.m.wx; w != nil {
-		v.Words = w.words() // the live schedule since the load
+	} else {
+		if w := s.m.wx; w != nil {
+			v.Words = w.words() // the live schedule since the load
+		}
+		if s.lightRec != nil {
+			if _, ok := s.lightRec(); ok {
+				v.Weather[1] = s.weatherRec() // the live blend since the load
+			}
+		}
 	}
 	fsys, w := s.m.fsys, s.m.world
 	if fsys == nil || w == nil || w.Day == nil || len(w.Day.Stages) == 0 {
@@ -785,6 +856,11 @@ func (s *saveSession) SaveBytes(now time.Time, desc string, auto bool) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
+	// The writer's gap report: stage records a fresh section 9 / 10 could
+	// not synthesize (classes or facilities without a decoded layout).
+	if f := s.fresh; f != nil && len(f.Skipped) > 0 && s.m.log != nil {
+		s.m.log.Debug("save: stage records not synthesized", "count", len(f.Skipped), "skipped", f.Skipped)
+	}
 	return savecompat.SynthesizeSAV(in)
 }
 
@@ -835,6 +911,9 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 	if p := sf.Sections[7].Places; p != nil {
 		loaded.Places = importPlaces(p)
 	}
+	// 0x47DE30 re-allocates the crew arrays of every siege engine from the
+	// save (save_crew.go); the running game's arrays go with its units.
+	m.Side().Attach = importCrew(sf.Sections[12].Units, m.utypes)
 	if t := sf.Sections[11].Throws; t != nil {
 		loaded.Projectiles = importThrows(t)
 	}
@@ -856,8 +935,17 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 		m.changes[r] = r != hero // the controlled actor is only "moved", never recreated
 	}
 
-	// Section 1: the calendar (date and time of day) is restored. [PORT] section 2
-	// (sys clock ms and speed) is not: the engine clock is monotonic.
+	// Section 2 (reader 0x476990): speed +0x44, saved speed +0x48, running
+	// +0x4A (forced 1) and the clock +0x32 are read back; 0x41EA60 then calls
+	// SetSpeed(1.0) (0x42F930), so the game runs at 1 with the saved +0x48 held
+	// for the next pause to overwrite. [PORT] the clock +0x32 is not restored:
+	// the engine clock is monotonic.
+	if r := sf.Sections[1].FixedRecs; len(r) == 4 && len(r[0]) >= 4 && len(r[1]) >= 2 && len(r[2]) >= 1 && len(r[3]) >= 4 {
+		if s.loadSys != nil {
+			s.loadSys(savecompat.ViewFromSys(r))
+		}
+	}
+	// Section 1: the calendar (date and time of day) is restored.
 	if cal := sf.Sections[0].FixedRecs; len(cal) == 1 && len(cal[0]) >= 0x50 {
 		c := savecompat.ViewFromCalendar(cal[0])
 		if c.Year != 0 {
@@ -919,10 +1007,17 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 			}
 		}
 	}
+	if s.m.streamPosts != nil {
+		// 0x485F50 clears the trigger list before reading section 19: the
+		// node loads of the running game no longer count.
+		s.m.streamPosts = []streamPost{}
+	}
 	if t := sf.Sections[18].Triggers; t != nil {
 		s.shadow.Triggers, s.shadow.TriggersSet = append([]savecompat.Trigger(nil), t.Recs...), true
 		// 0x41EA60 -> 0x547630: the re-stream around the loaded hero appends
-		// the streamed nodes' .stg triggers again (restreamTriggers).
+		// the streamed nodes' .stg triggers again. With a live stream the
+		// nodes are re-streamed here too, so its next frame finds them loaded
+		// and posts nothing more.
 		s.shadow.Triggers = append(s.shadow.Triggers, s.restreamTriggers()...)
 	}
 	if l := sf.Sections[15].FixedRecs; len(l) == 11 {
@@ -936,6 +1031,10 @@ func (s *saveSession) Load(sf *savecompat.SAVFile) (loadReport, error) {
 		// with a fresh duration (weather_sched.go) [C i63 Q2.11].
 		if w := s.m.weather(); w != nil {
 			w.fromWords(s.shadow.Light.Words)
+		}
+		// 0x41EA60 copies the saved weather record (light +0x32C) back.
+		if s.setLightRec != nil {
+			s.setLightRec(rendering.WeatherRecord(savecompat.WeatherBlendOf(l[10])))
 		}
 	}
 	if h := sf.Sections[16].FixedRecs; len(h) == 9 {
@@ -971,6 +1070,11 @@ func resetTransient(ws *gscript.WorldState) {
 	ws.TitleUntil = 0
 	ws.Dialogs, ws.Attention, ws.Camera, ws.Events = nil, nil, nil, nil
 	ws.Triggers, ws.HUDText, ws.Saves = nil, nil, nil
+	// 0x41EA60 -> 0x70E1D0 re-initialises the minimap object 0xA4F381: the
+	// 30 way point flags +0x46 and the ten vision-area slot flags +0x2F8 are
+	// cleared and no section stores them [C dq 0x70E1D0 l.30-44, 0x41EA60
+	// dis 0x41F777].
+	ws.WayPoints, ws.Vision = map[int]gscript.WayPoint{}, map[int]gscript.VisionArea{}
 }
 
 func binaryLE32(b []byte) uint32 {

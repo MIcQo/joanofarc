@@ -281,6 +281,8 @@ const (
 	uPrisoner2  = 0x2E2 // u8
 	uInteractU  = 0x2E3 // i16
 	uInteractI  = 0x2E5 // i16
+	uInterStage = 0x2E7 // i16 set_interact_stage (0x655D80)
+	uCanTalk    = 0x2E9 // i16 set_can_interact_flag (0x655E30)
 	uBribe      = 0x2EB // i16 (2 = bribed)
 	uRegion     = 0x335 // u32 (same value = same world region)
 	uPrisonAtk  = 0x358 // u8
@@ -1722,18 +1724,34 @@ func placeDefs(ru regFn) {
 		}
 		return Int(1), nil
 	})
-	// 0x65F850: territory +0x38 = nation (-1 for "Neutral"), +0x46 = 0. Territories
-	// have no record here; side keys "terr:<id>:nation" and "terr:<id>:flag46".
+	// 0x65F850: the territory is found by name (0x4E4B20: descending recno,
+	// stricmp on the record name +4), then territory +0x38 = nation (-1 for
+	// "Neutral") and +0x46 = 0. Territories have no record here; side keys
+	// "terr:<recno>:nation" and "terr:<recno>:flag46". An unknown name makes
+	// 0x420FF0 return 0 and the original writes through a null record; the
+	// port writes nothing.
 	ru("set_territory_nation", func(h UnitHost, c *Ctx, a Args) (Value, error) {
 		n := h.NationID(a.Str(1))
 		if n == 0 && eqName(a.Str(1), "Neutral") {
 			n = -1
 		}
-		id := itoa(a.Int(0))
+		recno := 0
+		if th, ok := h.(TerritoryHost); ok {
+			recno = th.TerritoryRecno(a.Str(0))
+		}
+		if recno < 1 {
+			return Int(1), nil
+		}
+		id := itoa(recno)
 		h.Side().Set("terr:"+id+":nation", n)
 		h.Side().Set("terr:"+id+":flag46", 0)
 		return Int(1), nil
 	})
+}
+
+// TerritoryHost resolves a territory name to its recno (0x4E4B20), 0 if none.
+type TerritoryHost interface {
+	TerritoryRecno(name string) int
 }
 
 // relation flags (0x499770, 0x4B44E0): nation a's view of nation b.

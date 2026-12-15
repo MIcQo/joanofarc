@@ -53,6 +53,30 @@ type missionScript struct {
 	// the mission actor recno (missionPreview.bodyFloorOf); false without a
 	// polygon or a drawn actor.
 	bodyFloor func(recno int32) (float32, bool)
+	// streamPosts are the node loads of the live stream (0x4329E0 ->
+	// 0x4F2F80 -> 0x44E5F0(stg, 1) -> 0x450EA0) since the mission start or
+	// the last load, in order; each posts the node's .stg triggers into the
+	// section 19 list (savegame.go triggers). nil while no stream runs.
+	streamPosts []streamPost
+	// streamQuiet suppresses noteStreamIn while a load re-streams (the load
+	// posts those nodes' triggers itself, savegame.go Load).
+	streamQuiet bool
+}
+
+// streamPost is one node load of the stream: the node and the number of
+// script trigger posts (WorldState.Triggers) made before it, which orders it
+// among the add_gate_trigger records of section 19.
+type streamPost struct {
+	stage *world.Stage
+	at    int
+}
+
+// noteStreamIn records a node load for section 19.
+func (m *missionScript) noteStreamIn(st *world.Stage) {
+	if m == nil || st == nil {
+		return
+	}
+	m.streamPosts = append(m.streamPosts, streamPost{stage: st, at: len(m.State().Triggers)})
 }
 
 // newMissionScript loads the script at path over the host. cfgs adjust the VM

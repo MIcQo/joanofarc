@@ -2,6 +2,7 @@ package savecompat
 
 import (
 	"bytes"
+	"encoding/binary"
 	"math"
 	"testing"
 )
@@ -186,10 +187,11 @@ func TestObjectAndFacilityBuilders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewObjectItem(ObjectItemSpec{Class: 13}); err == nil {
-		t.Error("class 13 (SWITCH) has no template")
+	if _, err := NewObjectItem(ObjectItemSpec{Class: 15}); err == nil {
+		t.Error("class 15 has no template")
 	}
-	if ObjectItemClassKnown(13) || !ObjectItemClassKnown(10) || !ObjectItemClassKnown(ItemClassLadder) {
+	if ObjectItemClassKnown(15) || !ObjectItemClassKnown(10) || !ObjectItemClassKnown(ItemClassLadder) ||
+		!ObjectItemClassKnown(ItemClassSwitch) || !ObjectItemClassKnown(ItemClassPath) || !ObjectItemClassKnown(ItemClassKeg) {
 		t.Error("class table")
 	}
 	// LADDER: the MISC base (0x416A50 + 0x4178E0) with class 11, the type's
@@ -262,5 +264,124 @@ func TestObjectAndFacilityBuilders(t *testing.T) {
 	}
 	if back, err := ParseFacilitySection(b, nil); err != nil || len(back.Slots) != 2 || *back.Slots[1].Facility.Tail != 12 {
 		t.Fatalf("facilities do not round-trip: %v", err)
+	}
+}
+
+// TestBaseOnlyClassItems: SWITCH / PATH / KEG are the MISC base (0x4178E0)
+// with their tails: SWITCH 0x45 with the target name (0x434040, 0x4F3DF0),
+// PATH 0xC with +0xC2 = 1 (0x491B70), KEG no bytes and the level from type
+// +0x62 (0x48F850); each round-trips through the section 10 writer.
+func TestBaseOnlyClassItems(t *testing.T) {
+	sw, err := NewObjectItem(ObjectItemSpec{Recno: 1, Type: 5, Class: ItemClassSwitch, ItemTypeIdx: 3, TriggerItemName: "Gate A", ModelPath: "x"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sw.Extra) != 0x45 || string(sw.Extra[:6]) != "Gate A" || sw.Extra[6] != 0 {
+		t.Fatalf("switch tail % x", sw.Extra)
+	}
+	path, err := NewObjectItem(ObjectItemSpec{Recno: 2, Type: 6, Class: ItemClassPath, ModelPath: "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(path.Extra) != 0xC || get32(path.Extra, 0) != 1 {
+		t.Fatalf("path tail % x", path.Extra)
+	}
+	keg, err := NewObjectItem(ObjectItemSpec{Recno: 3, Type: 7, Class: ItemClassKeg, ModelLevel: 2, ModelPath: "z", Scale: 1.5, HasScale: true,
+		TriggerMask: 0x4000, HasTriggerMask: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !keg.HasExtra || len(keg.Extra) != 0 || binary.LittleEndian.Uint16(keg.Raw[itemRecOffCat:]) != ItemClassKeg || get32(keg.Raw[:], itemRecOffCat+4) != 2 {
+		t.Fatalf("keg base cat %d level %d", binary.LittleEndian.Uint16(keg.Raw[itemRecOffCat:]), get32(keg.Raw[:], itemRecOffCat+4))
+	}
+	if math.Float32frombits(get32(keg.Raw[:], itemRecOffScale)) != 1.5 || get32(keg.Raw[:], itemRecOffTrigger) != 0x4000 {
+		t.Fatal("keg scale / trigger mask")
+	}
+	gate, err := NewObjectItem(ObjectItemSpec{Recno: 4, Type: 8, Class: ItemClassGate, HP: 300, NeedKey: 1, InitState: 1, FinalState: 2, ModelPath: "g"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gate.Extra[0xC] != 1 || gate.Extra[0xF] != 1 || gate.Extra[0x10] != 2 {
+		t.Fatalf("gate tail % x", gate.Extra)
+	}
+	arr := &ItemArraySnapshot{Slots: []ItemSlotSnapshot{{Live: true, Item: sw}, {Live: true, Item: path}, {Live: true, Item: keg}, {Live: true, Item: gate}}}
+	raw, err := MarshalItemSection(arr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := ParseItemSection(raw, DefaultItemExtraSizes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Slots) != 4 || string(back.Slots[0].Item.Extra[:6]) != "Gate A" || len(back.Slots[2].Item.Extra) != 0 {
+		t.Fatal("round trip")
+	}
+}
+
+// TestObjectiveEnableTextGate: 0x707400 with the text gate closed writes only
+// the recno; the new front slot keeps the stale text, kind and time.
+func TestObjectiveEnableTextGate(t *testing.T) {
+	var o ObjectiveList
+	o.Add(1)
+	o.Add(2)
+	o.SetEnabled(1, false, 0, 0)
+	o.SetEnabled(2, false, 0, 0)
+	o.SetEnabledText(1, true, 9, 1000, true)
+	o.SetEnabledText(2, true, 7, 2000, false)
+	if o.Recno[0] != 2 || o.Recno[1] != 1 {
+		t.Fatalf("recnos %v", o.Recno[:2])
+	}
+	if o.TextLen[0] != 9 || o.Time[0] != 1000 || o.Kind[0] != NoteNormal {
+		t.Fatalf("skipped slot text %d time %d kind %d, want the shifted copy", o.TextLen[0], o.Time[0], o.Kind[0])
+	}
+}
+
+// TestWeatherBlendRecord: the deltas, remaining minutes and rate sit at
+// +0x168..+0x170, +0x178..+0x188, +0x18C and +0x190 of the 0x194 record.
+func TestWeatherBlendRecord(t *testing.T) {
+	w := WeatherBlend{Delta: [8]float32{1, 2, 3, 4, 5, 6, 7, 8}, Left: 30, Rate: 0.7}
+	b := WeatherDefaultsRec()
+	PutWeatherBlend(b, w)
+	if math.Float32frombits(get32(b, 0x16C)) != 2 || math.Float32frombits(get32(b, 0x178)) != 4 ||
+		math.Float32frombits(get32(b, 0x188)) != 8 || math.Float32frombits(get32(b, 0x18C)) != 30 {
+		t.Fatal("offsets")
+	}
+	if got := WeatherBlendOf(b); got != w {
+		t.Fatalf("round trip %+v", got)
+	}
+}
+
+// TestWeatherBlendKeepsDefaults: with no blend running (Left 0) the delta
+// slots keep the 0x617EE0 default dwords; only the rate is written.
+func TestWeatherBlendKeepsDefaults(t *testing.T) {
+	b := WeatherDefaultsRec()
+	want := append([]byte(nil), b...)
+	PutWeatherBlend(b, WeatherBlend{Delta: [8]float32{9, 9, 9, 9, 9, 9, 9, 9}, Rate: 0.7})
+	putF32(want, 0x190, 0.7)
+	if !bytes.Equal(b, want) {
+		t.Fatal("an idle record lost the default dwords")
+	}
+	if w := WeatherBlendOf(b); w.Delta != ([8]float32{}) || w.Rate != 0.7 {
+		t.Fatalf("read back %+v", w)
+	}
+}
+
+// TestPathInitState: a PATH keeps +0xC2 = 1 from its init 0x491B70 unless the
+// stage gives InitState, which 0x477360 stores there.
+func TestPathInitState(t *testing.T) {
+	plain, err := NewObjectItem(ObjectItemSpec{Recno: 1, Type: 6, Class: ItemClassPath, ModelPath: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := NewObjectItem(ObjectItemSpec{Recno: 2, Type: 6, Class: ItemClassPath, ModelPath: "p", InitState: 0, HasInitState: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := NewObjectItem(ObjectItemSpec{Recno: 3, Type: 6, Class: ItemClassPath, ModelPath: "p", InitState: 2, HasInitState: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if get32(plain.Extra, 0) != 1 || get32(set.Extra, 0) != 0 || get32(two.Extra, 0) != 2 {
+		t.Fatalf("+0xC2: %d %d %d", get32(plain.Extra, 0), get32(set.Extra, 0), get32(two.Extra, 0))
 	}
 }

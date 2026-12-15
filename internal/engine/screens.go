@@ -151,10 +151,12 @@ type saveDirBackend struct {
 	host  saveHost // nil = no mission bound
 	// OnLoaded runs after a successful load (the HUD resets its auto-save latch).
 	OnLoaded func()
+	// kLookup is the crew slot count of a unit record's type (save_crew.go).
+	kLookup func([]byte) int
 }
 
-func newSaveDirBackend(dir string) *saveDirBackend {
-	b := &saveDirBackend{dir: dir}
+func newSaveDirBackend(dir string, kLookup func([]byte) int) *saveDirBackend {
+	b := &saveDirBackend{dir: dir, kLookup: kLookup}
 	b.refresh()
 	return b
 }
@@ -184,7 +186,7 @@ func (b *saveDirBackend) refresh() {
 		if err != nil {
 			continue
 		}
-		f, err := parseLoadableSAV(data) // 0x4770A0 drops a 0x477440 reject (0x477520)
+		f, err := parseLoadableSAV(data, b.kLookup) // 0x4770A0 drops a 0x477440 reject (0x477520)
 		if err != nil {
 			continue
 		}
@@ -381,7 +383,7 @@ func (b *saveDirBackend) Load(i int) error {
 	if err != nil {
 		return err
 	}
-	sf, err := parseLoadableSAV(data)
+	sf, err := parseLoadableSAV(data, b.kLookup)
 	if err != nil {
 		return err
 	}
@@ -809,7 +811,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			h.config()
 			s.opt = &ui.OptionsModel{Shift: ui.MissionShift, Store: s.store, Remap: h.e.remapStore(h.ps), Widgets: &h.e.fe.optWidgets}
 		case ui.PageSave, ui.PageLoad:
-			s.saves = newSaveDirBackend(h.e.Config.SaveDir)
+			s.saves = newSaveDirBackend(h.e.Config.SaveDir, h.e.saveKLookup())
 			if ss := h.saveSess(sc, h.ps); ss != nil {
 				s.saves.host = ss
 				s.saves.OnLoaded = func() {

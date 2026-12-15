@@ -316,6 +316,33 @@ func (s *nodeStream) unload(n *streamNode) {
 	n.state = nodeUnloaded
 }
 
+// reseed is the re-stream of a load: the section reader zeroes every node's
+// +0x43 and 0x41EA60 then runs 0x547630 around the loaded controlled unit
+// (0x41EA60 l.95 / 437, i63 Q3.6), so afterwards exactly the nodes that meet
+// the load box are loaded. A loaded node outside it drops to 0 (unload), an
+// unloaded one inside is loaded. It returns the nodes inside the box in node
+// order: each of them posts its .stg triggers again.
+func (s *nodeStream) reseed(c [3]float32) []*world.Stage {
+	if s == nil {
+		return nil
+	}
+	load := streamCube(c, streamLoadHalf)
+	var in []*world.Stage
+	for _, n := range s.nodes {
+		if n.box.overlaps(load) {
+			in = append(in, n.stage)
+		} else if n.state == nodeLoaded {
+			s.unload(n)
+		}
+	}
+	for _, n := range s.nodes {
+		if n.state == nodeUnloaded && n.box.overlaps(load) {
+			s.load(n)
+		}
+	}
+	return in
+}
+
 // seed is the mission-start stream of 0x41C810 around the controlled unit's
 // world position.
 func (s *nodeStream) seed(c [3]float32) {
@@ -508,6 +535,9 @@ func (ps *playSession) startStream() {
 	s.onLoad = func(st *world.Stage) {
 		ps.nodeScenes.show(st)
 		ps.streamChanged()
+		if sc := mp.script; sc != nil && !sc.streamQuiet {
+			sc.noteStreamIn(st) // 0x4F2F80 -> 0x450EA0: the node's .stg triggers (section 19)
+		}
 	}
 	if sc := mp.script; sc != nil {
 		s.notice = func(n gscript.SMSNotice) {

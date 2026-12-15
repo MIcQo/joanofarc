@@ -161,3 +161,35 @@ func TestWeatherBlendFrameLengthIndependent(t *testing.T) {
 		t.Fatalf("cadence changes the blend: %v/%v vs %v/%v", a.AmbientColor[0], a.scRaw[scRawRayleigh], b.AmbientColor[0], b.scRaw[scRawRayleigh])
 	}
 }
+
+// TestWeatherRecordRoundTrip: the in-flight weather record (light +0x32C,
+// 0x4C02B0 / 0x4A7F70) read from a raining controller and put back into a
+// fresh one runs the same deltas for the remaining minutes at the same rate.
+func TestWeatherRecordRoundTrip(t *testing.T) {
+	r := rules.Parity()
+	lc := weatherLC(70)
+	if rec := lc.WeatherRecord(); rec != (WeatherRecord{}) {
+		t.Fatalf("record before any weather %+v", rec)
+	}
+	lc.Evaluate(150, WeatherNone, r)
+	lc.Evaluate(150, WeatherRain, r)
+	at180 := lc.Evaluate(180, WeatherRain, r)
+	rec := lc.WeatherRecord()
+	if !near(rec.Left, 30) || !near(rec.Rate, 0.7) || !near(rec.Delta[scRawRayleigh], (12-2)/60.0) {
+		t.Fatalf("record %+v", rec)
+	}
+	lc2 := weatherLC(70)
+	lc2.RestoreWeatherRecord(rec, 180)
+	if got := lc2.WeatherRecord(); got != rec {
+		t.Fatalf("restored %+v, want %+v", got, rec)
+	}
+	from := lc2.Evaluate(180, WeatherNone, r)
+	to := lc2.Evaluate(240, WeatherNone, r)
+	want := lc.Evaluate(240, WeatherRain, r).scRaw[scRawRayleigh] - at180.scRaw[scRawRayleigh]
+	if d := to.scRaw[scRawRayleigh] - from.scRaw[scRawRayleigh]; !near(d, want) {
+		t.Fatalf("restored blend moved Rayleigh by %v, want %v", d, want)
+	}
+	if got := lc2.WeatherRecord(); got.Left != 0 || got.Delta != ([8]float32{}) || !near(got.Rate, 0.7) {
+		t.Fatalf("after the 60 minutes %+v: the memset keeps only the rate", got)
+	}
+}

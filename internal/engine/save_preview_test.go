@@ -44,7 +44,7 @@ func retailSaveBytes(t *testing.T) []byte {
 func TestSavePreviewBMPNextToSave(t *testing.T) {
 	dir := t.TempDir()
 	h := &fakeSaveHost{data: []byte("sav"), bmp: []byte("BMpicture")}
-	b := newSaveDirBackend(dir)
+	b := newSaveDirBackend(dir, nil)
 	b.host = h
 	if err := b.AutoSave(1); err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestSavePreviewBMPNextToSave(t *testing.T) {
 		t.Fatalf("preview %s: %q %v", bmpName, got, err)
 	}
 	dir2 := t.TempDir()
-	b2 := newSaveDirBackend(dir2)
+	b2 := newSaveDirBackend(dir2, nil)
 	b2.host = &fakeSaveHost{data: []byte("sav")}
 	if err := b2.AutoSave(1); err != nil {
 		t.Fatal(err)
@@ -70,7 +70,7 @@ func TestSavePreviewBMPNextToSave(t *testing.T) {
 // refused by the runtime load paths (0x477D80); a clean one loads.
 func TestSaveFlag80Rejected(t *testing.T) {
 	raw := retailSaveBytes(t)
-	if _, err := parseLoadableSAV(raw); err != nil {
+	if _, err := parseLoadableSAV(raw, nil); err != nil {
 		t.Fatal(err)
 	}
 	sf, err := savecompat.ParseSAV(raw, savecompat.ParseOptions{})
@@ -82,12 +82,12 @@ func TestSaveFlag80Rejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseLoadableSAV(bad); !errors.Is(err, errSaveRejected) {
+	if _, err := parseLoadableSAV(bad, nil); !errors.Is(err, errSaveRejected) {
 		t.Fatalf("flag 0x80: %v, want errSaveRejected", err)
 	}
 	dir := t.TempDir()
 	h := &fakeSaveHost{data: bad}
-	b := newSaveDirBackend(dir)
+	b := newSaveDirBackend(dir, nil)
 	b.host = h
 	if err := b.AutoSave(1); err != nil {
 		t.Fatal(err)
