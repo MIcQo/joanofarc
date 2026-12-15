@@ -774,8 +774,23 @@ func (h *hudRuntime) logInput(in platform.InputSnapshot, click bool) {
 	h.logSpread = min(max(h.logSpread, 0), last)
 }
 
-// draw queues the UI into the scene's UI batch for this frame: HUD (hidden in
-// cut scenes), dialog box, the open page or modal, then the cut-scene wipe on top.
+// pageUsesMenuBackdrop reports whether p opens the shared menu backdrop
+// (0xA55AD0 / 0x4303F0) or save menu (0x430370), which gates the HUD pass
+// (0x6F9B60: HUD, XP odometer 0x6FE660, level banner 0x6FFED0, combo meter
+// 0x702740) and kill panel in 0x4D48F0, and gates normal SMS pass 1 in
+// 0x6E5140(1).
+func pageUsesMenuBackdrop(p ui.Page) bool {
+	switch p {
+	case ui.PageMenu, ui.PageOptions, ui.PageSave, ui.PageLoad, ui.PageBrief:
+		return true
+	}
+	return false
+}
+
+// draw queues the UI into the scene's UI batch for this frame: HUD and its
+// layer 5..9 overlays (suppressed during cut scenes and menu-backdrop pages,
+// 0x4D48F0 / 0x6E5140), dialog box, the open page (layers 1..3, overlaying any
+// HUD widgets), pass-2 SMS / quick-save (layer 1), modal, and cut-scene wipe.
 func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	if sv := h.subViews(); sv != nil {
 		*sv = (*sv)[:0] // the menu cameras are queued again by this frame's pages
@@ -784,14 +799,46 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	if sc != nil {
 		ws = sc.State()
 	}
+	cutActive := ws != nil && ws.Cut.Active
+	menuBackdrop := pageUsesMenuBackdrop(h.pages.Current)
 	m := h.model(ps, dtMs)
-	m.Show = ws == nil || !ws.Cut.Active
+	m.Show = !menuBackdrop && !cutActive
 	h.renderer.Draw(ui.BuildHUD(h.assets, ui.Default, m))
-	if !h.attentionHidden(ps, sc) { // 0x4D48F0 -> 0x4AE390 -> 0x4D8C10 (attention.go)
+	if !menuBackdrop && !h.attentionHidden(ps, sc) { // 0x4D48F0 -> 0x4AE390 -> 0x4D8C10 (attention.go)
 		h.renderer.Draw(ui.BuildAttention(h.assets, ui.Default, ps.attn.views()))
 	}
 	if m.Show && !ps.rts.Active {
 		h.renderer.Draw(ui.BuildCrosshair(h.assets, ui.Default, ps.crosshair())) // 0x42A8A0 (bow_aim.go)
+	}
+	if ps.rts.Active && h.pages.Current == ui.PageNone {
+		h.renderer.Draw(ui.BuildRTS(h.assets, ui.Default, h.rtsModel(ps)))
+	}
+	if !ps.rts.Active && m.Show { // 0x6F9B60 -> 0x6FE660: layer 9, skipped in RTS/cutscene/menu backdrop
+		h.renderer.Draw(ui.BuildXPOdometer(h.assets, ui.Default, &h.xp))
+	}
+	if !ps.rts.Active && m.Show && ps.cb != nil && !ps.cb.dead(int(ps.recno)) { // 0x6F9B60 -> 0x6FFED0: layer 9
+		h.renderer.Draw(ui.BuildLevelBanner(h.assets, ui.Default, &h.banner))
+	}
+	if ps.cb != nil && ps.cb.units[ps.cb.hero] != nil && m.Show { // 0x6F9B60 -> 0x702740: layer 9, needs a valid hero (0x428B70)
+		h.renderer.Draw(ui.BuildHitCombo(h.assets, ui.Default, &ps.cb.combo, ps.cb.clock))
+	}
+	if ps.crit != nil && ps.crit.armed && !ps.rts.Active && m.Show && ps.critSwitchOn() {
+		h.renderer.Draw(ui.BuildCriticalStrip(ui.Default, ps.crit.seq, ps.crit.progress)) // 0x45FAE0 input strip
+	}
+	if ps.crit != nil && ps.crit.killBanner && h.e.Clock.GameTimeMS-ps.crit.banner.Start > ui.CriticalDurationMS {
+		// 0x45FAE0 l.423-428: the CK variant ends on the same five timers as
+		// CA, counted from the last completion (+0x2F), and clears +0x1B.
+		ps.crit.killBanner = false
+	}
+	if ps.crit != nil && ps.crit.banner.Active && m.Show {
+		h.renderer.Draw(ui.BuildCritical(h.assets, ui.Default, &ps.crit.banner, h.e.Clock.GameTimeMS))
+	}
+	if !menuBackdrop && ws != nil {
+		h.renderer.Draw(ui.BuildKillPanel(h.assets, ui.Default, killPanelModel(ws))) // 0x4D48F0 -> 0x6DF180
+	}
+	smsOK := ws == nil || !ui.SMSSuppressed(cutActive)
+	if smsOK && !menuBackdrop && h.sms.HeadKind() != 2 { // 0x6E5140(1): layer 5, gated on DAT_00A55AD0 == 0
+		h.renderer.Draw(ui.BuildSMS(h.assets, ui.Default, &h.sms))
 	}
 
 	var wm ui.WipeModel
@@ -812,36 +859,10 @@ func (h *hudRuntime) draw(ps *playSession, sc *missionScript, dtMs int) {
 	default:
 		h.drawPage(ps)
 	}
-	if ps.rts.Active && h.pages.Current == ui.PageNone {
-		h.renderer.Draw(ui.BuildRTS(h.assets, ui.Default, h.rtsModel(ps)))
-	}
-	if !ps.rts.Active && m.Show { // 0x6FE660: skipped in RTS mode [H: hidden with the HUD in cut scenes]
-		h.renderer.Draw(ui.BuildXPOdometer(h.assets, ui.Default, &h.xp))
-	}
-	if !ps.rts.Active && ps.cb != nil && !ps.cb.dead(int(ps.recno)) { // 0x6FFED0 gate: not RTS mode, hero alive
-		h.renderer.Draw(ui.BuildLevelBanner(h.assets, ui.Default, &h.banner))
-	}
-	if ps.cb != nil && ps.cb.units[ps.cb.hero] != nil && m.Show { // 0x702740: needs a valid hero (0x428B70) [H: HUD hidden in cut scenes]
-		h.renderer.Draw(ui.BuildHitCombo(h.assets, ui.Default, &ps.cb.combo, ps.cb.clock))
-	}
-	if ps.crit != nil && ps.crit.armed && !ps.rts.Active && (ws == nil || !ws.Cut.Active) && ps.critSwitchOn() {
-		h.renderer.Draw(ui.BuildCriticalStrip(ui.Default, ps.crit.seq, ps.crit.progress)) // 0x45FAE0 input strip
-	}
-	if ps.crit != nil && ps.crit.killBanner && h.e.Clock.GameTimeMS-ps.crit.banner.Start > ui.CriticalDurationMS {
-		// 0x45FAE0 l.423-428: the CK variant ends on the same five timers as
-		// CA, counted from the last completion (+0x2F), and clears +0x1B.
-		ps.crit.killBanner = false
-	}
-	if ps.crit != nil && ps.crit.banner.Active && (ws == nil || !ws.Cut.Active) {
-		h.renderer.Draw(ui.BuildCritical(h.assets, ui.Default, &ps.crit.banner, h.e.Clock.GameTimeMS))
-	}
-	if ws == nil || !ui.SMSSuppressed(ws.Cut.Active) {
-		h.renderer.Draw(ui.BuildSMS(h.assets, ui.Default, &h.sms)) // 0x6E5280: not drawn during cut scenes
+	if smsOK && h.sms.HeadKind() == 2 { // 0x6E5140(2): layer 1 interrupt notice ("Loading map...")
+		h.renderer.Draw(ui.BuildSMS(h.assets, ui.Default, &h.sms))
 	}
 	h.renderer.Draw(ui.BuildQuickSave(h.assets, ui.Default, &h.qs)) // 0x6E39A0
-	if ws != nil {
-		h.renderer.Draw(ui.BuildKillPanel(h.assets, ui.Default, killPanelModel(ws))) // 0x6DF180
-	}
 	if ws != nil {
 		h.drawModal(ws, ps)
 		wm.Bars = false

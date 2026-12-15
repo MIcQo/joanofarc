@@ -365,3 +365,20 @@ func (ps *playSession) afterLoad() {
 		ps.placeHero()
 	}
 }
+
+// voiceBankNames returns the script base names of the root script and every
+// included SCRIPT(...) file (0x63F580 -> 0x639560 loads Resource/<stem>.RES
+// for each loaded script, e.g. S1L1_tactic, S2L1_tactic, S2L1_finish).
+func (m *missionScript) voiceBankNames() []string {
+	if m == nil || m.driver.VM == nil {
+		return nil
+	}
+	paths := m.driver.VM.ScriptPaths()
+	names := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if base := resources.ScriptBaseName(p); base != "" {
+			names = append(names, base)
+		}
+	}
+	return names
+}

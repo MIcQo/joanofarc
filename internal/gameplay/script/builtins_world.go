@@ -107,9 +107,12 @@ type Dialog struct {
 	Unit int
 	Text string
 	// Voice is the voice SOUND (+0x340, i7). It plays alongside the text and
-	// does not end the dialog [C i65 2].
-	Voice string
-	Start int64
+	// does not end the dialog [C i65 2]. Script / VoiceScript record the
+	// enclosing SCRIPT path (0x6509A0 in 0x65FD70) for voice-bank lookup.
+	Voice       string
+	Script      string
+	VoiceScript string
+	Start       int64
 	// Done is +0x334: the typewriter progress (+0x330) reached the text
 	// length (FinishDialog). Only a speech-script dialog (+0x336 == 1, an 'M'
 	// dialogue entry; none ship) completes on its speech object instead
@@ -386,8 +389,9 @@ type WorldState struct {
 	NextMsg    int
 	Camera     []CameraCmd
 	Events     []UIEvent
-	KeyNames   map[string]string // get_key_string overrides (action name -> key label)
-	Texts      map[string]string // localised text by raw string (text-id prelude), nil = raw
+	KeyNames   map[string]string           // get_key_string overrides (action name -> key label)
+	KeyString  func(origAction int) string // 0x65E0A0 -> 0x4CB5B0 live bound key name for 1-based DEFAULTK action id
+	Texts      map[string]string           // localised text by raw string (text-id prelude), nil = raw
 	// Format is the UI string formatter 0x5A31E0 (ui.Format): format_string
 	// (0x649920 case 0x16B -> 0x65E060) calls the same function the UI uses,
 	// so it supports every UI code [C i65 9]. The engine host sets it (the
@@ -850,13 +854,36 @@ func formatString(f string, args []Value) string {
 	return b.String()
 }
 
-var keyActions = map[string]bool{
-	"A_ATTACK": true, "B_ATTACK": true, "DEFEND": true, "ARROW_SHOOTING": true, "INTERACT": true,
-	"RIDE": true, "CHARACTER_INTERFACE": true, "DOWN_ATTACK": true, "USE_HEAL_ITEM": true,
-	"COMBO_INTERFACE": true, "SWITCH_CHARACTER": true, "FORWARD": true, "BACKWARD": true,
-	"TURN_LEFT": true, "TURN_RIGHT": true, "SHIFT_LEFT": true, "SHIFT_RIGHT": true, "SHIFT": true,
-	"SHIFT_CAMERA": true, "ZOOM_IN": true, "ZOOM_OUT": true, "ENERGY_ATTACK": true,
-	"SWITCH_JOAN": true, "SWITCH_JEAN": true, "SWITCH_LA_HIRE": true, "RTS_MODE": true,
+// keyActionIDs is the complete 27-entry action-name -> 1-based DEFAULTK row
+// table of get_key_string (0x65E0A0 -> 0x4CB5B0).
+var keyActionIDs = map[string]int{
+	"A_ATTACK":            0x0D,
+	"B_ATTACK":            0x0E,
+	"DEFEND":              0x0C,
+	"ARROW_SHOOTING":      0x12,
+	"INTERACT":            0x11,
+	"RIDE":                0x11,
+	"CHARACTER_INTERFACE": 0x23,
+	"DOWN_ATTACK":         0x0C,
+	"USE_HEAL_ITEM":       0x13,
+	"COMBO_INTERFACE":     0x24,
+	"SWITCH_CHARACTER":    0x18,
+	"FORWARD":             0x04,
+	"BACKWARD":            0x05,
+	"TURN_LEFT":           0x08,
+	"TURN_RIGHT":          0x09,
+	"SHIFT_LEFT":          0x06,
+	"SHIFT_RIGHT":         0x07,
+	"SHIFT":               0x03,
+	"SHIFT_CAMERA":        0x02,
+	"ZOOM_IN":             0x30,
+	"ZOOM_OUT":            0x31,
+	"ENERGY_ATTACK":       0x0F,
+	"SWITCH_JOAN":         0x19,
+	"SWITCH_JEAN":         0x1A,
+	"SWITCH_LA_HIRE":      0x1B,
+	"GAME_OBJECTIVE_KEY":  0x28,
+	"RTS_MODE":            0x17,
 }
 
 func ftol(f float64) int { return int(int32(math.Trunc(f))) }
@@ -1152,16 +1179,19 @@ func registerWorld(r Registry, p Predicates) {
 
 	// ---- strings ----
 	r.reg("get_key_string", func(c *Ctx, a Args) (Value, error) { // 0x65E0A0: known action names only
-		n := a.Str(0)
-		if up := strings.ToUpper(n); keyActions[up] { // 0x65E0A0: case-insensitive action lookup (i6)
-			n = up
-		} else {
+		up := strings.ToUpper(a.Str(0))
+		orig, ok := keyActionIDs[up] // 0x65E0A0: case-insensitive action lookup (i6)
+		if !ok {
 			return Str(""), nil
 		}
-		if k, ok := ws(c).KeyNames[n]; ok {
+		w := ws(c)
+		if k, ok := w.KeyNames[up]; ok {
 			return Str(k), nil
 		}
-		return Str(n), nil
+		if w.KeyString != nil {
+			return Str(w.KeyString(orig)), nil
+		}
+		return Str(up), nil
 	})
 	r.reg("format_string", func(c *Ctx, a Args) (Value, error) { // 0x65E060 -> 0x5A31E0
 		f := a.Str(0)
@@ -1466,7 +1496,7 @@ func registerWorld(r Registry, p Predicates) {
 		w.dialogAdvance = false
 		w.NextDialog++
 		txt := a.Str(1)
-		d := Dialog{ID: w.NextDialog, Unit: a.Int(0), Text: txt, Start: t, Choices: choices}
+		d := Dialog{ID: w.NextDialog, Unit: a.Int(0), Text: txt, Script: c.ScriptPath, Start: t, Choices: choices}
 		if len(a) >= 6 { // argc 6/7: a screen rectangle after the text
 			d.HasRect = true
 			d.Rect = [4]int{a.Int(2), a.Int(3), a.Int(4), a.Int(5)}
@@ -1516,6 +1546,7 @@ func registerWorld(r Registry, p Predicates) {
 		for i := range w.Dialogs {
 			if w.Dialogs[i].ID == a.Int(0) {
 				w.Dialogs[i].Voice = a.Str(1)
+				w.Dialogs[i].VoiceScript = c.ScriptPath
 			}
 		}
 		return Int(1)

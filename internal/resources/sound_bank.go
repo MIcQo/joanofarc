@@ -97,52 +97,95 @@ func (b *SoundBank) Decode(key string) (*PCM, error) {
 // DecodeRow is Decode for a SOUND row's WAVE_FILE.
 func (b *SoundBank) DecodeRow(r SoundRow) (*PCM, error) { return b.Decode(r.WaveFile) }
 
-// VoiceBank is a per-scenario voice RES (Resource/<name>.RES): entries are
-// named by dialogue line id ("0037"). The original builds one SOUND-shaped
-// record per entry with hash = atoi(name), qsorts them by that hash and gives
-// them ids 0x4001+index (0x639560); set_dialog_voice resolves a line number by
-// binary search (0x6391C0, i7 section 4).
+// VoiceBank is the mission's merged voice RES table (0x639560 / 0x63F580):
+// every loaded script's Resource/<name>.RES is appended into one array sorted
+// by (stricmp bank name +0x37, atoi entry name +0x8F) with ids 0x4001+index
+// (0x6394B0); add_dialog / set_dialog_voice resolve (bank, line) by binary
+// search (0x6391C0, i7 section 4, i38).
 type VoiceBank struct {
-	bank *SoundBank
-	recs []voiceRec // sorted by hash
+	banks []*SoundBank
+	recs  []voiceRec // sorted by (strings.ToLower(bank), hash)
 }
 
 type voiceRec struct {
-	hash int
-	name string
+	bank    string // script base name (record +0x37)
+	bankLow string // ascii lower-case bank for 0x6394B0 / 0x6391C0 compare
+	bankIdx int
+	hash    int
+	name    string
 }
 
 // VoiceBankPath is the RES path for a scenario voice bank name such as
 // "S1L1_tactic" (0x638E60: "RESOURCE\\" + name + ".RES").
 func VoiceBankPath(name string) string { return "Resource/" + name + ".RES" }
 
-// OpenVoiceBank opens the voice RES for a script base name. A missing file is
-// reported with an error satisfying os.IsNotExist semantics via vfs.
+// OpenVoiceBank opens a single script voice RES. A missing file is reported
+// with an error satisfying os.IsNotExist semantics via vfs.
 func OpenVoiceBank(fsys *vfs.FS, name string) (*VoiceBank, error) {
-	b, err := openBank(fsys, VoiceBankPath(name))
-	if err != nil {
-		return nil, err
+	return OpenVoiceBanks(fsys, []string{name})
+}
+
+// OpenVoiceBanks opens and merges every existing Resource/<name>.RES for the
+// given script base names (0x63F580 -> 0x639560). Missing files are skipped;
+// if none exist, the last open error (or os.ErrNotExist) is returned.
+func OpenVoiceBanks(fsys *vfs.FS, names []string) (*VoiceBank, error) {
+	v := &VoiceBank{}
+	seen := map[string]bool{}
+	var lastErr error
+	for _, name := range names {
+		if name == "" {
+			continue
+		}
+		low := strings.ToLower(name)
+		if seen[low] {
+			continue
+		}
+		seen[low] = true
+		b, err := openBank(fsys, VoiceBankPath(name))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		idx := len(v.banks)
+		v.banks = append(v.banks, b)
+		for _, e := range b.c.Entries {
+			v.recs = append(v.recs, voiceRec{
+				bank: name, bankLow: low, bankIdx: idx, hash: cAtoi(e.Name), name: e.Name,
+			})
+		}
 	}
-	v := &VoiceBank{bank: b}
-	for _, e := range b.c.Entries {
-		v.recs = append(v.recs, voiceRec{hash: cAtoi(e.Name), name: e.Name})
+	if len(v.banks) == 0 {
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, os.ErrNotExist
 	}
-	// Ascending hash; equal hashes keep file order. The comparator 0x40431D
-	// (0x6394B0) compares the bank name (one per bank) and then the int
-	// +0x8F = atoi(entry name) (0x6394B0, 0x639560 l.68-71, i50); qsort leaves
-	// duplicate names in no defined order, file order is kept here.
-	sort.SliceStable(v.recs, func(i, j int) bool { return v.recs[i].hash < v.recs[j].hash })
+	// 0x6394B0 (0x40431D): stricmp(rec+0x37 bank name), then int +0x8F (atoi).
+	sort.SliceStable(v.recs, func(i, j int) bool {
+		if v.recs[i].bankLow != v.recs[j].bankLow {
+			return v.recs[i].bankLow < v.recs[j].bankLow
+		}
+		return v.recs[i].hash < v.recs[j].hash
+	})
 	return v, nil
 }
 
-// Close releases the bank.
-func (v *VoiceBank) Close() error { return v.bank.Close() }
+// Close releases every open voice bank file.
+func (v *VoiceBank) Close() error {
+	var first error
+	for _, b := range v.banks {
+		if err := b.Close(); err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
 
-// Len is the number of voice records.
+// Len is the number of voice records across all loaded banks.
 func (v *VoiceBank) Len() int { return len(v.recs) }
 
-// LineID parses a set_dialog_voice argument ("[0014N]text..."): the original
-// takes atoi(arg + 1), skipping the leading '[' (0x65FD70 case 0x142).
+// LineID parses a set_dialog_voice / add_dialog argument ("[0014N]text..."):
+// the original takes atoi(arg + 1), skipping the leading '[' (0x65FD70).
 func LineID(arg string) int {
 	if arg == "" {
 		return 0
@@ -150,23 +193,45 @@ func LineID(arg string) int {
 	return cAtoi(arg[1:])
 }
 
-// Find resolves a line number to a voice id (0x4001+index) like 0x6391C0; ok is
-// false when no record has that hash.
-func (v *VoiceBank) Find(line int) (int, bool) {
-	i := sort.Search(len(v.recs), func(i int) bool { return v.recs[i].hash >= line })
-	if i < len(v.recs) && v.recs[i].hash == line {
+// FindIn resolves (bank, line) to a voice id (0x4001+index) like 0x6391C0;
+// bank is the script base name (case-insensitive). When bank is empty, FindIn
+// falls back to Find(line).
+func (v *VoiceBank) FindIn(bank string, line int) (int, bool) {
+	if bank == "" {
+		return v.Find(line)
+	}
+	low := strings.ToLower(bank)
+	i := sort.Search(len(v.recs), func(i int) bool {
+		if v.recs[i].bankLow != low {
+			return v.recs[i].bankLow > low
+		}
+		return v.recs[i].hash >= line
+	})
+	if i < len(v.recs) && v.recs[i].bankLow == low && v.recs[i].hash == line {
 		return VoiceIDBase + i, true
 	}
 	return 0, false
 }
 
-// Decode returns the PCM of voice id (as returned by Find).
+// Find resolves a line number to a voice id (0x4001+index) across loaded banks;
+// ok is false when no record has that hash.
+func (v *VoiceBank) Find(line int) (int, bool) {
+	for i, r := range v.recs {
+		if r.hash == line {
+			return VoiceIDBase + i, true
+		}
+	}
+	return 0, false
+}
+
+// Decode returns the PCM of voice id (as returned by Find / FindIn).
 func (v *VoiceBank) Decode(id int) (*PCM, error) {
 	i := id - VoiceIDBase
 	if i < 0 || i >= len(v.recs) {
 		return nil, fmt.Errorf("resources: voice id 0x%X out of range", id)
 	}
-	return v.bank.Decode(v.recs[i].name)
+	r := v.recs[i]
+	return v.banks[r.bankIdx].Decode(r.name)
 }
 
 // Row is the SOUND-shaped record the original gives every voice (0x639560):

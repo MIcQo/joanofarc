@@ -342,6 +342,9 @@ func (ps *playSession) gameOver() {
 		return
 	}
 	ps.over = true
+	if ps.cursor != nil {
+		ps.cursor.SetCursorCaptured(false) // 0x6B7160 -> 0x592C30: show/unlock cursor on game over
+	}
 	// 0x6B8AF0 l.18-27: the main character's idle request first (valid
 	// record, alive); 0x508B90 leaves a unit in a ready action (0x508AB0).
 	ps.heroIdleRequest()

@@ -125,6 +125,13 @@ func (ps *playSession) wireGameHooks(sc *missionScript, hud *hudRuntime) {
 	ps.wireStreamTicker(sc, hud)                         // the deferred node stream waits for the SMS ticker (node_stream.go)
 	if hud != nil {
 		ps.onMap = func(p [3]float32) bool { return hud.minimapWindow(ps, p) }
+		sc.State().KeyString = func(orig int) string { return hud.keyName(ps, orig) } // 0x65E0A0 -> 0x4CB5B0
+	} else {
+		var kt keyTables
+		sc.State().KeyString = func(orig int) string {
+			kt.load(sc.fsys)
+			return kt.name(ps, orig)
+		}
 	}
 }
 

@@ -903,6 +903,9 @@ func (f *missionFlow) input(in platform.InputSnapshot) bool {
 	if f.over == nil {
 		return false
 	}
+	if f.pv.play != nil && f.pv.play.cursor != nil {
+		f.pv.play.cursor.SetCursorCaptured(false) // 0x6B7160 -> 0x592C30: keep cursor visible on game over
+	}
 	var id string
 	if x, y, ok := f.e.canvasMouse(in); ok {
 		id, _ = ui.HitButton(ui.GameOverButtons(f.assets(), ui.Default, f.over), x, y)

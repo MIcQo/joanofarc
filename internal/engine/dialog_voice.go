@@ -81,6 +81,10 @@ func dialogVoiceKey(d gscript.Dialog) string {
 }
 
 func (v *dialogVoice) start(d gscript.Dialog) audio.Voice {
+	voiceScript := d.VoiceScript
+	if d.Voice == "" {
+		voiceScript = d.Script
+	}
 	d.Voice = dialogVoiceKey(d)
 	a := v.audio
 	if strings.HasSuffix(strings.ToLower(d.Voice), ".wav") {
@@ -104,9 +108,9 @@ func (v *dialogVoice) start(d gscript.Dialog) audio.Voice {
 	if a.Voice == nil {
 		return audio.Voice{}
 	}
-	id, ok := a.Voice.Find(resources.LineID(d.Voice))
+	id, ok := a.Voice.FindIn(resources.ScriptBaseName(voiceScript), resources.LineID(d.Voice))
 	if !ok {
-		v.log.Debug("dialog voice line not in voice bank", "dialog", d.ID, "arg", d.Voice)
+		v.log.Debug("dialog voice line not in voice bank", "dialog", d.ID, "script", voiceScript, "arg", d.Voice)
 		return audio.Voice{}
 	}
 	return a.playVoiceRecord(id, v.log)

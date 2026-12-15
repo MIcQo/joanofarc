@@ -468,7 +468,14 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 			}
 			if e.Audio != nil {
 				pv.voice = newDialogVoice(e.Audio, e.FS.ReadFile, e.Logger)
-				if vb, err := resources.OpenVoiceBank(e.FS, resources.ScriptBaseName(opts.MissionScript)); err == nil {
+				if e.Audio.Voice != nil {
+					e.Audio.Voice.Close()
+					e.Audio.Voice = nil
+				}
+				if e.Audio.Sys != nil {
+					e.Audio.Sys.ClearVoices()
+				}
+				if vb, err := resources.OpenVoiceBanks(e.FS, scenario.voiceBankNames()); err == nil {
 					e.Audio.Voice = vb
 				}
 			}
@@ -510,6 +517,9 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 						pv.hud.update(dtMS, scenario) // UI stays alive while paused
 					}
 					if e.Paused() {
+						if pv.play.rts.Active {
+							pv.play.rts.CancelDrag() // 0x42F700: ctl+0x1235 = 0 while paused
+						}
 						// SetPaused (speed 0): 0x4E5FC0 skips the world block, but
 						// the music director 0x4E6FE0 and the sound system still
 						// run on the real dt (i5 Q5/Q8).

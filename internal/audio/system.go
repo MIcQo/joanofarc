@@ -205,6 +205,16 @@ func (s *System) CacheVoice(id int, pcm *resources.PCM) {
 	}
 }
 
+// ClearVoices evicts cached voice-bank clips (0x639030 on scenario unload) so a
+// new mission's 0x4001+ ids never reuse the previous mission's clips.
+func (s *System) ClearVoices() {
+	for k := range s.clips {
+		if strings.HasPrefix(k, "\x00voice") {
+			delete(s.clips, k)
+		}
+	}
+}
+
 func rowParams(row resources.SoundRow, id int) platform.SFXParams {
 	return platform.SFXParams{
 		SoundID: id, Gain: row.Gain, RefDist: row.MinDist, MaxDist: row.MaxDist,

@@ -124,7 +124,7 @@ func New(sc *fscript.Script, cfg Config) *VM {
 		vm.reg, vm.preds = Core()
 	}
 	vm.rng.S = cfg.Seed
-	vm.ctx = Ctx{VM: vm, Host: cfg.Host}
+	vm.ctx = Ctx{VM: vm, Host: cfg.Host, ScriptPath: sc.Path}
 	vm.Reload()
 	return vm
 }
@@ -175,6 +175,50 @@ func (vm *VM) initIncludes(b *fscript.Block) {
 
 // State returns the scenario state (stage, flags, mode).
 func (vm *VM) State() *Scenario { return vm.state }
+
+// ScriptPaths returns the root script's path followed by every included
+// SCRIPT(...) file's path in source order (deduplicated). Used to load every
+// per-script voice RES (0x63F580 -> 0x639560).
+func (vm *VM) ScriptPaths() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		k := strings.ToLower(p)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, p)
+		}
+	}
+	if vm.src != nil {
+		add(vm.src.Path)
+		var walk func(ss []fscript.Stmt)
+		walk = func(ss []fscript.Stmt) {
+			for _, s := range ss {
+				switch n := s.(type) {
+				case *fscript.Include:
+					p := n.Script.Path
+					if p == "" {
+						p = n.Path
+					}
+					add(p)
+					walk(n.Script.Body.Stmts)
+				case *fscript.Block:
+					walk(n.Stmts)
+				case *fscript.Init:
+					walk(n.Body.Stmts)
+				case *fscript.If:
+					walk(n.Then)
+					walk(n.Else)
+				}
+			}
+		}
+		walk(vm.src.Body.Stmts)
+	}
+	return out
+}
 
 // Var returns the value of a file-local variable by (case-insensitive) name,
 // searching the root file first; for tests and debugging.
@@ -227,6 +271,8 @@ type Ctx struct {
 	Host Host
 	// Call is the call node being executed (name, id, parse-time NameID).
 	Call *fscript.Call
+	// ScriptPath is the enclosing SCRIPT file's path (0x6509A0 in 0x65FD70).
+	ScriptPath string
 }
 
 // State returns the scenario state.
@@ -398,7 +444,11 @@ func (vm *VM) compileStmt(s fscript.Stmt, parent container) node {
 		if b, ok := vm.includes[key]; ok {
 			return b
 		}
-		b := &includeNode{}
+		p := n.Script.Path
+		if p == "" {
+			p = n.Path
+		}
+		b := &includeNode{path: p}
 		if vm.includes == nil {
 			vm.includes = map[string]*includeNode{}
 		}
@@ -477,13 +527,18 @@ func (n *rootNode) run(vm *VM) int {
 // continues. Only a blocked pass (0) suspends the parent (i3 §1).
 type includeNode struct {
 	base
+	path string
 	kids []node
 	cur  int
 }
 
 func (n *includeNode) reset() { n.cur = 0 }
 func (n *includeNode) run(vm *VM) int {
-	if r, _ := runKids(vm, n.kids, &n.cur, RunDone); r == RunBlocked {
+	prev := vm.ctx.ScriptPath
+	vm.ctx.ScriptPath = n.path
+	r, _ := runKids(vm, n.kids, &n.cur, RunDone)
+	vm.ctx.ScriptPath = prev
+	if r == RunBlocked {
 		return RunBlocked
 	}
 	return RunDone

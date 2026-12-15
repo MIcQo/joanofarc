@@ -151,13 +151,16 @@ func BuildDialog(a Assets, l Layout, m *DialogModel) *DrawList {
 	}
 	if len(shown) > 0 {
 		// WRAP 0x626320 with spacing 4: the lines are already broken at the
-		// full-text width, so a partly revealed line never re-flows.
+		// full-text width, so a partly revealed line never re-flows. 0x63B830
+		// sets the _highlight_ flag (arg 16 = 1) on normal white lines and 0
+		// on red lines.
 		tint := White
 		if m.Red {
 			tint = dialogRed
 		}
 		out.TextBoxEx(DialogLayer, FontDialog, strings.Join(shown, "\n"), panel.X+DialogTextX, panel.Y+DialogTextY,
 			panel.W-DialogTextX-dialogTextRight, AlignLeft, tint, DialogLineGap, 0)
+		out.Cmds[len(out.Cmds)-1].Highlight = !m.Red
 	}
 	return out
 }

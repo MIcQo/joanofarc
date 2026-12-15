@@ -42,6 +42,7 @@ type NullRenderDevice struct {
 	LastCull         CullMode
 	LastDepthTst     bool
 	LastDepthWrt     bool
+	LastViewport     [4]int
 	Programs         map[ProgramID][2]string
 	Meshes           map[MeshID]int // mesh -> index count
 	Textures         map[TextureID]TextureUpload
@@ -234,7 +235,10 @@ func (n *NullRenderDevice) ReadPixelsRGBA(_, _, width, height int) []byte {
 	return out
 }
 
-func (n *NullRenderDevice) SetViewport(_, _, _, _ int) {}
+func (n *NullRenderDevice) SetViewport(x, y, w, h int) {
+	n.LastViewport = [4]int{x, y, w, h}
+	n.StateChanges++
+}
 
 func (n *NullRenderDevice) Clear(color, depth, stencil bool, rgba [4]float32) {
 	n.ClearCalls++

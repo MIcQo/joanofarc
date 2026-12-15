@@ -233,9 +233,19 @@ func NewRTS() *RTS {
 // Drag reports the drag-select origin (window pixels) while the button is held.
 func (r *RTS) Drag() (x, y float32, ok bool) { return r.dragX, r.dragY, r.dragging }
 
+// CancelDrag clears any active drag-select rectangle (0x440B30 release and
+// 0x42F700 UI/pause cancel: ctl+0x1235 = 0).
+func (r *RTS) CancelDrag() {
+	r.dragging = false
+	r.base = nil
+}
+
 // Toggle flips action/RTS mode (F2) unconditionally; the engine gates it with
 // CanToggle. Scripts force it off with quit_rts_mode (ScriptQuit).
-func (r *RTS) Toggle() { r.Active = !r.Active }
+func (r *RTS) Toggle() {
+	r.Active = !r.Active
+	r.CancelDrag()
+}
 
 // RTSMinScenario: RTS is available from scenario index >= 5
 // (DAT_00A58FA7 > 4) unless the controller's allow flag (ctl+0x79) is set
@@ -249,7 +259,10 @@ func CanToggle(scenario int, allow, frozen bool) bool {
 }
 
 // Quit leaves RTS mode (the hero-death trigger and the plain exit).
-func (r *RTS) Quit() { r.Active = false }
+func (r *RTS) Quit() {
+	r.Active = false
+	r.CancelDrag()
+}
 
 // HeroDeathExit is the control-tick check 0x42F700: in RTS mode with the
 // controlled hero dead (HP < 1 and state flag 0, 0x42D0E0) the mode is left.

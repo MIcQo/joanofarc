@@ -774,12 +774,18 @@ func (s *Scene) FlushUI(winW, winH int, widescreen bool) (int, error) {
 	if winH <= 0 {
 		winH = platform.DefaultHeight
 	}
+	// Reset the state cache at frame start just as renderToTarget does: another
+	// Scene sharing the GL context (e.g. mission prewarm / 512x256 save preview
+	// during the loading screen) may have changed the hardware viewport or FBO.
+	s.State.Reset()
 	ramp := s.rampTarget(winW, winH)
 	if ramp {
 		s.State.BindFramebuffer(s.rampRT.FBO)
 		s.State.SetViewport(0, 0, winW, winH)
 		s.State.SetColorMask(true, true, true, true)
 		s.State.Device().Clear(true, true, true, [4]float32{0, 0, 0, 1})
+	} else {
+		s.State.BindFramebuffer(0)
 	}
 	n, err := s.UI2D.Flush(s.State, s.Shaders, winW, winH, widescreen)
 	if err != nil || !ramp {

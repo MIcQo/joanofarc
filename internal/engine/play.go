@@ -516,9 +516,7 @@ func (ps *playSession) feed(in platform.InputSnapshot) {
 		ps.overhead.toggle() // 0x562F40: scan 0x57 -> 0x5700, before the cheat gate
 	}
 	ps.uiTakenButtons, ps.uiTakenKeys = ps.uiTakenButtons[:0], ps.uiTakenKeys[:0]
-	if d, ok := in.MouseDown[platform.MouseLeft]; ok {
-		ps.mouseDown = d
-	}
+	ps.mouseDown = in.MouseDown[platform.MouseLeft]
 }
 
 // tick runs one simulation step of dtMs game milliseconds: one rendered frame
@@ -529,6 +527,9 @@ func (ps *playSession) tick(dtMs int) {
 			return
 		}
 		if sc.driver.Paused != nil && sc.driver.Paused() {
+			if ps.rts.Active {
+				ps.rts.CancelDrag() // 0x42F700: ctl+0x1235 = 0 when UI/pause blocks RTS
+			}
 			ps.stepAudio(dtMs, false) // directors and fades keep running in the pause
 			return
 		}
@@ -813,7 +814,7 @@ func (ps *playSession) updateCapture() {
 	if ps.cursor == nil {
 		return
 	}
-	want := ps.scheme == input.SchemeFPS && !ps.rts.Active && ps.cam.Mode != input.CameraTrack
+	want := ps.scheme == input.SchemeFPS && !ps.rts.Active && ps.cam.Mode != input.CameraTrack && !ps.over
 	if ps.focused != nil && !ps.focused() {
 		want = false
 	}

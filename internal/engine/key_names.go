@@ -3,6 +3,7 @@ package engine
 import (
 	"joanofarc/internal/input"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
 )
 
 // keyTables are the STD.SET DEFAULTK rows (original action id = row number)
@@ -13,23 +14,25 @@ type keyTables struct {
 	tried bool
 }
 
-func (h *hudRuntime) keyTables() *keyTables {
-	k := &h.sc.keys
-	if !k.tried && h.e.FS != nil {
+func (k *keyTables) load(fsys *vfs.FS) {
+	if !k.tried && fsys != nil {
 		k.tried = true
-		if std, err := resources.LoadSTDSet(h.e.FS); err == nil {
+		if std, err := resources.LoadSTDSet(fsys); err == nil {
 			k.rows, k.names = std.DefaultK, input.NewKeyNames(std.KeyDesc)
 		}
 	}
+}
+
+func (h *hudRuntime) keyTables() *keyTables {
+	k := &h.sc.keys
+	k.load(h.e.FS)
 	return k
 }
 
-// keyName is 0x4CB5B0(scheme, action): the display name of the first binding
+// name is 0x4CB5B0(scheme, action): the display name of the first binding
 // of the original action id (1-based DEFAULTK row) in the active scheme; ""
-// when the action has no binding or the tables are missing. The scheme
-// is the stored one (the RTS mode keeps the scheme it was entered with) [H] (i57 r34).
-func (h *hudRuntime) keyName(ps *playSession, orig int) string {
-	k := h.keyTables()
+// when the action has no binding or the tables are missing.
+func (k *keyTables) name(ps *playSession, orig int) string {
 	if ps == nil || ps.bindings == nil || orig < 1 || orig > len(k.rows) {
 		return ""
 	}
@@ -54,6 +57,11 @@ func (h *hudRuntime) keyName(ps *playSession, orig int) string {
 		}
 	}
 	return ""
+}
+
+// keyName is 0x4CB5B0(scheme, action) through the HUD's cached STD.SET tables.
+func (h *hudRuntime) keyName(ps *playSession, orig int) string {
+	return h.keyTables().name(ps, orig)
 }
 
 // comboKeys are the bound key names of a known row by skill kind
