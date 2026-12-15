@@ -227,24 +227,32 @@ func (m *missionScript) GiveItem(u, typeID, level, qty int, troop bool) {
 func (m *missionScript) armoryAcquired(typeID, level int) { m.armoryRegister(typeID, level, true) }
 
 // armoryRegister is the shared tail of 0x65C5F0 and the pickup 0x49DA30
-// (l.174-199): a ShowArmoryInterface (+0x1E8) item not yet in the unique
-// registry (0x472A90) is registered (0x4729C0); the armory is requested
-// (0x6BBC90) only when open is set (the picker is the controlled hero).
+// (l.174-199): a ShowArmoryInterface (+0x1E8) item not yet in the armory
+// registry list B (0x472A90, linear search of B+0x728) is appended to it
+// (0x4729C0); the armory is requested (0x6BBC90) only when open is set (the
+// picker is the controlled hero).
 func (m *missionScript) armoryRegister(typeID, level int, open bool) {
 	if m.fac == nil || m.items == nil {
 		return
 	}
 	d, ok := m.items.ByID(typeID)
-	if !ok || !d.ShowArmoryInterface || m.fac.armorySeen[typeID] {
+	if !ok || !d.ShowArmoryInterface || m.armorySeen(typeID) {
 		return
 	}
-	if m.fac.armorySeen == nil {
-		m.fac.armorySeen = map[int]bool{}
-	}
-	m.fac.armorySeen[typeID] = true
+	m.ArmoryGot = append(m.ArmoryGot, uint16(typeID)) // 0x4729C0
 	if open {
 		m.fac.armory = &armoryOpen{Type: typeID, Level: level}
 	}
+}
+
+// armorySeen is 0x472A90: typeID is in list B.
+func (m *missionScript) armorySeen(typeID int) bool {
+	for _, v := range m.ArmoryGot {
+		if int16(v) == int16(typeID) {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- unit type fields the screens show ---------------------------------------

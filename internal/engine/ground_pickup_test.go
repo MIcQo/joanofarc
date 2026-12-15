@@ -115,10 +115,10 @@ func TestGroundPickupArmory(t *testing.T) {
 	feet := [3]float32{o[0] + ps.pos[0], o[1] + ps.pos[1], ps.pos[2]}
 	sc.spawnFloorItem(id, 2, 1, feet, 0, 0)
 	frames(eng, win, 1, 33*time.Millisecond)
-	if sc.fac == nil || (sc.fac.armory == nil && !sc.fac.armorySeen[id]) {
+	if sc.fac == nil || (sc.fac.armory == nil && !sc.armorySeen(id)) {
 		t.Skip("item not added to the inventory (full or class unsupported)")
 	}
-	if !sc.fac.armorySeen[id] {
+	if !sc.armorySeen(id) {
 		t.Fatal("armory item not registered by ground pickup")
 	}
 }

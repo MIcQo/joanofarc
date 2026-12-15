@@ -691,6 +691,25 @@ func (s *Scene) renderToTarget(
 		s.Ordered = s.Ordered[:0]
 	}
 
+	// Pass 8: 2D UI batcher on 1024x768 virtual canvas (doc 06 §3, §8).
+	// The sun flare sprites (0x6628A0, layer 9) go first. A menu that
+	// renders a camera between two 2-D passes marks its underlay
+	// (Batch2D.MarkUnderlay): that part is drawn before the sub views.
+	flared := false
+	if includeUI && len(s.SubViews) > 0 && s.UI2D != nil && s.UI2D.HasUnderlay() {
+		stats.PassOrder = append(stats.PassOrder, "ui_2d_under")
+		n, err := s.renderFlare(winW, winH, flareW, flareH)
+		if err != nil {
+			return stats, err
+		}
+		flared = true
+		m, err := s.UI2D.FlushUnderlay(s.State, s.Shaders, winW, winH, r.WidescreenUI)
+		if err != nil {
+			return stats, err
+		}
+		stats.UI2DDraws += n + m
+	}
+
 	// Extra cameras (objective menu previews) before the UI.
 	if includeUI && len(s.SubViews) > 0 {
 		stats.PassOrder = append(stats.PassOrder, "sub_views")
@@ -699,10 +718,8 @@ func (s *Scene) renderToTarget(
 		}
 	}
 
-	// Pass 8: 2D UI batcher on 1024x768 virtual canvas (doc 06 §3, §8).
-	// The sun flare sprites (0x6628A0, layer 9) go first.
 	stats.PassOrder = append(stats.PassOrder, "ui_2d")
-	if includeUI {
+	if includeUI && !flared {
 		n, err := s.renderFlare(winW, winH, flareW, flareH)
 		if err != nil {
 			return stats, err
@@ -1061,6 +1078,7 @@ func (s *Scene) renderWaterPlane(p RenderPlane, vp mgl32.Mat4, eye mgl32.Vec3, l
 		WaterLevel: uint8(level),
 		WaterEMBM:  s.Water.BumpEMBM && s.Water.BumpTex != 0,
 		TexMatrix:  hasTexMat,
+		TexOps:     texEffOps(p.TexLayer),
 	}
 	prog, err := s.Shaders.Get(key)
 	if err != nil {
@@ -1083,6 +1101,9 @@ func (s *Scene) renderWaterPlane(p RenderPlane, vp mgl32.Mat4, eye mgl32.Vec3, l
 		diff = [4]float32{0.6, 0.75, 0.85, 0.78}
 	}
 	dev.SetUniformVec4(prog, "uMatDiffuse", diff)
+	if key.TexOps != ([6]uint8{}) {
+		dev.SetUniformVec4(prog, "uTFactor", [4]float32{1, 1, 1, p.TexFactor})
+	}
 	s.uploadLightUniforms(prog, eye, light)
 
 	dev.SetUniformInt(prog, "uTex0", 0)

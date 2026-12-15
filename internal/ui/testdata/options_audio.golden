@@ -2,25 +2,29 @@ sprite L1 INGAME_B/woodtex @0,0
 sprite L1 COMMELE2/longbar @0,132
 sprite L1 COMMELE2/longbar @0,664
 text L1 "AUDIO OPTIONS" font=Goudy_bold_18 @0,132 box=1024 align=1 vbox=30
-text L1 "Music Volume" font=Goudy14(22) white @0,195 box=373 align=2
+sprite L1 MENU_B/S_OT @-100,195
+text L1 "Music Volume" font=Goudy14(22) white @0,203 box=373 align=2
 sprite L1 COMMELE2/PAGE_OT @448,188
 sprite L1 COMMELE2/aw_l_ot @483,199
 sprite L1 COMMELE2/aw_r_ot @838,199
 sprite L1 COMMELE2/hl_bar @524,198 crop 234x24
 sprite L1 COMMELE2/hl_mark @753,196
-text L1 "Environmental Volume" font=Goudy14(22) white @0,247 box=373 align=2
+sprite L1 MENU_B/S_OT @-100,247
+text L1 "Environmental Volume" font=Goudy14(22) white @0,255 box=373 align=2
 sprite L1 COMMELE2/PAGE_OT @448,240
 sprite L1 COMMELE2/aw_l_ot @483,251
 sprite L1 COMMELE2/aw_r_ot @838,251
 sprite L1 COMMELE2/hl_bar @524,250 crop 120x24
 sprite L1 COMMELE2/hl_mark @639,248
-text L1 "Sound Volume" font=Goudy14(22) white @0,299 box=373 align=2
+sprite L1 MENU_B/S_OT @-100,299
+text L1 "Sound Volume" font=Goudy14(22) white @0,307 box=373 align=2
 sprite L1 COMMELE2/PAGE_OT @448,292
 sprite L1 COMMELE2/aw_l_ot @483,303
 sprite L1 COMMELE2/aw_r_ot @838,303
 sprite L1 COMMELE2/hl_bar @524,302 crop 303x24
 sprite L1 COMMELE2/hl_mark @822,300
-text L1 "3D Sound" font=Goudy14(22) white @0,351 box=373 align=2
+sprite L1 MENU_B/S_OT @-100,351
+text L1 "3D Sound" font=Goudy14(22) white @0,359 box=373 align=2
 sprite L1 COMMELE2/PAGE_OT @448,344
 sprite L1 COMMELE2/aw_l_ot @483,355
 sprite L1 COMMELE2/aw_r_ot @838,355

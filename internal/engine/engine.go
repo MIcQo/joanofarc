@@ -134,7 +134,10 @@ type Engine struct {
 	levels       *entities.LevelTable // STD.SET LEVEL, loaded once (LevelTable)
 	levelsLoaded bool
 
-	savedSpeed   float32 // speed restored by SetPaused(false) (DAT_A500D0)
+	savedSpeed float32 // speed restored by SetPaused(false) (DAT_A500D0)
+	// heldSpeed is DAT_00A500D0 (sys+0x48) as section 2 stores it: __ftol of
+	// the speed in force when a pause began (1 before any pause).
+	heldSpeed    int16
 	pendingInput *platform.InputSnapshot
 
 	// seedSim / seedCos are the seeds the RNG streams started from (the
@@ -173,6 +176,10 @@ func (e *Engine) SetSpeed(f float32) {
 	}
 	if f != 0 {
 		e.savedSpeed = f
+	} else if e.Clock.TimeScale != 0 {
+		// A pause opening from a running game: DAT_00A500D0 =
+		// __ftol(sys+0x44) before 0x42F930(0.0) [C g8 Q4.8, i38 2.6].
+		e.heldSpeed = int16(e.Clock.TimeScale)
 	}
 	e.Clock.TimeScale = f
 }
@@ -240,6 +247,7 @@ func New(opts Options) (*Engine, error) {
 		Time:         opts.Time,
 		ClearColor:   [4]float32{0.05, 0.06, 0.09, 1.0},
 		savedSpeed:   1,
+		heldSpeed:    1,
 		seedSim:      simSeed,
 		seedCos:      cosSeed,
 

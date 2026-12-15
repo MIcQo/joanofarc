@@ -362,18 +362,18 @@ func modelSphereRadius(fsys *vfs.FS, name string) float32 {
 // modelBoundSphere is the geometry sphere of a model file, model-local
 // (model definition +0xC, +0x34..+0x40, written by 0x5C51B0 at load): for a
 // rigid .SMO the box-midpoint centre and largest vertex distance over all
-// its vertices (rigidSphere) [C: i71 Q1]. For a skinned .AM1 the vertex
-// buffer 0x5C51B0 reads (loader 0x5C3110) was not traced; the file header
-// sphere stands in (open item of i71 Q1 for the port). ok is false when the
-// file is missing.
+// its vertices (rigidSphere) [C: i71 Q1]. A skinned .AM1 never reaches
+// 0x5C51B0: the loader 0x5C0EF0 copies the header sphere with the radius
+// halved (mesh.AM1.ModelSphere) [C: dis 0x5C0EF0 / 0x5DC420]. ok is false
+// when the file is missing.
 func modelBoundSphere(fsys *vfs.FS, name string) ([3]float32, float32, bool) {
 	if fsys == nil || name == "" {
 		return [3]float32{}, 0, false
 	}
 	if strings.EqualFold(path.Ext(name), ".am1") {
 		if m, err := resources.LoadSkinnedModel(fsys, name, "item"); err == nil && m.Mesh != nil {
-			s := m.Mesh.Sphere
-			return [3]float32{s[0], s[1], s[2]}, s[3], true
+			c, r := m.Mesh.ModelSphere()
+			return c, r, true
 		}
 		return [3]float32{}, 0, false
 	}

@@ -1,12 +1,15 @@
 package engine
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
+	"joanofarc/internal/resources"
 )
 
 func press(k platform.Key, shift bool) platform.InputSnapshot {
@@ -312,3 +315,176 @@ func TestConsoleCommandsOnMission(t *testing.T) {
 		t.Fatalf("del_item: %d -> %d", before, items.LiveCount())
 	}
 }
+
+// The remaining executors of 0x454C80 on the Mission 1 population: hp, ep,
+// unit_add_all_att, unit_add_gold, toggle_fog_of_war, objective_finish,
+// capture_place, unit_add_item and the five kill commands.
+func TestConsoleWorldAndKillCommands(t *testing.T) {
+	e, ps := bootPlay(t, 1, true)
+	sc := ps.scriptHost()
+	if sc == nil {
+		t.Skip("no mission script")
+	}
+	ents := ps.mp.ents
+	hero, _ := ents.Units.Get(ps.recno)
+	cu := ps.cb.get(int(ps.recno))
+	ws := sc.State()
+
+	cu.hp, cu.ep = 1, 1
+	ps.cb.syncRecord(cu)
+	e.runConsole("hp", sc, ps)
+	e.runConsole("ep", sc, ps)
+	if cu.hp != ps.cb.effMaxH(cu) || cu.ep != ps.cb.effMaxE(cu) || hero.HP != int32(cu.hp) {
+		t.Fatalf("hp / ep refill: hp %d/%d ep %d/%d", cu.hp, ps.cb.effMaxH(cu), cu.ep, ps.cb.effMaxE(cu))
+	}
+
+	maxHP, def, lea := hero.BaseMaxHP, hero.Defense, hero.Leadership
+	e.runConsole("unit_add_all_att 1", sc, ps)
+	if hero.BaseMaxHP <= maxHP || hero.Defense != def+1 || hero.Leadership != lea+1 {
+		t.Fatalf("unit_add_all_att: maxHP %d->%d def %d->%d", maxHP, hero.BaseMaxHP, def, hero.Defense)
+	}
+
+	ws.Gold = 10
+	e.runConsole("unit_add_gold 5", sc, ps)
+	if ws.Gold != 15 {
+		t.Fatalf("unit_add_gold: %d", ws.Gold)
+	}
+	ws.Gold = 99999990
+	e.runConsole("unit_add_gold 100", sc, ps)
+	if ws.Gold != 99999999 {
+		t.Fatalf("gold cap: %d", ws.Gold)
+	}
+	e.runConsole("unit_add_gold 5", sc, ps) // 0x4566A0: gold > 99999998 adds past the cap
+	if ws.Gold != 100000004 {
+		t.Fatalf("gold at the cap: %d", ws.Gold)
+	}
+	e.runConsole("unit_add_gold 5", sc, ps)
+	if ws.Gold != 100000004 {
+		t.Fatal("gold >= 100000000 must not change")
+	}
+
+	e.runConsole("toggle_fog_of_war", sc, ps)
+	if _, ok := ws.Vision[10]; ok || !e.dev.fogOff {
+		t.Fatal("first toggle sets the flag and clears slot 10")
+	}
+	e.runConsole("toggle_fog_of_war", sc, ps)
+	if v, ok := ws.Vision[10]; !ok || e.dev.fogOff || v.Coords[2] <= 0 {
+		t.Fatal("second toggle reveals the world box")
+	}
+
+	ws.EndCount = 2
+	ws.EndCond[0].Finish, ws.EndCond[1].Finish, ws.Result = 0, 0, 0
+	e.runConsole("objective_finish 1", sc, ps)
+	if ws.EndCond[0].Finish != 1 || ws.Result != 0 {
+		t.Fatal("objective_finish 1")
+	}
+	e.runConsole("objective_finish 9", sc, ps) // beyond the count: only the all-done test
+	e.runConsole("objective_finish 2", sc, ps)
+	if ws.EndCond[1].Finish != 1 || ws.Result != 1 {
+		t.Fatal("all objectives finished must win the mission")
+	}
+	ws.Result = 0
+
+	var place *entities.Place
+	for rec := int32(1); rec <= int32(ents.Places.Slots()) && place == nil; rec++ {
+		if p, ok := ents.Places.Get(rec); ok && cString(p.Raw[0x05:0x45]) != "" {
+			place = p
+		}
+	}
+	if place == nil {
+		t.Fatal("mission 1 has no named place")
+	}
+	pname := cString(place.Raw[0x05:0x45])
+	putU32(place.Raw[:], 0x1CE, 0)
+	e.runConsole(`capture_place "`+strings.ToUpper(pname)+`"`, sc, ps)
+	if rdI32(place.Raw[:], 0x1CE) != 1 {
+		t.Fatal("capture_place must set +0x1CE")
+	}
+
+	var potion int
+	for id := 1; id <= len(sc.items.Items) && potion == 0; id++ {
+		if sc.ItemTypeInfo(id).Class == 7 {
+			potion = id
+		}
+	}
+	before, eqBefore := ents.Items.LiveCount(), fmt.Sprintf("%v", *hero.Equipment)
+	e.runConsole(`unit_add_item "`+sc.items.Items[potion-1].Code+`" 1`, sc, ps)
+	if ents.Items.LiveCount() != before+1 || fmt.Sprintf("%v", *hero.Equipment) == eqBefore {
+		t.Fatal("unit_add_item must make the world item and fill the hero's inventory")
+	}
+	e.runConsole(`unit_add_item "`+sc.items.Items[potion-1].Code+`" 0`, sc, ps) // level word atoi <= 0
+	if ents.Items.LiveCount() != before+1 {
+		t.Fatal("a non-positive level word runs nothing")
+	}
+
+	// Kill targets: alive non-hero units with TRIGGER_ATTACK and a nation
+	// other than the hero's.
+	var victims []int32
+	for rec := int32(ents.Units.Slots()); rec > 0; rec-- {
+		v := ps.cb.get(int(rec))
+		u, ok := ents.Units.Get(rec)
+		if ok && v != nil && !v.hero && v.act != nil && ps.cb.alive(v) &&
+			ps.cb.trigMask(v)&uint32(resources.TriggerAttack) != 0 && u.NationID != hero.NationID {
+			victims = append(victims, rec)
+		}
+	}
+	if len(victims) < 4 {
+		t.Fatalf("need 4 victims, have %d", len(victims))
+	}
+	dead := func(rec int32) bool { return !ps.cb.alive(ps.cb.get(int(rec))) }
+
+	e.runConsole(fmt.Sprintf("kill_unit_recno %d", victims[0]), sc, ps)
+	if !dead(victims[0]) || !ps.cb.get(int(victims[0])).died {
+		t.Fatal("kill_unit_recno")
+	}
+
+	u1, _ := ents.Units.Get(victims[1])
+	name := cString(u1.Raw[unitOffLongName : unitOffLongName+0x40])
+	if name == "" || mapUnitByName(ents, name) != u1 {
+		t.Fatalf("victim %d has no unique name %q", victims[1], name)
+	}
+	e.runConsole(`kill_unit "`+name+`"`, sc, ps)
+	if !dead(victims[1]) {
+		t.Fatal("kill_unit")
+	}
+
+	u2, _ := ents.Units.Get(victims[2])
+	putU16(u2.Raw[:], unitOffGroupID, 7777)
+	e.runConsole("kill_team 7777", sc, ps)
+	if !dead(victims[2]) {
+		t.Fatal("kill_team")
+	}
+
+	v3 := ps.cb.get(int(victims[3]))
+	for i := 0; i < 3; i++ {
+		v3.act.pos[i] = (rdF32(place.Raw[:], 0x3A+4*i) + rdF32(place.Raw[:], 0x46+4*i)) / 2
+	}
+	e.runConsole(`kill_unit_in_place "`+pname+`"`, sc, ps)
+	if !dead(victims[3]) || !ps.cb.alive(cu) {
+		t.Fatal("kill_unit_in_place kills the unit inside, never the hero's nation")
+	}
+
+	e.runConsole(`kill_all "nobody"`, sc, ps) // unknown nation: nothing
+	e.runConsole(`kill_all "others"`, sc, ps)
+	en, fr := sc.NationID("english"), sc.NationID("french")
+	for rec := int32(ents.Units.Slots()); rec > 0; rec-- {
+		u, ok := ents.Units.Get(rec)
+		v := ps.cb.get(int(rec))
+		if ok && v != nil && n16(u.NationID) != en && n16(u.NationID) != fr && ps.cb.alive(v) {
+			t.Fatalf("kill_all others left unit %d (nation %d) alive", rec, u.NationID)
+		}
+	}
+	if !ps.cb.alive(cu) {
+		t.Fatal("kill_all others must spare the French hero")
+	}
+	e.runConsole(`kill_all "English"`, sc, ps)
+	for rec := int32(ents.Units.Slots()); rec > 0; rec-- {
+		u, ok := ents.Units.Get(rec)
+		v := ps.cb.get(int(rec))
+		if ok && v != nil && n16(u.NationID) == en && ps.cb.alive(v) && ps.cb.trigMask(v)&uint32(resources.TriggerAttack) != 0 {
+			t.Fatalf("kill_all English left unit %d alive", rec)
+		}
+	}
+}
+
+func n16[T ~int16 | ~uint16 | ~int32](v T) int { return int(v) }

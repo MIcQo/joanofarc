@@ -46,3 +46,18 @@ func MinimapClick(a Assets, l Layout, m *MinimapModel, cx, cy int) (x, y float32
 	}
 	return x, y, true, tile
 }
+
+// MinimapWindowHolds is the window test of 0x717910 for the world point
+// (x, y): the current window of m (0x714040) holds it within the zoom-0 tile
+// extents minires +0x21 / +0x25. ok is false when the stage has no map grid.
+func MinimapWindowHolds(a Assets, m *MinimapModel, x, y float32) (holds, ok bool) {
+	if a == nil || m == nil {
+		return false, false
+	}
+	view, _, _, vok := minimapWindow(a, m)
+	rows0, cols0 := tileGrid(a, m.Stage+"W", 0)
+	if !vok || rows0 <= 0 || cols0 <= 0 {
+		return false, false
+	}
+	return view.WindowHolds(x, y, int(m.WorldW)/cols0, int(m.WorldH)/rows0), true
+}

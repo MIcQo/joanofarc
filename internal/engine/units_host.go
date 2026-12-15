@@ -63,6 +63,11 @@ type unitsHost struct {
 	DeadHook func(u int) bool
 	// UniqueGot is the unique item registry B+0x71C (list A, unique_drop.go).
 	UniqueGot []uint16
+	// ArmoryGot is the armory registry B+0x728 / count +0x72C (list B):
+	// ShowArmoryInterface item types already shown (0x472A90 tests, 0x4729C0
+	// appends); copied from the profile P+0x30 at mission start (0x472C40)
+	// and back at the mission end (0x472B00 from 0x720CA0).
+	ArmoryGot []uint16
 	// Carry is the campaign profile (carry_over.go): load_unit and the
 	// create paths restore stored heroes from it; nil = a new game's.
 	Carry *carryOver

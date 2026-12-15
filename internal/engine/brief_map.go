@@ -70,6 +70,9 @@ type briefMap struct {
 	ambient [3]float32
 	points  []rendering.PointLight
 	pose    rendering.Pose
+	// town is the townships page camera +0x109 over the same scene
+	// (brief_towns.go).
+	town townCam
 	// markers are the marker planes of 0x730BE0 while page 5 is open.
 	markers []rendering.RenderPlane
 	models  map[string]*rendering.RigidMesh
@@ -348,15 +351,15 @@ func (m *briefMap) place(k mapMarker) mgl32.Mat4 {
 // subView is camera +0x1CC's frame: the map actors and the markers under
 // the scene's ambient and point lights, full screen.
 func (m *briefMap) subView() rendering.SubView {
-	v := rendering.SubView{
-		X1: 0, Y1: 0, X2: mapViewW - 1, Y2: mapViewH - 1,
-		Pose: m.pose, Near: rendering.SubViewNear, Far: rendering.SubViewFar,
-		Light: rendering.ActiveLightState{
-			AmbientColor: m.ambient,
-			FogStart:     rendering.SubViewFar, FogEnd: rendering.SubViewFar,
-		},
-		Points: m.points,
-	}
+	return m.viewFrom(rendering.SubView{X1: 0, Y1: 0, X2: mapViewW - 1, Y2: mapViewH - 1,
+		Pose: m.pose, Near: rendering.SubViewNear, Far: rendering.SubViewFar})
+}
+
+// viewFrom fills the camera frame v (viewport, pose, clip) with the scene:
+// the map actors and the markers under the ambient and point lights.
+func (m *briefMap) viewFrom(v rendering.SubView) rendering.SubView {
+	v.Light = rendering.ActiveLightState{AmbientColor: m.ambient, FogStart: v.Far, FogEnd: v.Far}
+	v.Points = m.points
 	for i := range m.actors {
 		if a := &m.actors[i]; a.mesh != nil {
 			v.Planes = a.mesh.AppendPlanes(v.Planes, "map", a.model)

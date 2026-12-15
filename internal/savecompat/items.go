@@ -233,6 +233,8 @@ var (
 const (
 	ItemClassGate = 1
 	ItemClassWall = 4
+	// ItemClassLadder is the STD.SET ITEMCLASS row 11 (LADDER).
+	ItemClassLadder = 11
 
 	itemOffDamageStage = 0x4E // base obj+0x52, i32 damage stage (counts down)
 	gateTailState      = 0x0F // obj+0xD1

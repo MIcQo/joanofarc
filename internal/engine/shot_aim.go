@@ -134,10 +134,12 @@ func (cb *combatSim) aimAtItem(s *cunit, it *structure.Structure, fam int) [3]fl
 }
 
 // unitBound is a unit's model bound (model +0x40: the skinned mesh's
-// bounding sphere radius), 0 without a loaded model.
+// bounding sphere radius, the header radius halved, mesh.AM1.ModelSphere),
+// 0 without a loaded model.
 func unitBound(u *cunit) float32 {
 	if u.char != nil && u.char.Model != nil && u.char.Model.Mesh != nil {
-		return u.char.Model.Mesh.Sphere[3]
+		_, r := u.char.Model.Mesh.ModelSphere()
+		return r
 	}
 	return 0
 }

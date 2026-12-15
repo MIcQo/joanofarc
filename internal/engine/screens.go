@@ -411,6 +411,9 @@ type heroBag struct {
 	c     *entities.Container
 	items *resources.ItemCatalogue
 	recs  []int32 // recno of each listed item, in list order
+	// bought runs after a purchase stored an item (the list B tail of
+	// 0x6C5A00 / 0x6C5F10); nil outside the buy screen.
+	bought func(id int)
 }
 
 const (
@@ -506,6 +509,9 @@ func (b *heroBag) Add(it ui.BagItem) bool {
 				rec[itRecLevel] = byte(lv)
 				rec[itRecCol], rec[itRecRow] = byte(c), byte(r)
 				b.c.Items.Add(rec)
+				if b.bought != nil {
+					b.bought(id)
+				}
 				return true
 			}
 		}
@@ -638,6 +644,10 @@ func (h *hudRuntime) buyState(sc *missionScript, ps *playSession) *ui.BuyState {
 		}
 	}
 	if bag := newHeroBag(h.hero(ps), sc.items); bag != nil {
+		// 0x6C5A00 l.108-111 / 0x6C5F10: a bought ShowArmoryInterface (+0x1E8)
+		// type not yet in list B (0x472A90) is appended (0x4729C0); the
+		// armory does not open.
+		bag.bought = func(id int) { sc.armoryRegister(id, 0, false) }
 		b.Bag = bag
 		h.sc.buyBag = bag
 	}
@@ -820,6 +830,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 			}
 			h.briefOpen()      // F12 opens the objective menu hub (brief_nav.go)
 			h.mapSceneLoad(sc) // 0x71EFC0 -> 0x72D6F0: the map page scene (brief_map.go)
+			h.townOpen(sc)     // 0x71EFC0 -> 0x736F30: the townships camera (brief_towns.go)
 		}
 	}
 	x, y, ok := h.canvasMouse(in)
@@ -861,6 +872,7 @@ func (h *hudRuntime) pageInput(in platform.InputSnapshot, click bool, sc *missio
 		}
 	case ui.PageOptions:
 		s.opt.Hover = id
+		s.opt.CursorY, s.opt.HasCursor = y, ok // label highlight band (+0x8B)
 		if ui.OptionCapture(s.opt, h.e.remapInput(in)) {
 			// 0x745B10 with +0x114 >= 0: the frame belongs to the remap capture
 		} else if esc {

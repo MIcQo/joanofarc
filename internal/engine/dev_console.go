@@ -42,6 +42,7 @@ type devState struct {
 	buf      []byte // main menu +0x342E, length +0x344E
 
 	open    bool     // prompt +0
+	fogOff  bool     // DAT_00A4F3AE: toggle_fog_of_war state (no other reader or writer)
 	line    []byte   // the text field (prompt +0x290, 0x40 bytes)
 	caret   int      // text box caret +0x87
 	history []string // prompt +0x10, ten 0x40-byte entries, count +8
@@ -402,7 +403,7 @@ func consoleAtoi(s *string) int {
 }
 
 // runConsole parses and runs a prompt line (0x45BF30 -> 0x454560 ->
-// 0x454C80). Commands the port does not run are logged.
+// 0x454C80, every command of the dispatcher).
 func (e *Engine) runConsole(line string, sc *missionScript, ps *playSession) {
 	c, ok := parseConsole(line)
 	if !ok || ps == nil {
@@ -427,8 +428,50 @@ func (e *Engine) runConsole(line string, sc *missionScript, ps *playSession) {
 		cs.fog(c.arg1)
 	case "del_item":
 		cs.delItem(*c.arg1)
-	default:
-		e.Logger.Info("console command not ported", "line", line)
+	case "ep":
+		cs.refill(false) // 0x455550
+	case "hp":
+		cs.refill(true) // 0x4555C0
+	case "toggle_fog_of_war":
+		cs.toggleFog() // 0x456A40
+	case "unit_add_all_att":
+		if pos {
+			n := consoleAtoi(c.arg1)
+			for _, st := range [...]string{"unit_add_hp", "unit_add_ep", "unit_add_str", "unit_add_def", "unit_add_dex", "unit_add_lea"} {
+				cs.addStat(st, n, c.arg2) // 0x455D90: the six executors in this order
+			}
+		}
+	case "unit_add_gold":
+		if pos {
+			cs.addGold(consoleAtoi(c.arg1)) // 0x4566A0
+		}
+	case "kill_all":
+		cs.killAll(*c.arg1) // 0x455340
+	case "kill_team":
+		if pos {
+			cs.killTeam(consoleAtoi(c.arg1)) // 0x4557E0
+		}
+	case "kill_unit_in_place":
+		cs.killInPlace(*c.arg1) // 0x4558F0
+	case "kill_unit":
+		if rec, u := cs.target(c.arg1); u != nil {
+			cs.kill(rec, true) // 0x455A60: 0x51FDD0 name lookup
+		}
+	case "kill_unit_recno":
+		if pos {
+			cs.kill(int32(consoleAtoi(c.arg1)), true) // 0x455B30
+		}
+	case "objective_finish":
+		if pos {
+			cs.objectiveFinish(consoleAtoi(c.arg1)) // 0x455C00
+		}
+	case "unit_add_item":
+		// 0x454C80: a present level word must be atoi > 0.
+		if c.arg2 == nil || consoleAtoi(c.arg2) > 0 {
+			cs.addItem(*c.arg1, c.arg2) // 0x456780
+		}
+	case "capture_place":
+		cs.capturePlace(*c.arg1) // 0x456AE0
 	}
 }
 
@@ -642,19 +685,251 @@ func (c *consoleExec) setEP(rec int32, u *entities.Unit, v int) {
 // anything else clears slot 10 (0x7198D0). The parser always passes the
 // integer argument.
 func (c *consoleExec) fog(arg *string) {
+	if arg != nil && consoleAtoi(arg) == 0 {
+		c.revealWorld()
+		return
+	}
+	c.clearReveal()
+}
+
+// toggleFog is 0x456A40: with DAT_00A4F3AE clear it is set and slot 10 is
+// cleared (0x7198D0(10)); with it set it is cleared and the world box is
+// revealed as slot 10 (0x7196E0(10, ftol min x, min y, max x, max y), dis
+// 0x456A71..0x456A9C: the same box words as 0x456990).
+func (c *consoleExec) toggleFog() {
+	d := &c.e.dev
+	if !d.fogOff {
+		d.fogOff = true
+		c.clearReveal()
+		return
+	}
+	d.fogOff = false
+	c.revealWorld()
+}
+
+// revealWorld is 0x7196E0(10, world +0x48 box).
+func (c *consoleExec) revealWorld() {
+	if c.sc == nil {
+		return
+	}
+	var w, h float64
+	if mp := c.ps.mp; mp != nil && mp.world != nil && mp.world.Def != nil {
+		w, h = float64(mp.world.Def.GridX<<worldGridShift), float64(mp.world.Def.GridY<<worldGridShift)
+	}
+	c.sc.State().Vision[10] = script.VisionArea{Kind: "rect", Coords: []float64{0, 0, w, h}}
+}
+
+// clearReveal is 0x7198D0(10).
+func (c *consoleExec) clearReveal() {
+	if c.sc != nil {
+		delete(c.sc.State().Vision, 10)
+	}
+}
+
+// refill is "hp" 0x4555C0 (0x4FE510(0x523320()): HP to the effective
+// maximum) and "ep" 0x455550 (0x4FE5D0(0x523700()): EP to the effective
+// maximum) on the controlled hero DAT_00A5B9E8 when it is valid (0x428B70).
+func (c *consoleExec) refill(hp bool) {
+	rec, u := c.target(nil)
+	if u == nil {
+		return
+	}
+	if hp {
+		c.setHP(rec, u, 1<<30) // clamped to the effective maximum
+	} else {
+		c.setEP(rec, u, 1<<30)
+	}
+	u.SyncToRaw()
+	c.sync(rec, u)
+}
+
+// addGold is 0x4566A0 (the optional unit name is looked up through
+// 0x51FDD0 and not used): with gold DAT_00A596C4 below 100000000, n is
+// capped to 99999999 and added when the sum stays below 100000000 or the
+// gold is already above 99999998 (the original's test, which lets gold
+// 99999999 grow past the cap); otherwise gold becomes 99999999.
+func (c *consoleExec) addGold(n int) {
+	if c.sc == nil || n <= 0 {
+		return
+	}
+	ws := c.sc.State()
+	if ws.Gold >= 100000000 {
+		return
+	}
+	n = min(n, 99999999)
+	if ws.Gold+n < 100000000 || ws.Gold > 99999998 {
+		ws.Gold += n
+		return
+	}
+	ws.Gold = 99999999
+}
+
+// kill is the kill block shared by the kill executors (0x455340, 0x4557E0,
+// 0x4558F0, 0x455A60, 0x455B30): a valid (0x428B70) unit that is not dead
+// (0x42D0E0) and, when trig is set, whose type mask +0x11C has
+// TRIGGER_ATTACK (bit 0) gets +0x120 = 0, HP 0 (0x4FE510(0)) and the kill
+// handler 0x7C6240 with the controlled hero DAT_00A5B9E8 as the killer.
+func (c *consoleExec) kill(rec int32, trig bool) {
+	cb := c.ps.cb
+	if cb == nil || rec <= 0 {
+		return
+	}
+	cu := cb.get(int(rec))
+	if cu == nil || !cb.alive(cu) || (trig && cb.trigMask(cu)&uint32(resources.TriggerAttack) == 0) {
+		return
+	}
+	cu.flag, cu.hp = 0, 0
+	cb.syncRecord(cu)
+	if cb.onDeath(cu, cb.get(int(c.ps.recno))) {
+		cb.die(cu)
+	}
+}
+
+// eachUnit visits the valid unit records from the highest recno down to 1
+// (0x417AD0 count, 0x428B70, 0x41B3C0).
+func (c *consoleExec) eachUnit(fn func(rec int32, u *entities.Unit)) {
+	if c.ps.mp == nil || c.ps.mp.ents == nil {
+		return
+	}
+	units := c.ps.mp.ents.Units
+	for rec := int32(units.Slots()); rec > 0; rec-- {
+		if u, ok := units.Get(rec); ok {
+			fn(rec, u)
+		}
+	}
+}
+
+// killAll is 0x455340: "others" (stricmp) kills every unit whose nation +2
+// is neither the "english" nor the "french" nation (0x4B91A0 / 0x4B67E0),
+// without the TRIGGER_ATTACK test; any other name kills the units of that
+// nation that have TRIGGER_ATTACK, and an unknown nation (id 0) kills
+// nothing.
+func (c *consoleExec) killAll(name string) {
+	if c.sc == nil {
+		return
+	}
+	id := c.sc.NationID(name)
+	en, fr := c.sc.NationID("english"), c.sc.NationID("french")
+	others := strings.EqualFold(name, "others")
+	if !others && id == 0 {
+		return
+	}
+	c.eachUnit(func(rec int32, u *entities.Unit) {
+		n := int(u.NationID)
+		switch {
+		case others && n != en && n != fr:
+			c.kill(rec, false)
+		case !others && n == id:
+			c.kill(rec, true)
+		}
+	})
+}
+
+// killTeam is 0x4557E0: every unit whose team id +0x31 equals n.
+func (c *consoleExec) killTeam(n int) {
+	c.eachUnit(func(rec int32, u *entities.Unit) {
+		if int(rdI16(u.Raw[:], unitOffGroupID)) == n {
+			c.kill(rec, true)
+		}
+	})
+}
+
+// killInPlace is 0x4558F0: the first place (0x4C54A0, ascending) whose name
+// +5 matches (stricmp); every unit whose position +0xE lies in the place
+// box +0x3A (0x60D5F0, inclusive) and whose nation +2 differs from the
+// controlled hero's is killed.
+func (c *consoleExec) killInPlace(name string) {
+	if c.ps.mp == nil || c.ps.mp.ents == nil {
+		return
+	}
+	place := c.placeByName(name)
+	if place == nil {
+		return
+	}
+	hero, _ := c.ps.mp.ents.Units.Get(c.ps.recno)
+	c.eachUnit(func(rec int32, u *entities.Unit) {
+		p := [3]float32{u.X, u.Y, u.Z}
+		if cu := c.ps.cb.get(int(rec)); cu != nil && (cu.hero || cu.act != nil) {
+			p = c.ps.cb.pos(cu)
+		}
+		for i := 0; i < 3; i++ {
+			if p[i] < rdF32(place.Raw[:], 0x3A+4*i) || p[i] > rdF32(place.Raw[:], 0x46+4*i) {
+				return
+			}
+		}
+		if hero != nil && u.NationID == hero.NationID {
+			return
+		}
+		c.kill(rec, true)
+	})
+}
+
+// placeByName is 0x4C54A0: the first live place, ascending, whose name +5
+// equals name case-insensitively (0x456AE0 walks the place list 0xA484D0
+// the same way, dis 0x456AFE..0x456B2E).
+func (c *consoleExec) placeByName(name string) *entities.Place {
+	places := c.ps.mp.ents.Places
+	for rec := int32(1); rec <= int32(places.Slots()); rec++ {
+		if p, ok := places.Get(rec); ok && strings.EqualFold(cString(p.Raw[0x05:0x45]), name) {
+			return p
+		}
+	}
+	return nil
+}
+
+// capturePlace is 0x456AE0: the first valid place (0x456CA0) whose name +5
+// matches gets captured +0x1CE = 1 (get_place_captured reads it).
+func (c *consoleExec) capturePlace(name string) {
+	if c.ps.mp == nil || c.ps.mp.ents == nil {
+		return
+	}
+	if p := c.placeByName(name); p != nil {
+		putU32(p.Raw[:], 0x1CE, 1)
+	}
+}
+
+// objectiveFinish is 0x455C00: objective n (1-based, n <= count
+// DAT_00A59299) gets its finish state +0x09 (0xA592A4 + (n-1)*0x1A) set to
+// 1; then, when every objective's state is 1 (also with no objectives), the
+// mission result DAT_00A59298 becomes 1 (won).
+func (c *consoleExec) objectiveFinish(n int) {
 	if c.sc == nil {
 		return
 	}
 	ws := c.sc.State()
-	if arg != nil && consoleAtoi(arg) == 0 {
-		var w, h float64
-		if mp := c.ps.mp; mp != nil && mp.world != nil && mp.world.Def != nil {
-			w, h = float64(mp.world.Def.GridX<<worldGridShift), float64(mp.world.Def.GridY<<worldGridShift)
+	if n <= ws.EndCount {
+		ws.EndCond[n-1].Finish = 1
+	}
+	for i := 0; i < ws.EndCount; i++ {
+		if ws.EndCond[i].Finish != 1 {
+			return
 		}
-		ws.Vision[10] = script.VisionArea{Kind: "rect", Coords: []float64{0, 0, w, h}}
+	}
+	ws.Result = 1
+}
+
+// addItem is 0x456780: with the controlled hero valid, the item type named
+// code (0x4A36C0, case-insensitive) is made as a world item (0x49EA90, which
+// the routine never places or deletes; nothing happens when it fails) and
+// added to the hero (0x495F40 on the hero's equipment +0x1C1) with the
+// type's Quantity +0x2A and level clamp(MinLevel + atoi(level) - 1, MinLevel,
+// MaxLevel) (0x590AA0; MinLevel +0x36 without a level word).
+func (c *consoleExec) addItem(code string, level *string) {
+	rec, u := c.target(nil)
+	if u == nil || c.sc == nil || c.sc.items == nil {
 		return
 	}
-	delete(ws.Vision, 10)
+	id := c.sc.ItemTypeID(code)
+	if id <= 0 || c.sc.NewItem(id) <= 0 {
+		return
+	}
+	info := c.sc.ItemTypeInfo(id)
+	lv := info.MinLevel
+	if level != nil {
+		lv = consoleAtoi(level) - 1 + info.MinLevel
+	}
+	lv = min(max(lv, info.MinLevel), info.MaxLevel)
+	c.ps.addToUnit(int(rec), id, lv, c.sc.items.Items[id-1].Quantity)
 }
 
 // delItem is 0x456B90: every live item of recno 1..count-1 (the last recno

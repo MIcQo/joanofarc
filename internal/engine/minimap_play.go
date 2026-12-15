@@ -47,6 +47,9 @@ type minimapState struct {
 	// hasMap is minimap +0xE: the loader 0x715D50 found the stage's map (the
 	// HUD's minimapLoaded); nil without a HUD, which has no minimap.
 	hasMap func() bool
+	// window is the 0x70FA70 window test of 0x717910 (the HUD's
+	// minimapWindowHolds); nil without a HUD.
+	window func(x, y float32) bool
 	// clock is the game clock of the play session (sum of the simulation
 	// tick lengths): the ping stamps and the fog rebuild cadence use it.
 	clock int64
@@ -441,6 +444,12 @@ func (h *hudRuntime) minimapClickAt(ps *playSession, px, py float64) (x, y float
 
 // minimapClickCanvas is minimapClickAt for a canvas cursor.
 func (h *hudRuntime) minimapClickCanvas(ps *playSession, cx, cy int) (x, y float32, hit, tile bool) {
+	return ui.MinimapClick(h.assets, ui.Default, h.minimapGeom(ps), cx, cy)
+}
+
+// minimapGeom is the window geometry of this frame's minimap (stage table,
+// world size, bound hero, zoom +0xF, rotation +0x2B).
+func (h *hudRuntime) minimapGeom(ps *playSession) *ui.MinimapModel {
 	wx, wy := h.worldW, h.worldH
 	if wx == 0 || wy == 0 { // as hudRuntime.model
 		wx, wy = ps.mp.stage.Size[0], ps.mp.stage.Size[1]
@@ -449,7 +458,17 @@ func (h *hudRuntime) minimapClickCanvas(ps *playSession, cx, cy int) (x, y float
 	if sc := ps.scriptHost(); sc != nil {
 		mm.Rotation = ((sc.State().MinimapRotation % 4) + 4) % 4
 	}
-	return ui.MinimapClick(h.assets, ui.Default, mm, cx, cy)
+	return mm
+}
+
+// minimapWindowHolds is the window test of 0x717910 (0x70FA70 against the
+// zoom-0 extents) for the world point (x, y).
+func (h *hudRuntime) minimapWindowHolds(ps *playSession, x, y float32) bool {
+	if h == nil || h.assets == nil || ps == nil || ps.mp == nil || ps.mp.stage == nil {
+		return false
+	}
+	holds, ok := ui.MinimapWindowHolds(h.assets, h.minimapGeom(ps), x, y)
+	return ok && holds
 }
 
 // rtsMinimap is the minimap part of the RTS input [C: dq 0x440B30 l.213-232,

@@ -186,11 +186,30 @@ func TestObjectAndFacilityBuilders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewObjectItem(ObjectItemSpec{Class: 11}); err == nil {
-		t.Error("class 11 (LADDER) has no template")
+	if _, err := NewObjectItem(ObjectItemSpec{Class: 13}); err == nil {
+		t.Error("class 13 (SWITCH) has no template")
 	}
-	if ObjectItemClassKnown(11) || !ObjectItemClassKnown(10) {
+	if ObjectItemClassKnown(13) || !ObjectItemClassKnown(10) || !ObjectItemClassKnown(ItemClassLadder) {
 		t.Error("class table")
+	}
+	// LADDER: the MISC base (0x416A50 + 0x4178E0) with class 11, the type's
+	// ITEMTYPE index and .pro values, +0x7B = 2 (0x49EA90 l.221-224), no tail.
+	ladder, err := NewObjectItem(ObjectItemSpec{Recno: 3, Type: 77, Class: ItemClassLadder, ItemTypeIdx: 9, Damage: 4, Defense: 5, Duration: 6,
+		ModelPath: `Object\Models_Items\Ladder`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if le16at(ladder.Raw[:], 0x4A) != 11 || le16at(ladder.Raw[:], 0x4C) != 9 || get32(ladder.Raw[:], 0x4E) != 0 ||
+		ladder.Raw[0x7B] != 2 || ladder.HasExtra || get32(ladder.Raw[:], 0x6E) != 4 || get32(ladder.Raw[:], 0x76) != 6 ||
+		math.Float32frombits(get32(ladder.Raw[:], 0x6A)) != 1 {
+		t.Errorf("ladder base % x", ladder.Raw[0x48:0x80])
+	}
+	wall, err := NewObjectItem(ObjectItemSpec{Recno: 4, Type: 78, Class: ItemClassWall, ItemTypeIdx: 3, ModelLevel: 2, Damage: 7, HP: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if le16at(wall.Raw[:], 0x4A) != ItemClassWall || le16at(wall.Raw[:], 0x4E) != 2 || get32(wall.Raw[:], 0x6E) != 7 || len(wall.Extra) != 0x2D {
+		t.Errorf("wall base % x", wall.Raw[0x48:0x80])
 	}
 	if want := []byte{0xA0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0}; !bytes.Equal(box.Extra, want) {
 		t.Errorf("container extra % x, retail % x", box.Extra, want)
@@ -201,12 +220,12 @@ func TestObjectAndFacilityBuilders(t *testing.T) {
 	if math.Float32frombits(get32(gate.Raw[:], 0x5E)) != float32(179.999985*math.Pi/180) || get32(gate.SubRec[:], 0x1C) != get32(gate.Raw[:], 0x5E) {
 		t.Error("rotation")
 	}
-	is := &ItemArraySnapshot{Slots: []ItemSlotSnapshot{{Live: true, Item: box}, {Live: true, Item: gate}}}
+	is := &ItemArraySnapshot{Slots: []ItemSlotSnapshot{{Live: true, Item: box}, {Live: true, Item: gate}, {Live: true, Item: ladder}, {Live: true, Item: wall}}}
 	b, err := MarshalItemSection(is)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back, err := ParseItemSection(b, nil); err != nil || len(back.Slots) != 2 {
+	if back, err := ParseItemSection(b, nil); err != nil || len(back.Slots) != 4 || back.Slots[2].Item.Raw != ladder.Raw {
 		t.Fatalf("items do not round-trip: %v", err)
 	}
 

@@ -685,7 +685,8 @@ func (c *Camera) updateRTS(f *Frame, dtMs int) {
 		c.edgeSpeed = 0
 	}
 
-	if c.Valid == nil || c.Valid(p) {
+	// An unchanged pose needs no 0x453930 probe (it was accepted before).
+	if p != c.Pose && (c.Valid == nil || c.Valid(p)) {
 		c.Pose = p
 	}
 	c.Pose.VDir = t.Pitch

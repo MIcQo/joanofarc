@@ -68,7 +68,7 @@ type ObjectItemSpec struct {
 func ObjectItemClassKnown(class uint16) bool {
 	_, ok := DefaultItemExtraSizes[class]
 	_, tpl := itemTemplates[class] // a class the reader knows still needs a fresh-save template
-	tpl = tpl || class == ItemClassWall
+	tpl = tpl || class == ItemClassWall || class == ItemClassLadder
 	return ok && tpl
 }
 
@@ -76,11 +76,18 @@ func ObjectItemClassKnown(class uint16) bool {
 func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 	h, ok := itemTemplates[s.Class]
 	if s.Class == ItemClassWall {
-		// No retail wall record was captured: the base is the class 3
-		// template with category, ITEMTYPE index and level replaced [H: the
-		// remaining base bytes equal the class 3 ones; i64 F1 fixes only the
-		// tail].
+		// No retail wall record was captured. WALL init 0x449A30 and HOUSE
+		// init 0x48EB80 (vtables 0x9D3C88 / 0x9D397C slot 2) both run the
+		// base init 0x4178E0 and then write only object +0x52 (level, type
+		// +0x62) and their tails, so the base is the class 3 template with
+		// the type-derived words replaced below.
 		h, ok = itemTemplates[3], true
+	}
+	if s.Class == ItemClassLadder {
+		// A LADDER is built like a MISC item (0x49EA90 default branch:
+		// 0x416A50 memset, then vtable +8 = 0x4178E0), so its base record is
+		// the class 17 one with the type-derived words replaced below.
+		h, ok = itemTemplates[17], true
 	}
 	if !ok {
 		return ItemSnapshot{}, fmt.Errorf("savecompat: no item template for class %d", s.Class)
@@ -105,8 +112,8 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 	// +0x7B is object +0x7F, the high byte of dword +0x7E = 0x200 [S i56 D37]:
 	// written for OpenWithInteract types (0x489FB0), by the gate class init
 	// 0x48C360 unconditionally, for every created class 0xB item (LADDER in
-	// the STD.SET ITEMCLASS table, not gates as i56 reads it; ladders are not
-	// synthesized here) and by set_item_can_interact_flag; the load reset
+	// the STD.SET ITEMCLASS table, not gates as i56 reads it) and by
+	// set_item_can_interact_flag; the load reset
 	// 0x485450 clears it. The zeros of the M2 gates with a nation are not
 	// explained statically, so the observed rule stays (Mission2-AutoSave:
 	// 3 of 3 gates without a nation have 2) [H: nation gates 0].
@@ -118,7 +125,16 @@ func NewObjectItem(s ObjectItemSpec) (ItemSnapshot, error) {
 		put16(b, itemRecOffCat+2, s.ItemTypeIdx)
 		put16(b, itemRecOffCat+4, uint16(s.ModelLevel))
 	}
-	if s.Class == 10 {
+	if s.Class == ItemClassLadder {
+		// 0x4178E0: object +0x4E = type +0 (class), +0x50 = type +2 (STD.SET
+		// ITEMTYPE index), dword +0x52 = 0 (level), +0x72 / +0x76 / +0x7A =
+		// type +0x4E / +0x56 / +0x5A (.pro Damage, Defense, Duration); the
+		// record starts at object +4.
+		put16(b, itemRecOffCat, ItemClassLadder)
+		put16(b, itemRecOffCat+2, s.ItemTypeIdx)
+		put32(b, itemRecOffCat+4, 0)
+	}
+	if s.Class == 10 || s.Class == ItemClassLadder || s.Class == ItemClassWall {
 		put32(b, itemRecOffDamage, uint32(s.Damage))
 		put32(b, itemRecOffDef, uint32(s.Defense))
 		put32(b, itemRecOffDur, uint32(s.Duration))

@@ -126,3 +126,19 @@ func TestTexEffectStageOps(t *testing.T) {
 		t.Fatalf("plane %+v", planes[0])
 	}
 }
+
+// The water program runs the texteff stage-0 ops too: a water plane with a
+// texture-effect layer takes the stage colour and alpha (TEXTUREFACTOR
+// declared), a plain water plane keeps its diffuse alpha clamp.
+func TestWaterTexEffectStageOps(t *testing.T) {
+	k := texEffOps(&resources.TexEffectLayer{ColorOp: 4, ColorArg1: 2, ColorArg2: 0, AlphaOp: 14, AlphaArg1: 3, AlphaArg2: 3})
+	_, frag := genWaterShaders(ShaderKey{Kind: ShaderWater, TexOps: k, WaterLevel: 2})
+	if !strings.Contains(frag, "uniform vec4 uTFactor;") || !strings.Contains(frag, "vec3 rgb = (tex * diff4).rgb;") ||
+		!strings.Contains(frag, "float alpha = mix(uTFactor, uTFactor, uTFactor.a).a;") || !strings.Contains(frag, "FragColor = vec4(rgb, alpha);") {
+		t.Fatalf("texteff water fragment:\n%s", frag)
+	}
+	_, frag = genWaterShaders(ShaderKey{Kind: ShaderWater, WaterLevel: 1})
+	if !strings.Contains(frag, "float alpha = clamp(uMatDiffuse.a, 0.55, 0.92);") || strings.Contains(frag, "diff4") {
+		t.Fatalf("plain water fragment:\n%s", frag)
+	}
+}

@@ -418,10 +418,10 @@ func (e *Engine) storeCarryOver() {
 		c.store(d.code, d.hero)
 	}
 	c.prof.ListA = append([]uint16(nil), sc.UniqueGot...)
+	c.prof.ListB = append([]uint16(nil), sc.ArmoryGot...) // 0x472B00 (0x720CA0)
 	c.prof.Gold = int32(sc.State().Gold)
 	if pv.hud != nil {
 		if s := pv.hud.saveSess(sc, ps); s != nil {
-			c.prof.ListB = append([]uint16(nil), s.listB...)
 			c.prof.PlayMs = int32(s.totalPlayMs(sc.Clock()))
 		}
 	}

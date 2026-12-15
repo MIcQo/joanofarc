@@ -112,12 +112,11 @@ type facilityRuntime struct {
 	stats       interactStats
 	UniqueDrops int
 	// recruits is unit\recruit.res (nil without data); open is the facility
-	// screen the INTERACT key asked for, armory the armory request, armorySeen
-	// the unique-item registry 0x472A90 / 0x4729C0 (facility_screens.go).
-	recruits   *resources.RecruitLists
-	open       *facilityOpen
-	armory     *armoryOpen
-	armorySeen map[int]bool
+	// screen the INTERACT key asked for, armory the armory request (the
+	// registry 0x472A90 / 0x4729C0 is unitsHost.ArmoryGot, list B).
+	recruits *resources.RecruitLists
+	open     *facilityOpen
+	armory   *armoryOpen
 }
 
 func (fr *facilityRuntime) get(recno int) *liveFacility {

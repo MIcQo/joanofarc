@@ -32,6 +32,15 @@ func (r *Renderer) Draw(l *DrawList) {
 	r.DrawQuads(quads)
 }
 
+// MarkUnderlay ends the first 2-D pass of the frame: what is queued so far
+// draws before the scene's sub views, the rest over them
+// (rendering.Batch2D.MarkUnderlay).
+func (r *Renderer) MarkUnderlay() {
+	if r != nil && r.scene != nil && r.scene.UI2D != nil {
+		r.scene.UI2D.MarkUnderlay()
+	}
+}
+
 // DrawQuads queues pre-expanded quads.
 func (r *Renderer) DrawQuads(quads []Quad) {
 	batch := r.scene.UI2D

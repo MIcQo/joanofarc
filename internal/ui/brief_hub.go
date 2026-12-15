@@ -67,7 +67,35 @@ func BuildBriefHub(a Assets, l Layout, m *BriefHubModel) *DrawList {
 			continue
 		}
 		out.Sprite(2, TableCommon2, "cs"+st.suffix(), b.Rect.X, b.Rect.Y)
-		out.BoxText(2, FontScreenBody, b.Label, b.Rect.X, b.Rect.Y, b.Rect.X+b.Rect.W-1, b.Rect.Y+b.Rect.H-1, White)
+		briefTabLabel(out, a, b, st != BtnOut)
 	}
 	return out
+}
+
+// Tab button draw 0x722990 [C: dq 0x722990]: the label is boxed in
+// (x1, y1)-(x2, y2 - 8); pressed (+0x8A) or hovered, two DIAMOND (MENU_B,
+// DAT_00A45F88) at (x1 - 32 + (512 - textW) / 2, y1 + 17) and
+// (x1 + 10 + (textW + 512) / 2, y1 + 17), integer halves, textW the label
+// width (0x624F00).
+const (
+	briefTabLabelInset = 8
+	briefDiamondDY     = 0x11
+	briefDiamondLeft   = 0x20
+	briefDiamondRight  = 10
+	briefDiamondSpan   = 0x200
+)
+
+// briefTabLabel queues the label and, when lit, the DIAMOND marks of b.
+func briefTabLabel(out *DrawList, a Assets, b Button, lit bool) {
+	x1, y1 := b.Rect.X, b.Rect.Y
+	out.BoxText(2, FontScreenBody, b.Label, x1, y1, x1+b.Rect.W-1, y1+b.Rect.H-1-briefTabLabelInset, White)
+	if !lit {
+		return
+	}
+	w := 0
+	if f, err := a.Font(FontScreenBody); err == nil && f != nil {
+		w = MeasureText(f, b.Label)
+	}
+	out.Sprite(2, tblMenuBtn, "DIAMOND", x1-briefDiamondLeft+(briefDiamondSpan-w)/2, y1+briefDiamondDY)
+	out.Sprite(2, tblMenuBtn, "DIAMOND", x1+briefDiamondRight+(w+briefDiamondSpan)/2, y1+briefDiamondDY)
 }

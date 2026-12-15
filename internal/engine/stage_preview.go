@@ -385,6 +385,7 @@ func (e *Engine) attachMissionPhases(opts BootOptions, request bool) ([]missionP
 				hud := pv.hud
 				ps.mm.click = func(px, py float64) (float32, float32, bool, bool) { return hud.minimapClickAt(ps, px, py) }
 				ps.mm.hasMap = func() bool { return hud.minimapLoaded(ps) }
+				ps.mm.window = func(x, y float32) bool { return hud.minimapWindowHolds(ps, x, y) }
 			}
 			if pv.mission != nil && pv.mission.script != nil {
 				ps.wireProgress(pv.mission.script, pv.hud)

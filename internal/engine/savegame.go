@@ -61,6 +61,7 @@ type saveSession struct {
 	cmd     *rules.CommandPoints
 	minute  func() float32 // time of day (minutes), nil = 720
 	speed   func() float32 // game speed, nil = 1
+	held    func() int16   // saved speed DAT_00A500D0 (sys+0x48), nil = 1
 	// setMinute restores the time of day of a loaded section 1 (nil headless).
 	setMinute func(float32)
 	// playBase is the mission play time (B+0x1F1) of a loaded save; the play
@@ -85,7 +86,6 @@ type saveSession struct {
 	throwsIn  func(*entities.WorldEntities)
 
 	profile   savecompat.ProfileView
-	listB     []uint16               // profile list B copied into B at mission start (list A: unitsHost.UniqueGot)
 	worldSrc  savecompat.WorldSource // test override of the section 3 recipe, nil = synthWorld
 	shadow    saveShadow
 	textTab   map[string]string
@@ -135,7 +135,6 @@ func newSaveSession(m *missionScript, log *ui.MsgLog, cmd *rules.CommandPoints) 
 	}
 	prof := cloneProfile(m.Carry.profile()) // the campaign profile (carry_over.go)
 	return &saveSession{mission: mission, m: m, log: log, cmd: cmd, profile: prof,
-		listB:  append([]uint16(nil), prof.ListB...), // 0x472C40: P+0x30 -> B list B at mission start
 		shadow: saveShadow{Light: savecompat.LightView{Words: savecompat.DefaultLightWords}}}, nil
 }
 
@@ -152,11 +151,9 @@ func (s *saveSession) heroesAvailable() bool {
 // a save-completeness report (and the save writer's own gap list) would use it.
 func missingSaveState() []string {
 	return []string{
-		"section 15: only mode, main character, command points, the mounted bytes +0xC4/+0xC5/+0xC9, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4] and the banner key (action 0x2E, pin) follows 0x42E1A0)",
+		"section 15: only mode, main character, command points, the mounted bytes +0xC4/+0xC5/+0xC9, +0xED and the camera slot are modelled (the rest is transient or zeroed by the loader 0x485990); section 16: the light stage record follows the .day/.lgt/.sca (sun direction within 3e-4: the original normalizes with an rsqrt estimate), the eight dwords follow the .day rain/snow parameters plus a roll with the engine RNG (the original's seed is process state, open [H] (i57 r31)), the two weather records are zero for a first-frame save and defaults-only later (a transition in flight is not modelled); section 17: the objective banner list is replayed from the script's end-condition calls (WorldState.EndLog), the banner state machine follows 0x704810 (fade-in 2000 ms, shown to 12000 ms, fade-out 2989 ms [C: i52]; WIN/LOSE notifications follow 0x707960/0x707B20 [C i63 Q3.4], the enable insert 0x707400 and the banner key (action 0x2E, pin) 0x42E1A0); the 0x707400 text / kind / time skip when DAT_00A58FA7 == 6 and the step record +0x19A == 1 is not modelled",
 		"section 19 triggers: only the nodes of the initial stream-in contribute (sound 0x800/0x1000 and animation 0x100 from the .stg, id = the item's modify slot; add_gate_trigger posts as 0x20 records, dropped once their clock has passed); the tactic script that posts them in retail is not run headless; consumption of stage triggers is not tracked; a node unload keeps its triggers [C i63 Q3.6] and a load appends the re-stream of the nodes around the loaded hero (no dedupe, 0x41EA60 -> 0x547630); the port plays one stage, so the per-frame stream-in / unload while walking (0x44C800 -> 0x547630) and its re-posts are not modelled",
-		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 4, 10, 17, 20; WALL base bytes other than category, ITEMTYPE and level copy the class 3 template [H]; LADDER and other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state plus the live barrack_set_recruit_list lists, link, level and pending list, i64 F5) and WORKSHOP (16, 0x2E9B record from RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE, i63 Q3.1) from the .pla, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
-		"B: profile list B changes (carried from the load only)",
-		"section 2 saved speed +0x48 is written as 1 (the port has no speed-2 control)",
+		"sections 9/10 (fresh start): when no save was loaded and the live game holds no items/facilities they are synthesized from the stage files: items = gameplay CreateObject blocks (classes with a decoded layout: 1, 2, 3, 4, 10, 11, 17, 20; WALL and LADDER bases are the HOUSE / MISC templates with the 0x4178E0 type words; other classes are skipped), class 1 extra/sub-record tails and +0x7B are [PORT] approximations, heap pointers are zero/constant; facilities = BARRACK (1), SHOP (2) and RECRUIT (3, constructor state plus the live barrack_set_recruit_list lists, link, level and pending list, i64 F5) and WORKSHOP (16, 0x2E9B record from RECRUIT_LIST / WORKSHOP_TYPE / WORKSHOP_RESOURCE, i63 Q3.1) from the .pla, shop sell lists are script state and not written; unit equipment items (class 6) are not part of the synthesized array",
 		"recno-keyed script side state (WorldState.Units/Gates/Walls/WallHP/WayPoints/Formation, SideState.Attach, per-unit script flags) has no section of its own in the original: it lives in the unit/item/facility records of sections 8-13 and is lost unless mirrored there",
 		"territory ownership is runtime state in the original; only script set_territory_nation overrides and loaded owners are kept",
 	}
@@ -244,7 +241,7 @@ func (s *saveSession) battleView() savecompat.BattleView {
 		Result: uint8(ws.Result), Gold: int32(ws.Gold), DelayBeforeWin: uint32(ws.DelayBeforeWin), WinSince: uint32(ws.WinSince),
 		StopUnits:   s.stopUnits,
 		TotalPlayMs: uint32(s.totalPlayMs(clock)),
-		ListA:       s.m.UniqueGot, ListB: s.listB, // list A is the live unique registry (unique_drop.go)
+		ListA:       s.m.UniqueGot, ListB: s.m.ArmoryGot, // list A / B are the live unique and armory registries (unique_drop.go, facility_screens.go)
 		// B+0x219 / +0x21D / +0x221: the live bribe counters [C i63 Q3.5]
 		Bribed: uint32(s.m.Side().Get("bribed_count")), BribedCost: uint32(s.m.Side().Get("bribed_cost")),
 		BribedKills: uint32(s.m.Side().Get("bribed_kills")),
@@ -306,7 +303,7 @@ func (s *saveSession) applyBattle(b savecompat.BattleView) {
 	ws.Misc.GeneralCount, ws.Misc.Challenge = int(b.GeneralCount), b.Challenge
 	ws.Result, ws.Gold = int(b.Result), int(b.Gold)
 	ws.DelayBeforeWin, ws.WinSince = int(b.DelayBeforeWin), int64(b.WinSince)
-	s.m.UniqueGot, s.listB = append([]uint16(nil), b.ListA...), append([]uint16(nil), b.ListB...)
+	s.m.UniqueGot, s.m.ArmoryGot = append([]uint16(nil), b.ListA...), append([]uint16(nil), b.ListB...)
 	if c := s.m.Carry; c != nil {
 		c.avail = b.HeroesAvailable // B+5 is DAT_00A58F95 (0x41EA60)
 	}
@@ -646,13 +643,15 @@ func (s *saveSession) synthInput(now time.Time, desc string, auto bool) (savecom
 // so a save made from the menu holds 0 / 1 / 0 (retail joan0000.SAV) and the
 // first-frame auto-save 1 / 1 / 1 (both retail auto-saves). The pause is the
 // engine's (the script driver's Paused hook, e.Paused in a play session).
-// [H] +0x48 is written as 1: the port only runs missions at speed 1, so the
-// speed in force when a pause opens is always 1; a speed-2 control would have
-// to report its own value here.
+// +0x48 is the engine's held speed (Engine.heldSpeed: __ftol of the speed
+// in force when the last pause began, 1 before any pause).
 func (s *saveSession) sysView(clock int64) savecompat.SysView {
 	v := savecompat.SysView{Speed: 1, SavedSpeed: 1, Running: 1, ClockMs: uint32(clock)}
 	if s.speed != nil {
 		v.Speed = s.speed()
+	}
+	if s.held != nil {
+		v.SavedSpeed = s.held()
 	}
 	if p := s.m.driver.Paused; p != nil && p() {
 		v.Speed, v.Running = 0, 0

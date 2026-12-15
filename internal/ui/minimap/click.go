@@ -58,3 +58,17 @@ func TileHolds(px, py, r, c, rows, ex, ey int) bool {
 	yTop, yBot := ey*(rows-(r-1)), max(ey*(rows-r)-1, 0)
 	return x0 <= px && px <= x1 && py <= yTop && yBot <= py
 }
+
+// Local is 0x70FA70: the world point in the window frame, x = round(x) - X0
+// and y = YTop - round(y) (round = 0x590740; the height is ignored).
+func (v View) Local(x, y float32) (lx, ly float32) {
+	return round(x) - v.X0, v.YTop - round(y)
+}
+
+// WindowHolds is the window tail of 0x717910: the point's Local lies in
+// 0..ex0 x 0..ey0, both ends inclusive, with ex0 / ey0 the zoom-0 extents
+// minires +0x21 / +0x25 (read as int, compared as float).
+func (v View) WindowHolds(x, y float32, ex0, ey0 int) bool {
+	lx, ly := v.Local(x, y)
+	return lx <= float32(ex0) && ly <= float32(ey0) && lx >= 0 && ly >= 0
+}

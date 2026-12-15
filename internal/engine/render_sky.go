@@ -1,5 +1,13 @@
 package engine
 
+import (
+	"path"
+	"strings"
+
+	"joanofarc/internal/gameplay/structure"
+	"joanofarc/internal/physics"
+)
+
 // Per-frame inputs of the scene's sky bodies and texture effects
 // (rendering/sky_bodies.go, resources/texteff.go):
 //   - Scene.ClockMs is the game clock DAT_00A500BA, the time base of the
@@ -17,8 +25,9 @@ package engine
 // segment meets (0x60E3F0) is picked: a rigid model blocks unless the hit
 // triangle's material has RS mode 1 (alpha blended); a skinned model blocks
 // by its collision shape (kind 0 always, 1 sphere, 2 box, 3 cylinder).
-// The port tests the terrain and the stage objects of the camera collision
-// world (camera_collide.go) with the radius gate (boomMesh.ar).
+// The port tests the terrain, the static stage objects of the camera
+// collision world (camera_collide.go) and the skinned structure models
+// (segmentBlocked).
 
 // syncSky hands the frame's clock, control mode and sun test to the scene.
 func (pv *stagePreview) syncSky(e *Engine) {
@@ -57,8 +66,15 @@ func (ps *playSession) sunClear(eye, sun [3]float32) bool {
 const sunSightMinRadius float32 = 200
 
 // segmentBlocked reports whether the segment a-b meets the terrain or a
-// static stage mesh (the scene pick of 0x4D30F0, see the file comment). It
+// stage object (the scene pick of 0x4D30F0, see the file comment). It
 // leaves the translucency list alone.
+//   - A rigid stage object (boomMesh) is picked only when its actor radius
+//     exceeds sunSightMinRadius and the segment meets its sphere; the pick
+//     0x5D4A80 tests every triangle in order and reports the last one hit
+//     (local_c = index + 1 for each hit), and the object blocks unless that
+//     triangle's material has RS mode 1.
+//   - A skinned structure model (skinnedBlocked) blocks by its collision
+//     shape.
 func (cw *cameraWorld) segmentBlocked(a, b [3]float32) bool {
 	d := sub3f(b, a)
 	if _, ok := cw.ground(a[0], a[1]); ok {
@@ -76,11 +92,88 @@ func (cw *cameraWorld) segmentBlocked(a, b [3]float32) bool {
 		if m.ar <= sunSightMinRadius || !segSphere(a, d, m.c, m.r) {
 			continue
 		}
+		last := -1
 		for j := range m.tris {
-			if t, ok := segTri(a, d, &m.tris[j]); ok && t <= 1 {
-				return true
+			if _, ok := segTri(a, d, &m.tris[j]); ok {
+				last = j
 			}
+		}
+		if last >= 0 && !m.tris[last].rs1 {
+			return true
+		}
+	}
+	return cw.skinnedBlocked(a, b)
+}
+
+// skinnedBlocked is the skinned-model branch of 0x4D30F0 (model type 7) for
+// the structures of the combat world whose shown model is an .AM1 (the
+// static .SMO props are boomMesh): the world radius 0x5ACC80 (model sphere
+// radius, mesh.AM1.ModelSphere, times the scale) must exceed
+// sunSightMinRadius and the segment meet that sphere (0x60E3F0); then the
+// collision shape node +0xB8 decides: kind 0 blocks, a sphere, box or
+// cylinder (0x6A0F90, 0x698970, 0x699EC0) blocks when the segment, taken
+// into the node's frame, meets it. A removed structure has no node.
+func (cw *cameraWorld) skinnedBlocked(a, b [3]float32) bool {
+	cb := cw.ps.cb
+	if cb == nil || cb.structs == nil || cw.e == nil || cw.e.FS == nil {
+		return false
+	}
+	d := sub3f(b, a)
+	for _, s := range cb.structs.All() {
+		if s.Removed {
+			continue
+		}
+		c, r, ok := cw.skinnedSphere(s)
+		if !ok {
+			continue
+		}
+		scale := s.Scale
+		if scale == 0 {
+			scale = 1
+		}
+		pose := physics.Pose{Pos: cb.structLocal(s.Pos), Yaw: s.Yaw, Scale: scale}
+		if r*scale <= sunSightMinRadius || !segSphere(a, d, pose.ToWorld(c), r*scale) {
+			continue
+		}
+		// +0xB8 is 0 for a disabled collision and an open gate
+		// (0x48D4B0(0)), as structProjectileHit reads it.
+		if s.HitShape.Kind == physics.ShapeNone || s.CollisionOff ||
+			s.Proto.Class == structure.ClassGate && s.State != structure.GateClosed {
+			return true
+		}
+		if _, hit := physics.SweptSphere(physics.Solid{Shape: s.HitShape, Pose: pose}, a, b, 0); hit {
+			return true
 		}
 	}
 	return false
+}
+
+// skinnedSphere is the model sphere of a structure's shown .AM1 model (the
+// level model, as structFirstShowShape resolves it), cached by file; ok is
+// false for a rigid or missing model.
+func (cw *cameraWorld) skinnedSphere(s *structure.Structure) ([3]float32, float32, bool) {
+	name := strings.TrimSpace(s.Model())
+	if !strings.EqualFold(path.Ext(name), ".am1") {
+		return [3]float32{}, 0, false
+	}
+	key := strings.ToLower(s.Proto.Dir + "/" + name)
+	if cw.am1Spheres == nil {
+		cw.am1Spheres = map[string][4]float32{}
+	}
+	sp, ok := cw.am1Spheres[key]
+	if !ok {
+		c, r, found := modelBoundSphere(cw.e.FS, s.Proto.Dir+"/"+name)
+		if !found {
+			c, r, found = modelBoundSphere(cw.e.FS, name)
+		}
+		sp = [4]float32{c[0], c[1], c[2], -1}
+		if found {
+			sp[3] = r
+		}
+		cw.am1Spheres[key] = sp
+	}
+	if sp[3] < 0 {
+		return [3]float32{}, 0, false
+	}
+	return [3]float32{sp[0], sp[1], sp[2]}, sp[3], true
 }

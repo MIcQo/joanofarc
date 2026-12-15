@@ -24,6 +24,9 @@ type Township struct {
 	Terrain int
 	Side    TownSide
 	Pic     string // ScrName +0x3C, "" when its atlas is not loaded (BriefScrPic)
+	// Coord is the record's +0x30 / +0x34 (the Coordinate pair), the point
+	// the townships camera pans to (0x738340).
+	Coord [2]int32
 }
 
 // TownshipsModel is the page state: every live territory, the scroll
@@ -92,6 +95,15 @@ func (m *TownshipsModel) hoverRow() int {
 		if i := int(m.Hover[len(townRow)] - '0'); i >= 0 && i < len(r) && townIcon(r[i]) != "" {
 			return i
 		}
+	}
+	return -1
+}
+
+// HoveredTown is the index in Towns of the row 0x738340 pans to: the row
+// under the cursor with a row type +0xE3 > 0 (-1 none).
+func (m *TownshipsModel) HoveredTown() int {
+	if i := m.hoverRow(); i >= 0 {
+		return m.Scroll + i
 	}
 	return -1
 }

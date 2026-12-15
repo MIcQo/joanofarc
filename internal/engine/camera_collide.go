@@ -34,7 +34,14 @@ const (
 	structCameraBand float32 = 300 // [H] (i57 r59) height of a structure footprint for the ray (as the arrows' band)
 )
 
-type boomTri struct{ a, e1, e2, n [3]float32 }
+type boomTri struct {
+	a, e1, e2, n [3]float32
+	// rs1 marks a triangle whose material has RS mode 1 (alpha blended:
+	// the model loader gives it to an object with a trailer tag 1 alpha
+	// texture, FACTS "Model materials"); the sun sight 0x4D30F0 does not
+	// stop on such a hit.
+	rs1 bool
+}
 
 // boomMesh is one static stage prop's triangles in stage coordinates with a
 // bounding sphere.
@@ -65,6 +72,9 @@ type cameraWorld struct {
 	built  bool
 	// translucent is the stage scene's TranslucentProps (by .stg index).
 	translucent []bool
+	// am1Spheres caches the .AM1 model spheres of skinnedSphere by file
+	// (radius -1: no such model).
+	am1Spheres map[string][4]float32
 }
 
 // markTranslucent lists prop i as translucent for the scene.
@@ -80,6 +90,7 @@ func (ps *playSession) installCameraLimits(e *Engine) {
 	cw := &cameraWorld{ps: ps, e: e}
 	ps.camWorld = cw
 	ps.cam.Ground = cw.ground
+	ps.cam.Valid = ps.rtsProbe // 0x453930: RTS pan / zoom / rotate, entry distance, minimap jump
 	ps.cam.Boom = func(p input.Pose) input.Pose {
 		if !cw.built {
 			cw.build(e)
@@ -121,6 +132,7 @@ func (cw *cameraWorld) build(e *Engine) {
 	stageDir := path.Dir(strings.ReplaceAll(pv.stage.Prefix, "\\", "/"))
 	type smoTris struct {
 		v      [][3]float32
+		rs1    []bool // per triangle (tag 1 alpha texture: RS mode 1)
 		sphere [4]float32
 		rad    float32 // rigidSphereRadius
 	}
@@ -154,13 +166,22 @@ func (cw *cameraWorld) build(e *Engine) {
 				st.sphere = smo.Sphere
 				st.rad = rigidSphereRadius(smo)
 				for _, o := range smo.Objects {
+					// RS mode of the object's material per the loader 0x5DB710: tag A
+					// alone gives RS 1; a normal map B moves it to RS 8/9 (dot3), so
+					// only A without B is the RS-mode-1 exception. A GL device always
+					// has the dot3 path (DAT_00A52627 set).
+					rs1 := rendering.MaterialFromTags(rendering.ModelMaterialTags{A: o.ExtraTex[0], B: o.ExtraTex[1], C: rendering.NoTag},
+						rendering.ModelCaps{Dot3: true}).RS == rendering.RSAlphaLit
+				tri:
 					for i := 0; i+2 < len(o.Triangles); i += 3 {
 						for _, ix := range o.Triangles[i : i+3] {
-							if int(ix) < len(o.Vertices) {
-								st.v = append(st.v, o.Vertices[ix].Position)
-							} else {
-								st.v = append(st.v, [3]float32{})
+							if int(ix) >= len(o.Vertices) {
+								continue tri // malformed index: drop the whole triangle
 							}
+						}
+						st.rs1 = append(st.rs1, rs1)
+						for _, ix := range o.Triangles[i : i+3] {
+							st.v = append(st.v, o.Vertices[ix].Position)
 						}
 					}
 				}
@@ -198,7 +219,7 @@ func (cw *cameraWorld) build(e *Engine) {
 			e1, e2 := sub3f(w[i+1], w[i]), sub3f(w[i+2], w[i])
 			n := cross3f(e1, e2)
 			if l := len3f(n); l > 0 {
-				bm.tris = append(bm.tris, boomTri{a: w[i], e1: e1, e2: e2, n: [3]float32{n[0] / l, n[1] / l, n[2] / l}})
+				bm.tris = append(bm.tris, boomTri{a: w[i], e1: e1, e2: e2, n: [3]float32{n[0] / l, n[1] / l, n[2] / l}, rs1: st.rs1[i/3]})
 			}
 		}
 		if len(bm.tris) > 0 {

@@ -91,11 +91,12 @@ func newMissionScript(path string, open fscript.Opener, w *world.World, host *un
 	// belong to) supplies its own population, so only the places are seeded.
 	if step := w.Step; step != nil && strings.EqualFold(strings.SplitN(resources.ScriptBaseName(path), "_", 2)[0], resources.ScriptBaseName(step.ScriptFileName)) {
 		// 0x41C810 copies the profile's gold (P+0x38, 100 in a new game) into
-		// B+0x734 and list A (P+0x28, 0x4728F0) into B+0x71C before the main
-		// script runs (carry_over.go; list B goes to the save session).
+		// B+0x734, list A (P+0x28, 0x4728F0) into B+0x71C and list B (P+0x30,
+		// 0x472C40) into B+0x728 before the main script runs (carry_over.go).
 		prof := host.Carry.profile()
 		m.State().Gold = int(prof.Gold)
 		host.UniqueGot = append([]uint16(nil), prof.ListA...)
+		host.ArmoryGot = append([]uint16(nil), prof.ListB...)
 		host.SeedMission(w)
 	} else {
 		host.seedPlaces(w)

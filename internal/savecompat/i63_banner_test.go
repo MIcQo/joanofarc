@@ -56,3 +56,28 @@ func TestObjectiveKey(t *testing.T) {
 		t.Fatalf("shown: state %d stamp %d", o.State, o.Stamp)
 	}
 }
+
+// TestObjectiveEnableKeepsPin: the enable insert 0x707400 restarts only a
+// hidden or fading-out banner; a pinned shown banner keeps its state, stamp
+// and pin, and a fading-out one returns to fade-in at the same alpha.
+func TestObjectiveEnableKeepsPin(t *testing.T) {
+	var o ObjectiveList
+	o.Add(1)
+	o.Add(2)
+	o.Key(1000) // pinned fade-in
+	o.SetEnabled(3, true, 5, 4000)
+	if o.State != BannerShown || o.Pinned != 1 || o.Stamp != 1000 || o.Recno[0] != 3 {
+		t.Fatalf("shown pinned: %+v", o)
+	}
+	o.Key(5000) // shown -> fade-out, stamp 5000
+	// age 1500: stamp = 6500 - (255 - 1500/3000*255)*2000/255 = 5500
+	o.SetEnabled(4, true, 5, 6500)
+	if o.State != BannerFadeIn || o.Pinned != 0 || o.Visible != 1 || o.Stamp != 5500 {
+		t.Fatalf("fade-out: state %d pin %d stamp %d", o.State, o.Pinned, o.Stamp)
+	}
+	var h ObjectiveList
+	h.SetEnabled(1, true, 5, 700)
+	if h.State != BannerFadeIn || h.Visible != 1 || h.Stamp != 700 || h.Pinned != 0 {
+		t.Fatalf("hidden: %+v", h)
+	}
+}

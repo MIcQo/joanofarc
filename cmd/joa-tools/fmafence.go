@@ -5,6 +5,10 @@
 // Go spec forbids fusing across an explicit conversion). This tool
 // type-checks the given packages and reports every float32 addition or
 // subtraction (also += and -=) with an unconverted float32 product operand.
+// The Go spec allows fusing across statements, so a function-local float32
+// variable that is assigned an unconverted product (t := a*b) counts as a
+// product operand wherever it is added or subtracted later (t + c, x -= t,
+// t += c); -fix fences the product at the assignment (t := float32(a*b)).
 //
 // usage: joa-tools fmafence [-fix] ./internal/gameplay/... ./internal/physics/...
 //
@@ -92,7 +96,7 @@ func checkDir(fset *token.FileSet, imp types.Importer, dir string, edits map[str
 		for _, f := range p.Files {
 			files = append(files, f)
 		}
-		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}}
+		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
 		var typeErrs []error
 		conf := types.Config{Importer: imp, Error: func(err error) { typeErrs = append(typeErrs, err) }}
 		conf.Check(dir, fset, files, info)
@@ -135,15 +139,58 @@ type edit struct {
 	text string
 }
 
-// fence queues the conversion of product e.
+// fence queues the conversion of product e; a product already queued (a
+// local fenced for several uses) is not queued twice.
 func fence(fset *token.FileSet, e ast.Expr, edits map[string][]edit) {
 	p := fset.Position(e.Pos())
+	for _, q := range edits[p.Filename] {
+		if q.off == p.Offset && (q.text == "float32" || q.text == "float32(") {
+			return
+		}
+	}
 	if _, ok := e.(*ast.ParenExpr); ok {
 		edits[p.Filename] = append(edits[p.Filename], edit{p.Offset, "float32"})
 		return
 	}
 	end := fset.Position(e.End())
 	edits[p.Filename] = append(edits[p.Filename], edit{p.Offset, "float32("}, edit{end.Offset, ")"})
+}
+
+// productLocals maps every function-local float32 variable of f that is
+// assigned an unconverted float32 product (x := a*b, x = a*b, var x = a*b)
+// to those product expressions.
+func productLocals(info *types.Info, f *ast.File) map[types.Object][]ast.Expr {
+	out := map[types.Object][]ast.Expr{}
+	note := func(id *ast.Ident, rhs ast.Expr) {
+		if id == nil || id.Name == "_" || !product(info, rhs) {
+			return
+		}
+		obj := info.ObjectOf(id)
+		v, ok := obj.(*types.Var)
+		if !ok || v.IsField() || v.Parent() == nil || v.Parent() == v.Pkg().Scope() {
+			return
+		}
+		out[obj] = append(out[obj], rhs)
+	}
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			if (x.Tok == token.DEFINE || x.Tok == token.ASSIGN) && len(x.Lhs) == len(x.Rhs) {
+				for i, l := range x.Lhs {
+					id, _ := l.(*ast.Ident)
+					note(id, x.Rhs[i])
+				}
+			}
+		case *ast.ValueSpec:
+			if len(x.Names) == len(x.Values) {
+				for i, id := range x.Names {
+					note(id, x.Values[i])
+				}
+			}
+		}
+		return true
+	})
+	return out
 }
 
 // applyEdits rewrites the files, last offset first, then gofmts them.
@@ -169,10 +216,30 @@ func applyEdits(edits map[string][]edit) error {
 
 func unfenced(fset *token.FileSet, info *types.Info, f *ast.File, edits map[string][]edit) []string {
 	var out []string
+	locals := productLocals(info, f)
+	// held returns the products stored in e when e (parentheses stripped)
+	// is a product-holding local.
+	held := func(e ast.Expr) []ast.Expr {
+		for {
+			p, ok := e.(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			e = p.X
+		}
+		id, ok := e.(*ast.Ident)
+		if !ok || !isFloat32(info, id) {
+			return nil
+		}
+		return locals[info.ObjectOf(id)]
+	}
 	report := func(n ast.Node, ops ...ast.Expr) {
 		for _, o := range ops {
 			if product(info, o) {
 				fence(fset, o, edits)
+			}
+			for _, h := range held(o) {
+				fence(fset, h, edits)
 			}
 		}
 		p := fset.Position(n.Pos())
@@ -184,17 +251,18 @@ func unfenced(fset *token.FileSet, info *types.Info, f *ast.File, edits map[stri
 		}
 		out = append(out, fmt.Sprintf("%s:%d:%d: unfenced float32 multiply-add", rel, p.Line, p.Column))
 	}
+	mulOperand := func(e ast.Expr) bool { return product(info, e) || len(held(e)) > 0 }
 	ast.Inspect(f, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.BinaryExpr:
 			if (x.Op == token.ADD || x.Op == token.SUB) && isFloat32(info, x) &&
-				(product(info, x.X) || product(info, x.Y)) {
+				(mulOperand(x.X) || mulOperand(x.Y)) {
 				report(x, x.X, x.Y)
 			}
 		case *ast.AssignStmt:
 			if (x.Tok == token.ADD_ASSIGN || x.Tok == token.SUB_ASSIGN) && len(x.Rhs) == 1 &&
-				isFloat32(info, x.Lhs[0]) && product(info, x.Rhs[0]) {
-				report(x, x.Rhs[0])
+				isFloat32(info, x.Lhs[0]) && (mulOperand(x.Rhs[0]) || len(held(x.Lhs[0])) > 0) {
+				report(x, x.Lhs[0], x.Rhs[0])
 			}
 		}
 		return true

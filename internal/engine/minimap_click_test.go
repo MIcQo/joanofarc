@@ -78,7 +78,13 @@ func TestRTSMinimapClickLive(t *testing.T) {
 		t.Fatal("ctrl minimap order")
 	}
 
-	// Left click: camera jump at zoom 0; selection kept.
+	// Left click: camera jump at zoom 0; selection kept. The live probe
+	// 0x453930 (rtsProbe, installed by startPlay) is checked in
+	// TestRTSProbeLive; here every pose is accepted.
+	if ps.cam.Valid == nil {
+		t.Fatal("startPlay installs the 0x453930 probe")
+	}
+	ps.cam.Valid = nil
 	wx, wy, _, _ := h.minimapClickCanvas(ps, 923, 120)
 	f = input.Frame{CursorX: 923, CursorY: 120, Click: true}
 	ps.rtsMinimap(&f, &pick)

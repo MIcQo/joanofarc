@@ -121,3 +121,21 @@ func TestNeighbourBlitTable(t *testing.T) {
 		t.Fatal("right gate by last sprite width")
 	}
 }
+
+func TestViewWindowHolds(t *testing.T) {
+	v := View{X0: 100, YTop: 500, Ex: 400, Ey: 400}
+	if lx, ly := v.Local(150.4, 449.6); lx != 50 || ly != 50 {
+		t.Fatalf("local %v %v", lx, ly)
+	}
+	cases := []struct {
+		x, y float32
+		want bool
+	}{
+		{100, 500, true}, {500, 100, true}, {99, 300, false}, {501, 300, false}, {300, 501, false}, {300, 99, false},
+	}
+	for _, c := range cases {
+		if got := v.WindowHolds(c.x, c.y, 400, 400); got != c.want {
+			t.Errorf("(%v, %v): %v, want %v", c.x, c.y, got, c.want)
+		}
+	}
+}

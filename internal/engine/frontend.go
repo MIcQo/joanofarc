@@ -565,6 +565,7 @@ func (mm *menuMode) Input(in platform.InputSnapshot) {
 	case ui.PageOptions:
 		id := hit(ui.OptionButtons(a, mm.opt))
 		mm.opt.Hover = id
+		mm.opt.CursorY, mm.opt.HasCursor = y, ok // label highlight band (+0x8B)
 		prev, closed := mm.opt.Page, false
 		if ui.OptionCapture(mm.opt, e.remapInput(in)) {
 			// 0x745B10 with +0x114 >= 0: the frame belongs to the remap capture

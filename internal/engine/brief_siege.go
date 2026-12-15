@@ -125,20 +125,8 @@ func (h *hudRuntime) siegePreviewOf(sc *missionScript, row int) *siegePreview {
 		return nil
 	}
 	p := &siegePreview{ua: ua, anim: animation.NewAnimator(ua.char.Rig)}
-	if ua.char.Actions != nil {
-		acts := ua.char.Actions.Actions
-		for i := len(acts) - 1; i >= 0; i-- {
-			r := acts[i].Row
-			if r.Position == "JUMP" || r.Movement != "IDLE" {
-				continue
-			}
-			if lib := acts[i].Library; lib != nil {
-				if clip, ok := lib.Clip("F_IDLE"); ok {
-					p.anim.Play(lib, clip, animation.PlayOptions{Loop: true, BlendMs: 500})
-				}
-			}
-			break
-		}
+	if lib, clip, ok := idleClip(ua); ok {
+		p.anim.Play(lib, clip, animation.PlayOptions{Loop: true, BlendMs: 500})
 	}
 	box := func(k string) float32 { return float32(unitRawInt(mustType(sc, row), k)) }
 	c := siegeCam[row]
@@ -151,6 +139,31 @@ func (h *hudRuntime) siegePreviewOf(sc *missionScript, row int) *siegePreview {
 		Distance: c.dist,
 	}
 	return p
+}
+
+// idleClip is the menu preview's clip choice (0x73A320 and 0x729120): the
+// F_IDLE of the library of the last action row whose POSITION is not JUMP
+// and MOVEMENT is IDLE (0x4157C0 / 0x415820 ids 0 and 1, walked from the
+// end); false when that library has no F_IDLE (0x5B4A60 finds no clip) or no
+// row matches.
+func idleClip(ua *unitAssets) (*animation.Library, animation.Clip, bool) {
+	if ua == nil || ua.char == nil || ua.char.Actions == nil {
+		return nil, animation.Clip{}, false
+	}
+	acts := ua.char.Actions.Actions
+	for i := len(acts) - 1; i >= 0; i-- {
+		r := acts[i].Row
+		if r.Position == "JUMP" || r.Movement != "IDLE" {
+			continue
+		}
+		if lib := acts[i].Library; lib != nil {
+			if clip, ok := lib.Clip("F_IDLE"); ok {
+				return lib, clip, true
+			}
+		}
+		break
+	}
+	return nil, animation.Clip{}, false
 }
 
 // mustType is the unit type of a siege row (zero value when missing).

@@ -75,11 +75,3 @@ func (p *Pages) Press(req Page) PageResult {
 // Close forces the dispatcher closed (the page closed itself, e.g. Esc or a
 // BACK button).
 func (p *Pages) Close() { p.Current, p.FromMenu = PageNone, false }
-
-// Pause is the single-slot world pause of every modal [C, g8 Q4.8]: opening
-// stores the speed truncated to an int and sets it to 0; closing restores it.
-// There is no stack: any close resumes.
-type Pause struct {
-	paused bool
-	saved  int
-}

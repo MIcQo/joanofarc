@@ -181,7 +181,9 @@ func stageObjectItems(vf *vfs.FS, w *world.World) (out []stageObjectItem, skippe
 				if len(ty.Proto.Levels) > 0 {
 					spec.Margin0 = int32(ty.Proto.Levels[0].Margin)
 				}
-				for i, r := range std.ItemType {
+			}
+			if class == savecompat.ItemClassWall || class == savecompat.ItemClassLadder {
+				for i, r := range std.ItemType { // type +2: the STD.SET ITEMTYPE index
 					if strings.EqualFold(r.Type, ty.Proto.ItemType) || strings.EqualFold(r.Type, ty.ItemType) {
 						spec.ItemTypeIdx = uint16(i + 1)
 						break

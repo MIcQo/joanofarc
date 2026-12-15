@@ -110,6 +110,9 @@ func (h *hudRuntime) saveSess(sc *missionScript, ps *playSession) *saveSession {
 	if err != nil {
 		return nil
 	}
+	if e := h.e; e != nil {
+		s.held = func() int16 { return e.heldSpeed } // sys+0x48 (DAT_00A500D0)
+	}
 	if ps != nil && ps.pv != nil {
 		s.minute = func() float32 { return ps.pv.minute }
 		s.setMinute = func(m float32) { ps.pv.setDayMinute(sc.State(), m) } // daytime.go: snap the light stage
@@ -380,6 +383,8 @@ func (h *hudRuntime) update(realDtMs int64, sc *missionScript) {
 	h.quickAdvance(realDtMs, sc) // 0x6E3A90, also while paused
 	h.levelArrowExpire(sc)       // 0x52C490: LEVELARR ms after the level-up
 	h.siegeAdvance(realDtMs)     // 0x721270 -> 0x73B040
+	h.cmdrAdvance(realDtMs)      // page 4 preview clip
+	h.townAdvance(realDtMs)      // 0x721270 -> 0x738340
 	h.briefTextAdvance(realDtMs) // 0x724210: page 1 arrow hold repeat
 	h.econAdvance(realDtMs)      // facility / armory slides run on the real clock (the world is paused)
 	h.critFire(h.ps)

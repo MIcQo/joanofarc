@@ -7,7 +7,7 @@ import (
 
 // Message log (M, message_log ctor 0x6E0E40, draw 0x6E1130/0x6E22E0) [C:
 // docs/ghidra/i2-map-rts-ui.md sec 3.3]: a two-page book of up to 4 entries per
-// page, grouped by mission. Opening it pauses the world (ui.Pause).
+// page, grouped by mission. Opening it pauses the world (Engine.SetPaused).
 
 // Tables used by the book.
 const (

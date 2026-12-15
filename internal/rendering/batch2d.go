@@ -72,6 +72,10 @@ type Batch2D struct {
 	indices []uint32
 	runs    []quadRun
 	vbytes  []byte // reused vertex upload buffer (the device copies it)
+	// under is the index count queued before MarkUnderlay (-1: no mark);
+	// underDone is set once FlushUnderlay drew those quads.
+	under     int
+	underDone bool
 }
 
 // NewBatch2D constructs a Batch2D with its own dynamic GPU mesh and 1x1 white texture.
@@ -79,6 +83,7 @@ func NewBatch2D(dev platform.RenderDevice) *Batch2D {
 	return &Batch2D{
 		whiteTex: CreateSolidTexture(dev, 255, 255, 255, 255),
 		mesh:     dev.CreateMesh(nil, ui2DVertexLayout, nil, true),
+		under:    -1,
 	}
 }
 
@@ -87,6 +92,28 @@ func (b *Batch2D) Reset() {
 	b.verts = b.verts[:0]
 	b.indices = b.indices[:0]
 	b.runs = b.runs[:0]
+	b.under, b.underDone = -1, false
+}
+
+// MarkUnderlay ends the 2-D underlay of the frame: the quads queued so far
+// are the first 2-D pass, which the scene draws ahead of its sub views (the
+// menus that render a camera between two 2-D passes, as the commanders page
+// renders camera +0x155 between 0x725870 and 0x727740). Later quads start a
+// new run and draw over the sub views.
+func (b *Batch2D) MarkUnderlay() { b.under = len(b.indices) }
+
+// HasUnderlay reports a MarkUnderlay this frame.
+func (b *Batch2D) HasUnderlay() bool { return b.under >= 0 }
+
+// FlushUnderlay draws the quads queued before MarkUnderlay; the next Flush
+// draws only the rest.
+func (b *Batch2D) FlushUnderlay(state *StateCache, shaders *ShaderCache, winW, winH int, widescreen bool) (int, error) {
+	if b.under < 0 || b.underDone {
+		return 0, nil
+	}
+	n, err := b.flushRuns(state, shaders, winW, winH, widescreen, 0, b.under)
+	b.underDone = true
+	return n, err
 }
 
 // DrawQuad queues a textured or solid rectangle in virtual 1024x768 pixel space
@@ -108,7 +135,7 @@ func (b *Batch2D) DrawQuad(x, y, w, h, u0, v0, u1, v1 float32, color [4]float32,
 	)
 	b.indices = append(b.indices, baseV, baseV+1, baseV+2, baseV, baseV+2, baseV+3)
 
-	if n := len(b.runs); n > 0 && b.runs[n-1].tex == tex {
+	if n := len(b.runs); n > 0 && b.runs[n-1].tex == tex && firstIdx != b.under {
 		b.runs[n-1].indexCount += 6
 	} else {
 		b.runs = append(b.runs, quadRun{
@@ -152,7 +179,7 @@ func (b *Batch2D) DrawQuadRot(x, y, w, h, u0, v0, u1, v1 float32, rot90 int, col
 		x, y+h, d[3][0], d[3][1], color[0], color[1], color[2], color[3],
 	)
 	b.indices = append(b.indices, baseV, baseV+1, baseV+2, baseV, baseV+2, baseV+3)
-	if n := len(b.runs); n > 0 && b.runs[n-1].tex == tex {
+	if n := len(b.runs); n > 0 && b.runs[n-1].tex == tex && firstIdx != b.under {
 		b.runs[n-1].indexCount += 6
 	} else {
 		b.runs = append(b.runs, quadRun{tex: tex, firstIndex: firstIdx, indexCount: 6})
@@ -171,7 +198,20 @@ func (b *Batch2D) QuadCount() int {
 
 // Flush uploads queued quads and draws them into the virtual 1024x768 viewport.
 func (b *Batch2D) Flush(state *StateCache, shaders *ShaderCache, winW, winH int, widescreen bool) (int, error) {
-	if len(b.indices) == 0 {
+	from := 0
+	if b.underDone {
+		from = b.under
+	}
+	n, err := b.flushRuns(state, shaders, winW, winH, widescreen, from, len(b.indices))
+	if err == nil {
+		b.Reset()
+	}
+	return n, err
+}
+
+// flushRuns uploads the queue and draws the runs that start in [from, to).
+func (b *Batch2D) flushRuns(state *StateCache, shaders *ShaderCache, winW, winH int, widescreen bool, from, to int) (int, error) {
+	if len(b.indices) == 0 || from >= to {
 		return 0, nil
 	}
 	prog, err := shaders.Get(ShaderKey{Kind: ShaderUI2D})
@@ -194,11 +234,13 @@ func (b *Batch2D) Flush(state *StateCache, shaders *ShaderCache, winW, winH int,
 	dev.UpdateMesh(b.mesh, b.vbytes, b.indices)
 	draws := 0
 	for _, run := range b.runs {
+		if run.firstIndex < from || run.firstIndex >= to {
+			continue
+		}
 		state.BindTexture(0, run.tex)
 		dev.DrawMeshRange(b.mesh, run.firstIndex, run.indexCount)
 		draws++
 	}
-	b.Reset()
 	return draws, nil
 }
 

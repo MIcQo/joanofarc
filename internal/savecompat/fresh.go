@@ -108,7 +108,20 @@ func (o *ObjectiveList) SetEnabled(recno int, on bool, textLen int, clockMs uint
 	}
 	o.Recno[0], o.TextLen[0], o.Kind[0], o.Time[0] = int32(recno), int16(textLen), NoteNormal, clockMs
 	o.Count++
-	o.Visible, o.Pinned, o.State, o.Stamp = 1, 0, BannerFadeIn, int32(clockMs)
+	// 0x707400 tail (dis 0x707570..0x70760F): a hidden banner fades in
+	// (state 1, visible, stamp now, unpinned); a fading-out one returns to
+	// state 1 keeping its alpha (stamp = ftol(now - (255 - age/3000*255) *
+	// 2000/255), visible, unpinned); states 1 and 3 keep state, stamp and pin.
+	o.Settle(clockMs)
+	switch o.State {
+	case BannerHidden:
+		o.Visible, o.Pinned, o.State, o.Stamp = 1, 0, BannerFadeIn, int32(clockMs)
+	case BannerFadeOut:
+		// x87 extended precision on fild'ed int64 values (float64 here).
+		age := float64(int64(clockMs) - int64(o.Stamp))
+		o.Stamp = int32(float64(clockMs) - (255-age/3000*255)*2000/255)
+		o.Visible, o.Pinned, o.State = 1, 0, BannerFadeIn
+	}
 }
 
 // Notify is the finish notification of set_end_condition_finish (0x707960

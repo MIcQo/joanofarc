@@ -65,6 +65,16 @@ type AM1 struct {
 	Trailing int
 }
 
+// ModelSphere is the bounding sphere a loaded skinned model carries in
+// model +0x34..+0x40 [C: dq / dis 0x5C0EF0, 0x5DA280, 0x5DC420, 0x5C53B0]:
+// the model loader 0x5C0EF0 runs the geometry sphere 0x5C51B0 only for a
+// rigid model; for a skinned one it copies (0x5C53B0) the skeleton object's
+// sphere +0x10..+0x1C, which the version 500 reader 0x5DC420 fills from the
+// file header with the radius halved (fdivs 2.0). The vertices are not read.
+func (m *AM1) ModelSphere() (centre [3]float32, radius float32) {
+	return [3]float32{m.Sphere[0], m.Sphere[1], m.Sphere[2]}, m.Sphere[3] / 2
+}
+
 // MaxInfluences returns the largest influence count of any vertex.
 func (m *AM1) MaxInfluences() int {
 	n := 0

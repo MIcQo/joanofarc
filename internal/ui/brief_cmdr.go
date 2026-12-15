@@ -44,8 +44,11 @@ type CmdrTroop struct {
 // Commander is one unit of the scenario general list that passed the filter
 // of 0x728390 (valid, +0x30 == 0, one of the three nations), in list order.
 type Commander struct {
-	Name string // +0x3D
-	Side CmdrSide
+	// Recno is the unit id the row keeps in +0x127 (the preview of
+	// 0x729200 is built from it).
+	Recno int32
+	Name  string // +0x3D
+	Side  CmdrSide
 	// HasTeam is the team object +0x33; TeamCount its signed count byte +2
 	// and Troops the members 0x725870 draws (valid, not the commander), in
 	// member order.
@@ -184,6 +187,15 @@ func (m *CommandersModel) selected() *Commander {
 		return nil
 	}
 	return &m.List[r.unit]
+}
+
+// SelectedRecno is the unit id +0x127[+0x14F] of the selected row; false
+// without a selection.
+func (m *CommandersModel) SelectedRecno() (int32, bool) {
+	if c := m.selected(); c != nil {
+		return c.Recno, true
+	}
+	return 0, false
 }
 
 // cmdrTroopArt is the type chain of 0x725870 (case-insensitive 0x7C07B0 on

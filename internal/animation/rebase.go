@@ -94,7 +94,7 @@ func quatFromD3D(m *d3dMat) [4]float32 {
 // d3dFromQuat is D3DXMatrixRotationQuaternion (0x767101).
 func d3dFromQuat(q [4]float32) d3dMat {
 	x2, y2, z2 := q[0]*2, q[1]*2, q[2]*2
-	wx := x2 * q[3]
+	wx := float32(x2 * q[3])
 	var m d3dMat
 	m[0][0] = (1 - float32(y2*q[1])) - float32(z2*q[2])
 	m[0][1] = float32(y2*q[0]) + float32(z2*q[3])

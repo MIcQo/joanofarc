@@ -6,9 +6,11 @@ import (
 
 	"github.com/go-gl/mathgl/mgl32"
 
+	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/physics"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
+	"joanofarc/internal/resources/vfs"
 )
 
 // i70 residue on mission 1: item lights join the global point lights with
@@ -136,5 +138,58 @@ func TestSunSightRadiusGate(t *testing.T) {
 	cw.meshes[0].ar = 250
 	if !cw.segmentBlocked(a, b) {
 		t.Fatal("radius 250 actor does not hide the sun")
+	}
+}
+
+// 0x4D30F0 / 0x5D4A80: the pick reports the last triangle hit in index
+// order; a rigid actor does not block when that triangle's material has RS
+// mode 1.
+func TestSunSightRSMode1(t *testing.T) {
+	opaque := boomTri{a: [3]float32{-10, -10, 50}, e1: [3]float32{40, 0, 0}, e2: [3]float32{0, 40, 0}, n: [3]float32{0, 0, 1}}
+	blend := opaque
+	blend.a[2], blend.rs1 = 70, true
+	ps := &playSession{mp: &missionPreview{}}
+	cw := &cameraWorld{ps: ps, meshes: []boomMesh{{c: [3]float32{0, 0, 60}, r: 40, tris: []boomTri{opaque, blend}, ar: 250}}}
+	a, b := [3]float32{0, 0, 0}, [3]float32{0, 0, 100}
+	if cw.segmentBlocked(a, b) {
+		t.Fatal("last hit RS 1: the sun stays visible")
+	}
+	cw.meshes[0].tris = []boomTri{blend, opaque}
+	if !cw.segmentBlocked(a, b) {
+		t.Fatal("last hit opaque: blocked")
+	}
+	cw.meshes[0].tris = []boomTri{blend}
+	if cw.segmentBlocked(a, b) {
+		t.Fatal("only an RS 1 hit: visible")
+	}
+}
+
+// 0x4D30F0 skinned branch: a structure with an .AM1 model blocks by its
+// collision shape once its world radius exceeds 200 and the segment meets
+// its sphere; kind 0 (no shape, disabled collision) always blocks.
+func TestSunSightSkinnedShape(t *testing.T) {
+	proto := structure.NewProto(resources.ObjectType{}, 0)
+	proto.Dir, proto.Model = "item/x", "tower.am1"
+	s := structure.New(5, proto, [3]float32{0, 0, 0}, 0, 0)
+	s.HitShape = physics.Shape{Kind: physics.ShapeSphere, Center: [3]float32{0, 0, 50}, Radius: 20}
+	set := structure.NewSet()
+	set.Add(s)
+	ps := &playSession{mp: &missionPreview{}, cb: &combatSim{structs: set}}
+	ps.cb.ps = ps
+	cw := &cameraWorld{ps: ps, e: &Engine{FS: &vfs.FS{}}, am1Spheres: map[string][4]float32{"item/x/tower.am1": {0, 0, 50, 250}}}
+	through := func(x float32) bool { return cw.segmentBlocked([3]float32{x, 0, 0}, [3]float32{x, 0, 100}) }
+	if !through(0) {
+		t.Fatal("segment through the shape sphere: blocked")
+	}
+	if through(100) {
+		t.Fatal("segment inside the model sphere but off the shape: visible")
+	}
+	s.HitShape.Kind = physics.ShapeNone
+	if !through(100) {
+		t.Fatal("kind 0 blocks")
+	}
+	cw.am1Spheres["item/x/tower.am1"] = [4]float32{0, 0, 50, 150}
+	if through(0) {
+		t.Fatal("radius 150: not picked")
 	}
 }

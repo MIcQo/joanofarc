@@ -190,6 +190,12 @@ type OptionsModel struct {
 	Store   OptionsStore
 	Hover   string
 	Pressed bool
+	// CursorY is the canvas cursor y and HasCursor whether it is known: a
+	// row label is highlighted (+0x8B, set by the page updates 0x7413E0 /
+	// 0x742C80 / 0x745B10 / 0x74A700) while the cursor lies in the band
+	// (0, y1)-(1024, y2) of its control widget, both ends inclusive.
+	CursorY   float32
+	HasCursor bool
 
 	// Widgets is the state the option menu's widget objects keep between
 	// openings: they are built once by the ctor 0x73BA80, whose only caller
@@ -307,6 +313,36 @@ func OptionHold(m *OptionsModel, id string, x float32, down bool, dtMs int) {
 		m.Store.Set(r.Key, r.Value(next))
 	}
 	st.carry -= iv
+}
+
+// Row label widget 0x73E990 [C: dq 0x73E990; rect from 0x748B10 /
+// 0x74BC50: (-612, y)-(-100, y+56) sliding to x1 = -100, so x2 = 412]:
+// S_OT (MENU_B) at the rect origin, the text right aligned at (x2 - 40,
+// y1 + 8); while highlighted (+0x8B) two DIAMOND (MENU_B) at (x2 - 35,
+// y1 + 14) and (x2 - textW - 67, y1 + 14), textW the label's width in the
+// label font.
+const (
+	optLabelX1      = -100
+	optLabelX2      = optLabelRight + 40
+	optLabelTextDY  = 8
+	optDiamondDY    = 14
+	optDiamondRight = 35
+	optDiamondLeft  = 67
+)
+
+// optLabel queues one row label of 0x73E990 at rect y.
+func optLabel(out *DrawList, a Assets, text string, y int, lit bool) {
+	out.Sprite(1, tblMenuBtn, "S_OT", optLabelX1, y)
+	out.Num(1, FontScreenBody, text, optLabelRight, y+optLabelTextDY, White)
+	if !lit {
+		return
+	}
+	w := 0
+	if f, err := a.Font(FontScreenBody); err == nil && f != nil {
+		w = MeasureText(f, text)
+	}
+	out.Sprite(1, tblMenuBtn, "DIAMOND", optLabelX2-optDiamondRight, y+optDiamondDY)
+	out.Sprite(1, tblMenuBtn, "DIAMOND", optLabelX2-w-optDiamondLeft, y+optDiamondDY)
 }
 
 // OptionButtons returns the hit rectangles in draw order. Slider rows are one
@@ -476,9 +512,9 @@ func BuildOptions(a Assets, l Layout, m *OptionsModel) *DrawList {
 	rowFont := FontScreenBody
 	for i, r := range OptionRows(m.Page) {
 		y := optRowY0 + optRowPitch*i + sh
-		out.Num(1, rowFont, a.String("OPTMENU", r.Label), optLabelRight, y, White)
 		cur := r.Selection(m.Store.Get(r.Key))
 		cx, cy := optCtlX, y+optCtlDY
+		optLabel(out, a, a.String("OPTMENU", r.Label), y, m.HasCursor && m.CursorY >= float32(cy) && m.CursorY <= float32(cy+optCtlH))
 		lb, rb := optChoice+strconv.Itoa(i)+"_l", optChoice+strconv.Itoa(i)+"_r"
 		over := hover == optSlide+strconv.Itoa(i) || hover == lb || hover == rb
 		bar := "PAGE_OT"

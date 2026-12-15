@@ -661,6 +661,7 @@ uniform vec3 uFogColor;
 uniform vec4 uFogParams;
 uniform vec4 uMatDiffuse;
 uniform vec4 uTexMat;
+uniform vec4 uTFactor;
 
 out vec4 FragColor;
 `)
@@ -682,8 +683,22 @@ void main() {
 	}
 	fb.WriteString(`
     vec4 base = texture(uTex0, flowUV + bumpOffset);
-    vec3 rgb = base.rgb * uMatDiffuse.rgb * (uAmbientColor + uSunColor * 0.65);
 `)
+	// A texture-effect water material (combine 0x01000000 | effect id,
+	// 0x4F5210) runs stage 0 with the texteff.res colour / alpha operations
+	// and TEXTUREFACTOR (0x5FA360), as the standard planes do; the env-map
+	// or reflection stages blend over that result.
+	if rgbX, alphaX, ok := glslTexEffStage(key.TexOps); ok {
+		fb.WriteString(`    vec4 tex = base;
+    vec4 diff4 = vec4(uMatDiffuse.rgb * (uAmbientColor + uSunColor * 0.65), uMatDiffuse.a);
+    vec3 rgb = ` + rgbX + `;
+    float alpha = ` + alphaX + `;
+`)
+	} else {
+		fb.WriteString(`    vec3 rgb = base.rgb * uMatDiffuse.rgb * (uAmbientColor + uSunColor * 0.65);
+    float alpha = clamp(uMatDiffuse.a, 0.55, 0.92);
+`)
+	}
 	switch key.WaterLevel {
 	case 1:
 		fb.WriteString(`
@@ -705,7 +720,7 @@ void main() {
     float eyeDist = length(vWorldPos - uEyePos);
     float fog = calcFogFactor(vWorldPos, eyeDist);
     rgb = mix(uFogColor, rgb, fog);
-    FragColor = vec4(rgb, clamp(uMatDiffuse.a, 0.55, 0.92));
+    FragColor = vec4(rgb, alpha);
 }
 `)
 	return vert, fb.String()

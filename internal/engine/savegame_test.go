@@ -715,3 +715,59 @@ func settledItemSection(t *testing.T, items *savecompat.ItemArraySnapshot) []byt
 	}
 	return raw
 }
+
+// TestSaveArmoryListAndHeldSpeed: list B (B+0x728, the armory registry
+// 0x472A90 / 0x4729C0) and the held speed sys+0x48 (DAT_00A500D0) are
+// written from live state and list B comes back on a load.
+func TestSaveArmoryListAndHeldSpeed(t *testing.T) {
+	fsys, _ := saveTestFS(t)
+	s := bringUp(t, fsys, 1)
+	dir := t.TempDir()
+	b := newSaveDirBackend(dir)
+	b.host = s
+	s.m.ArmoryGot = []uint16{12, 40}
+	s.held = func() int16 { return 2 }
+	if err := b.Save(-1, "armory"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "joan0000.SAV"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf, err := savecompat.ParseSAV(raw, savecompat.ParseOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := savecompat.ViewFromSys(sf.Sections[1].FixedRecs); v.SavedSpeed != 2 {
+		t.Fatalf("sys+0x48 = %d, want the held speed 2", v.SavedSpeed)
+	}
+	if bv := savecompat.ViewFromBattle(sf.Sections[3].Battle); !reflect.DeepEqual(bv.ListB, []uint16{12, 40}) {
+		t.Fatalf("list B %v", bv.ListB)
+	}
+	s.m.ArmoryGot = nil
+	if err := b.Load(0); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(s.m.ArmoryGot, []uint16{12, 40}) || !s.m.armorySeen(40) || s.m.armorySeen(41) {
+		t.Fatalf("list B after load %v", s.m.ArmoryGot)
+	}
+}
+
+// TestHeldSpeedFollowsPause: a pause from a running game stores __ftol of
+// the speed in force (0x42F930 callers), a second pause keeps it.
+func TestHeldSpeedFollowsPause(t *testing.T) {
+	e, _ := newTestEngine(t, DefaultConfig())
+	if e.heldSpeed != 1 {
+		t.Fatalf("initial held speed %d", e.heldSpeed)
+	}
+	e.SetSpeed(2.7)
+	e.SetPaused(true)
+	e.SetSpeed(0)
+	if e.heldSpeed != 2 {
+		t.Fatalf("held speed %d, want ftol(2.7) = 2", e.heldSpeed)
+	}
+	e.SetPaused(false)
+	if e.Clock.TimeScale != 2.7 {
+		t.Fatalf("resume speed %v", e.Clock.TimeScale)
+	}
+}

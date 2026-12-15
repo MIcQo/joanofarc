@@ -17,11 +17,11 @@ import (
 // (strategic command) and 9 (siege weapons: the shell with HELP and the help
 // popup, the six unit rows, the stat panel and the 3-D preview,
 // brief_siege.go) and 3 (townships: the territory list of 0x738920 with its
-// hover panel; the 3-D map behind it and its camera pan 0x738340 belong to
-// the unported map scene) and 4 (commanders: the general list of 0x728390,
-// the selected commander's panel and troops; its 3-D preview is not ported,
-// brief_cmdr.go). Page 1 shows the step's objective file and plays the
-// mission brief voice (0x7246F0, stopped by 0x724BF0 on leaving the page).
+// hover panel, and the map scene through camera +0x109 panned by 0x738340,
+// brief_towns.go) and 4 (commanders: the general list of 0x728390, the
+// selected commander's panel, troops and 3-D preview, brief_cmdr.go). Page 1
+// shows the step's objective file and plays the mission brief voice
+// (0x7246F0, stopped by 0x724BF0 on leaving the page).
 type briefNav struct {
 	page  int // 0 hub, else the page number
 	hub   *ui.BriefHubModel
@@ -33,6 +33,8 @@ type briefNav struct {
 	// cmdrs is page 4's list and panel; cmdrShell its brief shell.
 	cmdrs     *ui.CommandersModel
 	cmdrShell *ui.BriefModel
+	// cmdrView is the selected commander's preview actor (brief_cmdr.go).
+	cmdrView *cmdrPreview
 	// siegeRows and siegeView are page 9's rows / panel model and its
 	// preview actor (brief_siege.go).
 	siegeRows *ui.SiegeModel
@@ -191,6 +193,7 @@ func (h *hudRuntime) openBriefPage(page int, sc *missionScript) bool {
 		n.townShell = &ui.BriefModel{Title: s.brief.Title, Tab: ui.TabBackground, Selected: -1}
 	case 4:
 		n.cmdrs = ui.NewCommanders(h.commanders(sc)) // 0x728A90 -> 0x728390(0)
+		n.cmdrView = nil
 		// Title: OBJMENU 7 (0x71F690 case 4, 0x4DBBB0).
 		n.cmdrShell = &ui.BriefModel{Title: h.assets.String("OBJMENU", 7), Tab: ui.TabBackground, Selected: -1}
 	case 8:
@@ -228,7 +231,9 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 		n.cmdrs.Hover, n.cmdrShell.Hover = id, id
 		back = esc || (click && id == ui.BriefBack)
 		if click {
+			prev := n.cmdrs.Sel
 			ui.CommandersClick(n.cmdrs, id)
+			h.cmdrSync(sc, prev) // 0x729200 on a new row, the actor dropped with the selection
 		}
 	case 0:
 		n.hub.Hover = id
@@ -306,12 +311,18 @@ func (h *hudRuntime) briefDraw() {
 	case 0:
 		h.renderer.Draw(ui.BuildBriefHub(h.assets, ui.Default, n.hub))
 	case 3:
+		if m := s.mapScene; m != nil && len(m.actors) != 0 {
+			h.addSubView(m.townView()) // camera +0x109 (0x720BC0 page 3)
+		}
 		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, n.townShell))
 		h.renderer.Draw(ui.BuildTownships(h.assets, n.towns))
 	case 4:
 		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, n.cmdrShell))
 		h.renderer.Draw(ui.BuildCommanders(h.assets, n.cmdrs))
-		// The camera +0x155 renders here in the original (brief_cmdr.go).
+		if p := n.cmdrView; p != nil { // camera +0x155 between the two 2-D passes
+			h.renderer.MarkUnderlay()
+			h.addSubView(p.subView())
+		}
 		h.renderer.Draw(ui.BuildCommandersFrame(n.cmdrs)) // 0x727740
 	case 8:
 		h.renderer.Draw(ui.BuildStrategic(h.assets, ui.Default, n.strat))
@@ -360,7 +371,8 @@ func (h *hudRuntime) townships(sc *missionScript) []ui.Township {
 		if len(pic) > 8 {
 			pic = pic[:8]
 		}
-		out = append(out, ui.Township{Name: d.Name, Terrain: int(territoryType[strings.ToLower(d.Type)]), Side: side, Pic: h.scrPic(pic)})
+		out = append(out, ui.Township{Name: d.Name, Terrain: int(territoryType[strings.ToLower(d.Type)]), Side: side, Pic: h.scrPic(pic),
+			Coord: [2]int32{int32(d.Coordinate[0]), int32(d.Coordinate[1])}})
 	}
 	return out
 }

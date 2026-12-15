@@ -1,22 +1,169 @@
 package engine
 
 import (
+	"github.com/go-gl/mathgl/mgl32"
+
+	"joanofarc/internal/animation"
 	"joanofarc/internal/entities"
+	"joanofarc/internal/rendering"
 	"joanofarc/internal/ui"
 )
 
 // Objective menu page 4, the commanders (ui/brief_cmdr.go has the layout):
 // open 0x728A90 -> 0x728390, input 0x7277A0, draw 0x725870 / 0x727740 [C].
 //
-// Not ported: the preview of the selected commander. 0x729200 / 0x729590
-// build an actor +0x159 (the type's level model, its weapon items on their
-// bones, F_IDLE) in the scene +0x151, and 0x4D48F0 renders the camera +0x155
-// (viewport (571,203)-(886,449), 0x613CA0(8.0, 520.0, 520.0)) between the
-// two 2-D passes of the menu: over the BG_F / BG_E / BG_M backdrop that
-// 0x725870 queued and under the IMG_F frame of 0x727740. The port's
-// rendering.Scene draws every SubView before the one 2-D flush (scene.go,
-// "sub_views" then "ui_2d"), so a view queued here would sit under the
-// opaque backdrop; a 2-D flush ahead of the sub views is needed first.
+// The preview of the selected commander: a row click that changes the
+// selection +0x14F runs 0x729200, which rebuilds the actor +0x159 in scene
+// +0x151 (0x729590) and points camera +0x155 at it; a scroll drops the
+// selection and the actor. 0x4D48F0 renders the camera between the two 2-D
+// passes of the menu: over the BG_F / BG_E / BG_M backdrop that 0x725870
+// queued and under the IMG_F frame of 0x727740 (Batch2D.MarkUnderlay).
+
+// Camera +0x155 of the ctor 0x724E00: viewport 0x613BF0(.., 0x23B, 0xCB,
+// 0x376, 0x1C1), clip 0x613CA0(8.0, 520.0, 520.0); the scene's one light is
+// the type 0 ambient (0x5C58A0(0)) of colour (0xCF, 0xCF, 0xCF), as the
+// siege page's.
+const (
+	cmdrViewX1, cmdrViewY1 = 0x23B, 0xCB
+	cmdrViewX2, cmdrViewY2 = 0x376, 0x1C1
+	cmdrViewNear           = 8.0   // 0x41000000
+	cmdrViewFar            = 520.0 // 0x44020000
+)
+
+// Camera pose of 0x729200 (dis 0x729263-0x7293E4). The pose starts as
+// 0x616D50's default (heading, pitch and roll 0); with a bone 1 the pivot is
+// that bone's world position + (155, 0, -50) (_DAT_009DF180, _DAT_009CFC18),
+// the pitch + 0.3 rad (the double at 0x9DECA0) and the distance 207.5
+// (0x434F8000); without one the pivot is (65, -225, 228) at distance 300.
+const (
+	cmdrYaw        = 2.6179939 // 0x5AC6A0(0x40278D36) on the actor, rad
+	cmdrBoneDX     = 155.0
+	cmdrBoneDZ     = -50.0
+	cmdrBonePitch  = 0.3 // rad
+	cmdrBoneDist   = 207.5
+	cmdrNoBoneX    = 65.0
+	cmdrNoBoneY    = -225.0
+	cmdrNoBoneZ    = 228.0
+	cmdrNoBoneDist = 300.0
+	cmdrCamBone    = 1 // 0x5BA160(1)
+)
+
+// cmdrPreview is actor +0x159 and its hand items +0x161 / +0x165.
+type cmdrPreview struct {
+	rec     int32
+	ua      *unitAssets
+	anim    *animation.Animator
+	weapons []unitWeapon
+	pose    rendering.Pose
+	palette [][16]float32
+}
+
+// cmdrPreviewOf is 0x729200 / 0x729590 for the unit rec: the type's model
+// variant +0x3C5 (type +0x84 / +0x90 [variant]), playing the F_IDLE of its
+// standing idle row looped on the menu clock (0x5ABE30(.., "F_IDLE", .., 1,
+// 1, 500.0), the siege page's row choice), turned by cmdrYaw; with an
+// equipment object of weapon kind 1 (0x4974F0) the items of hand slots 0
+// and 1 (ITEM\<ModelName>, 0x5AF3D0) on their attach bones. The camera is
+// fitted on bone 1 at the clip's first pose.
+func (h *hudRuntime) cmdrPreviewOf(sc *missionScript, rec int32) *cmdrPreview {
+	if h.e == nil || h.e.preview == nil || sc == nil || sc.ents == nil || sc.utypes == nil {
+		return nil
+	}
+	mp := h.e.preview.mission
+	u, ok := sc.ents.Units.Get(rec)
+	if mp == nil || mp.unitLevelAssets == nil || !ok {
+		return nil
+	}
+	ut, ok := sc.utypes.ByID(unitTypeID(u))
+	if !ok {
+		return nil
+	}
+	ua := mp.unitLevelAssets(ut.Def.Code, int(rdI32(u.Raw[:], unitOffModelVariant)))
+	if ua.err != nil || ua.char == nil || ua.mesh == nil {
+		return nil
+	}
+	p := &cmdrPreview{rec: rec, ua: ua, anim: animation.NewAnimator(ua.char.Rig)}
+	if lib, clip, ok := idleClip(ua); ok {
+		p.anim.Play(lib, clip, animation.PlayOptions{Loop: true, BlendMs: 500})
+	}
+	if eq := u.Equipment; eq != nil && weaponKind(eq) == 1 && sc.items != nil && h.e.preview.stage != nil {
+		cache := h.e.weaponsFor(h.e.preview.stage)
+		for slot := eqSlot0; slot <= eqSlot1; slot++ {
+			it, ok := sc.items.ByID(slotType(eq, slot))
+			if !ok {
+				continue
+			}
+			if bone, name, ok := attachedModel(it); ok {
+				if wm := cache.load(name); wm != nil {
+					p.weapons = append(p.weapons, unitWeapon{mesh: wm, bone: bone, slotB: slot == eqSlot1})
+				}
+			}
+		}
+	}
+	p.pose = cmdrCamera(p.anim.Pose())
+	return p
+}
+
+// cmdrCamera is the camera pose of 0x729200 for the actor's bone pose.
+func cmdrCamera(pose []animation.Affine) rendering.Pose {
+	if cmdrCamBone >= len(pose) {
+		return rendering.Pose{PivotX: cmdrNoBoneX, PivotY: cmdrNoBoneY, PivotZ: cmdrNoBoneZ, Distance: cmdrNoBoneDist}
+	}
+	b := pose[cmdrCamBone].Apply([3]float32{})
+	w := mgl32.HomogRotate3DZ(cmdrYaw).Mul4x1(mgl32.Vec4{b[0], b[1], b[2], 1})
+	return rendering.Pose{PivotX: w[0] + cmdrBoneDX, PivotY: w[1], PivotZ: w[2] + cmdrBoneDZ,
+		VDirDeg: mgl32.RadToDeg(cmdrBonePitch), Distance: cmdrBoneDist}
+}
+
+// cmdrSync follows the selection +0x14F after an input of 0x7277A0: none
+// drops the actor, a new row rebuilds it (a click on the selected row keeps
+// it).
+func (h *hudRuntime) cmdrSync(sc *missionScript, prevSel int) {
+	n := &h.sc.nav
+	if n.cmdrs == nil || n.cmdrs.Sel < 0 {
+		n.cmdrView = nil
+		return
+	}
+	if n.cmdrs.Sel == prevSel && n.cmdrView != nil {
+		return
+	}
+	n.cmdrView = nil
+	if rec, ok := n.cmdrs.SelectedRecno(); ok {
+		n.cmdrView = h.cmdrPreviewOf(sc, rec)
+	}
+}
+
+// cmdrAdvance runs the preview clip on the real clock while page 4 shows.
+func (h *hudRuntime) cmdrAdvance(realDtMs int64) {
+	n := &h.sc.nav
+	if h.pages.Current != ui.PageBrief || n.page != 4 || n.cmdrView == nil {
+		return
+	}
+	n.cmdrView.anim.Advance(int(realDtMs))
+}
+
+// subView is camera +0x155's frame: the actor at the origin turned by
+// cmdrYaw with its hand items, lit by the ambient light only.
+func (p *cmdrPreview) subView() rendering.SubView {
+	model := mgl32.HomogRotate3DZ(cmdrYaw)
+	pose := p.anim.Pose()
+	p.palette = animation.Palette(pose, p.palette)
+	v := rendering.SubView{
+		X1: cmdrViewX1, Y1: cmdrViewY1, X2: cmdrViewX2, Y2: cmdrViewY2,
+		Pose: p.pose, Near: cmdrViewNear, Far: cmdrViewFar,
+		Light: rendering.ActiveLightState{
+			AmbientColor: [3]float32{siegeAmbient, siegeAmbient, siegeAmbient},
+			FogStart:     cmdrViewFar, FogEnd: cmdrViewFar,
+		},
+		Planes: p.ua.mesh.Planes("actor", model, p.palette),
+	}
+	for _, w := range p.weapons {
+		if m, ok := animation.Attachment(p.ua.char.Rig, pose, w.bone); ok {
+			v.Planes = w.mesh.appendPlanes(v.Planes, "weapon", model.Mul4(mgl32.Mat4(m.Mat4())))
+		}
+	}
+	return v
+}
 
 // commanderTierMin is the rank gate of 0x728A90 (cmp +0x104, 4; jl): GENERAL
 // and KING.
@@ -83,8 +230,9 @@ func (h *hudRuntime) commanders(sc *missionScript) []ui.Commander {
 			continue
 		}
 		c := ui.Commander{
-			Name: cString(u.Raw[unitOffLongName : unitOffLongName+0x40]),
-			Side: side,
+			Recno: int32(rec),
+			Name:  cString(u.Raw[unitOffLongName : unitOffLongName+0x40]),
+			Side:  side,
 			// 0x5094D0(commander, main character): the main character
 			// exists, has a nation and 0x4B6860 holds.
 			Hostile: hero && heroNation != 0 && sc.Hostile(int(u.NationID), int(heroNation)),
