@@ -382,6 +382,7 @@ func (ps *playSession) heroPlace() (church, city, war bool) {
 		if owner != -1 {
 			city = typ == 3 || typ == 4
 			war = ps.ownerHostile(int16(owner))
+			ps.mm.pings.syncFlag46(side)
 			if st := ps.mm.pings.st; i < len(st) && st[i].Intruded {
 				war = true
 			}

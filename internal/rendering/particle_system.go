@@ -105,13 +105,9 @@ func (s *PSystem) Tick(nowMs uint32, dtMs int, inView bool, g Rand15) bool {
 	}
 	frame := float32(dtMs) / 1000
 	switch {
-	case s.lastMs != 0 && s.quads && !inView:
+	case s.lastMs != 0 && s.quads && !inView && (s.EndMs == 0 || nowMs <= s.EndMs):
 		if uint32(s.ID*100+10000) < nowMs-s.lastMs {
-			dt := frame
-			if s.EndMs < nowMs {
-				dt = float32(nowMs-s.lastMs) / 1000
-			}
-			s.step(dt, nowMs, g)
+			s.step(frame, nowMs, g)
 			s.quads = false // camera 0: no quads built
 			s.lastMs = nowMs
 		}

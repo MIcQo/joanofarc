@@ -73,7 +73,7 @@ func (cb *combatSim) spawnSlot(h *resources.AnimScript, slot int, cu *cunit, att
 	if slot == fxSlotWeapon0 || slot == fxSlotWeapon1 {
 		yaw = 0 // 0x4991E0 passes yaw 0 (push at 0x502314)
 	}
-	f := fx.spawn(name, cb.pos(cu), off, yaw, em.StartTime, em.EndTime, 0)
+	f := fx.spawn(name, cb.pos(cu), off, yaw, em.StartTime, em.EndTime, uint8(em.LockType))
 	if f != nil && slot != fxSlotWeapon0 && slot != fxSlotWeapon1 {
 		// 0x41A2A0 sets the unit's emitter clock +0x3A4 on every 0x41B640
 		// spawn (the terrain gate reads it).

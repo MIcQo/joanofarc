@@ -840,13 +840,20 @@ func (s *Scene) renderSkybox(cam Camera, light ActiveLightState, clip bool, clip
 	if len(s.SkyMeshes) == 0 {
 		return nil
 	}
-	prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderSky, ClipPlane: clip})
+	prog, err := s.Shaders.Get(ShaderKey{Kind: ShaderSky, ClipPlane: clip, Scatter: light.Scatter.Enabled})
 	if err != nil {
 		return err
 	}
 	dev := s.State.Device()
 	eye := cam.EyePosition()
-	vp := cam.ViewProj()
+	// sky01.smo has bounding radius ~4055.8, larger than mission Fog.Far
+	// (1600-2000), so extend the sky projection far plane to at least 8193
+	// (0x613CA0) to prevent the dome from clipping against the fog far plane.
+	skyCam := cam
+	if skyCam.Far < 8193.0 {
+		skyCam.Far = 8193.0
+	}
+	vp := skyCam.ViewProj()
 
 	s.State.SetDepthState(false, false, platform.CompareAlways)
 	s.State.SetBlendState(false, platform.BlendOne, platform.BlendZero)
@@ -855,6 +862,17 @@ func (s *Scene) renderSkybox(cam Camera, light ActiveLightState, clip bool, clip
 	dev.SetUniformMat4(prog, "uViewProj", vp)
 	dev.SetUniformVec4(prog, "uClipPlane", clipPlane)
 	dev.SetUniformVec3(prog, "uSkyTint", light.SkyTint)
+	if light.Scatter.Enabled {
+		sc := light.Scatter
+		dev.SetUniformVec3(prog, "uSunDir", sc.SunDirection)
+		dev.SetUniformVec3(prog, "uBeta1PlusBeta2", sc.Beta1PlusBeta2)
+		dev.SetUniformVec3(prog, "uBetaDash1", sc.BetaDash1)
+		dev.SetUniformVec3(prog, "uBetaDash2", sc.BetaDash2)
+		dev.SetUniformVec3(prog, "uOneOverBeta", sc.OneOverBeta)
+		dev.SetUniformVec3(prog, "uHG", sc.HG)
+		dev.SetUniformVec3(prog, "uScatterTerm", sc.TermMultipliers)
+		dev.SetUniformVec3(prog, "uScatterSunColor", sc.SunColor)
+	}
 	dev.SetUniformInt(prog, "uTex0", 0)
 	dev.SetUniformInt(prog, "uTex1", 1)
 	dev.SetUniformInt(prog, "uTex2", 2)
@@ -910,10 +928,12 @@ func (s *Scene) renderTerrain(vp mgl32.Mat4, eye mgl32.Vec3, light ActiveLightSt
 	if s.Terrain == nil || len(s.Terrain.Batches) == 0 {
 		return nil
 	}
+	// 0x61A8C0 / 0x5D6E20: scatter.nvo is only linked for sky/cloud planes
+	// with flag 0x40; terrain uses standard lighting + linear fog only.
 	key := ShaderKey{
 		Kind:      ShaderTerrain,
 		Fog:       reflFog(clip, s.FogMode),
-		Scatter:   light.Scatter.Enabled,
+		Scatter:   false,
 		ClipPlane: clip,
 	}
 	prog, err := s.Shaders.Get(key)

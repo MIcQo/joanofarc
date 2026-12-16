@@ -778,6 +778,18 @@ func (h *unitsHost) initUnit(u *entities.Unit, code string) {
 	// by 0x525080 through atol (leading blanks, sign, digits; "NONE" -> 0)
 	// [C i68 Q6]. The carry-over restore 0x4C96F0 overrides it later.
 	u.ArmorLevel = int16(atoiC(strings.TrimLeft(r["earmorid"], " \t\r\n")))
+	// 0x4F8550 l.244-250: unit level +0x124 = type +0x199 (unit.res Level);
+	// XP +0x126 = 0 for level < 2, else levelTable.Rec(level-1).Experience.
+	lvl := atoi(r["level"])
+	putU16(u.Raw[:], entities.UnitOffLevel, uint16(int16(lvl)))
+	u.XP = 0
+	if lvl >= 2 {
+		if lt := h.levelTable(); lt != nil {
+			if row, ok := lt.Rec(lvl - 1); ok {
+				u.XP = int32(row.Experience)
+			}
+		}
+	}
 	u.SyncToRaw()
 	// 0x4F8550: +0x15F = type +0x16F, the 1-based item index of EArmorCode
 	// (0x525080 via 0x4A36C0, case-insensitive); 0 when the key is absent or

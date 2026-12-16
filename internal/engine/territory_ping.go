@@ -2,7 +2,9 @@ package engine
 
 import (
 	"encoding/binary"
+	"strconv"
 
+	gscript "joanofarc/internal/gameplay/script"
 	"joanofarc/internal/rules"
 	"joanofarc/internal/savecompat"
 	"joanofarc/internal/ui"
@@ -52,16 +54,33 @@ type territoryPings struct {
 	terr   []pingTerr
 }
 
+func territoryFlag46Key(recno int) string { return "terr:" + strconv.Itoa(recno) + ":flag46" }
+
+// syncFlag46 applies the +0x46 = 0 reset written by set_territory_nation
+// (0x65F850) into side state ("terr:<recno>:flag46") so a territory whose
+// nation changed stops pinging and clears battle-music intrusion immediately.
+func (p *territoryPings) syncFlag46(side *gscript.SideState) {
+	if side == nil {
+		return
+	}
+	for i := range p.st {
+		if v, ok := side.N[territoryFlag46Key(i+1)]; ok && v == 0 {
+			p.st[i].Intruded = false
+		}
+	}
+}
+
 // step is one call of the intrusion half of 0x4E4BB0. relStatus(a, b) is
-// byte +3 of nation a's relation record toward b.
-func (p *territoryPings) step(ts []pingTerr, units []pingUnit, relStatus func(a, b int) int, clock int64) {
+// byte +3 of nation a's relation record toward b. It returns the 1-based
+// territory recno visited (0 when none was eligible).
+func (p *territoryPings) step(ts []pingTerr, units []pingUnit, relStatus func(a, b int) int, clock int64) int {
 	n := len(ts)
 	p.terr = ts
 	if len(p.st) != n {
 		p.st = make([]pingState, n)
 	}
 	if n == 0 {
-		return
+		return 0
 	}
 	if p.cursor > n {
 		p.cursor = n
@@ -81,7 +100,7 @@ func (p *territoryPings) step(ts []pingTerr, units []pingUnit, relStatus func(a,
 			k = 1
 		}
 		if k == p.cursor {
-			return
+			return 0
 		}
 	}
 	t := &ts[k-1].Rec
@@ -106,6 +125,7 @@ func (p *territoryPings) step(ts []pingTerr, units []pingUnit, relStatus func(a,
 	if p.cursor > n {
 		p.cursor = 1
 	}
+	return k
 }
 
 func pingIntruder(u pingUnit, owner int, relStatus func(a, b int) int) bool {
@@ -209,5 +229,12 @@ func (ps *playSession) stepTerritoryPings(clock int64) {
 			Field22: int32(binary.LittleEndian.Uint32(u.Raw[0x22:])), Kind: info.Kind, Class: info.Class,
 			Dead: rules.IsDead(u.HP, u.StateFlag)})
 	}
-	ps.mm.pings.step(ts, units, func(a, b int) int { return relationStatus(sc, a, b) }, clock)
+	ps.mm.pings.syncFlag46(side)
+	if visited := ps.mm.pings.step(ts, units, func(a, b int) int { return relationStatus(sc, a, b) }, clock); visited > 0 {
+		v := 0
+		if ps.mm.pings.st[visited-1].Intruded {
+			v = 1
+		}
+		side.Set(territoryFlag46Key(visited), v)
+	}
 }

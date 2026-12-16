@@ -192,10 +192,10 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 	// 4. Sky mesh + 2 scrolling cloud layers from .day.
 	if sched := scene.Lights.Schedule; sched != nil {
 		if sched.CloudTexture1 != "" {
-			scene.CloudTex1 = resolveTex(sched.CloudTexture1, "TEXTURE", "TEXTURE/SKY")
+			scene.CloudTex1 = resolveTex(sched.CloudTexture1, "TEXTURE", "TEXTURE/SKY", "TEXTURE/MISC")
 		}
 		if sched.CloudTexture2 != "" {
-			scene.CloudTex2 = resolveTex(sched.CloudTexture2, "TEXTURE", "TEXTURE/SKY")
+			scene.CloudTex2 = resolveTex(sched.CloudTexture2, "TEXTURE", "TEXTURE/SKY", "TEXTURE/MISC")
 		}
 		if sched.SkyMesh != "" {
 			if smo, _, err := resources.LoadSMO(fsys, sched.SkyMesh); err == nil {

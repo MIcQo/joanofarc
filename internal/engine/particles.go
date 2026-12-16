@@ -1,13 +1,17 @@
 package engine
 
 import (
+	"encoding/binary"
 	"math"
+	"path"
+	"strconv"
 	"strings"
 
 	"github.com/go-gl/mathgl/mgl32"
 
 	"joanofarc/internal/animation"
 	"joanofarc/internal/engine/rng"
+	"joanofarc/internal/entities"
 	"joanofarc/internal/platform"
 	"joanofarc/internal/rendering"
 	"joanofarc/internal/resources"
@@ -61,6 +65,23 @@ type particleFX struct {
 	defend *resources.AnimScript
 	// dustAt is the terrain emitter clock per unit record (unit +0x3A4).
 	dustAt map[int]uint32
+
+	// Ground item emitter caches and live floor-item tracking (0x4A0160,
+	// 0x42F210, 0x419950, 0x49DA30).
+	itemEmitReady bool
+	itemCatalogue *resources.ItemCatalogue
+	itemEmitters  map[string][4]itemEmitterSlot
+	itemAM2FX     map[string][]animation.ScheduledEffect
+	floorFX       map[int32]bool
+}
+
+// itemEmitterSlot is one of the 4 HasEmitter slots of an item.res record
+// (0x4A0160: +0x132 XYZ, +0x162 Direction, +0x172 Name, +0x182 LockType).
+type itemEmitterSlot struct {
+	name string
+	off  [3]float32
+	dir  float32
+	lock uint8
 }
 
 // fxSystem is one running system and its per-sequence meshes.
@@ -187,6 +208,7 @@ func (fx *particleFX) tick(dtMs int) {
 	if fx == nil {
 		return
 	}
+	fx.syncFloorItemEmitters()
 	fx.nowMs += uint32(dtMs)
 	for c := len(fx.systems) - 1; c >= 0; c-- {
 		s := fx.systems[c]
@@ -488,4 +510,260 @@ func (fx *particleFX) modelParticles(out []rendering.RenderPlane, ps *rendering.
 func smoRotation(o [3]float32, oriR float32) mgl32.Mat4 {
 	yaw, pitch, roll := rendering.SmoAngles(o, oriR)
 	return mgl32.HomogRotate3DZ(yaw).Mul4(mgl32.HomogRotate3DY(pitch)).Mul4(mgl32.HomogRotate3DX(roll))
+}
+
+// loadItemEmitters parses the 4 HasEmitter slots per item code from
+// item/item.res (0x4A0160: +0x132 XYZ, +0x162 Direction, +0x172 Name,
+// +0x182 LockType).
+func (fx *particleFX) loadItemEmitters() {
+	if fx.itemEmitReady {
+		return
+	}
+	fx.itemEmitReady = true
+	fx.itemEmitters = map[string][4]itemEmitterSlot{}
+	if fx.wo == nil || fx.wo.e == nil || fx.wo.e.FS == nil {
+		return
+	}
+	raw, err := fx.wo.e.FS.ReadFile("item/item.res")
+	if err != nil {
+		return
+	}
+	var code string
+	var hasEmit bool
+	var slotIdx int
+	var slots [4]itemEmitterSlot
+	flush := func() {
+		if code != "" && hasEmit {
+			fx.itemEmitters[strings.ToUpper(code)] = slots
+		}
+		code = ""
+		hasEmit = false
+		slotIdx = -1
+		slots = [4]itemEmitterSlot{}
+	}
+	slotIdx = -1
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		upper := strings.ToUpper(line)
+		if upper == "END" || strings.HasPrefix(upper, "ENDVERSION") {
+			flush()
+			continue
+		}
+		colon := strings.IndexByte(line, ':')
+		if colon < 0 {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(line[:colon]))
+		v := strings.TrimSpace(line[colon+1:])
+		switch k {
+		case "code":
+			code = v
+		case "hasemitter":
+			hasEmit = v != "" && v != "0"
+		case "emittername":
+			if hasEmit && slotIdx+1 < 4 {
+				slotIdx++
+				if !strings.EqualFold(v, "none") {
+					slots[slotIdx].name = v
+				}
+			}
+		case "emitterx":
+			if hasEmit && slotIdx >= 0 && slotIdx < 4 {
+				if f, err := strconv.ParseFloat(v, 32); err == nil {
+					slots[slotIdx].off[0] = float32(f)
+				}
+			}
+		case "emittery":
+			if hasEmit && slotIdx >= 0 && slotIdx < 4 {
+				if f, err := strconv.ParseFloat(v, 32); err == nil {
+					slots[slotIdx].off[1] = float32(f)
+				}
+			}
+		case "emitterz":
+			if hasEmit && slotIdx >= 0 && slotIdx < 4 {
+				if f, err := strconv.ParseFloat(v, 32); err == nil {
+					slots[slotIdx].off[2] = float32(f)
+				}
+			}
+		case "emitterdirection":
+			if hasEmit && slotIdx >= 0 && slotIdx < 4 {
+				if f, err := strconv.ParseFloat(v, 32); err == nil {
+					slots[slotIdx].dir = float32(f)
+				}
+			}
+		case "emitterlocktype":
+			if hasEmit && slotIdx >= 0 && slotIdx < 4 {
+				if n, err := strconv.Atoi(v); err == nil {
+					slots[slotIdx].lock = uint8(n)
+				}
+			}
+		}
+	}
+	flush()
+}
+
+// itemDefaultEffects returns the scheduled effects of the "default" clip in
+// item/anim/<modelBase>.am2 (0x42F210 -> 0x5ABE30).
+func (fx *particleFX) itemDefaultEffects(modelName string) []animation.ScheduledEffect {
+	base := strings.TrimSuffix(path.Base(strings.ReplaceAll(modelName, "\\", "/")), path.Ext(modelName))
+	if base == "" {
+		return nil
+	}
+	key := strings.ToLower(base)
+	if fx.itemAM2FX != nil {
+		if cached, ok := fx.itemAM2FX[key]; ok {
+			return cached
+		}
+	} else {
+		fx.itemAM2FX = map[string][]animation.ScheduledEffect{}
+	}
+	var out []animation.ScheduledEffect
+	if fx.wo != nil && fx.wo.e != nil && fx.wo.e.FS != nil {
+		if cl, err := resources.LoadClipLibrary(fx.wo.e.FS, base, "item/anim"); err == nil && cl.Lib != nil {
+			for _, clip := range cl.Lib.Clips {
+				if strings.EqualFold(clip.Name, "default") {
+					defs := make([]animation.EffectDef, len(cl.Lib.Effects))
+					for i, e := range cl.Lib.Effects {
+						defs[i] = animation.EffectDef{Time: e.Time, Ref: e.Ref, Script: e.Script, Flag: e.Flag}
+					}
+					out = animation.EffectsForClip(defs, clip.StartMs, clip.EndMs)
+					break
+				}
+			}
+		}
+	}
+	fx.itemAM2FX[key] = out
+	return out
+}
+
+// removeTag deletes every emitter with tag (0x419950 / 0x5AAF10).
+func (fx *particleFX) removeTag(tag string) {
+	if fx == nil || tag == "" {
+		return
+	}
+	for c := len(fx.systems) - 1; c >= 0; c-- {
+		if fx.systems[c].tag == tag {
+			fx.remove(c)
+		}
+	}
+}
+
+// syncFloorItemEmitters attaches persistent glare/ambient emitters to every
+// visible floor item (0x42F210: "default" .AM2 looping clip effects +
+// HasEmitter slots 0 and 1) and removes them when the item disappears
+// (0x419950 / 0x5AAF10).
+func (fx *particleFX) syncFloorItemEmitters() {
+	if fx == nil || fx.wo == nil || fx.wo.pv == nil || fx.wo.pv.play == nil {
+		return
+	}
+	ps := fx.wo.pv.play
+	if ps.mp == nil || ps.mp.ents == nil || ps.mp.stage == nil {
+		return
+	}
+	itemsCat := fx.itemCatalogue
+	if itemsCat == nil && ps.mp.script != nil && ps.mp.script.unitsHost != nil {
+		itemsCat = ps.mp.script.unitsHost.items
+	}
+	if itemsCat == nil && fx.wo.e != nil && fx.wo.e.FS != nil {
+		itemsCat, _ = resources.LoadItems(fx.wo.e.FS)
+		fx.itemCatalogue = itemsCat
+	}
+	if itemsCat == nil {
+		return
+	}
+	fx.loadItemEmitters()
+	if fx.floorFX == nil {
+		fx.floorFX = map[int32]bool{}
+	}
+	o := ps.mp.stage.Origin
+	sc := ps.mp.script
+	seen := map[int32]bool{}
+	ps.mp.ents.Items.ForEachLive(func(rec int32, it *entities.Item) {
+		if it.Tail == nil {
+			return
+		}
+		if sc != nil && sc.floor[rec].hidden {
+			return
+		}
+		id := int(binary.LittleEndian.Uint16(it.Raw[0x0A:]))
+		if id <= 0 || id > 250 {
+			return
+		}
+		seen[rec] = true
+		if fx.floorFX[rec] {
+			return
+		}
+		def, ok := itemsCat.ByID(id)
+		if !ok {
+			return
+		}
+		p := itemPos(it)
+		localPos := [3]float32{p[0] - o[0], p[1] - o[1], p[2]}
+		yawRad := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[itemOffYaw:]))
+		yawDeg := float32(float64(yawRad) * 180 / math.Pi)
+		tag := "item:" + strconv.Itoa(int(rec))
+
+		// 1. 0x42F210 -> 0x5ABE30("default", now, loop=1): AM2 glare effects
+		// (e.g. food_heal, gold_heal, weapon_heal, enhancer_heal, letter_heal).
+		if mdl := itemWorldModel(&def); mdl != "" {
+			for _, e := range fx.itemDefaultEffects(mdl) {
+				if s := fx.spawn(e.Script, localPos, [3]float32{}, 0, 0, 0, e.Flag); s != nil {
+					s.tag = tag
+				}
+			}
+		}
+
+		// 2. 0x42F210 HasEmitter slots 0 & 1 (e.g. BigGreen on potions,
+		// TorchFire01 on torches).
+		if slots, ok := fx.itemEmitters[strings.ToUpper(def.Code)]; ok {
+			for i := 0; i < 2; i++ {
+				sl := slots[i]
+				if sl.name == "" {
+					continue
+				}
+				if s := fx.spawn(sl.name, localPos, sl.off, yawDeg+sl.dir, 0, 0, sl.lock); s != nil {
+					s.tag = tag
+				}
+			}
+		}
+		fx.floorFX[rec] = true
+	})
+
+	for rec := range fx.floorFX {
+		if !seen[rec] {
+			fx.removeTag("item:" + strconv.Itoa(int(rec)))
+			delete(fx.floorFX, rec)
+		}
+	}
+}
+
+// spawnItemPickupFX cleans up a picked-up floor item's persistent glare
+// emitters (0x419950) and spawns its HasEmitter slot 2 pickup burst
+// (0x49DA30: type +0x17A, e.g. weapon_eaten / gold_eaten / food_eaten).
+func (fx *particleFX) spawnItemPickupFX(ps *playSession, rec int32, d *resources.ItemDef, worldPos [3]float32, yawRad float32) {
+	if fx == nil || ps == nil || ps.mp == nil || ps.mp.stage == nil {
+		return
+	}
+	fx.removeTag("item:" + strconv.Itoa(int(rec)))
+	delete(fx.floorFX, rec)
+	if d == nil {
+		return
+	}
+	fx.loadItemEmitters()
+	slots, ok := fx.itemEmitters[strings.ToUpper(d.Code)]
+	if !ok {
+		return
+	}
+	sl := slots[2]
+	if sl.name == "" {
+		return
+	}
+	o := ps.mp.stage.Origin
+	localPos := [3]float32{worldPos[0] - o[0], worldPos[1] - o[1], worldPos[2]}
+	yawDeg := float32(float64(yawRad) * 180 / math.Pi)
+	// 0x49DA30 passes durMs = 0x1388 (5000 ms) in all 5 pickup branches.
+	fx.spawn(sl.name, localPos, sl.off, yawDeg+sl.dir, 0, 5000, sl.lock)
 }

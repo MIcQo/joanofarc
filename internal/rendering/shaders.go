@@ -251,7 +251,7 @@ func GenerateGLSL(key ShaderKey) (vertSrc, fragSrc string) {
 	case ShaderGammaRamp:
 		return genGammaRampShaders()
 	case ShaderSky:
-		return genSkyShaders(key.ClipPlane)
+		return genSkyShaders(key.ClipPlane, key.Scatter)
 	case ShaderWater:
 		return genWaterShaders(key)
 	case ShaderTerrain:
@@ -329,12 +329,12 @@ vec3 applyScattering(vec3 baseColor, vec3 worldPos, vec3 eyePos) {
 
     vec3 fex = exp(-uBeta1PlusBeta2 * s);
     float rayPhase = 1.0 + cosTheta * cosTheta;
-    float mieDenom = max(uHG.y - uHG.z * cosTheta, 1e-3);
+    float mieDenom = max(uHG.y + uHG.z * cosTheta, 1e-3);
     float miePhase = uHG.x * pow(mieDenom, -1.5);
 
     vec3 brTheta = uBetaDash1 * rayPhase;
     vec3 bmTheta = uBetaDash2 * miePhase;
-    vec3 lin = (brTheta + bmTheta) * uOneOverBeta * (vec3(1.0) - fex) * uScatterSunColor * uScatterTerm.x;
+    vec3 lin = (brTheta + bmTheta) * uOneOverBeta * (vec3(1.0) - fex) * uScatterSunColor * uScatterTerm.x * 100.0;
     return clamp(baseColor * fex * uTerrainReflectance + lin, 0.0, 1.0);
 }
 `
@@ -564,7 +564,7 @@ out vec4 FragColor;
 // 0x49AE00 is combine 0x10, SkyMaterial(true)) and the linker 0x618E40 then
 // emits the scattering fragments with no diffuse, no specular and no fog
 // fragment (i38 3.1): this program has no fog term.
-func genSkyShaders(clipPlane bool) (string, string) {
+func genSkyShaders(clipPlane, scatter bool) (string, string) {
 	vert := `#version 330 core
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
@@ -599,7 +599,19 @@ uniform int uHasClouds;
 uniform vec2 uCloudOffset1;
 uniform vec2 uCloudOffset2;
 uniform vec3 uSkyTint;
-
+`)
+	if scatter {
+		fb.WriteString(`uniform vec3 uSunDir;
+uniform vec3 uBeta1PlusBeta2;
+uniform vec3 uBetaDash1;
+uniform vec3 uBetaDash2;
+uniform vec3 uOneOverBeta;
+uniform vec3 uHG;
+uniform vec3 uScatterTerm;
+uniform vec3 uScatterSunColor;
+`)
+	}
+	fb.WriteString(`
 out vec4 FragColor;
 
 void main() {
@@ -607,7 +619,33 @@ void main() {
 	if clipPlane {
 		fb.WriteString("    if (vClipDist < 0.0) discard;\n")
 	}
-	fb.WriteString(`
+	if scatter {
+		// 0x49AE00 / 0x61D240 / 0x614760: sky dome atmospheric scattering
+		// evaluated along the dome direction at distance 2000 (0xA19174) so
+		// the horizon matches the 0x614760 fog colour seamlessly.
+		fb.WriteString(`
+    vec3 dir = normalize(vLocalPos);
+    float sunLen = length(uSunDir);
+    vec3 sDir = sunLen > 1e-4 ? uSunDir / sunLen : vec3(0.0, 0.0, -1.0);
+    float cosTheta = clamp(dot(dir, sDir), -1.0, 1.0);
+    vec3 fex = exp(-uBeta1PlusBeta2 * 2000.0);
+    float rayPhase = 1.0 + cosTheta * cosTheta;
+    float mieDenom = max(uHG.y + uHG.z * cosTheta, 1e-3);
+    float miePhase = uHG.x * pow(mieDenom, -1.5);
+    vec3 phase = uBetaDash1 * rayPhase + uBetaDash2 * miePhase;
+    vec3 sky = clamp((vec3(1.0) - fex) * uOneOverBeta * uScatterSunColor * phase * uScatterTerm.x * 100.0, 0.0, 1.0);
+    if (uHasClouds != 0) {
+        vec4 c1 = texture(uTex1, vUV0 + uCloudOffset1);
+        vec4 c2 = texture(uTex2, vUV0 * 1.3 + uCloudOffset2);
+        float elev = clamp(dir.z * 3.0, 0.0, 1.0);
+        sky = mix(sky, c1.rgb, c1.a * 0.45 * elev);
+        sky = mix(sky, c2.rgb, c2.a * 0.35 * elev);
+    }
+    FragColor = vec4(sky, 1.0);
+}
+`)
+	} else {
+		fb.WriteString(`
     vec3 sky = texture(uTex0, vUV0).rgb * uSkyTint;
     if (uHasClouds != 0) {
         vec4 c1 = texture(uTex1, vUV0 + uCloudOffset1);
@@ -618,6 +656,7 @@ void main() {
     FragColor = vec4(sky, 1.0);
 }
 `)
+	}
 	return vert, fb.String()
 }
 

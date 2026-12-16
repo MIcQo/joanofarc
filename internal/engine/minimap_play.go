@@ -223,6 +223,7 @@ func (m *minimapState) fill(ps *playSession, mm *ui.MinimapModel, a ui.Assets) {
 	shapes = append(shapes, slotShapes(sc.State().Vision, ox, oy)...)
 	mm.FogShapes = shapes
 	mm.Gold = ps.goldMarkers(sc, ox, oy)
+	m.pings.syncFlag46(sc.Side())
 	mm.Pings = m.pings.active(clock)
 
 	if ps.mp.modelHidden == nil {

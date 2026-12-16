@@ -394,6 +394,11 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 	class, typ := ui.ItemClassID(d.ItemClass), ui.ItemTypeID(d.ItemType)
 	ws := sc.State()
 	take := func(sms bool) {
+		if it, ok := sc.ents.Items.Get(rec); ok {
+			p := itemPos(it)
+			yaw := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[itemOffYaw:]))
+			ps.fx().spawnItemPickupFX(ps, rec, d, p, yaw)
+		}
 		sc.DeleteItem(int(rec))
 		delete(sc.floor, rec)
 		ps.pick.Picked++
