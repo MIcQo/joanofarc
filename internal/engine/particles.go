@@ -494,6 +494,12 @@ func (fx *particleFX) modelParticles(out []rendering.RenderPlane, ps *rendering.
 			if !p.Alive() {
 				continue
 			}
+			// A fully faded additive core contributes nothing. Submitting
+			// zero RGBA would trigger the standard plane's white material
+			// default during the last live frames of Joan's energy attack.
+			if ps.Def.Src == 5 && ps.Def.Dst == 2 && p.RGBA[3] == 0 {
+				continue
+			}
 			mat := mgl32.Translate3D(p.Pos[0], p.Pos[1], p.Pos[2]).Mul4(rot).Mul4(mgl32.Scale3D(p.Size, p.Size, p.Size))
 			n := len(out)
 			out = m.appendPlanes(out, "particle", mat)

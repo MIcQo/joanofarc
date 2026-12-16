@@ -62,6 +62,23 @@ func TestOverheadBarsLive(t *testing.T) {
 	if n != 3 {
 		t.Fatalf("enemy bar planes %d, want frame + 2 fills", n)
 	}
+	// An animated NPC can lack the AI flag required for label creation.
+	r := ps.cb.record(ps.cb.get(en.rec))
+	dropLabel(r)
+	delete(ps.cb.shown, en.rec)
+	putU16(r.Raw[:], 0x102, 0)
+	ps.cb.showLabels()
+	if !ps.cb.shown[en.rec] {
+		t.Fatal("NPC outside world")
+	}
+	for _, p := range wo.overheadBarPlanes(nil) {
+		if mp := p.Model.Col(3); mp[0] == en.act.pos[0] && mp[1] == en.act.pos[1] {
+			t.Fatal("non-AI NPC has a bar")
+		}
+	}
+	putU16(r.Raw[:], 0x102, 1)
+	delete(ps.cb.shown, en.rec)
+	ps.cb.showLabels()
 	in := keys()
 	in.KeysPressed[platform.KeyF11] = true
 	ps.feed(in)

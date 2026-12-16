@@ -68,8 +68,20 @@ type garrisonOrder struct {
 // (0x468CD0): type, group, count.
 type pendingRecruit struct{ Type, Group, N int }
 
+// Rec exposes fresh mission shops to shop_set_sell_item_list. The entity
+// table is populated by saved games only. Preserve its records when present.
+func (m *missionScript) Rec(t gscript.Table, n int) []byte {
+	if t == gscript.TabFacility && m.ents.Facilities.Slots() == 0 {
+		if f := m.fac.get(n); f != nil && f.shop != nil {
+			return f.shop.Raw[:]
+		}
+	}
+	return m.unitsHost.Rec(t, n)
+}
+
 // liveFacility is one facility of the 0x43C450 array.
 type liveFacility struct {
+	shop  *savecompat.FacilitySnapshot
 	Recno int
 	Name  string
 	Class uint16
@@ -174,6 +186,12 @@ func (m *missionScript) seedFacilities(w *world.World) {
 			// +0x91 starts 0 (ctor 0x468300 memsets +0x79..+0x98); only
 			// barrack_set_recruit_list 0x654F10 writes it [C: i53].
 			f.link = 0
+			if class == 2 {
+				shop, err := savecompat.NewFacility(savecompat.FacilitySpec{Class: class, Recno: f.Recno, Name: f.Name, X: x, Y: y, Z: pd.Z, HD: float64(pd.HD), Width: pd.Width, Length: pd.Length, Height: pd.Height, Place: uint16(f.Place)})
+				if err == nil {
+					f.shop = &shop
+				}
+			}
 			if class == 16 {
 				f.ws = &workshopQueue{}
 				// 0x46B840: the token after RECRUIT_LIST is the fund mode, the

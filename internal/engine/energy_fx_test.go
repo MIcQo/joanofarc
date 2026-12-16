@@ -66,15 +66,43 @@ func TestMission1EnergyAttackFXCleanup(t *testing.T) {
 	frames(eng, win, 2, 33*time.Millisecond)
 	ps.heroStart(row, 0x1E)
 
-	sawLive := false
-	for f := 0; f < 90; f++ {
+	sawLive, sawFade, sawCore := false, false, false
+	for f := 0; f < 180; f++ {
 		ps.pv.pose.PivotX, ps.pv.pose.PivotY, ps.pv.pose.PivotZ, ps.pv.pose.Distance = ps.pos[0], ps.pos[1], ps.pos[2], 250
-		frames(eng, win, 1, 33*time.Millisecond)
+		frames(eng, win, 1, 16*time.Millisecond)
 		for _, s := range fx.systems {
 			if s.tag == "" && (s.sys.Def.Name == "Joan_Energy1" || s.sys.Def.Name == "converge") && s.sys.Live() > 0 {
 				sawLive = true
+				if s.sys.Def.Name == "converge" {
+					planes := fx.modelParticles(nil, s.sys)
+					// The byte fade can reach transparent black before expiry.
+					for _, q := range s.sys.Seqs {
+						if !q.Def.IsSmo {
+							continue
+						}
+						for _, p := range q.Slots() {
+							if !p.Alive() {
+								continue
+							}
+							if p.RGBA == ([4]uint8{}) {
+								sawFade = true
+							}
+						}
+					}
+					if len(planes) > 0 {
+						sawCore = true
+					}
+					for _, pl := range planes {
+						if pl.Diffuse == ([4]float32{}) {
+							t.Fatalf("frame %d submits faded core as default white", f)
+						}
+					}
+				}
 			}
 		}
+	}
+	if !sawFade || !sawCore {
+		t.Fatalf("core visible=%v faded=%v", sawCore, sawFade)
 	}
 	if !sawLive {
 		t.Fatal("expected live glare particles during in-view energy attack")

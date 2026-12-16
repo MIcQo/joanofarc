@@ -200,6 +200,7 @@ func ItemIcon(kind int) string {
 
 // HUDModel is everything the main HUD shows.
 type HUDModel struct {
+	TalkKey  string
 	Show     bool // false = DAT_00A3A30C / cutscene / modal open: draw nothing
 	Player   PlayerStats
 	Slots    []HeroSlot
@@ -308,6 +309,9 @@ func BuildHUD(a Assets, l Layout, m *HUDModel) *DrawList {
 		return r.Width
 	}
 
+	if m.TalkKey != "" {
+		out.BoxText(LayerHUD, FontTarget, "("+m.TalkKey+")", W/2-80, H*2/3, W/2+80, H*2/3+24, White)
+	}
 	// Overhead names: a world text pass in the original, drawn here as screen
 	// text at native size centred on the projected anchor [H: the original
 	// scales the text by about 1.02 at 768 lines, see i62 Q1.5].

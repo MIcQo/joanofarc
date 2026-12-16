@@ -29,8 +29,8 @@ import (
 // alpha 0x80 and drawn twice like the original's two fill quads.
 //
 // The LOD gate unit+0x22 < 3 is overheadLOD. The name label (0x520E80 /
-// 0x5215F0) is overhead_names.go (i62), drawn as projected HUD text; the
-// class-0 label+0x52 hide is not ported [H].
+// 0x5215F0) is drawn as projected HUD text by overhead_names.go.
+// citizenBarHidden applies the class-0 hide flag.
 
 // overheadFlags are +0x23 / +0x27 (bars) / +0x2B (names) of 0xA48CC0.
 type overheadFlags struct {
@@ -286,7 +286,15 @@ func (wo *worldObjects) overheadBarPlanes(out []rendering.RenderPlane) []renderi
 			continue // the controlled unit has no bar outside RTS mode
 		}
 		if !main && cu.act == nil {
-			continue // neither AI-driven nor the main character
+			continue
+		}
+		// Once shown, the label object persists through control changes.
+		// A pre-show preview can render before the first simulation tick.
+		if ps.cb.shown[rec] {
+			r := ps.cb.record(cu)
+			if r == nil || binary.LittleEndian.Uint32(r.Raw[unitOffLabel:]) == 0 {
+				continue
+			}
 		}
 		if !main && pv.mission.modelHidden != nil && pv.mission.modelHidden(rec) {
 			continue

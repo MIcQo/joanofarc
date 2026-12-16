@@ -224,7 +224,7 @@ const (
 
 // model fills the HUD model from the controlled hero.
 func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
-	m := &ui.HUDModel{Show: true, Scenario: ps.scenario, RTSBack: ps.rts.Active}
+	m := &ui.HUDModel{Show: true, Scenario: ps.scenario, RTSBack: ps.rts != nil && ps.rts.Active}
 	hero := h.hero(ps)
 	hx, hy := ps.pos[0], ps.pos[1]
 	if hero != nil {
@@ -236,6 +236,18 @@ func (h *hudRuntime) model(ps *playSession, dtMs int) *ui.HUDModel {
 			EP: int(hero.Energy), MaxEP: int(hero.MaxEnergy),
 			Level: lvl, XP: int(hero.XP), XPPrev: prev, XPNext: next,
 			Ammo: h.heroAmmo(ps),
+		}
+		if !m.RTSBack && h.pages.Current == ui.PageNone && ps.mp.script != nil && !ps.cutActive() && hero.HP > 0 && !ps.mp.script.State().Buy.Open {
+			view, candidates := ps.interactView()
+			if talkTarget(view, candidates) != 0 {
+				keys := h.keyTables()
+				for i, row := range keys.rows {
+					if act, ok := input.ActionOfLabel(row.KeyAction); ok && act == input.ActInteract {
+						m.TalkKey = keys.name(ps, i+1)
+						break
+					}
+				}
+			}
 		}
 		m.Slots = h.strip(ps) // rebuilt every frame (0x6FF950, hud_strip.go)
 		for k := range m.Slots {
