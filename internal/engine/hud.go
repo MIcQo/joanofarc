@@ -347,8 +347,8 @@ func (h *hudRuntime) cardModel(ps *playSession) *ui.CardModel {
 	if u == nil {
 		return c
 	}
-	if n := cString(u.Raw[0x3D:]); n != "" {
-		c.Name = n
+	if n := cString(u.Raw[0x3D : 0x3D+0x40]); n != "" {
+		c.Name = savecompat.DecodeCP1252([]byte(n))
 	}
 	c.Level = max(1, entities.UnitLevel(u))
 	c.XP = int(u.XP)
@@ -562,7 +562,7 @@ func (h *hudRuntime) attentionUnit(sc *missionScript, rec int, text string) (por
 	if i := bytes.IndexByte(name, 0); i >= 0 {
 		name = name[:i]
 	}
-	return ui.AttentionUnitPortrait(unitCode(sc, u), true, sc.heroArmour), ui.AttentionUnitText(string(name), text, true)
+	return ui.AttentionUnitPortrait(unitCode(sc, u), true, sc.heroArmour), ui.AttentionUnitText(savecompat.DecodeCP1252(name), text, true)
 }
 
 // heroArmour is the hero lookup of 0x639B40: the type id by name (0x5270B0),

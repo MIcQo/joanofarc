@@ -114,6 +114,11 @@ func (st *Set) gateBlock(s *Structure, on bool) bool {
 		} else {
 			s.NavPolys = nil
 		}
+		// 0x48D4B0: on success for a gate without HasBoundingBox, switches
+		// model collision kind (+0xB8 = T+0x1E9 on insert, 0 on removal).
+		s.CollisionOff = !on
+	default:
+		s.CollisionOff = !on
 	}
 	if s.Blockers != on {
 		s.Blockers = on

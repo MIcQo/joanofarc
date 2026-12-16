@@ -30,16 +30,30 @@ var (
 
 // BriefHubModel is the hub page state.
 type BriefHubModel struct {
+	Debrief bool // opened from victory screen (0x7226A0(2)): row 0 = OBJMENU 14 (page 7), bottom = RESTART/LOAD/NEXT
 	Hover   string
 	Pressed bool
 }
 
-// BriefHubButtons are the rows and BACK.
+// BriefHubButtons are the rows and bottom bar (BACK in mission, RESTART /
+// LOAD / NEXT in debrief, 0x721A60(0) / 0x7226A0(2)).
 func BriefHubButtons(a Assets, m *BriefHubModel) []Button {
+	debrief := m != nil && m.Debrief
 	var bs []Button
 	for i := 0; i < briefHubRows; i++ {
+		lbl := BriefHubLabels[i]
+		if i == 0 && debrief {
+			lbl = 14 // 0x7226A0(2) -> 0x4DBD60: "Mission De-brief"
+		}
 		bs = append(bs, Button{ID: briefHubRow + strconv.Itoa(i), Rect: Rect{briefHubX, briefHubY0 + briefHubPit*i, briefHubW, briefHubH},
-			Label: a.String("OBJMENU", BriefHubLabels[i])})
+			Label: a.String("OBJMENU", lbl)})
+	}
+	if debrief {
+		return append(bs,
+			Button{ID: BriefRestart, Rect: Rect{162, briefBarBottomY, 200, briefTabH}, Label: a.String("OBJMENU", 10)},
+			Button{ID: BriefLoad, Rect: Rect{412, briefBarBottomY, 200, briefTabH}, Label: a.String("OBJMENU", 11)},
+			Button{ID: BriefNext, Rect: Rect{662, briefBarBottomY, 200, briefTabH}, Label: a.String("OBJMENU", 12)},
+		)
 	}
 	return append(bs, Button{ID: BriefBack, Rect: Rect{briefBackX, briefBarBottomY, 100, briefTabH}, Label: a.String("OBJMENU", 9)})
 }
@@ -62,7 +76,7 @@ func BuildBriefHub(a Assets, l Layout, m *BriefHubModel) *DrawList {
 	out.Sprite(2, TableCommon2, "longbar", 0, briefBarBottomY)
 	for _, b := range BriefHubButtons(a, m) {
 		st := stateOf(b.ID, m.Hover, m.Pressed)
-		if b.ID == BriefBack {
+		if b.ID == BriefBack || b.ID == BriefRestart || b.ID == BriefLoad || b.ID == BriefNext {
 			mbutton(out, 2, b, st)
 			continue
 		}

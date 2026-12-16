@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"joanofarc/internal/ai"
 	"joanofarc/internal/entities"
@@ -13,6 +14,7 @@ import (
 	"joanofarc/internal/gameplay/structure"
 	"joanofarc/internal/resources"
 	"joanofarc/internal/resources/vfs"
+	"joanofarc/internal/savecompat"
 	"joanofarc/internal/ui"
 	"joanofarc/internal/world"
 )
@@ -856,21 +858,33 @@ func (h *unitsHost) rollDrop(u *entities.Unit, r map[string]string) {
 	}
 }
 
+// toCP1252 converts valid UTF-8 strings (from decoded .uni/.res files) to
+// single-byte Windows-1252 bytes matching joan.exe's C-string unit records
+// (+0x3D/+0x7F) and raw Windows-1252 .sce script literals; strings already
+// containing raw non-UTF-8 Windows-1252 bytes are preserved as-is.
+func toCP1252(s string) []byte {
+	if !utf8.ValidString(s) {
+		return []byte(s)
+	}
+	return savecompat.EncodeCP1252(s)
+}
+
 func copyName(b []byte, o int, s string) {
 	for i := 0; i < 0x40; i++ {
 		b[o+i] = 0
 	}
-	copy(b[o:o+0x40], s)
+	copy(b[o:o+0x40], toCP1252(s))
 }
 
 // copyTypeName is the strcpy of a unit type string of at most n characters
 // (the loader's strncpy bound) with its terminator.
 func copyTypeName(b []byte, o int, s string, n int) {
-	if len(s) > n {
-		s = s[:n]
+	raw := toCP1252(s)
+	if len(raw) > n {
+		raw = raw[:n]
 	}
-	copy(b[o:], s)
-	b[o+len(s)] = 0
+	copy(b[o:], raw)
+	b[o+len(raw)] = 0
 }
 
 func f32bits(f float32) uint32 { return math.Float32bits(f) }

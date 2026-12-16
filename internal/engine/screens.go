@@ -1164,12 +1164,12 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 	case ws.Brief.Open:
 		abortCutScene(ws) // 0x6CDFA0: an open pause interface ends a running cut scene
 		if s.brief == nil || s.page != ui.PageNone {
-			s.brief = h.briefModel(ws, false)
-			s.page = ui.PageNone
+			h.briefModalOpen(sc)
 		}
-		id := hit(ui.BriefButtons(h.assets, s.brief))
-		s.brief.Hover = id
-		if (click && id != "" && ui.ClickBrief(s.brief, id)) || esc || in.IsKeyPressed(platform.KeyEnter) {
+		id := hit(h.briefButtons())
+		s.hover = id
+		if h.briefInput(in, id, click, esc, sc) {
+			h.briefLeave()
 			ws.CloseBrief()
 			s.brief = nil
 		}
@@ -1181,33 +1181,17 @@ func (h *hudRuntime) modalInput(in platform.InputSnapshot, click bool, sc *missi
 			s.victory = &ui.VictoryModel{Scenario: ps.scenario}
 			s.debriefStats = h.debriefModel(sc, ps)
 		}
-		if s.debrief != nil { // the de-brief page: BACK returns
-			// The one victory button closed the victory screen; the debrief page
-			// carries BACK and the brief page's RESTART / LOAD / NEXT [C i37 1, 3].
-			bs := append(ui.DebriefButtons(h.assets, s.debriefStats), ui.BriefButtons(h.assets, s.debrief)...)
-			id := hit(bs)
-			s.debrief.Hover = id
-			if click && id != "" {
-				switch id {
-				case ui.BriefBack:
-					s.victoryDismis = true
-				case ui.BriefRestart:
-					h.hook("restart mission", s.hooks.Restart)
-				case ui.BriefLoad:
-					s.victoryDismis = true
-					h.pages.Press(ui.PageLoad)
-				case ui.BriefNext:
-					h.hook("next mission", s.hooks.Next)
-				}
-			} else if esc {
-				s.victoryDismis = true
-			}
+		if s.debrief != nil { // the de-brief hub (0x6E7880 -> 0x7226A0(2) -> 0x720CA0)
+			id := hit(h.briefButtons())
+			s.hover = id
+			h.briefInput(in, id, click, esc, sc)
 			return true
 		}
 		id := hit(ui.VictoryButtons(h.assets, ui.Default, s.victory))
 		s.victory.Hover = id
 		if click && id == ui.VictDebrief {
-			s.debrief = h.briefModel(ws, true)
+			h.briefDebriefOpen(sc)
+			s.debrief = s.brief
 		}
 		return true
 	}
@@ -1251,11 +1235,10 @@ func (h *hudRuntime) drawModal(ws *gscript.WorldState, ps *playSession) {
 	case ws.Letter.Open && s.letter != nil:
 		h.renderer.Draw(ui.BuildLetter(h.assets, ui.Default, s.letter))
 	case ws.Brief.Open && s.brief != nil:
-		h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.brief))
+		h.briefDraw()
 	case s.victoryOn && !s.victoryDismis && s.victory != nil:
 		if s.debrief != nil {
-			h.renderer.Draw(ui.BuildBrief(h.assets, ui.Default, s.debrief))
-			h.renderer.Draw(ui.BuildDebrief(h.assets, ui.Default, s.debriefStats))
+			h.briefDraw()
 			return
 		}
 		h.renderer.Draw(ui.BuildVictory(h.assets, ui.Default, s.victory))

@@ -1937,38 +1937,49 @@ func itemDefs(ru regFn) {
 	ru("set_item_nation", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x652010: +8 = nation slot, returns it
 		i := s16(a.Int(0))
 		it := tabRec(h, TabItem, i)
-		if it == nil {
+		st := structOf(c.Host, h)(i)
+		if it == nil && (st == nil || st.Removed) {
 			return Int(0), nil
 		}
 		n := h.NationID(a.Str(1))
-		it.s16(iNation, n)
-		h.Touch(TabItem, i)
+		if it != nil {
+			it.s16(iNation, n)
+			h.Touch(TabItem, i)
+		}
+		if st != nil && !st.Removed {
+			st.Nation = n
+		}
 		return Int(n), nil
 	})
 	ru("is_item_deleted_by_name", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65B630 (recno, name)
-		it := tabRec(h, TabItem, a.Int(0))
-		if it == nil || !it.eqCstr(iName, 0x40, a.Str(1)) {
-			return Int(1), nil
+		if it := tabRec(h, TabItem, a.Int(0)); it != nil && it.eqCstr(iName, 0x40, a.Str(1)) {
+			return Int(0), nil
 		}
-		return Int(0), nil
+		if st := structOf(c.Host, h)(a.Int(0)); st != nil && !st.Removed && eqName(st.Name, a.Str(1)) {
+			return Int(0), nil
+		}
+		return Int(1), nil
 	})
 	ru("set_item_can_interact_flag", func(h UnitHost, c *Ctx, a Args) (Value, error) { // 0x65E930
 		it := tabRec(h, TabItem, a.Int(0))
-		if it == nil {
+		st := structOf(c.Host, h)(a.Int(0))
+		if it == nil && (st == nil || st.Removed) {
 			return Int(0), nil
 		}
 		v := 0
 		if a.Int(1) != 0 {
 			v = 0x200
 		}
-		it.s32(iCanInter, v)
+		if it != nil {
+			it.s32(iCanInter, v)
+			h.Touch(TabItem, a.Int(0))
+		}
 		// item +0x7E is the field the interact search 0x4D6320, the gate
 		// handler 0x48CAF0 and the switch relay 0x479270 read: the live
 		// structure of the item follows the record.
-		if st := structOf(h)(a.Int(0)); st != nil {
+		if st != nil && !st.Removed {
 			st.Trigger = uint32(v)
 		}
-		h.Touch(TabItem, a.Int(0))
 		return Int(1), nil
 	})
 

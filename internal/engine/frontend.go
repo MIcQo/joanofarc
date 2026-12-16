@@ -427,12 +427,16 @@ func (fe *frontEnd) autoSave(mission int) *savecompat.SAVFile {
 // nextMission is NEXT MISSION (0x720CA0): mode 13 -> 12 with mission+1; on the
 // last mission the good ending.
 func (fe *frontEnd) nextMission() {
-	if fe.cur >= lastMission {
+	cur := fe.cur
+	if cur <= 0 && fe.e.preview != nil && fe.e.preview.play != nil {
+		cur = fe.e.preview.play.scenario
+	}
+	if cur >= lastMission {
 		fe.startEnding(0) // 0x720CA0: mission 8 goes to the ending, nothing is stored
 		return
 	}
 	fe.e.storeCarryOver() // 0x51FF00 / 0x4CDBC0 / profile fields, DAT_00A58F95 = 1
-	fe.loadMission = fe.cur + 1
+	fe.loadMission = cur + 1
 	fe.e.Modes.Request(ModeNextMissionHop)
 }
 

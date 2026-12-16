@@ -86,7 +86,7 @@ const AttentionTMess = "TMESS"
 // attentionExact are the fixed display-name pairs of 0x4AA3C0, in lower case.
 var attentionExact = map[string]string{
 	"pierre ossier": "CITI3A", "renaud encrier": "CITI3A", "renier chanevacier": "CITI3A", "eudes masuier": "CITI3A",
-	"capellarius": "CITI1", "the bastard of orléans": "BASTARD", "guillaume de flavy": "FLAVY",
+	"capellarius": "CITI1", "the bastard of orléans": "BASTARD", "the bastard of orl\xe9ans": "BASTARD", "guillaume de flavy": "FLAVY",
 	"french archer captain": "F_ARCCAP", "french crossbowman captain": "FCROSSC",
 	"french heavy infantry captain": "FHINFCAP", "french poleman captain": "FPOLECAP",
 	"sir william glasdale": "GLASDALE", "d'illiers": "FHINFCAP", "dunois": "FHINFCAP",

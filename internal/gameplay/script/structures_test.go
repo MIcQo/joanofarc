@@ -85,3 +85,28 @@ func TestCanInteractFlagReachesStructure(t *testing.T) {
 		t.Fatal("a gate with the flag set stayed closed")
 	}
 }
+
+// Stage structures (not in TabItem) must still resolve in
+// is_item_deleted_by_name, set_item_can_interact_flag and set_item_nation.
+func TestStageStructureItemBuiltins(t *testing.T) {
+	set := structure.NewSet()
+	g := structure.New(42, &structure.Proto{Class: structure.ClassGate, HP: 1500}, [3]float32{}, 0, 1)
+	g.Name = "Castle Gate"
+	set.Add(g)
+	m := &memStructs{memUnits: newMem(), set: set}
+
+	vm := run(t, m, "INT id INT del INT delBad INT f0 INT f1 INT nat", `
+		id = FUNC("search_item_by_name", "Castle Gate")
+		del = FUNC("is_item_deleted_by_name", id, "Castle Gate")
+		delBad = FUNC("is_item_deleted_by_name", id, "Other Gate")
+		f0 = FUNC("set_item_can_interact_flag", id, 0)
+		nat = FUNC("set_item_nation", id, "ENGLISH")
+		f1 = FUNC("set_item_can_interact_flag", id, 1)`)
+	ints(t, vm, map[string]int{"id": 42, "del": 0, "delBad": 1, "f0": 1, "f1": 1, "nat": 1})
+	if g.Trigger != structure.EvInteract || g.Nation != 1 {
+		t.Fatalf("gate after builtins: trigger=%#x nation=%d", g.Trigger, g.Nation)
+	}
+	g.Removed = true
+	vm = run(t, m, "INT del", `del = FUNC("is_item_deleted_by_name", 42, "Castle Gate")`)
+	ints(t, vm, map[string]int{"del": 1})
+}

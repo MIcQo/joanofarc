@@ -169,7 +169,11 @@ func checkS7L1(t *testing.T, reps []ScriptReport) {
 			t.Errorf("%s (%s): only %d built-in calls, the script is stalled", r.Script, r.Mode, n)
 		}
 		if r.Mode == "plain" {
-			for _, name := range []string{"start_cut_scene_2", "end_cut_scene_2", "is_cut_scene_status_black_screen", "del_unit"} {
+			// Opening cutscene uses start_cut_scene -> end_cut_scene_2 ->
+			// is_cut_scene_status_black_screen -> del_unit. (start_cut_scene_2
+			// previously fired in plain mode only because CP1252 mismatch left
+			// orleans_recno == 0 and triggered his wounded-retreat cutscene.)
+			for _, name := range []string{"start_cut_scene", "end_cut_scene_2", "is_cut_scene_status_black_screen", "del_unit"} {
 				if r.Calls[name] == 0 {
 					t.Errorf("%s never called %s", r.Script, name)
 				}

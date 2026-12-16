@@ -54,14 +54,28 @@ type briefNav struct {
 // 0x7246F0 / 0x724BF0 covers MISSION_BRIEF_1..8.
 const briefVoiceMax = 8
 
+// missionWorld returns the active mission's world record (from h.ps or
+// h.e.preview) so brief text, voice and picture lookups work even before the
+// first input frame latches h.ps.
+func (h *hudRuntime) missionWorld() *world.World {
+	if h.ps != nil && h.ps.mp != nil && h.ps.mp.world != nil {
+		return h.ps.mp.world
+	}
+	if h.e != nil && h.e.preview != nil && h.e.preview.mission != nil {
+		return h.e.preview.mission.world
+	}
+	return nil
+}
+
 // briefObjText is the file read of 0x7246F0: SCRIPT\SCENARIO\<objective
 // file name of the step record, +0x104>.OBJ, read whole as latin-1. ok is
 // false when the file does not exist or cannot be read.
 func (h *hudRuntime) briefObjText() (text string, ok bool) {
-	if h.e.FS == nil || h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil || h.ps.mp.world.Step == nil {
+	w := h.missionWorld()
+	if h.e == nil || h.e.FS == nil || w == nil || w.Step == nil {
 		return "", false
 	}
-	b, err := h.e.FS.ReadFile("script/scenario/" + h.ps.mp.world.Step.ObjectiveFileName + ".obj")
+	b, err := h.e.FS.ReadFile("script/scenario/" + w.Step.ObjectiveFileName + ".obj")
 	if err != nil {
 		return "", false
 	}
@@ -74,10 +88,11 @@ func (h *hudRuntime) briefObjText() (text string, ok bool) {
 
 // briefVoice is the voice code of the mission ("" beyond mission 8).
 func (h *hudRuntime) briefVoice() string {
-	if h.assets == nil || h.ps == nil || h.ps.mp == nil || h.ps.mp.world == nil {
+	w := h.missionWorld()
+	if h.assets == nil || w == nil {
 		return ""
 	}
-	if m := h.ps.mp.world.Mission; m >= 1 && m <= briefVoiceMax {
+	if m := w.Mission; m >= 1 && m <= briefVoiceMax {
 		return "MISSION_BRIEF_" + strconv.Itoa(m)
 	}
 	return ""
@@ -94,7 +109,7 @@ func (h *hudRuntime) briefTextOpen() {
 		return
 	}
 	h.sc.brief.Background = text
-	if v := h.briefVoice(); v != "" {
+	if v := h.briefVoice(); v != "" && h.ps != nil {
 		h.ps.audioCode(v)
 	}
 }
@@ -105,7 +120,7 @@ func (h *hudRuntime) briefTextClose() {
 	n := &h.sc.nav
 	h.sc.brief.TextPage, h.sc.brief.TextScroll, h.sc.brief.Pressed = false, ui.BriefTextTop, false
 	n.textHeld = ""
-	if v := h.briefVoice(); v != "" {
+	if v := h.briefVoice(); v != "" && h.ps != nil && h.ps.audio != nil {
 		h.ps.audio.stopCode(v)
 	}
 }
@@ -160,6 +175,35 @@ func (h *hudRuntime) briefOpen() {
 	*n = briefNav{hub: &ui.BriefHubModel{}, townFrame: n.townFrame} // no mode-9 shift in the objective menu
 }
 
+// briefModalOpen opens the objective menu hub for show_scenario_brief
+// (0x65EE60 -> 0x6F5CC0 -> 0x7226A0(0)).
+func (h *hudRuntime) briefModalOpen(sc *missionScript) {
+	if sc != nil {
+		h.sc.brief = h.briefModel(sc.State(), false)
+	} else {
+		h.sc.brief = &ui.BriefModel{}
+	}
+	h.sc.page = ui.PageNone
+	h.briefOpen()
+	h.mapSceneLoad(sc)
+	h.townOpen(sc)
+}
+
+// briefDebriefOpen opens the objective menu hub in debrief mode after victory
+// (0x6E7880 -> 0x7226A0(2)): row 0 opens page 7 (debrief stats) instead of
+// page 1 (mission brief text), and the bottom bar holds RESTART / LOAD / NEXT.
+func (h *hudRuntime) briefDebriefOpen(sc *missionScript) {
+	if sc != nil {
+		h.sc.brief = h.briefModel(sc.State(), true)
+	} else {
+		h.sc.brief = &ui.BriefModel{Debrief: true}
+	}
+	n := &h.sc.nav
+	*n = briefNav{hub: &ui.BriefHubModel{Debrief: true}, townFrame: n.townFrame}
+	h.mapSceneLoad(sc)
+	h.townOpen(sc)
+}
+
 // scrPic keeps a territory picture only when its atlas is the S<n>_SCR
 // texture the menu load 0x71EFC0 brought in for this mission (ui/brief_scr.go).
 func (h *hudRuntime) scrPic(pic string) string {
@@ -185,6 +229,9 @@ func (h *hudRuntime) strategicKeys(entry int) []string {
 // openBriefPage switches to a hub page; false when the page is not ported.
 func (h *hudRuntime) openBriefPage(page int, sc *missionScript) bool {
 	n, s := &h.sc.nav, &h.sc
+	if page == 1 && n.hub != nil && n.hub.Debrief {
+		page = 7 // 0x720CA0 l.110: row 0 opens debrief statistics in debrief mode
+	}
 	switch page {
 	case 1, 2, 5:
 		s.brief.Tab = map[int]ui.BriefTab{1: ui.TabBackground, 2: ui.TabObjectives, 5: ui.TabBattleground}[page]
@@ -202,6 +249,10 @@ func (h *hudRuntime) openBriefPage(page int, sc *missionScript) bool {
 		n.cmdrView = nil
 		// Title: OBJMENU 7 (0x71F690 case 4, 0x4DBBB0).
 		n.cmdrShell = &ui.BriefModel{Title: h.assets.String("OBJMENU", 7), Tab: ui.TabBackground, Selected: -1}
+	case 7:
+		if s.debriefStats == nil && sc != nil && h.ps != nil {
+			s.debriefStats = h.debriefModel(sc, h.ps)
+		}
 	case 8:
 		n.strat = ui.NewStrategic()
 	case 9:
@@ -243,6 +294,22 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 		}
 	case 0:
 		n.hub.Hover = id
+		if n.hub.Debrief {
+			if click {
+				switch id {
+				case ui.BriefRestart:
+					h.hook("restart mission", s.hooks.Restart)
+				case ui.BriefLoad:
+					s.victoryDismis = true
+					h.pages.Press(ui.PageLoad)
+				case ui.BriefNext:
+					h.hook("next mission", s.hooks.Next)
+				default:
+					h.openBriefPage(ui.BriefHubPage(id), sc)
+				}
+			}
+			return false // 0x720CA0 param_1[1]==1: debrief hub has no BACK or Esc close
+		}
 		if click {
 			if id == ui.BriefBack {
 				return true
@@ -250,6 +317,11 @@ func (h *hudRuntime) briefInput(in platform.InputSnapshot, id string, click, esc
 			h.openBriefPage(ui.BriefHubPage(id), sc)
 		}
 		return back
+	case 7: // 0x72C740: debrief statistics page; BACK or Esc returns to hub
+		if s.debriefStats != nil {
+			s.debriefStats.Hover = id
+		}
+		back = esc || (click && id == ui.BriefBack)
 	case 8:
 		n.strat.Hover = id
 		if click && id != "" {
@@ -299,6 +371,8 @@ func (h *hudRuntime) briefButtons() []ui.Button {
 		return append(ui.BriefButtons(h.assets, n.townShell), ui.TownshipsButtons(h.assets, n.towns)...)
 	case n.page == 4:
 		return append(ui.BriefButtons(h.assets, n.cmdrShell), ui.CommandersButtons(h.assets, n.cmdrs)...)
+	case n.page == 7:
+		return ui.DebriefButtons(h.assets, s.debriefStats)
 	case n.page == 8:
 		return ui.StrategicButtons(h.assets, n.strat)
 	case n.page == 9:
@@ -331,6 +405,10 @@ func (h *hudRuntime) briefDraw() {
 			h.addSubView(p.subView())
 		}
 		h.renderer.Draw(ui.BuildCommandersFrame(n.cmdrs)) // 0x727740
+	case 7:
+		if s.debriefStats != nil {
+			h.renderer.Draw(ui.BuildDebrief(h.assets, ui.Default, s.debriefStats))
+		}
 	case 8:
 		h.renderer.Draw(ui.BuildStrategic(h.assets, ui.Default, n.strat))
 	case 9:
@@ -413,7 +491,7 @@ func (h *hudRuntime) briefTextInput(down bool, id string, click bool) {
 // above 99 it loses 100 and the text steps one line (once per frame).
 func (h *hudRuntime) briefTextAdvance(realDtMs int64) {
 	n := &h.sc.nav
-	if h.pages.Current != ui.PageBrief || n.page != 1 || n.textHeld == "" || h.sc.hover != n.textHeld || h.sc.brief == nil {
+	if n.page != 1 || n.textHeld == "" || h.sc.hover != n.textHeld || h.sc.brief == nil || !h.sc.brief.TextPage {
 		return
 	}
 	n.textTimer += int(realDtMs)

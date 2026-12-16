@@ -1550,11 +1550,59 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 		if !hs.InSwingVolume(cb.pos(a), cb.heading(a), cb.pos(v), a.wrange) {
 			continue
 		}
+		if cb.gateBlocksMelee(cb.pos(a), cb.pos(v)) {
+			continue
+		}
 		cb.melee(a, v)
 		if a.sw == nil || inHitSet(a.action) {
 			return
 		}
 	}
+}
+
+// gateBlocksMelee reports whether any closed, solid gate lies on the segment
+// between attacker and victim (blocking melee hits through a closed gate).
+func (cb *combatSim) gateBlocksMelee(aPos, vPos [3]float32) bool {
+	if cb.structs == nil {
+		return false
+	}
+	from := [3]float32{aPos[0], aPos[1], aPos[2] + 30}
+	to := [3]float32{vPos[0], vPos[1], vPos[2] + 30}
+	for _, s := range cb.structs.All() {
+		if s.Proto.Class != structure.ClassGate || s.Removed || s.Destroyed() || s.Proto.NotBlock || s.State == structure.GateOpen {
+			continue
+		}
+		shape := s.HitShape
+		if shape.Kind == physics.ShapeNone && s.Proto.HasShape {
+			shape = s.Proto.Shape
+		}
+		if shape.Kind == physics.ShapeNone && s.Proto.HasBox {
+			shape = physics.Shape{
+				Kind: physics.ShapeBox,
+				Min:  [3]float32{s.Proto.NavBox[0], s.Proto.NavBox[1], s.Proto.NavBox[2]},
+				Max:  [3]float32{s.Proto.NavBox[3], s.Proto.NavBox[4], s.Proto.NavBox[5]},
+			}
+		}
+		if shape.Kind == physics.ShapeNone {
+			continue
+		}
+		p := cb.structLocal(s.Pos)
+		if math.Abs(float64(from[0]-p[0])) > 1000 && math.Abs(float64(to[0]-p[0])) > 1000 {
+			continue
+		}
+		if math.Abs(float64(from[1]-p[1])) > 1000 && math.Abs(float64(to[1]-p[1])) > 1000 {
+			continue
+		}
+		scale := s.Scale
+		if scale == 0 {
+			scale = 1
+		}
+		solid := physics.Solid{Shape: shape, Pose: physics.Pose{Pos: p, Yaw: s.Yaw, Scale: scale}}
+		if _, hit := physics.SweptSphere(solid, from, to, 0); hit {
+			return true
+		}
+	}
+	return false
 }
 
 func (cb *combatSim) stepKnock(dt int) {

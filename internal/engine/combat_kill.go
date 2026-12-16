@@ -290,8 +290,36 @@ func (cb *combatSim) onDeath(v, k *cunit) bool {
 	}
 	cb.siegeWreck(v)
 	cb.deathImpulse(v, k)
-	dropLabel(vr) // 0x7C6240 l.570-575: the label object +0x31D is deleted
+	dropLabel(vr)           // 0x7C6240 l.570-575: the label object +0x31D is deleted
+	cb.citizenKilled(v, vr) // 0x7C6240 dis 0x7C7A52..0x7C7A9A, 0x64F320 dis 0x65024C..0x650294
 	return true
+}
+
+// citizenKilled is the tail of 0x7C6240 (dis 0x7C7A52..0x7C7A9A) and
+// 0x64F320 (dis 0x65024C..0x650294): when a CITIZEN (type +2 == 0,
+// rules.ClassCitizen) dies and is not hostile to the controlled hero
+// (0x5094D0(victim, DAT_00A5B9E8) == 0), DAT_00A5918D (CitizenKilled)
+// increments, and if type +0x117 (Sex) == 'F' (0x46), DAT_00A59199
+// (FCitizenKilled) also increments.
+func (cb *combatSim) citizenKilled(v *cunit, vr *entities.Unit) {
+	if v == nil || vr == nil || v.class != rules.ClassCitizen {
+		return
+	}
+	if cb.ps == nil || cb.ps.mp == nil || cb.ps.mp.script == nil {
+		return
+	}
+	hero := cb.units[cb.hero]
+	if hero != nil && cb.hostile(v, hero) {
+		return
+	}
+	sc := cb.ps.mp.script
+	ws := sc.State()
+	ws.CitizenKilled++
+	if t, ok := sc.utypes.ByID(rdI16(vr.Raw[:], entities.UnitOffType)); ok {
+		if sex := strings.TrimSpace(t.Def.Raw["sex"]); len(sex) > 0 && sex[0] == 'F' {
+			ws.Misc.FCitizenKilled++
+		}
+	}
 }
 
 // missionDrop is the ranking > 3 block of 0x7C6240 (l.106-152), run right

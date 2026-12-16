@@ -21,6 +21,7 @@ func TestAttentionPortrait(t *testing.T) {
 		{"La Hire", spy, "LAHIRE2"},
 		{"Jean de Metz", armour("JEAN_ARMOR_LV1", true), "METZ1"},
 		{"The Bastard of Orléans", nil, "BASTARD"},
+		{"The Bastard of Orl\xe9ans", nil, "BASTARD"},
 		{"Regent Bedford", nil, "Bedford"},
 		{"renier balancier", nil, "flinfcap"},
 		{"Tower Guard", nil, "F_ARCCAP"},
