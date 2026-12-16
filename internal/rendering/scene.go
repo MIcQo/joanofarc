@@ -97,6 +97,7 @@ type RenderPlane struct {
 	Tex2        platform.TextureID
 	Transparent bool
 	AlphaTest   bool
+	AlphaDepth  bool // alpha-textured SMO material (RS 1) writes depth while blending
 	AlphaRef    float32
 	DoubleSided bool
 	Billboard   bool // orient quad/mesh toward camera (billboard/particle planes)
@@ -1029,7 +1030,7 @@ func (s *Scene) renderStandardPlane(p RenderPlane, cam Camera, vp mgl32.Mat4, ey
 	dev := s.State.Device()
 
 	if p.Transparent {
-		s.State.SetDepthState(!p.NoDepth, false, platform.CompareLessEqual)
+		s.State.SetDepthState(!p.NoDepth, p.AlphaDepth && !p.NoDepth, platform.CompareLessEqual)
 		if p.Blend != ([2]uint8{}) {
 			s.State.SetBlendState(true, GLBlendFactor(int(p.Blend[0])), GLBlendFactor(int(p.Blend[1])))
 		} else {
@@ -1740,6 +1741,12 @@ func buildAntiPortalVolume(ap resources.AntiPortal, eye mgl32.Vec3) (antiPortalV
 		ap.Corners[1],
 		ap.Corners[2],
 		ap.Corners[3],
+	}
+	// Shipped .por quads list a triangle strip. Traversing its diagonals
+	// as edges puts the centre on both side planes, so roundoff flips
+	// the occluded half-space as the eye moves. Accept perimeter input too.
+	if c[1].Sub(c[0]).Cross(c[2].Sub(c[0])).Dot(c[2].Sub(c[1]).Cross(c[3].Sub(c[1]))) < 0 {
+		c[2], c[3] = c[3], c[2]
 	}
 	e1 := c[1].Sub(c[0])
 	e2 := c[2].Sub(c[0])

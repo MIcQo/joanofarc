@@ -9,6 +9,8 @@ import "strings"
 // shadows of the earlier ones and are not repeated. GOLD_CART and GOLD_CART5
 // share "CART". A code that matches nothing returns "" (the icon is skipped).
 var targetIcons = map[string]string{
+	// unit.res also ships the full names for the MER polemen.
+	"MERCENARY_POLEMAN": "MPOLE", "MERCENARY_POLEMAN_CAPTAIN": "MPOLECAP",
 	"ALEXANDER": "ALEXDLP", "BATTERRAM": "Batter", "BOMBARD": "bombard", "CANNON": "canon",
 	"CROSSBOW": "CROSSBOW", "AUTOBOW": "CROSSBOW", "BEGLEY": "BEGLEY", "AUTOBOW2": "CROSSBOW",
 	"TREBUCHET": "TRE", "FAUCONNEAU": "FAU", "SIEGE_TOWER": "SIEGE",

@@ -288,6 +288,20 @@ func (f *GrassField) ModelsFor(tex string) []GrassModelDef {
 	return ms
 }
 
+// grassTexture reproduces the terrain texture table read by the patch vote.
+// Both layer indices are one-based little-endian shorts. A tie favors base.
+func grassTexture(g *resources.GRI, x, y int) int {
+	i := g.Index(x, y)
+	second := int(g.Planes[13][i]) | int(g.Planes[14][i])<<8
+	if second != 0 {
+		sum := int(g.BlendWeight(x, y)) + int(g.BlendWeight(x+1, y)) + int(g.BlendWeight(x, y+1)) + int(g.BlendWeight(x+1, y+1))
+		if sum < 2*255 {
+			return second - 1
+		}
+	}
+	return (int(g.Planes[11][i]) | int(g.Planes[12][i])<<8) - 1
+}
+
 // generate is 0x465A20.
 func (f *GrassField) generate(p *GrassPatch) {
 	g := f.GRI
@@ -310,11 +324,7 @@ func (f *GrassField) generate(p *GrassPatch) {
 			if y >= g.H || y < 0 {
 				continue
 			}
-			// Plane 11 is a 1-based index into the .gri texture table: no
-			// shipped cell holds 0 and several grids use len(Textures)
-			// (S2L1_2, S5L1_9, S6L1_6); the renderer's .PLN materials
-			// confirm Textures[p11-1].
-			if t := int(g.BaseTex(x, y)) - 1; t >= 0 && t < len(counts) {
+			if t := grassTexture(g, x, y); t >= 0 && t < len(counts) {
 				counts[t]++
 			}
 			cells++
@@ -429,18 +439,48 @@ func griTriangle(g *resources.GRI, fx, fy float32, even bool) float32 {
 	return float32(z)
 }
 
-// griSlope is the terrain slope 0x4C7100 as the height change across one
-// cell in x and in y of the triangle under (fx, fy) [H: the vertex and edge
-// cases of 0x4C7100 are not ported].
+// grassCubic evaluates a Hermite segment and its derivative in cell units.
+func grassCubic(a, b, da, db, t float64) (float64, float64) {
+	c := 3*(b-a) - 2*da - db
+	d := da + db - 2*(b-a)
+	return ((d*t+c)*t+da)*t + a, (3*d*t+2*c)*t + da
+}
+
+// grassAxis samples a cell and its two neighbors. The endpoint derivatives
+// use centered differences inside the grid and three points at its edges.
+func grassAxis(i, n int, t float64, sample func(int) float64) (float64, float64) {
+	a, b := sample(i), sample(i+1)
+	da, db := b-a, b-a
+	if n > 1 {
+		if i == 0 {
+			da = (4*b - sample(2) - 3*a) / 2
+		} else {
+			da = (b - sample(i-1)) / 2
+		}
+		if i+1 == n {
+			db = (sample(n-2) - 4*a + 3*b) / 2
+		} else {
+			db = (sample(i+2) - a) / 2
+		}
+	}
+	return grassCubic(a, b, da, db, t)
+}
+
+// griSlope evaluates the bicubic gradient used for grass rejection.
+// Interpolating the X derivatives along Y also applies the mixed derivative.
 func griSlope(g *resources.GRI, fx, fy float32) (sx, sy float32) {
-	ix := min(max(int(int32(fx)), 0), max(g.W-1, 0))
-	iy := min(max(int(int32(fy)), 0), max(g.H-1, 0))
-	even := (ix+iy)&1 == 0
-	z := griTriangle(g, fx, fy, even)
-	const e = 1.0 / 64
-	zx := griTriangle(g, fx+e, fy, even)
-	zy := griTriangle(g, fx, fy+e, even)
-	return (zx - z) / e, (zy - z) / e
+	if g.W < 1 || g.H < 1 {
+		return 0, 0
+	}
+	ix, iy := min(max(int(fx), 0), g.W-1), min(max(int(fy), 0), g.H-1)
+	u, v := float64(fx)-float64(ix), float64(fy)-float64(iy)
+	var heights, slopes [4]float64
+	for y := max(0, iy-1); y <= min(g.H, iy+2); y++ {
+		heights[y-iy+1], slopes[y-iy+1] = grassAxis(ix, g.W, u, func(x int) float64 { return float64(g.Height(x, y)) })
+	}
+	dx, _ := grassAxis(iy, g.H, v, func(y int) float64 { return slopes[y-iy+1] })
+	_, dy := grassAxis(iy, g.H, v, func(y int) float64 { return heights[y-iy+1] })
+	return float32(dx), float32(dy)
 }
 
 // wind integrates the wind state (0x464740 second half).

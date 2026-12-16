@@ -8,6 +8,8 @@ import "strings"
 
 // portraitExact maps unit-type names with a fixed portrait.
 var portraitExact = map[string]string{
+	// Port additions for the shipped MESSAGE sprites omitted by the speaker chain.
+	"ENGLISH_POLEMAN": "EPOLE", "MERCENARY_POLEMAN": "MPOLE", "MERCENARY_POLEMAN_CAPTAIN": "MPOLECAP",
 	"ORLEAN": "BASTARD", "FLAVY": "FLAVY", "BEGLEY": "FLAVY", "BEDFORD": "BEDFORD",
 	"ARTHUR_DE_RICHEMONT": "RICHEMON", "CHARLIE7": "CHARLES", "DUNOIS": "FHINFCAP", "DLLLIER": "FHINFCAP",
 	"LORD_SCALES": "SCALES", "JOHN_FASTOLF": "FASTOLF", "LORD_TALBOT": "TALBOT", "WILLIAM_GLASDALE": "GLASDALE",

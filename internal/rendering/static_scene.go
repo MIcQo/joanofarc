@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/go-gl/mathgl/mgl32"
@@ -334,19 +335,12 @@ func LoadStaticStage(dev platform.RenderDevice, fsys *vfs.FS, opts StaticStageOp
 					ss.PropsMissing++
 					continue
 				}
-				// [PORT] the folder (Vegetation\Trees\...) classifies the
-				// alpha-tested props as well as the file name (the original
-				// draws stage meshes through the material pass key).
+				// These are rigid models, even when the file name contains "tree".
 				pt := classifyPropType(prop.Kind, prop.Path+prop.ObjectFile)
-				planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), pt, resolveTex)
 				if pt == PlaneBillboard {
-					// [PORT] tree props are 3D meshes in the object frame: keep the
-					// alpha test and two sides of the billboard class but not
-					// the camera-facing rotation.
-					for i := range planes {
-						planes[i].Type = PlaneOther
-					}
+					pt = PlaneOther
 				}
+				planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), pt, resolveTex)
 				for i := range planes {
 					planes[i].Cull[3] = smoObjectRadius(smo, i)
 				}
@@ -517,6 +511,7 @@ func uploadSMOPlanes(
 		}
 	}
 
+	hasAlphaTag := slices.Contains(smo.Tags, 1)
 	planes := make([]RenderPlane, 0, len(smo.Objects))
 	for _, obj := range smo.Objects {
 		if len(obj.Vertices) == 0 || len(obj.Triangles) == 0 {
@@ -543,15 +538,17 @@ func uploadSMOPlanes(
 			tex0 = texIDs[obj.TextureIndex]
 		}
 		diff := MaterialDiffuse(obj.Colors[1]) // blocks are ARGB: ambient, diffuse, specular, emissive
+		alphaTexture := hasAlphaTag && obj.ExtraTex[0] != NoTag
 		planes = append(planes, RenderPlane{
 			Type:        planeType,
 			Mesh:        meshID,
 			Model:       model,
 			Diffuse:     diff,
 			Tex0:        tex0,
-			Transparent: diff[3] < 0.99 || planeType == PlaneWater,
-			AlphaTest:   planeType == PlaneBillboard || planeType == PlaneParticles,
-			DoubleSided: planeType == PlaneWall || planeType == PlaneBillboard || planeType == PlaneWater,
+			AlphaDepth:  alphaTexture,
+			Transparent: alphaTexture || diff[3] < 0.99 || planeType == PlaneWater,
+			AlphaTest:   alphaTexture || planeType == PlaneBillboard || planeType == PlaneParticles,
+			DoubleSided: obj.DoubleSided || planeType == PlaneWall || planeType == PlaneBillboard || planeType == PlaneWater,
 			Fog:         FogLinear,
 		})
 	}

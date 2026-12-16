@@ -75,6 +75,7 @@ func stagePropTransparent(types *resources.ObjectTypes, p resources.StageProp) b
 
 // propDraw is one skinned stage object drawn live.
 type propDraw struct {
+	node *nodeScene
 	prop resources.StageProp
 	m    *weaponModel
 	mat  mgl32.Mat4

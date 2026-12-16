@@ -91,6 +91,7 @@ func (wo *worldObjects) framePalette(pal [][16]float32) [][16]float32 {
 
 // structDraw is one structure drawn by the port, matched to its .stg prop.
 type structDraw struct {
+	node *nodeScene
 	s    *structure.Structure
 	prop resources.StageProp
 	pi   int // .stg index of prop (the key of the translucency list)
@@ -327,7 +328,7 @@ func (wo *worldObjects) structureSet() (*structure.Set, *combatSim) {
 
 // matchStructures pairs each structure with its .stg prop on the shown stage
 // (same ObjectName, same stage-local x/y) and removes the prop's baked planes.
-// Structures of other stages have no prop here and are not drawn.
+// Neighbours are matched separately when their scene is attached.
 func (wo *worldObjects) matchStructures() {
 	if wo.structsReady {
 		return

@@ -194,3 +194,60 @@ func TestGrassWind(t *testing.T) {
 		t.Fatal("dt clamp")
 	}
 }
+
+func TestGrassS2L1Placement(t *testing.T) {
+	fs := openData(t)
+	defs, err := resources.LoadGrassDefs(fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := resources.LoadGRI(fs, "map/scenario2/S2L1.gri")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Isolate each patch with the same gameplay seed at the shipped 80% density.
+	for _, tc := range []struct{ x, y, want int }{
+		{3, 15, 0},   // the base-only vote scattered 96 on the second layer
+		{72, 63, 45}, // triangle slopes admitted 68 on this hillside
+		{3, 12, 96},  // full dry grass patch
+	} {
+		f := NewGrassField(g, defs, rng.New(1))
+		f.StageType = 2
+		f.Density = 80
+		p := &GrassPatch{GX: tc.x, GY: tc.y, X0: float32(tc.x * GrassCell), Y0: float32(tc.y * GrassCell), Texture: -1}
+		f.generate(p)
+		if got := len(p.Instances); got != tc.want {
+			t.Errorf("patch (%d,%d) placed %d, want %d", tc.x, tc.y, got, tc.want)
+		}
+	}
+}
+
+func TestGrassLayerVoteThreshold(t *testing.T) {
+	g := flatGRI(3, "grass")
+	g.Planes[13][0] = 2
+	g.Planes[4][g.Index(1, 0)] = 255
+	g.Planes[4][g.Index(0, 1)] = 254
+	if grassTexture(g, 0, 0) != 1 {
+		t.Fatal("509 should select second layer")
+	}
+	g.Planes[4][g.Index(1, 1)] = 1
+	if grassTexture(g, 0, 0) != 0 {
+		t.Fatal("510 should select base layer")
+	}
+}
+
+func TestGrassSlopeAtGridEdges(t *testing.T) {
+	g := flatGRI(4, "grass")
+	for x := 0; x <= 4; x++ {
+		for y := 0; y <= 4; y++ {
+			g.Planes[7][g.Index(x, y)] = byte(x*x + 2*x*y + 3*y*y)
+		}
+	}
+	for _, p := range [][2]float32{{0, 0}, {4, 4}, {0, 4}, {4, 0}, {1.25, 2.5}} {
+		x, y := p[0], p[1]
+		dx, dy := griSlope(g, x, y)
+		if dx != 2*x+2*y || dy != 2*x+6*y {
+			t.Errorf("gradient at %v = (%v,%v)", p, dx, dy)
+		}
+	}
+}

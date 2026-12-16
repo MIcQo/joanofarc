@@ -52,6 +52,17 @@ func MaterialDiffuse(diffuseARGB [4]float32) [4]float32 {
 	return d
 }
 
+// Textured actors start with white material RGB. The light constants already
+// supply ambient and diffuse colour. Applying the mesh export colour as well
+// darkens the texture and turns the English poleman completely black.
+// Preserve opacity and leave later animation and gameplay tints intact.
+func actorDiffuse(d [4]float32, tex platform.TextureID) [4]float32 {
+	if tex != 0 {
+		d[0], d[1], d[2] = 1, 1, 1
+	}
+	return d
+}
+
 // SkinnedBuild is the GPU vertex data of one .AM1 object.
 type SkinnedBuild struct {
 	Vertices []float32 // SkinnedVertexFloats per vertex
@@ -177,6 +188,7 @@ func UploadSkinnedModel(dev platform.RenderDevice, scene *Scene, m *resources.Sk
 		if obj.TextureIndex >= 0 && int(obj.TextureIndex) < len(texIDs) {
 			part.Tex0 = texIDs[obj.TextureIndex]
 		}
+		part.Diffuse = actorDiffuse(part.Diffuse, part.Tex0)
 		part.Transparent = part.Diffuse[3] < 0.99
 		sm.Parts = append(sm.Parts, part)
 	}
@@ -193,7 +205,11 @@ type RigidMesh struct {
 
 // UploadRigidModel uploads smo as actor planes; the scene owns the meshes.
 func UploadRigidModel(dev platform.RenderDevice, scene *Scene, smo *resources.SMO, resolveTex func(name string, extraDirs ...string) platform.TextureID) *RigidMesh {
-	return &RigidMesh{planes: uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), PlaneActor, resolveTex), Radius: SMORadius(smo)}
+	planes := uploadSMOPlanes(dev, scene, smo, mgl32.Ident4(), PlaneActor, resolveTex)
+	for i, p := range planes {
+		planes[i].Diffuse = actorDiffuse(p.Diffuse, p.Tex0)
+	}
+	return &RigidMesh{planes: planes, Radius: SMORadius(smo)}
 }
 
 // SMORadius is the largest vertex distance of smo from its origin.

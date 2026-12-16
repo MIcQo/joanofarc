@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"path"
+	"slices"
 	"strings"
 
 	"joanofarc/internal/rendering"
@@ -60,6 +62,7 @@ func (ns *nodeScenes) sync() {
 	scene := ns.ps.pv.stage.Scene
 	for st, p := range ns.parts {
 		if !ns.want[st] {
+			ns.detachObjects(p)
 			scene.RemoveNode(p.part)
 			p.ss.Close()
 			delete(ns.parts, st)
@@ -80,9 +83,12 @@ func (ns *nodeScenes) sync() {
 			delete(ns.want, st) // not drawable: not retried each frame
 			continue
 		}
-		part := rendering.ShiftedNode(ss.Scene, st.Origin[0]-o[0], st.Origin[1]-o[1])
-		scene.AddNode(part)
-		ns.parts[st] = &nodeScene{ss: ss, part: part}
+		dx, dy := st.Origin[0]-o[0], st.Origin[1]-o[1]
+		p := &nodeScene{ss: ss}
+		ns.attachObjects(p, dx, dy)
+		p.part = rendering.ShiftedNode(ss.Scene, dx, dy)
+		scene.AddNode(p.part)
+		ns.parts[st] = p
 	}
 }
 
@@ -115,6 +121,9 @@ func (ns *nodeScenes) close() {
 		return
 	}
 	for st, p := range ns.parts {
+		if ns.ps.pv != nil {
+			ns.detachObjects(p)
+		}
 		if ns.ps.pv != nil && ns.ps.pv.stage != nil {
 			ns.ps.pv.stage.Scene.RemoveNode(p.part)
 		}
@@ -144,5 +153,64 @@ func (e *Engine) nodeStageLoader(opts BootOptions, w *world.World) func(st *worl
 			e.Logger.Warn("node stage not drawn", "node", st.Node.Name, "err", err)
 		}
 		return ss, err
+	}
+}
+
+// A neighbour's rigid props are already in its sectors. Draw its
+// structures from live state and its remaining animated models in the same
+// frame as the main stage. Model uploads belong to the session scene.
+func (ns *nodeScenes) attachObjects(n *nodeScene, dx, dy float32) {
+	wo := ns.ps.pv.objs
+	if wo == nil || wo.e == nil || n.ss.Stage == nil {
+		return
+	}
+	model := wo.e.stagePropModel()
+	set, cb := wo.structureSet()
+	live := map[int32]bool{}
+	used := map[int]bool{}
+	for i, p := range n.ss.Stage.Props {
+		p.X += dx
+		p.Y += dy
+		if set != nil {
+			matched := false
+			for _, s := range set.All() {
+				if !strings.EqualFold(s.Name, p.ObjectName) || used[s.ID] {
+					continue
+				}
+				l := cb.structLocal(s.Pos)
+				if absf(p.X-l[0]) > 1 || absf(p.Y-l[1]) > 1 {
+					continue
+				}
+				wo.structs = append(wo.structs, &structDraw{node: n, s: s, prop: p, pi: -1})
+				live[int32(i+1)] = true
+				used[s.ID] = true
+				matched = true
+				break
+			}
+			if matched {
+				continue
+			}
+		}
+		if model == nil {
+			continue
+		}
+		f, d := model(p)
+		if strings.EqualFold(path.Ext(f), ".am1") {
+			if m := wo.model(f, d); m != nil {
+				wo.props = append(wo.props, propDraw{node: n, prop: p, m: m, mat: propMatrix(p)})
+			}
+		}
+	}
+	// Remove only the exact placement before ShiftedNode clears local
+	// prop indices. Unnamed props can share x/y (balconies above doors).
+	for _, sec := range n.ss.Scene.Sectors {
+		sec.Planes = slices.DeleteFunc(sec.Planes, func(p rendering.RenderPlane) bool { return live[p.Prop] })
+	}
+}
+
+func (ns *nodeScenes) detachObjects(n *nodeScene) {
+	if wo := ns.ps.pv.objs; wo != nil {
+		wo.props = slices.DeleteFunc(wo.props, func(p propDraw) bool { return p.node == n })
+		wo.structs = slices.DeleteFunc(wo.structs, func(d *structDraw) bool { return d.node == n })
 	}
 }

@@ -18,6 +18,7 @@ type SMOVertex struct {
 
 // SMOObject is one sub-mesh inside a .SMO rigid mesh.
 type SMOObject struct {
+	DoubleSided  bool // final byte of tag 2
 	NTri         int
 	NVert        int
 	Colors       [4][4]float32 // 4 RGBA material blocks
@@ -253,8 +254,12 @@ func ParseSMO(b []byte) (*SMO, error) {
 				smo.Objects[o].ExtraTex[1], _ = r.i32()
 			}
 		case 2:
-			if _, err := r.bytes(9 * int(nObj)); err != nil {
+			data, err := r.bytes(9 * int(nObj))
+			if err != nil {
 				return nil, fmt.Errorf("mesh/smo trailer tag 2: %w", err)
+			}
+			for i := range smo.Objects {
+				smo.Objects[i].DoubleSided = data[9*i+8] != 0
 			}
 		case 3:
 			if _, err := r.bytes(8); err != nil {
