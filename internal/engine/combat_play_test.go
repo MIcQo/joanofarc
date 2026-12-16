@@ -67,7 +67,7 @@ func TestMeleeHitKnockdownStandUpAndDeath(t *testing.T) {
 	if want := 50 - cb.dc.MeleeDamage(af, cb.fighter(v, 0), 1, 0); v.hp != want {
 		t.Fatalf("hp %d want %d", v.hp, want)
 	}
-	if v.action != 0x23 || v.stability != 100-(200/250) {
+	if v.action != 0x23 || v.stability != 100 {
 		t.Fatalf("reaction %#x stability %d", v.action, v.stability)
 	}
 	cb.tick(33) // clip-less reaction ends; once per swing

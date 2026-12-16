@@ -39,7 +39,7 @@ func TestSolveLaunchUnclamped(t *testing.T) {
 		t.Fatalf("launch = %+v, want t = %v", l, tt)
 	}
 	wantX := 600 / 46.1 / tt
-	wantZ := (1*9.81*tt*tt/2 + 46.1/46.1) / tt
+	wantZ := (1*9.81*tt*tt/2 + 1) / tt
 	if !near(float64(l.Velocity[0]), wantX, 1e-3) || !near(float64(l.Velocity[2]), wantZ, 1e-3) || l.Velocity[1] != 0 {
 		t.Fatalf("velocity = %v, want (%.4f, 0, %.4f)", l.Velocity, wantX, wantZ)
 	}

@@ -40,7 +40,7 @@ func TestMeasureGridFont(t *testing.T) {
 	img.SetNRGBA(1+2, 1+3, color.NRGBA{A: 255})
 	f := MeasureGridFont(img, GridFontSpec{Name: "t", CellW: 4, CellH: 4, PerRow: 2, First: 'A', Last: 'B', Margin: 1, Spacing: 1})
 	a := f.Glyphs[0]
-	if a.X1 != 2 || a.Y1 != 3 || a.X2 != 3 || a.Y2 != 4 || a.Width != 2 || a.Height != 2 || a.YOffset != 2-2 {
+	if a.X1 != 2 || a.Y1 != 3 || a.X2 != 3 || a.Y2 != 4 || a.Width != 2 || a.Height != 2 || a.YOffset != 0 {
 		t.Fatalf("A = %+v", a)
 	}
 	b := f.Glyphs[1]

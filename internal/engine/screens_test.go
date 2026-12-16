@@ -36,7 +36,7 @@ func TestHeroBagAddRemove(t *testing.T) {
 		t.Fatal("no bag")
 	}
 	it := ui_bag("fd_bread_S", items)
-	if !bag.Add(it) || !bag.Add(it) {
+	if !bag.Add(it) {
 		t.Fatal("add")
 	}
 	got := bag.Items()

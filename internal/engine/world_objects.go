@@ -302,7 +302,7 @@ func (wo *worldObjects) modelTex(name, dir string, texDirs ...string) *weaponMod
 // diffuse and the soft alpha reference keeps the fade from being cut at 0x80
 // (the fade sets material flags 0x100, 0x5AB6E0).
 func fadePlanes(ps []rendering.RenderPlane, alpha uint8) {
-	if alpha >= 255 {
+	if alpha == math.MaxUint8 {
 		return
 	}
 	for i := range ps {

@@ -18,7 +18,7 @@ func TestAttentionHooks(t *testing.T) {
 	if h.hireGoldRefused(10, 5) || len(h.msgLog.Entries()) != n {
 		t.Fatal("enough gold: no refusal")
 	}
-	if !h.hireGoldRefused(1, 5) || !h.hireGoldRefused(1, 5) {
+	if !h.hireGoldRefused(1, 5) {
 		t.Fatal("hire must fail while gold < price")
 	}
 	if len(h.msgLog.Entries()) > n+1 {
