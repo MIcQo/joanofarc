@@ -782,13 +782,17 @@ func (ps *playSession) startCombo(letter byte) bool {
 }
 
 // heroQueued starts the queued press once the window has closed or the clip
-// ended.
+// ended, flushing any due hit on the current swing before replacing it.
 func (ps *playSession) heroQueued() {
 	if ps.queued == 0 {
 		return
 	}
-	if sw := ps.cb.heroSwing(); sw != nil && ps.hero.anim.ElapsedMs() < sw.rowEnd && !ps.cb.clipDone(ps.cb.get(int(ps.recno))) {
+	cu := ps.cb.get(int(ps.recno))
+	if sw := ps.cb.heroSwing(); sw != nil && ps.hero.anim.ElapsedMs() < sw.rowEnd && !ps.cb.clipDone(cu) {
 		return
+	}
+	if cu != nil && cu.sw != nil {
+		ps.cb.resolveSwing(cu)
 	}
 	l := ps.queued
 	ps.queued = 0
@@ -931,6 +935,9 @@ func (ps *playSession) locomote(in input.Intent, dtMs int) {
 	switch {
 	case ps.jumpPhase:
 		// the UP clip plays on; the jump has no locomotion clip [PORT]
+	case ps.oneShot:
+		// stepBody may start a landing one-shot (e.g. JATTBD 0x19); keep it
+		// instead of overwriting with a looping locomotion clip.
 	case !r.Moving && in.Forward == 0 && in.Strafe == 0:
 		ps.setAnim(ps.anims["IDLE"], true)
 	case r.Gait == physics.Walk && ps.anims["WALK"] != nil:

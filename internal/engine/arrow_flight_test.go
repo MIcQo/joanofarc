@@ -8,7 +8,9 @@ import (
 
 	"joanofarc/internal/ai"
 	"joanofarc/internal/animation"
+	"joanofarc/internal/entities"
 	"joanofarc/internal/input"
+	"joanofarc/internal/physics"
 	"joanofarc/internal/rendering"
 )
 
@@ -131,5 +133,83 @@ func traceMissionArrow(t *testing.T, ps *playSession, shooter *cunit) {
 	}
 	if shooter.hero && !(firstY > 240 && midY < 240 && lastY > 240) {
 		t.Fatalf("level bow shot screen y %v -> %v -> %v", firstY, midY, lastY)
+	}
+}
+
+// Reproduces the double-origin subtraction bug in shotPlanes: sh.pr.Pos is
+// already stage-local, so on a stage with non-zero stage.Origin the rendered
+// arrow must stay at sh.pr.Pos rather than shifting by -stage.Origin.
+func TestShotPlanesNonZeroStageOrigin(t *testing.T) {
+	_, ps := bootPlay(t, 1, false)
+	runTicks(ps, 10)
+	ps.mp.stage.Origin = [2]float32{4000, -2500}
+	hero := ps.heroCU()
+	sc := ps.mp.script
+	id := sc.unitsHost.items.IDByCode("ARROW")
+	sc.spawnFloorItem(id, 1, sc.itemQuantity(id), [3]float32{ps.mp.stage.Origin[0] + ps.pos[0], ps.mp.stage.Origin[1] + ps.pos[1], ps.pos[2]}, 0, 0)
+	runTicks(ps, 2)
+	from := ps.cb.shotOrigin(hero, physics.FamPROJ)
+	to := [3]float32{from[0] + 1000, from[1], from[2]}
+	ps.cb.launchShot(hero, physics.FamPROJ, to)
+	if len(ps.cb.shots) != 1 {
+		t.Fatalf("expected 1 shot, got %d", len(ps.cb.shots))
+	}
+	sh := ps.cb.shots[0]
+	planes := ps.pv.objs.shotPlanes(nil)
+	if len(planes) == 0 {
+		t.Fatal("expected rendered shot planes")
+	}
+	got := planes[0].Model.Col(3).Vec3()
+	want := mgl32.Vec3(sh.pr.Pos)
+	if got.Sub(want).Len() > 1e-3 {
+		t.Fatalf("shot plane rendered at %v, want stage-local %v (origin=%v)", got, want, ps.mp.stage.Origin)
+	}
+}
+
+// Verifies 0x5133E0 l.177-220 and 0x7C7AB0 l.529-535 launch origin offsets:
+// attach bone for FamARW, AI crossbowman caller offset (5.337, 0, 7.5), and
+// cannon/fauconneau muzzle offset along heading.
+func TestShotOriginCrossbowAndCannonOffsets(t *testing.T) {
+	_, ps := bootPlay(t, 1, false)
+	runTicks(ps, 10)
+	cb := ps.cb
+
+	// AI archer with Normal Crossbow Weapon (type 0xC) in eqBow gets (5.337, 0, 7.5).
+	en := shooterOf(t, ps)
+	cu := cb.get(en.rec)
+	base := cb.shotOrigin(cu, physics.FamARW)
+	if base == physics.LaunchPoint(cb.projs["ARW"], cb.pos(cu)) {
+		t.Fatalf("expected FamARW shotOrigin to resolve hand bone, got fallback %v", base)
+	}
+	xbowID := ps.mp.script.unitsHost.items.IDByCode("CROSSBOW")
+	if xbowID == 0 {
+		t.Fatal("CROSSBOW not found in item.res")
+	}
+	uRec, ok := ps.mp.ents.Units.Get(int32(cu.rec))
+	if !ok {
+		t.Fatal("unit record missing")
+	}
+	if uRec.Equipment == nil {
+		uRec.Equipment = &entities.Equipment{}
+	}
+	var slot [18]byte
+	slot[0], slot[1] = byte(xbowID), byte(xbowID>>8)
+	uRec.Equipment.Equipped[eqBow] = &slot
+	withXbow := cb.shotOrigin(cu, physics.FamARW)
+	if math.Abs(float64(withXbow[0]-base[0]-crossbowOffsetX)) > 1e-3 ||
+		math.Abs(float64(withXbow[1]-base[1])) > 1e-3 ||
+		math.Abs(float64(withXbow[2]-base[2]-crossbowOffsetZ)) > 1e-3 {
+		t.Fatalf("crossbow origin %v, base %v, want delta (%v, 0, %v)", withXbow, base, crossbowOffsetX, crossbowOffsetZ)
+	}
+
+	// Cannon (special 4) adds row0*68.695 + row1*12.0 + (0, 0, 10.122).
+	cannon := &cunit{rec: 9999, special: "CANNON", act: &missionActor{pos: [3]float32{100, 200, 10}, heading: 90}}
+	cOrig := cb.shotOrigin(cannon, physics.FamCAN)
+	// At heading 90 deg: cos=0, sin=1 -> row0=(0,1), row1=(-1,0).
+	// Fallback LaunchPoint is (100, 200, 30); + (-12, 68.695, 10.122) = (88, 268.695, 40.122).
+	if math.Abs(float64(cOrig[0]-88)) > 1e-2 ||
+		math.Abs(float64(cOrig[1]-268.695)) > 1e-2 ||
+		math.Abs(float64(cOrig[2]-40.122)) > 1e-2 {
+		t.Fatalf("cannon origin = %v, want (88, 268.695, 40.122)", cOrig)
 	}
 }

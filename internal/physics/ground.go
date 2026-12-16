@@ -9,6 +9,13 @@ const (
 	GroundEpsilon = 0.0015
 	// GravityAccel is the per-substep vertical acceleration base (0x9DD75C).
 	GravityAccel = -9.81
+	// DefaultGravityLevel is the integer gravity level from animscr.res when
+	// GravityLevel is omitted: 0x419320 defaults +0x48 to 3.0f and 0x504010
+	// stores __ftol(animscr+0x48) into unit+0x243 [C].
+	DefaultGravityLevel float32 = 3
+	// AirDrag is the per-substep linear velocity damping coefficient in
+	// 0x6A45A0 (-0x158(%ebp) = 0x3E99999A = 0.3f) [C].
+	AirDrag float32 = 0.3
 )
 
 // GroundSnap applies the vertical ground rule for a body at height z (m) with
@@ -49,6 +56,24 @@ func (b *Body) StepAccel(gh, gLevel, dt, extra float32) {
 	b.Z += float32(b.VZ*dt) + g*dt*dt/2
 	b.VZ += float32(g * dt)
 	b.Z, b.VZ, b.OnGround = GroundSnap(b.Z, b.VZ, gh)
+}
+
+// StepJump advances the vertical state by dtMs whole milliseconds using the
+// exact 1 ms substep loop of 0x6A45A0 (dis 0x6A5AE7..0x6A5FF7): gravity
+// (-9.81 * gLevel), launch force acceleration extra (F/mass), and air drag
+// (-0.3 * vz), with trapezoidal position integration and GroundSnap per substep.
+// Because it always integrates in 1 ms substeps, the jump arc is independent of
+// frame length [C 0x6A45A0].
+func (b *Body) StepJump(gh, gLevel, extra float32, dtMs int) {
+	const dt float32 = 0.001
+	grav := GravityForce(gLevel)
+	for i := 0; i < dtMs; i++ {
+		a := extra + grav - float32(AirDrag*b.VZ)
+		nvz := b.VZ + float32(a*dt)
+		b.Z += float32(0.5 * (b.VZ + nvz) * dt)
+		b.VZ = nvz
+		b.Z, b.VZ, b.OnGround = GroundSnap(b.Z, b.VZ, gh)
+	}
 }
 
 // KnockSlot is the knock-back slot [C: 0x6B12A0]: a target horizontal velocity

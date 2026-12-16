@@ -387,3 +387,94 @@ func TestGroundAndKnockSlot(t *testing.T) {
 		t.Fatal("hit gate")
 	}
 }
+
+// TestShippedProjRangesShortMediumLong verifies 0x496D40 + 0x6A8060 with
+// shipped THROWI PROJ parameters (GL=0.5, AV=1800, FC=30000, MXD=4000, floor=0.25)
+// across short (<800), medium (800..1500), and long (2500..5000 clamped) ranges.
+func TestShippedProjRangesShortMediumLong(t *testing.T) {
+	proj := resources.ProjectileParams{TL: 7000, DL: 3000, M: 1, MXD: 4000, MND: 0, FC: 30000, AV: 1800, GL: 0.5, ZE: 20}
+	cases := []struct {
+		name      string
+		dist      float32
+		dz        float32
+		wantLob   bool
+		wantClamp float32
+	}{
+		{"short_200", 200, 0, false, 200},
+		{"short_600", 600, 30, false, 600},
+		{"medium_800", 800, 0, true, 800},
+		{"medium_1000", 1000, 0, true, 1000},
+		{"medium_1500", 1500, -40, true, 1500},
+		{"long_2500", 2500, 60, true, 2500},
+		{"long_4000", 4000, 0, true, 4000},
+		{"clamped_5000", 5000, 0, true, 4000},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			from := [3]float32{0, 0, 60}
+			to := [3]float32{tc.dist, 0, 60 + tc.dz}
+			l := Solve("PROJ", proj, from, to)
+			if l.Lobbed != tc.wantLob {
+				t.Fatalf("lobbed = %v, want %v (t=%v v=%v)", l.Lobbed, tc.wantLob, l.FlightTime, l.Velocity)
+			}
+			if !near(float64(l.Target[0]), float64(tc.wantClamp), 0.5) {
+				t.Fatalf("clamped target x = %v, want %v", l.Target[0], tc.wantClamp)
+			}
+			n := len3(l.Velocity)
+			if tc.wantLob && l.Velocity[2]/n < ElevationFloor["PROJ"]-1e-6 {
+				t.Fatalf("lobbed normalized vz = %v < floor %v", l.Velocity[2]/n, ElevationFloor["PROJ"])
+			}
+			pr := NewProjectile("PROJ", proj, from, l)
+			// Step to exact solved flight time in 1 ms ticks + fractional remainder.
+			totalUs := int32(math.Round(float64(l.FlightTime) * 1e6))
+			pr.stepMicro(totalUs)
+			dx := math.Abs(float64(pr.Pos[0] - l.Target[0]))
+			dy := math.Abs(float64(pr.Pos[1] - l.Target[1]))
+			dz := math.Abs(float64(pr.Pos[2] - l.Target[2]))
+			if dx > 0.25 || dy > 0.25 || dz > 0.25 {
+				t.Fatalf("landing at %v, want %v (err %.3f, %.3f, %.3f)", pr.Pos, l.Target, dx, dy, dz)
+			}
+		})
+	}
+}
+
+func TestStepJumpGravityAndAirDrag(t *testing.T) {
+	// 0x6A45A0: 80 ms launch force 10000 on mass 60 with JUMP_HUM GravityLevel=6
+	// and AirDrag=0.3 produces ~0.94 m apex and identical heights at common
+	// timestamps across frame rates.
+	run := func(dtMs int) (peak, zAt198 float32) {
+		b := Body{OnGround: true}
+		remForce := 80
+		for ms := 0; ms < 1000; ms += dtMs {
+			rem := dtMs
+			for rem > 0 {
+				seg, extra := rem, float32(0)
+				if remForce > 0 {
+					seg = min(rem, remForce)
+					remForce -= seg
+					extra = 10000.0 / 60.0
+				}
+				b.StepJump(0, 6, extra, seg)
+				if b.Z > peak {
+					peak = b.Z
+				}
+				rem -= seg
+			}
+			if ms+dtMs == 198 {
+				zAt198 = b.Z
+			}
+			if remForce == 0 && b.OnGround && b.VZ == 0 {
+				break
+			}
+		}
+		return peak, zAt198
+	}
+	p1, z1 := run(1)
+	_, z33 := run(33)
+	if math.Abs(float64(z1-z33)) > 1e-5 {
+		t.Fatalf("StepJump frame-rate drift at t=198ms: 1ms=%v vs 33ms=%v", z1, z33)
+	}
+	if p1 < 0.85 || p1 > 1.05 {
+		t.Fatalf("StepJump JUMP_HUM max-hold peak = %v m, want ~0.94 m", p1)
+	}
+}

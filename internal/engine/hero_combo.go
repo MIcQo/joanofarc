@@ -120,10 +120,7 @@ func (ps *playSession) energySkillTaken() int {
 }
 
 // skillValue is 0x50D3D0(kind, 0): the learned count of the last entry of the
-// kind with taken == slots (0 when none). [H] (i57 r44) JUMP_ATTACK_B and
-// HORSE_ATTACK_B are not UPITEM rows, so the original appends a junk entry
-// (item 0) whose kind is read from before the table [U i24]; the port never
-// creates it, so those two skills are never learned.
+// kind with taken == slots (0 when none) [C 0x50D3D0].
 func (ps *playSession) skillValue(kind int) int { return ps.skillValueOf(ps.recno, kind) }
 
 // skillValueOf is 0x50D3D0(kind, 0) on the skill table of unit rec.

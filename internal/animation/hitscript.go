@@ -59,8 +59,9 @@ func (h *HitScript) InCone(attacker [3]float32, headingDeg float32, target [3]fl
 	if horiz == 0 {
 		return true
 	}
-	// 0x505960 relative angle is heading minus bearing [C i17 Q4.16].
-	rel := float64(headingDeg) - math.Atan2(dy, dx)*180/math.Pi
+	// 0x505960 / 0x505A00 relative angle is heading minus bearing, wrapped to
+	// [-180, 180] [C i17 Q4.16, 0x505A00].
+	rel := wrapAngle180(float64(headingDeg) - math.Atan2(dy, dx)*180/math.Pi)
 	return angleInSpan(rel, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
 }
 
@@ -78,9 +79,22 @@ func (h *HitScript) InSwingVolume(attacker [3]float32, headingDeg float32, targe
 	if dx == 0 && dy == 0 {
 		return true
 	}
-	// 0x505960 relative angle is heading minus bearing [C i17 Q4.16].
-	rel := float64(headingDeg) - math.Atan2(dy, dx)*180/math.Pi
+	// 0x505960 / 0x505A00 relative angle is heading minus bearing, wrapped to
+	// [-180, 180] [C i17 Q4.16, 0x505A00].
+	rel := wrapAngle180(float64(headingDeg) - math.Atan2(dy, dx)*180/math.Pi)
 	return angleInSpan(rel, float64(h.StartHorizontalAngle), float64(h.EndHorizontalAngle))
+}
+
+// wrapAngle180 normalizes a degree angle into (-180, 180] (0x505A00).
+func wrapAngle180(a float64) float64 {
+	a = math.Mod(a, 360)
+	if a > 180 {
+		a -= 360
+	}
+	if a < -180 {
+		a += 360
+	}
+	return a
 }
 
 // angleInSpan reports whether the relative angle a (degrees) lies in

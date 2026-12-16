@@ -54,7 +54,8 @@ import (
 // [C i57 PORT r13]. [PORT] the pickers run in recno
 // order and dead units do not scan; the item level of a floor item the port did not
 // spawn is its MinLevel and its count 1; the "new item" pop-up flow
-// (0x6BBC90) and the PICKUP sound are not played.
+// (0x6BBC90) is not shown. Every successful pickup plays "PICKUP" at the
+// picker's position (0x49DA30 -> 0x494810).
 
 const (
 	pickupAmmoR    = 10 // 0x41E850: item types 0xD..0x12 get a sphere of radius 10 at the origin
@@ -78,6 +79,9 @@ type floorItem struct {
 	// l.50-58), whose shape is the mesh-bounds sphere for every item type
 	// (itemRecPickRadius) [C: i71 Q1].
 	boxSpawn bool
+	// spawnClock is DAT_00A500BA when the floor item model was created, used
+	// as the start stamp for its looping "default" clip (0x42F210 -> 0x5ABE30).
+	spawnClock uint32
 }
 
 // floorAfterLoad is the load's view of the floor records: the item models
@@ -118,7 +122,7 @@ func (m *missionScript) spawnFloorItem(id, level, count int, pos [3]float32, nat
 	if m.floor == nil {
 		m.floor = map[int32]floorItem{}
 	}
-	m.floor[int32(rec)] = floorItem{level: level, count: count, owner: owner}
+	m.floor[int32(rec)] = floorItem{level: level, count: count, owner: owner, spawnClock: uint32(m.Clock())}
 	return rec
 }
 
@@ -399,6 +403,13 @@ func (ps *playSession) pickupOne(sc *missionScript, cu *cunit, rec int32, id int
 			yaw := math.Float32frombits(binary.LittleEndian.Uint32(it.Raw[itemOffYaw:]))
 			ps.fx().spawnItemPickupFX(ps, rec, d, p, yaw)
 		}
+		// 0x49DA30 calls 0x494810("PICKUP", unit.x, unit.y, unit.z) on every
+		// successful pickup branch (potion drink, barrel, food, gold, inventory).
+		pos := ps.cb.pos(cu)
+		if cu.hero {
+			pos = ps.pos
+		}
+		ps.audio.playCodeAt("PICKUP", pos)
 		sc.DeleteItem(int(rec))
 		delete(sc.floor, rec)
 		ps.pick.Picked++

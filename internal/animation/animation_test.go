@@ -374,4 +374,14 @@ func TestInSwingVolumeHorizontalOnly(t *testing.T) {
 	if h.InSwingVolume(at, 0, [3]float32{0, 50, 0}, 0) {
 		t.Error("90 degrees is outside the cone")
 	}
+	// Unwrapped headings (0x505A00 wraps rel to [-180, 180] before testing).
+	if !h.InSwingVolume(at, 360, [3]float32{90, 0, 0}, 0) {
+		t.Error("heading 360 must match +X target")
+	}
+	if !h.InSwingVolume(at, 540, [3]float32{-90, 0, 0}, 0) {
+		t.Error("heading 540 must match -X target")
+	}
+	if !h.InSwingVolume(at, -360, [3]float32{90, 0, 0}, 0) {
+		t.Error("heading -360 must match +X target")
+	}
 }

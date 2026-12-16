@@ -464,6 +464,39 @@ func (cb *combatSim) refreshStats(cu *cunit) {
 		cu.maxE = int(u.MaxEnergy)
 	}
 	cu.armour = int(u.ArmorLevel) // +0x15D, read at hit time by 0x509E90 [C i69 Q8]
+	cu.wrange = cb.weaponRange(cu)
+}
+
+// weaponRange mirrors 0x5048B0 (lines 92-106) and 0x501190 (lines 684-706):
+// the max Range (+0x32 in item.res) of the unit's active equipped melee weapon
+// slots (eqSlot0, eqSlot1), falling back to cu.wrange when the unit has no
+// equipment record or no melee weapon in those slots [C 0x5048B0, 0x501190].
+func (cb *combatSim) weaponRange(cu *cunit) float32 {
+	if cu == nil {
+		return 0
+	}
+	eq := cb.equipment(cu)
+	if eq == nil || cb.items == nil || weaponKind(eq) == 2 {
+		return cu.wrange
+	}
+	var best float32
+	found := false
+	for _, slot := range [2]int{eqSlot0, eqSlot1} {
+		id := slotType(eq, slot)
+		if id == 0 {
+			continue
+		}
+		if d, ok := cb.items.ByID(id); ok {
+			found = true
+			if f, err := strconv.ParseFloat(strings.TrimSpace(d.Raw["range"]), 32); err == nil && float32(f) > best {
+				best = float32(f)
+			}
+		}
+	}
+	if !found {
+		return cu.wrange
+	}
+	return best
 }
 
 // syncRecord mirrors the stats into the entity record.
@@ -1402,6 +1435,9 @@ func (cb *combatSim) tick(dt int) {
 		}
 		cb.resolveSwing(a)
 	}
+	for _, rec := range cb.order { // end/chain finished attack clips after their swing resolves
+		cb.finishAttack(cb.units[rec])
+	}
 	cb.stepShots(dt)
 	cb.stepBodies() // awake bodies take their walk polygon (struct_nav.go)
 	cb.tickStructures()
@@ -1490,20 +1526,81 @@ func (cb *combatSim) updateUnit(u *cunit, dt int) {
 		cb.toIdle(u)
 	case !u.hero && u.act != nil && (u.action == actHDmntL || u.action == actHDmntR) && cb.clipDone(u):
 		cb.aiDismountEnd(u) // 0x7C7AB0 case 0x51 / 0x52 (combat_kill.go)
-	case u.sw != nil && u.hero && (cb.clipDone(u) || !cb.heroClipBusy()):
+	}
+}
+
+func (cb *combatSim) finishAttack(u *cunit) {
+	if u.sw == nil || rules.InDownState(u.action) || u.action == rules.ActionDie || !cb.alive(u) || isReaction(u.action) {
+		return
+	}
+	switch {
+	case u.hero && (cb.clipDone(u) || !cb.heroClipBusy()):
+		// 0x7C7AB0 lines 976-1035: multi-stage energy attack 0x1E -> 0x1F ->
+		// 0x20 -> 0x21; 0x501190 lines 479-482: airborne JATTACKB (0x1D) ->
+		// JATTBI (0x08) dive.
+		if cb.chainEnergyNext(u) {
+			return
+		}
+		if (u.action == 0x1D || u.action == 0x08) && cb.ps != nil && cb.ps.jumpPhase && cb.ps.heroJumpAttackDive() {
+			return
+		}
 		// The hero's locomotion replaces a finished attack clip with IDLE/RUN
 		// in the same tick (play.go locomote), before this runs; testing the
 		// clip alone then never saw it end, the swing and action 0x1C stuck,
 		// and later clicks were refused outside a stale combo window.
 		cb.endAttack(u.rec)
-	case u.sw != nil && !u.hero && u.anim != nil:
+	case !u.hero && u.anim != nil:
 		// 0x7C7AB0 returns any finished AI attack clip (0x1C, 0x1E..0x22, 0x53)
-		// to idle (0x508B90) even if the order queue was cleared mid-swing.
+		// to idle (0x508B90) even if the order queue was cleared mid-swing;
+		// energy attacks 0x1E..0x20 chain to the next stage first.
 		if _, _, ok := u.anim.Clip(); ok && u.anim.Finished() {
+			if cb.chainEnergyNext(u) {
+				return
+			}
 			cb.endAttack(u.rec)
 			cb.toIdle(u)
 		}
 	}
+}
+
+// chainEnergyNext is 0x7C7AB0 lines 784-835 (AI) and 976-1035 (hero): when an
+// energy attack stage 0x1E (ENGATK), 0x1F (ENGATK2), or 0x20 (ENGATK3) ends,
+// it chains into the next stage (0x1F ENGATK2, 0x20 ENGATK3, 0x21 ENGATK4)
+// when that row exists and is open (COMBOAVAIL 'Y' or ENERGY_ATTACK learned).
+func (cb *combatSim) chainEnergyNext(u *cunit) bool {
+	var nextAct int
+	var nextMove string
+	switch u.action {
+	case 0x1E:
+		nextAct, nextMove = 0x1F, "ENGATK2"
+	case 0x1F:
+		nextAct, nextMove = 0x20, "ENGATK3"
+	case 0x20:
+		nextAct, nextMove = 0x21, "ENGATK4"
+	default:
+		return false
+	}
+	if u.hero && cb.ps != nil {
+		row := cb.ps.heroRow(animation.ActionKey{Position: "STAND", Movement: nextMove})
+		if row == nil {
+			return false
+		}
+		if !rowAvailable(row) && cb.ps.skillValue(skillEnergyAttack) == 0 {
+			return false
+		}
+		cb.ps.heroStart(row, nextAct)
+		return true
+	}
+	row := cb.clip(u, nextMove)
+	if row == nil {
+		return false
+	}
+	if !rowAvailable(row) && (cb.ps == nil || cb.ps.skillValueOf(int32(u.rec), skillEnergyAttack) == 0) {
+		return false
+	}
+	cb.play(u, nextMove, false)
+	cb.beginSwing(u.rec, nextAct, row)
+	return true
 }
 
 // heroClipBusy reports whether the controlled hero still plays its attack
@@ -1542,12 +1639,13 @@ func (cb *combatSim) resolveSwing(a *cunit) {
 	}
 	sw.fired = true
 	cb.meleeStructures(a, hs)
+	wrange := cb.weaponRange(a)
 	for _, rec := range cb.order { // victims ascending
 		v := cb.units[rec]
 		if v == a || !cb.alive(v) || !cb.hostile(v, a) {
 			continue
 		}
-		if !hs.InSwingVolume(cb.pos(a), cb.heading(a), cb.pos(v), a.wrange) {
+		if !hs.InSwingVolume(cb.pos(a), cb.heading(a), cb.pos(v), wrange) {
 			continue
 		}
 		if cb.gateBlocksMelee(cb.pos(a), cb.pos(v)) {

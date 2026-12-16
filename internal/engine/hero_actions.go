@@ -138,15 +138,18 @@ func (ps *playSession) heroDownAttack() bool {
 }
 
 // heroJumpAttack is the airborne branch of 0x4367C0: light = action 0x1C with
-// the 'D' row once the jump phase is older than 50 ms; heavy = action 0x1D
-// (the 'E' row) costing ENERGY_PT * epConsume / 100. [H: the Go hero has no
-// jump key yet, so the airborne state only arises from falling.]
+// the 'D' row once combo is empty and the jump phase is older than 50 ms;
+// heavy = action 0x1D (the 'E' row, no combo/50 ms gate) costing
+// ENERGY_PT * epConsume / 100 [C 0x4367C0].
 func (ps *playSession) heroJumpAttack(heavy bool) bool {
 	cb, cu := ps.cb, ps.heroCU()
-	if !ps.jumpPhase || !ps.heroCanAct() || ps.combo != "" {
+	if !ps.jumpPhase || !ps.heroCanAct() {
 		return false
 	}
 	if !heavy {
+		if ps.combo != "" {
+			return false
+		}
 		row := ps.heroRow(animation.ActionKey{Position: "JUMP", Movement: "ATTACK", Combo: "D"})
 		if row == nil || ps.airMs <= jumpAttackGateMs {
 			return false
@@ -165,7 +168,34 @@ func (ps *playSession) heroJumpAttack(heavy bool) bool {
 	}
 	cu.ep -= cost
 	cb.syncRecord(cu)
+	ps.jump.gLevel = actionGravityLevel(row)
 	ps.heroStart(row, 0x1D)
+	return true
+}
+
+// heroJumpAttackDive is 0x501190 lines 479-482: when JATTACKB (0x1D) finishes
+// while still airborne, the idle request (1) is rewritten to JATTBI (0x08,
+// GravityLevel 10 on JOAN) so the hero plunges toward the ground [C].
+func (ps *playSession) heroJumpAttackDive() bool {
+	row := ps.heroRow(animation.ActionKey{Position: "JUMP", Movement: "JATTBI"})
+	if row == nil {
+		return false
+	}
+	ps.jump.gLevel = actionGravityLevel(row)
+	ps.heroStart(row, 0x08)
+	return true
+}
+
+// heroJumpAttackLand is 0x501190 lines 474-477: landing from JATTACKB (0x1D)
+// or JATTBI (0x08) rewrites DOWN (0x18) to JATTBD (0x19), which triggers the
+// 360-degree landing AoE slam (JOAN_ATK_JUMP_B_END) [C].
+func (ps *playSession) heroJumpAttackLand() bool {
+	row := ps.heroRow(animation.ActionKey{Position: "STAND", Movement: "JATTBD"})
+	if row == nil {
+		return false
+	}
+	ps.queued, ps.combo = 0, ""
+	ps.heroStart(row, 0x19)
 	return true
 }
 
@@ -258,13 +288,15 @@ func (ps *playSession) heroControls(f *input.Frame, dtMs int) bool {
 		return true
 	}
 	if ps.jumpPhase {
-		switch {
-		case light:
-			return ps.heroJumpAttack(false)
-		case heavy:
-			return ps.heroJumpAttack(true)
+		// 0x4367C0 lines 115 & 174: light and heavy are checked independently;
+		// airborne attack presses never fall through to ground STAND/ATTACK.
+		if light && ps.heroJumpAttack(false) {
+			return true
 		}
-		return false
+		if heavy && ps.heroJumpAttack(true) {
+			return true
+		}
+		return light || heavy
 	}
 	// On that frame the skill-gated rush needs no attack key; the ungated one
 	// needs the light key pressed on the same frame (heroRush).

@@ -100,7 +100,8 @@ func (wo *worldObjects) shotPlanes(out []rendering.RenderPlane) []rendering.Rend
 		if m == nil {
 			continue
 		}
-		mat := shotMatrix(ps.cb.structLocal(sh.pr.Pos), sh.orient())
+		// sh.pr.Pos is already in stage-local coordinates (cb.pos / shotOrigin).
+		mat := shotMatrix(sh.pr.Pos, sh.orient())
 		out = m.appendPlanes(out, "shot", mat)
 		out = wo.pv.fx.trailPlane(out, sh.trail, mat, sh.trailTex)
 	}

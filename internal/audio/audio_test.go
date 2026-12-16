@@ -422,3 +422,16 @@ func TestFootstepNeverRangeCulled(t *testing.T) {
 		t.Fatalf("far footstep culled: starts %d", len(r.dev.Starts))
 	}
 }
+
+// 0x494810 and 0x4950A0 both refuse playback while game mode == 12 (loading).
+func TestPlayCodeAtRefusedWhileLoading(t *testing.T) {
+	r := newRig(row("PICKUP", nil))
+	r.sys.SetLoading(true)
+	if r.sys.PlayCodeAt("PICKUP", [3]float32{10, 20, 0}) {
+		t.Fatal("PlayCodeAt must fail in loading mode (0x494810/0x4950A0)")
+	}
+	r.sys.SetLoading(false)
+	if !r.sys.PlayCodeAt("PICKUP", [3]float32{10, 20, 0}) {
+		t.Fatal("PlayCodeAt should play once loading ends")
+	}
+}

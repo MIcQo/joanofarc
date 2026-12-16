@@ -37,11 +37,22 @@ type heroJump struct {
 	delayMs  int     // ms until the force starts
 	forceMs  int     // ms of force left
 	fz       float32 // vertical launch force (engine force units)
+	gLevel   float32 // unit+0x243: integer GravityLevel from animscr.res (0x504010)
 	airborne bool    // jumpPhase was set by this state
 	// steer is the air-steer handshake ctl+0xA6 of 0x4352F0: 1 while rising,
 	// 2 once descending (vz <= 0) with the hero able to act, 0 after the one
 	// eased turn (airSteer).
 	steer int
+}
+
+// actionGravityLevel mirrors 0x504010 (dis 0x504110..0x504133): reads
+// animscr+0x48 (GravityLevel, default 3.0 from 0x419320) and truncates with
+// __ftol into unit+0x243.
+func actionGravityLevel(a *animation.Action) float32 {
+	if a != nil && a.Hit != nil && a.Hit.GravityLevel > 0 {
+		return float32(int(a.Hit.GravityLevel))
+	}
+	return physics.DefaultGravityLevel
 }
 
 // active reports a launch in progress (the body must be stepped).
@@ -92,7 +103,9 @@ func (ps *playSession) heroJumpStart(holdMs int) bool {
 	}
 	ps.jump.fz = ps.jumpImpulseOf(holdMs)
 	ps.jump.pending, ps.jump.delayMs, ps.jump.forceMs = true, jumpStartMs, jumpForceMs
-	if up := ps.heroRow(animation.ActionKey{Movement: "UP"}); up != nil {
+	up := ps.heroRow(animation.ActionKey{Movement: "UP"})
+	ps.jump.gLevel = actionGravityLevel(up)
+	if up != nil {
 		ps.jump.delayMs = up.Row.StartTime
 		ps.current = nil
 		ps.setAnim(up, false)
@@ -104,11 +117,14 @@ func (ps *playSession) heroJumpStart(holdMs int) bool {
 }
 
 // stepBody advances the hero's vertical body over ground height gh (metres):
-// gravity plus the jump force slot. The frame is split at the slot edges and
-// the force is a constant acceleration F/M inside the slot, so the arc is the
-// same at 2 ms and at 33 ms [C 0x6A45A0 force = F/M for D ms].
+// gravity (-9.81 * gLevel), air drag (-0.3 * vz), and the jump force slot
+// (F / mass for 80 ms) in 1 ms substeps matching 0x6A45A0 [C 0x6A45A0].
 func (ps *playSession) stepBody(gh float32, dtMs int) {
 	j := &ps.jump
+	gLevel := j.gLevel
+	if gLevel <= 0 {
+		gLevel = physics.DefaultGravityLevel
+	}
 	rem := dtMs
 	for rem > 0 {
 		seg, extra := rem, float32(0)
@@ -125,7 +141,7 @@ func (ps *playSession) stepBody(gh float32, dtMs int) {
 			extra = j.fz / rules.KnockMass
 		}
 		if seg > 0 {
-			ps.body.StepAccel(gh, 1, float32(seg)/1000, extra)
+			ps.body.StepJump(gh, gLevel, extra, seg)
 		}
 		rem -= seg
 		if rem <= 0 {
@@ -133,7 +149,14 @@ func (ps *playSession) stepBody(gh float32, dtMs int) {
 		}
 	}
 	if j.airborne && !j.pending && j.forceMs == 0 && ps.body.OnGround && ps.body.VZ == 0 {
-		j.airborne, ps.jumpPhase = false, false // landed: +0x213 returns to 0
+		j.airborne, ps.jumpPhase, j.gLevel = false, false, physics.DefaultGravityLevel // landed: +0x213 returns to 0
+		if ps.cb != nil {
+			if act := ps.cb.actionOf(int(ps.recno)); act == 0x1D || act == 0x08 {
+				// 0x501190 lines 469-477: landing from JATTACKB (0x1D) or
+				// JATTBI (0x08) rewrites DOWN (0x18) to JATTBD (0x19).
+				ps.heroJumpAttackLand()
+			}
+		}
 	}
 	if ps.jumpPhase {
 		ps.airSteerPhase()
@@ -146,15 +169,16 @@ func (ps *playSession) stepBody(gh float32, dtMs int) {
 }
 
 // airSteerPhase is the +0x213 == 1 block of 0x4352F0: rising sets ctl+0xA6 =
-// 1; descending (vz <= 0) from 1 with the hero able to act (0x500BA0) sets 2
-// [C: dq 0x4352F0]. The descent action 0x501190(6) and the key-flag reset
-// that go with it are not modelled [PORT].
+// 1; descending (vz <= 0) from 1 with the hero able to act (0x500BA0) requests
+// IDLEDN (action 6, updating unit+0x243 GravityLevel) and sets ctl+0xA6 = 2
+// [C: dq 0x4352F0].
 func (ps *playSession) airSteerPhase() {
 	j := &ps.jump
 	if ps.body.VZ > 0 {
 		j.steer = 1
 	} else if j.steer == 1 && ps.heroCanAct() {
 		j.steer = 2
+		j.gLevel = actionGravityLevel(ps.heroRow(animation.ActionKey{Position: "JUMP", Movement: "IDLEDN"}))
 	}
 }
 

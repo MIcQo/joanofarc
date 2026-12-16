@@ -60,7 +60,7 @@ func TestJumpArcFrameLengthEquivalence(t *testing.T) {
 		}
 		peak = max(peak, a[i])
 	}
-	if peak < 1.5 || peak > 10 { // 8000 over 80 ms on mass 60 [PORT]: about 10.7 m/s
+	if peak < 1.3 || peak > 1.6 { // 8000 over 80 ms on mass 60 with DefaultGravityLevel=3 and AirDrag=0.3 [C 0x6A45A0]
 		t.Fatalf("peak %v m", peak)
 	}
 	if n := len(a) - len(b); n < -1 || n > 1 {

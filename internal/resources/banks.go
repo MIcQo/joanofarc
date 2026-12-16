@@ -426,6 +426,10 @@ func (c *UnitCatalogue) IDByCode(code string) int {
 	return idx + 1
 }
 
+// DefaultAnimGravityLevel is the default GravityLevel (+0x48) preset by the
+// animscr.res loader 0x419320 (0x40400000 = 3.0) before parsing keys [C].
+const DefaultAnimGravityLevel float32 = 3.0
+
 // AnimScript is one animation hit-window / cone script entry from
 // Resource\animscr.res (doc 04 §10b, S05 §3c).
 type AnimScript struct {
@@ -438,6 +442,7 @@ type AnimScript struct {
 	EndVerticalAngle     float32 // degrees
 	StartHorizontalAngle float32 // degrees
 	EndHorizontalAngle   float32 // degrees
+	GravityLevel         float32 // +0x48, default 3.0 (0x419320); truncated to int by 0x504010
 	SoundScriptName      string
 	AttackForce          float32
 	VerticalAttackForce  float32
@@ -539,6 +544,10 @@ func ParseAnimScripts(b []byte) (*AnimScriptCatalogue, error) {
 		if code == "" {
 			code = e.Name
 		}
+		grav := DefaultAnimGravityLevel
+		if v, ok := doc.Get("GravityLevel"); ok {
+			grav = cAtof32(v)
+		}
 		sc := AnimScript{
 			Code:                 code,
 			StartTime:            kvInt(doc, "StartTime"),
@@ -549,6 +558,7 @@ func ParseAnimScripts(b []byte) (*AnimScriptCatalogue, error) {
 			EndVerticalAngle:     kvFloat32(doc, "EndVerticalAngle"),
 			StartHorizontalAngle: kvFloat32(doc, "StartHorizontalAngle"),
 			EndHorizontalAngle:   kvFloat32(doc, "EndHorizontalAngle"),
+			GravityLevel:         grav,
 			SoundScriptName:      kvStr(doc, "SoundScriptName"),
 			AttackForce:          kvFloat32(doc, "AttackForce"),
 			VerticalAttackForce:  kvFloat32(doc, "VerticalAttackForce"),

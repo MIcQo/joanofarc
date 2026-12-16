@@ -190,23 +190,52 @@ func (cb *combatSim) shotFamily(s *cunit) int {
 	return physics.FamARW
 }
 
-// shotOrigin takes the release pose of the hand item (0x5134C6–0x513554).
-// The hero is hidden in aim mode, so sample the animator directly instead
-// of depending on the previous render frame's attachment matrix.
+// Launch origin offsets from 0x7C7AB0 l.529-535 (AI crossbowman caller offset)
+// and 0x5133E0 l.195-220 (cannon / fauconneau muzzle offset).
+const (
+	crossbowOffsetX float32 = 5.337  // 0x40AAC8B4
+	crossbowOffsetZ float32 = 7.5    // 0x40F00000
+	cannonForward   float32 = 68.695 // 0x428963D7
+	cannonSide      float32 = 12.0   // 0x41400000
+	cannonUp        float32 = 10.122 // 0x4121F3B6
+)
+
+// shotOrigin takes the release pose of the hand item (0x5134C6–0x513554) plus
+// the caller offset (0x7C7AB0 l.529-535) and cannon/fauconneau muzzle offset
+// (0x5133E0 l.195-220). The hero is hidden in aim mode, so sample the animator
+// directly instead of depending on the previous render frame's attachment matrix.
 func (cb *combatSim) shotOrigin(s *cunit, fam int) [3]float32 {
-	if fam == physics.FamPROJ || fam == physics.FamEXPL {
-		if ammo, ok := cb.shotAmmoItem(s); ok {
-			bone, _ := itemAttachBone(ammo.AttachBoneName)
-			actor := s.act
-			if s.hero {
-				actor = &missionActor{char: s.char, anim: s.anim, pos: cb.pos(s), heading: cb.heading(s)}
-			}
-			if p, ok := boneWorld(actor, bone); ok {
-				return p
-			}
+	var p [3]float32
+	hasBone := false
+	if ammo, ok := cb.shotAmmoItem(s); ok {
+		bone, _ := itemAttachBone(ammo.AttachBoneName)
+		actor := s.act
+		if s.hero {
+			actor = &missionActor{char: s.char, anim: s.anim, pos: cb.pos(s), heading: cb.heading(s)}
+		}
+		p, hasBone = boneWorld(actor, bone)
+	}
+	if !hasBone {
+		p = physics.LaunchPoint(cb.projs[physics.FamilyNames[fam]], cb.pos(s))
+	}
+	// 0x7C7AB0 l.529-535: AI crossbowman (equipped weapon type 0xC) passes
+	// caller offset (5.337, 0, 7.5) into 0x5133E0.
+	if !s.hero {
+		if bow, ok := cb.slotItem(cb.equipment(s), eqBow); ok && ui.ItemTypeID(bow.def.ItemType) == 0xC {
+			p[0] += crossbowOffsetX
+			p[2] += crossbowOffsetZ
 		}
 	}
-	return physics.LaunchPoint(cb.projs[physics.FamilyNames[fam]], cb.pos(s))
+	// 0x5133E0 l.195-220: cannon (special 4) and fauconneau (special 5) add
+	// row0*68.695 + row1*12.0 + (0, 0, 10.122).
+	if sk := specialKind(s.special); sk == specialCannon || sk == specialFauconneau {
+		rad := float64(cb.heading(s)) * math.Pi / 180
+		c, sn := float32(math.Cos(rad)), float32(math.Sin(rad))
+		p[0] += c*cannonForward - sn*cannonSide
+		p[1] += sn*cannonForward + c*cannonSide
+		p[2] += cannonUp
+	}
+	return p
 }
 
 // launchShot fires a non-arrow family from s toward to with the family's

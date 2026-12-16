@@ -251,9 +251,9 @@ func (a *AudioRuntime) actionSounds(rec int, pos [3]float32, act *animation.Acti
 	}
 }
 
-// playCodeAt plays a SOUND_CODE at a stage-local position (0x4950A0).
+// playCodeAt plays a SOUND_CODE at a stage-local position (0x494810 / 0x4950A0).
 func (a *AudioRuntime) playCodeAt(code string, pos [3]float32) {
-	if a != nil {
+	if a != nil && a.Sys != nil {
 		a.Sys.PlayCodeAt(code, pos)
 	}
 }

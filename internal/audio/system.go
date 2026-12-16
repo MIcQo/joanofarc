@@ -280,9 +280,10 @@ func (s *System) PlayRow2D(row resources.SoundRow) bool {
 	return s.mix.PlaySFX(clip, p) != 0
 }
 
-// PlayCodeAt is 0x4950A0: a one-shot at a world position, no stealing.
+// PlayCodeAt is 0x494810 / 0x4950A0: a one-shot at a world position, no stealing.
+// Both functions refuse playback during game mode 12 (loading) or with SFX off.
 func (s *System) PlayCodeAt(code string, pos [3]float32) bool {
-	if s.sfxOff {
+	if s.blocked || s.sfxOff {
 		return false
 	}
 	row, ok := s.tab.SoundByCode(code)

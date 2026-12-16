@@ -526,13 +526,24 @@ func (wo *worldObjects) groundItemPlanes(out []rendering.RenderPlane) []renderin
 			return
 		}
 		at := mgl32.Translate3D(p[0]-o[0], p[1]-o[1], p[2])
+		var startClock uint32
 		if sc := ps.mp.script; sc != nil {
-			if sc.floor[rec].hidden {
+			fl := sc.floor[rec]
+			if fl.hidden {
 				return // model hidden at the drop (0x42CF20(0), placeUniqueDrop)
 			}
+			startClock = fl.spawnClock
 			at = at.Mul4(anglesRotation(sc.floorPose(rec, p).angles)) // drop_item_on_floor (drop_floor.go)
 		}
-		out = append(out, m.planes("item", at)...)
+		// 0x42F210 starts the "default" clip looping (0x5ABE30(..., 1, 0, 0)) on
+		// every skinned (.AM1) item with an ANIM\ clip library; 0x4903B0 (item
+		// update) is empty so rigid (.SMO) items stay at their static floor pose.
+		if a := wo.anims[m]; a != nil && m.skinned != nil {
+			pal := wo.framePalette(a.loopPalette("default", uint32(ps.mm.clock), startClock))
+			out = m.skinned.AppendPlanes(out, "item", at, pal)
+		} else {
+			out = append(out, m.planes("item", at)...)
+		}
 	})
 	return out
 }
@@ -590,6 +601,25 @@ func (a *structAnim) palette(v structure.View, clock uint32, prev [][16]float32)
 			clip = a.lib.Clips[0]
 		}
 		t = 0
+	}
+	a.rig.SampleClip(a.lib, clip, t, a.pose)
+	a.pal = animation.Palette(a.pose, a.pal)
+	return a.pal
+}
+
+// loopPalette samples clipName looping from start (0x42F210 -> 0x5ABE30 with
+// loop=1) for skinned ground items.
+func (a *structAnim) loopPalette(clipName string, clock, start uint32) [][16]float32 {
+	clip, ok := a.lib.Clip(clipName)
+	if !ok {
+		if len(a.lib.Clips) == 0 {
+			return a.pal
+		}
+		clip = a.lib.Clips[0]
+	}
+	t := float32(clock - start)
+	if dur := clip.DurationMs(); dur > 0 {
+		t = float32(math.Mod(float64(t), float64(dur)))
 	}
 	a.rig.SampleClip(a.lib, clip, t, a.pose)
 	a.pal = animation.Palette(a.pose, a.pal)
