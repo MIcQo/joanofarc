@@ -1,10 +1,10 @@
-//go:build !darwin || !cgo
+//go:build !windows && !(darwin && cgo) && !(linux && cgo)
 
 package platform
 
 import "fmt"
 
-// OpenOpenALDevice is only available on macOS builds with CGO enabled.
+// OpenOpenALDevice is available on Windows and on macOS/Linux builds with CGO enabled.
 func OpenOpenALDevice() (Device, error) {
-	return nil, fmt.Errorf("audio: OpenAL output requires a macOS build with CGO enabled")
+	return nil, fmt.Errorf("audio: output requires Windows, or a macOS/Linux build with CGO enabled")
 }
